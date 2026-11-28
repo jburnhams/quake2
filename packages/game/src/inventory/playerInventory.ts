@@ -98,6 +98,8 @@ export interface PlayerPersistentState {
     spectator?: boolean;
 }
 
+import type { PlayerViewState, WeaponKick } from '../player/view.js';
+
 export interface PlayerClient {
     inventory: PlayerInventory;
     weaponStates: PlayerWeaponStates;
@@ -170,6 +172,29 @@ export interface PlayerClient {
     score?: number; // Added score property for scoreboard
     ping?: number; // Added for lag compensation
     stats?: number[]; // Added stats array for persistence (e.g. CTF HUD)
+
+    // The rerelease's view state and the fields ClientThink and ClientEndServerFrame keep
+    /** player_state_t's view fields (viewangles, viewoffset, kick_angles, gunangles, gunoffset). */
+    ps?: PlayerViewState;
+    /** ps.pmove.delta_angles: added to the usercmd's angles to give the view. */
+    delta_angles?: Vec3;
+    /** resp.cmd_angles: the last usercmd's angles. */
+    cmd_angles?: Vec3;
+    /** old_pmove: the pmove state ClientThink left, to tell when something else moved the player. */
+    old_pmove?: string;
+    /** kick: the weapon's kick (P_AddWeaponKick). */
+    kick?: WeaponKick;
+    bobtime?: number;
+    fall_time?: number;
+    fall_value?: number;
+    v_dmg_time?: number;
+    v_dmg_pitch?: number;
+    v_dmg_roll?: number;
+    killer_yaw?: number;
+    slow_view_angles?: number[];
+    anim_duck?: boolean;
+    anim_run?: boolean;
+    landmark_free_fall?: boolean;
 
     // AI Noise Tracking
     player_noise_entity?: Entity;

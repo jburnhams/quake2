@@ -363,6 +363,8 @@ export class Entity {
   movedir: Vec3 = copyVec3();
 
   modelindex = 0;
+  /** s.modelindex2: a second model drawn with the first (a player's weapon, 255 for the one its skin names). */
+  modelindex2 = 0;
   frame = 0;
   skin = 0;
   effects = 0;
@@ -566,6 +568,7 @@ export class Entity {
     this.movedir = copyVec3();
 
     this.modelindex = 0;
+    this.modelindex2 = 0;
     this.frame = 0;
     this.skin = 0;
     this.effects = 0;
@@ -717,6 +720,7 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'movetype', type: 'int', save: true },
   { name: 'movedir', type: 'vec3', save: true },
   { name: 'modelindex', type: 'int', save: true },
+  { name: 'modelindex2', type: 'int', save: true },
   { name: 'frame', type: 'int', save: true },
   { name: 'skin', type: 'int', save: true },
   { name: 'effects', type: 'int', save: true },

@@ -100,7 +100,7 @@ function backOffFromNearestMonster(host: LocalHost): void {
   const c = center(nearest);
   const away = Math.atan2(p.y - c.y, p.x - c.x);
   const yaw = (away * 180) / Math.PI;
-  for (let i = 0; i < 8; i++) host.frame({ forwardmove: 200, angles: { x: 0, y: yaw, z: 0 } });
+  for (let i = 0; i < 8; i++) host.frame({ forwardmove: 200, angles: host.look(0, yaw) });
 }
 
 const BUTTON_ATTACK = 1;
@@ -140,7 +140,7 @@ function stepToward(host: LocalHost, to: Vec3): number {
 
   const target = hostileInSight(host);
   if (!target) {
-    host.frame({ forwardmove: speed, angles: { x: 0, y: (moveYaw * 180) / Math.PI, z: 0 } });
+    host.frame({ forwardmove: speed, angles: host.look(0, (moveYaw * 180) / Math.PI) });
     return d;
   }
   const c = center(target);
@@ -154,7 +154,7 @@ function stepToward(host: LocalHost, to: Vec3): number {
   host.frame({
     forwardmove: speed * Math.cos(rel),
     sidemove: -speed * Math.sin(rel),
-    angles: { x: pitch, y: (aimYaw * 180) / Math.PI, z: 0 },
+    angles: host.look(pitch, (aimYaw * 180) / Math.PI),
     buttons: BUTTON_ATTACK,
   });
   return d;

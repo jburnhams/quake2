@@ -147,107 +147,10 @@ export function P_PlayerThink(ent: Entity, sys: EntitySystem) {
         ent.client.damage_indicators = ent.client.damage_indicators.filter(ind => ind.strength > 0);
     }
 
-    // Decay kick angles
-    // Simple linear decay for now
-    if (ent.client.kick_angles) {
-        const decay = 5; // degrees per frame (0.1s)
-        const angles = ent.client.kick_angles;
-        let { x, y, z } = angles;
-
-        // Pitch
-        if (x > 0) {
-            x = Math.max(0, x - decay);
-        } else if (x < 0) {
-            x = Math.min(0, x + decay);
-        }
-
-        // Yaw
-        if (y > 0) {
-            y = Math.max(0, y - decay);
-        } else if (y < 0) {
-            y = Math.min(0, y + decay);
-        }
-
-        // Roll
-        if (z > 0) {
-            z = Math.max(0, z - decay);
-        } else if (z < 0) {
-            z = Math.min(0, z + decay);
-        }
-
-        // Assign new object
-        ent.client.kick_angles = { x, y, z };
-    }
-
-
-    // Animation update
-    const client = ent.client;
-    let animChanged = false;
-
-    // If dead, animation logic is different
-    if (ent.deadflag) {
-        // Handled in death think mostly, but let's check
-        // If animation not finished, continue
-    } else {
-        // Movement animation
-        // Check velocity
-        const speed = Math.sqrt(ent.velocity.x * ent.velocity.x + ent.velocity.y * ent.velocity.y);
-        const moving = speed > 10; // Minimal speed
-
-        // Only update movement animation if we are in BASIC animation priority
-        if (client.anim_priority === ANIM_BASIC || client.anim_priority === undefined) {
-            if (moving) {
-                // Run
-                // If not already running, start
-                if (ent.frame < FRAME_run1 || ent.frame > FRAME_run6) {
-                    ent.frame = FRAME_run1;
-                    client.anim_end = FRAME_run6;
-                    client.anim_priority = ANIM_BASIC;
-                    animChanged = true;
-                }
-            } else {
-                // Stand
-                // If running, switch to stand
-                // Or if we are in basic priority but our anim_end doesn't match stand end (e.g. initialized to 0), fix it.
-                if ((ent.frame >= FRAME_run1 && ent.frame <= FRAME_run6) ||
-                    (client.anim_priority === ANIM_BASIC && client.anim_end !== FRAME_stand40) ||
-                    client.anim_priority === undefined) {
-                    ent.frame = FRAME_stand01;
-                    client.anim_end = FRAME_stand40;
-                    client.anim_priority = ANIM_BASIC;
-                    animChanged = true;
-                }
-            }
-        }
-    }
-
-    if (animChanged) {
-        return;
-    }
-
-    // Advance frame
-    if (client.anim_end !== undefined && client.anim_end !== ent.frame) {
-        if (ent.frame < client.anim_end) {
-            ent.frame++;
-        } else if (ent.frame > client.anim_end) {
-            // Handle Reverse
-            ent.frame--; // Decrement towards target
-        }
-    } else if (client.anim_end === ent.frame) {
-         if (client.anim_priority === ANIM_BASIC) {
-                // Reset loop
-                if (ent.frame === FRAME_run6) ent.frame = FRAME_run1;
-                else if (ent.frame === FRAME_stand40) ent.frame = FRAME_stand01;
-         } else {
-             // Non-looping animation finished
-             if (client.anim_priority !== ANIM_DEATH) {
-                 client.anim_priority = ANIM_BASIC;
-             }
-         }
-    }
+    // (the view kick and the body's animation frame are ClientEndServerFrame's, in player/view.ts)
 }
 
-export function player_pain(self: Entity, other: Entity | null, kick: number, damage: number) {
+export function player_pain(self: Entity, other: Entity | null, kick: number, damage: number, now?: number) {
     if (!self.client) return;
 
     // Apply view kick
@@ -271,6 +174,13 @@ export function player_pain(self: Entity, other: Entity | null, kick: number, da
 
     // Assign new object to handle readonly properties
     self.client.kick_angles = { x: kickX, y: currentKick.y, z: kickZ };
+    // The view kick as P_DamageFeedback keeps it (v_dmg_*), for ClientEndServerFrame to fade out
+    // over DAMAGE_TIME (the rest of P_DamageFeedback is the second half of slice 2).
+    if (now !== undefined) {
+        self.client.v_dmg_pitch = kickX;
+        self.client.v_dmg_roll = kickZ;
+        self.client.v_dmg_time = Math.round((now + 0.575) * 1000) / 1000;
+    }
 
     // Pick pain animation
     if (self.health < 40) {

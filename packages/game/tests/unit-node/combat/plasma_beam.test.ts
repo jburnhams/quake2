@@ -91,7 +91,7 @@ describe('Plasma Beam (Heatbeam)', () => {
         );
 
         // Kickback
-        expect(player.client!.kick_angles?.x).toBe(-0.5);
+        expect(player.client!.kick?.angles.x).toBe(-0.5); // P_AddWeaponKick
     });
 
     it('should not fire if out of ammo', () => {

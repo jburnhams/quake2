@@ -66,16 +66,16 @@ describe('LocalHost: map demo1', () => {
     // From the start spot, north (yaw 90) is open floor for over 250 units; east hits a wall after about 70.
     const north = { ...player.origin };
     for (let i = 0; i < 40; i++) {
-      host.frame({ forwardmove: 400, angles: { x: 0, y: 90, z: 0 } });
+      host.frame({ forwardmove: 400, angles: host.look(0, 90) });
       expect(world.pointContents(player.origin) & CONTENTS_SOLID).toBe(0);
     }
     expect(Math.hypot(player.velocity.x, player.velocity.y)).toBeCloseTo(300, 0);
     expect(player.origin.y - north.y).toBeGreaterThan(250);
 
     const east = { ...player.origin };
-    for (let i = 0; i < 40; i++) host.frame({ forwardmove: 400, angles: { x: 0, y: 0, z: 0 } });
+    for (let i = 0; i < 80; i++) host.frame({ forwardmove: 400, angles: host.look(0, 0) });
     const reached = player.origin.x;
-    host.run(0.5, { forwardmove: 400, angles: { x: 0, y: 0, z: 0 } });
+    host.run(0.5, { forwardmove: 400, angles: host.look(0, 0) });
     expect(player.origin.x).toBeCloseTo(reached, 1); // pressed against the wall
     expect(player.origin.x - east.x).toBeLessThan(250);
     expect(player.origin.z).toBeCloseTo(east.z, 1); // still on the floor
@@ -118,7 +118,8 @@ describe('LocalHost: map demo1', () => {
     host.run(1, {});
     host.takeEffects();
     const player = host.player!;
-    const angles = { x: pitch, y: player.angles.y, z: 0 };
+    const view = { x: pitch, y: player.angles.y, z: 0 };
+    const angles = host.look(view.x, view.y);
     let bolt: { velocity: Vec3; modelindex: number; effects: number; angles: Vec3 } | undefined;
     for (let i = 0; i < 80 && !bolt; i++) {
       host.frame({ angles, buttons: 1 });
@@ -129,7 +130,7 @@ describe('LocalHost: map demo1', () => {
     host.run(1, { angles });
     const impact = host.takeEffects().find((e) => e.kind === 'tempEntity');
     const eye = { x: player.origin.x, y: player.origin.y, z: player.origin.z + player.viewheight };
-    return { bolt: bolt!, impact: impact?.kind === 'tempEntity' ? impact.pos : undefined, eye, forward: angleVectors(angles).forward };
+    return { bolt: bolt!, impact: impact?.kind === 'tempEntity' ? impact.pos : undefined, eye, forward: angleVectors(view).forward };
   };
 
   it.each([

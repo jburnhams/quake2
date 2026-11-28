@@ -1,11 +1,18 @@
+import { angleVectors } from '@quake2ts/shared';
 import { Entity } from '../../entities/entity.js';
 import { Vec3 } from '@quake2ts/shared';
 import { PowerupId } from '../../inventory/playerInventory.js';
 
-export function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0) {
+export function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0, now: number = 0) {
+    // P_AddWeaponKick: the view kicks back along where it looks, spread over 200 ms
     if (player.client) {
-        player.client.kick_angles = { x: pitch, y: yaw, z: 0 };
-        player.client.kick_origin = { x: kickOrigin, y: 0, z: 0 };
+        const forward = angleVectors(player.client.v_angle ?? player.angles).forward;
+        player.client.kick = {
+            origin: { x: forward.x * kickOrigin, y: forward.y * kickOrigin, z: forward.z * kickOrigin },
+            angles: { x: pitch, y: yaw, z: 0 },
+            total: 0.2,
+            time: Math.round((now + 0.2) * 1000) / 1000,
+        };
     }
 }
 

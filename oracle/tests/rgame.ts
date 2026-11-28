@@ -23,6 +23,10 @@ export interface PlayerState {
   delta: S3;
   viewheight: number;
   viewangles: S3;
+  viewoffset?: S3;
+  kick?: S3;
+  gunangles?: S3;
+  gunoffset?: S3;
   gunindex: number;
   gunframe: number;
 }
@@ -144,9 +148,13 @@ export function runTsGame(map: string, ticks: number): Run {
               velocity: v(ent.velocity),
               pm_flags: c.pm_flags ?? 0,
               pm_time: c.pm_time ?? 0,
-              delta: [0, 0, 0],
+              delta: v(c.delta_angles),
               viewheight: ent.viewheight,
-              viewangles: v(c.v_angle),
+              viewangles: v(c.ps?.viewangles),
+              viewoffset: v(c.ps?.viewoffset),
+              kick: v(c.ps?.kick_angles),
+              gunangles: v(c.ps?.gunangles),
+              gunoffset: v(c.ps?.gunoffset),
               gunindex: c.gun_index ?? 0,
               gunframe: c.gun_frame ?? 0,
             }

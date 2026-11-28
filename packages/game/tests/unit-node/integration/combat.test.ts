@@ -41,8 +41,8 @@ describe('Combat and Items', () => {
        // Fire
        fire(game, player, WeaponId.Machinegun);
 
-       expect(player.client!.kick_angles).toBeDefined();
-       expect(player.client!.kick_angles!.x).toBeLessThan(0); // Should kick up (negative pitch)
+       expect(player.client!.kick).toBeDefined(); // P_AddWeaponKick
+       expect(player.client!.kick!.angles.x).toBeLessThan(0); // Should kick up (negative pitch)
     });
   });
 
