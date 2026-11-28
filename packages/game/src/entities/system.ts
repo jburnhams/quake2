@@ -19,7 +19,7 @@ import { EntityPool, type EntityPoolSnapshot } from './pool.js';
 import type { ThinkScheduleEntry } from './thinkScheduler.js';
 import { getClipMask, physicsPusher } from '../physics/pusher.js';
 import { M_CheckGround } from '../ai/monsterStart.js';
-import { lengthVec3, subtractVec3, ServerCommand } from '@quake2ts/shared';
+import { lengthVec3, subtractVec3, ServerCommand, RenderFx } from '@quake2ts/shared';
 import type { AnyCallback, CallbackRegistry } from './callbacks.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
@@ -753,6 +753,8 @@ export class EntitySystem {
       const ent = this.pool.getByIndex(i);
       if (!ent || !ent.inUse || ent.freePending) continue;
       this.currentEntity = ent;
+      // RF_BEAM entities update their old_origin by hand.
+      if (!(ent.renderfx & RenderFx.Beam)) ent.old_origin = { ...ent.origin };
       this.checkGroundMoved(ent);
       if (ent.client) {
         // ClientBeginServerFrame: the weapon steps every frame; the rest of the port's client

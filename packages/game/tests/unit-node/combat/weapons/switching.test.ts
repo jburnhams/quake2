@@ -14,6 +14,7 @@ describe('Weapon Switching', () => {
 
   beforeEach(() => {
     entity = {
+      modelindex: 255, // MODELINDEX_PLAYER, which Weapon_CanAnimate checks
       client: {
         inventory: createPlayerInventory(),
         weaponstate: WeaponStateEnum.WEAPON_READY,
@@ -25,6 +26,8 @@ describe('Weapon Switching', () => {
 
     sys = {
         timeSeconds: 100,
+        sound: vi.fn(),
+        modelIndex: vi.fn(() => 0),
     } as unknown as EntitySystem;
 
     // Reset instant switch

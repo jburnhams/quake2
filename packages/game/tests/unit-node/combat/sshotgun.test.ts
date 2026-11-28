@@ -39,7 +39,7 @@ describe('Super Shotgun', () => {
         fire(game, player, WeaponId.SuperShotgun);
 
         expect(player.client!.inventory.ammo.counts[AmmoType.Shells]).toBe(8);
-        expect(customTrace).toHaveBeenCalledTimes(24); // 2 traces per barrel (P_ProjectShot) + 20 pellets
+        expect(customTrace).toHaveBeenCalledTimes(22); // 1 trace per barrel (P_ProjectShot) + 20 pellets
         // DamageFlags.BULLET (16), DamageMod.SSHOTGUN (3)
         expect(T_Damage).toHaveBeenCalledWith(target, player, player, expect.anything(), expect.anything(), expect.anything(), 6, 1, 16, 3, 0, expect.any(Function), expect.objectContaining({ hooks: expect.anything() }));
     });
@@ -63,23 +63,19 @@ describe('Super Shotgun', () => {
             takedamage: true
         }));
 
-        customTrace.mockReturnValue(createTraceMock({
-            ent: target,
-            endpos: { x: 10, y: 0, z: 0 },
-            plane: { normal: { x: -1, y: 0, z: 0 }, dist: 0, type: 0, signbits: 0 },
-        }));
+        // Nothing in the way, so each barrel's crosshair trace runs its full length along its own yaw.
+        customTrace.mockImplementation((_start: any, _mins: any, _maxs: any, end: any) => createTraceMock({ fraction: 1, endpos: end }));
 
         fire(game, player, WeaponId.SuperShotgun);
 
-        expect(customTrace).toHaveBeenCalledTimes(24); // 2 traces per barrel (P_ProjectShot) + 20 pellets
+        expect(customTrace).toHaveBeenCalledTimes(22); // 1 trace per barrel (P_ProjectShot) + 20 pellets
 
         // Check the trace calls to verify the spread pattern
         const calls = customTrace.mock.calls;
-        // calls[0] is source
-        // 1-10 is first volley
-        // 11-20 is second volley
+        // calls[0] is the first barrel's crosshair trace, 1-10 its pellets
+        // calls[11] is the second barrel's, 12-21 its pellets
         const firstVolleyDirections = calls.slice(1, 11).map(call => call[3].x);
-        const secondVolleyDirections = calls.slice(11, 21).map(call => call[3].x);
+        const secondVolleyDirections = calls.slice(12, 22).map(call => call[3].x);
 
         // Check that the two volleys are distinct
         // With a yaw of 90, the forward vector is +Y.

@@ -127,11 +127,17 @@ export class EntityPool implements Iterable<Entity> {
     return this.initEdict(this.entities[i]);
   }
 
-  /** G_InitEdict. */
+  /**
+   * G_InitEdict. It clears nothing: G_FreeEdict cleared the slot when it was freed, so what was
+   * written to it since (SpawnEntities' RF_IR_VISIBLE on an entity its spawn function freed) is
+   * still there for the next entity to take the slot.
+   */
   private initEdict(e: Entity): Entity {
-    e.reset();
+    if (e.nextthink) e.nextthink = 0;
     e.inUse = true;
     e.classname = 'noclass';
+    e.gravity = 1;
+    e.gravityVector = { x: 0, y: 0, z: -1 };
     return e;
   }
 

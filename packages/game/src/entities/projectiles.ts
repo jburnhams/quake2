@@ -2,12 +2,13 @@
 // Quake II - Projectile Entities
 // =================================================================
 
-import { Entity, MoveType, Solid, ServerFlags, CollisionSurface, EntityEffects } from './entity.js';
+import { Entity, MoveType, Solid, ServerFlags, CollisionSurface, EntityEffects, EntityFlags } from './entity.js';
+import { PlayerNoise, PNOISE_IMPACT } from '../ai/noise.js';
 import { EntitySystem } from './system.js';
 import { T_Damage, T_RadiusDamage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, vectorToAngles, angleVectors } from '@quake2ts/shared';
+import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, vectorToAngles, angleVectors } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 
 const BFG_LASER_RADIUS = 256;
@@ -233,45 +234,37 @@ export function createGrenade(sys: EntitySystem, owner: Entity, start: Vec3, dir
     sys.finalizeSpawn(grenade);
 }
 
-export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, mod: DamageMod): Entity {
+/**
+ * fire_blaster (rerelease g_weapon.cpp): a "bolt" (the laser model, glowing, humming lasfly.wav)
+ * that flies straight and dies on its first touch or after two seconds. A point-sized box, as
+ * G_Spawn leaves it. If the line from the shooter to the muzzle is blocked, it touches there and
+ * then. The blue blaster (xatrix fire_blueblaster) keeps its skin and blue impact.
+ */
+export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, mod: DamageMod, effect?: number): Entity {
     const bolt = sys.spawn();
-    if (mod === DamageMod.HYPERBLASTER) {
-        bolt.classname = 'hyperblaster_bolt';
-    } else if (mod === DamageMod.BLUEBLASTER) {
-        bolt.classname = 'blueblaster_bolt';
-        bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
-        bolt.skin = 1;
-        // Effect for blue blaster (e.g. EF_BLUEHYPERBLASTER) should be set if available in engine effects
-        // Or renderfx?
-        // Using TempEntity.BLUEHYPERBLASTER for impact.
-    } else {
-        bolt.classname = 'blaster_bolt';
-    }
-
-    // fire_blaster: every bolt is the laser model turned along its flight, glowing (EF_BLASTER,
-    // EF_HYPERBLASTER for the hyperblaster); the port drew none, so a shot could not be seen.
-    if (!bolt.modelindex) bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
-    if (mod !== DamageMod.BLUEBLASTER) {
-        bolt.effects |= mod === DamageMod.HYPERBLASTER ? EntityEffects.HyperBlaster : EntityEffects.Blaster;
-    }
-    bolt.angles = vectorToAngles(dir);
-    bolt.owner = owner;
+    bolt.svflags = ServerFlags.Projectile;
     bolt.origin = { ...start };
     bolt.old_origin = { ...start };
+    bolt.angles = vectorToAngles(dir);
     bolt.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
     bolt.movetype = MoveType.FlyMissile;
+    bolt.clipmask = MASK_PROJECTILE;
+    bolt.flags |= EntityFlags.Dodge;
     bolt.solid = Solid.BoundingBox;
-
-    // Blaster bolts are small
-    bolt.mins = { x: -2, y: -2, z: -2 };
-    bolt.maxs = { x: 2, y: 2, z: 2 };
-
+    bolt.effects |= effect ?? (mod === DamageMod.HYPERBLASTER ? EntityEffects.HyperBlaster : mod === DamageMod.BLUEBLASTER ? 0 : EntityEffects.Blaster);
+    bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
+    if (mod === DamageMod.BLUEBLASTER) bolt.skin = 1;
+    bolt.sound = sys.soundIndex('misc/lasfly.wav');
+    bolt.owner = owner;
     bolt.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
+        if (other === self.owner) return;
+        if (surf && surf.flags & SURF_SKY) {
+            sys.free(self);
             return;
         }
-
-        if (other && other.takedamage) {
+        // PMM - crash prevention
+        if (self.owner?.client) PlayerNoise(self.owner, self.origin, PNOISE_IMPACT, sys);
+        if (other?.takedamage) {
             T_Damage(
                 other as any,
                 self as any,
@@ -279,29 +272,34 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
                 self.velocity,
                 self.origin,
                 plane ? plane.normal : ZERO_VEC3,
-                damage,
-                1, // Kick
-                DamageFlags.NONE,
-                mod,
+                self.dmg,
+                1,
+                DamageFlags.ENERGY,
+                self.style as DamageMod,
                 sys.timeSeconds,
                 sys.multicast.bind(sys),
                 { hooks: sys.scriptHooks }
             );
         } else {
-            // Wall impact effect
-            if (plane) {
-                let impactEffect = TempEntity.BLASTER;
-                if (mod === DamageMod.BLUEBLASTER) {
-                    impactEffect = TempEntity.BLUEHYPERBLASTER;
-                }
-                sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, impactEffect, self.origin, plane.normal);
-            }
+            const impact = self.style !== DamageMod.BLUEBLASTER ? TempEntity.BLASTER : TempEntity.BLUEHYPERBLASTER;
+            sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, impact, self.origin, plane ? plane.normal : ZERO_VEC3);
         }
-
         sys.free(self);
     };
-
+    bolt.think = (self: Entity) => sys.free(self);
+    sys.scheduleThink(bolt, sys.timeSeconds + 2);
+    bolt.dmg = damage;
+    bolt.classname = 'bolt';
+    bolt.style = mod;
     sys.finalizeSpawn(bolt);
+
+    const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
+    if (tr.fraction < 1) {
+        // a start inside a solid has no plane (C's trace_t holds a zero normal there)
+        const n = tr.plane?.normal ?? ZERO_VEC3;
+        bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
+        bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null);
+    }
     return bolt;
 }
 

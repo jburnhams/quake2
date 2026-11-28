@@ -3,7 +3,10 @@
 // =================================================================
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fire, firingRandom } from '../../../src/combat/weapons/firing.js';
+import { fire } from '../../../src/combat/weapons/firing.js';
+import { createRandomGenerator } from '@quake2ts/shared';
+
+const firingRandom = createRandomGenerator();
 import { GameExports } from '../../../src/index.js';
 import { Entity } from '../../../src/entities/entity.js';
 import { WeaponId } from '../../../src/inventory/playerInventory.js';

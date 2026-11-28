@@ -575,7 +575,15 @@ static void script(usercmd_t &cmd, int t) {
 static void dump(int tick, const usercmd_t &cmd) {
 	fprintf(out, "{\"t\":\"cmd\",\"tick\":%d,\"msec\":%d,\"buttons\":%d,\"angles\":[%.9g,%.9g,%.9g],\"move\":[%.9g,%.9g]}\n",
 		tick, cmd.msec, (int)cmd.buttons, J3(cmd.angles), (double)cmd.forwardmove, (double)cmd.sidemove);
-	fprintf(out, "{\"t\":\"ents\",\"tick\":%d,\"num_edicts\":%u,\"e\":[", tick, ge->num_edicts);
+	// How many words the game's mt_rand has drawn since it was seeded: step a copy of the seeded
+	// engine until it equals mt_rand (std::mt19937's operator== compares the whole state).
+	static std::mt19937 rng_ref(5489u);
+	static unsigned long long rng_draws = 0;
+	for (int guard = 0; !(rng_ref == mt_rand) && guard < 10000000; guard++) {
+		rng_ref();
+		rng_draws++;
+	}
+	fprintf(out, "{\"t\":\"ents\",\"tick\":%d,\"num_edicts\":%u,\"rng\":%llu,\"e\":[", tick, ge->num_edicts, rng_draws);
 	bool first = true;
 	for (uint32_t n = 0; n < ge->num_edicts; n++) {
 		edict_t *e = EDICT(n);
@@ -632,6 +640,22 @@ static void dump_configstrings() {
 
 /* ---------------- main ---------------- */
 
+/** The entity string with every { ... } block whose classname starts with monster_ left out. */
+static std::string without_monsters(const std::string &in) {
+	std::string out;
+	size_t pos = 0;
+	while (pos < in.size()) {
+		size_t open = in.find('{', pos);
+		if (open == std::string::npos) break;
+		size_t close = in.find('}', open);
+		if (close == std::string::npos) break;
+		std::string block = in.substr(open, close + 1 - open);
+		if (block.find("\"classname\" \"monster_") == std::string::npos) out += block + "\n";
+		pos = close + 1;
+	}
+	return out;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 4) {
 		fprintf(stderr, "usage: q2rgame <map.bsp> <mapname> <out.jsonl> [ticks=1200] [cvar=value...]\n");
@@ -655,9 +679,14 @@ int main(int argc, char **argv) {
 	PF_cvar("deathmatch", "0", CVAR_LATCH);
 	PF_cvar("coop", "0", CVAR_LATCH);
 	PF_cvar("skill", "1", CVAR_LATCH);
+	bool nomonsters = false;
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
 		if (!eq) continue;
+		if (!strncmp(argv[i], "nomonsters=", 11)) {
+			nomonsters = atoi(eq + 1) != 0;
+			continue;
+		}
 		PF_cvar_set(std::string(argv[i], eq - argv[i]).c_str(), eq + 1);
 	}
 
@@ -745,7 +774,11 @@ int main(int argc, char **argv) {
 	configstrings[CS_MODELS + 1] = std::string("maps/") + mapname + ".bsp";
 	for (int i = 1; i < nmodels; i++) configstrings[CS_MODELS + 1 + i] = "*" + std::to_string(i);
 	clear_world();
-	ge->SpawnEntities(mapname, ws_entity_string(), "");
+	// nomonsters=1 (the host's, not the game's): the entity string without its monster_ entities, so
+	// the player's are the only monster-free random draws (oracle/tests/rgame.ts RunOptions.nomonsters)
+	std::string entities = ws_entity_string();
+	if (nomonsters) entities = without_monsters(entities);
+	ge->SpawnEntities(mapname, entities.c_str(), "");
 	// run two frames to allow everything to settle
 	ge->RunFrame(false);
 	server_frame++;
@@ -775,6 +808,7 @@ int main(int argc, char **argv) {
 		dump(tick, cmd);
 		ge->PrepFrame();
 	}
+	dump_configstrings(); // again, with what was precached during the run (a bolt's model)
 	fclose(out);
 	return 0;
 }

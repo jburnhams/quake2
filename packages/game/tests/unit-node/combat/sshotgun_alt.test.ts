@@ -64,8 +64,8 @@ describe('Super Shotgun', () => {
     it('should fire standard pellets (Wide Spread, High Damage)', () => {
         fire(game, player, WeaponId.SuperShotgun);
 
-        // each barrel's P_ProjectShot (muzzle check + crosshair trace) + 10 pellets = 24
-        expect(imports.trace).toHaveBeenCalledTimes(24);
+        // each barrel's P_ProjectShot (crosshair trace) + 10 pellets = 22
+        expect(imports.trace).toHaveBeenCalledTimes(22);
         // Verify damage is 6
         expect(T_Damage).toHaveBeenCalledWith(
             expect.anything(),
@@ -90,7 +90,7 @@ describe('Super Shotgun', () => {
 
         fire(game, player, WeaponId.SuperShotgun);
 
-        expect(imports.trace).toHaveBeenCalledTimes(24);
+        expect(imports.trace).toHaveBeenCalledTimes(22);
         // Verify damage is 4
         expect(T_Damage).toHaveBeenCalledWith(
             expect.anything(),

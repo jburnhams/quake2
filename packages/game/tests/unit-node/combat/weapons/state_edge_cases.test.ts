@@ -43,6 +43,7 @@ describe('Weapon State Machine Edge Cases', () => {
         vi.clearAllMocks();
         context = createTestContext();
         player = context.entities.spawn();
+        player.modelindex = 255; // MODELINDEX_PLAYER, which Weapon_CanAnimate checks
         player.client = {
             weaponstate: WeaponStateEnum.WEAPON_READY,
             gun_frame: 0,

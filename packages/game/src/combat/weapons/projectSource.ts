@@ -12,39 +12,48 @@ import {
   CONTENTS_PLAYER,
   angleVectors,
 } from '@quake2ts/shared';
+import { angleVectorsF } from '../../player/view.js';
 import type { Entity } from '../../entities/entity.js';
 import type { GameExports } from '../../index.js';
 
 // From g_local.h
 export const VIEW_HEIGHT = 22;
 
-export function P_ProjectSource(game: GameExports, ent: Entity, offset: Vec3, forward: Vec3, right: Vec3, up: Vec3): Vec3 {
-  const origin = copyVec3(ent.origin);
+/** pers.hand: which side the gun is held (userinfo "hand"). */
+export const RIGHT_HANDED = 0;
+export const LEFT_HANDED = 1;
+export const CENTER_HANDED = 2;
 
-  // Add view height
-  const eye = { ...origin, z: origin.z + (ent.viewheight ?? VIEW_HEIGHT) };
+const f = Math.fround;
 
-  // Apply offsets
-  // P_ProjectSource logic:
-  // point = origin + forward * offset[0] + right * offset[1] + up * offset[2]
+/**
+ * The gun's spot: G_ProjectSource2 from the eye (origin plus viewheight) along the view, `offset`
+ * forward, right and up, with the right offset flipped or dropped for a left or centre hand. In
+ * floats, as the rerelease's vec3_t. There is no wall check: the shot's own trace deals with a
+ * muzzle inside a wall (fire_blaster, fire_rocket...).
+ */
+export function P_ProjectSource(_game: GameExports, ent: Entity, offset: Vec3, forward: Vec3, right: Vec3, up: Vec3): Vec3 {
+  const hand = (ent.client?.pers as { hand?: number } | undefined)?.hand ?? RIGHT_HANDED;
+  const d = { x: offset.x, y: hand === LEFT_HANDED ? -offset.y : hand === CENTER_HANDED ? 0 : offset.y, z: offset.z };
+  const eye = eyePosition(ent);
+  return {
+    x: f(f(f(eye.x + f(forward.x * d.x)) + f(right.x * d.y)) + f(up.x * d.z)),
+    y: f(f(f(eye.y + f(forward.y * d.x)) + f(right.y * d.y)) + f(up.y * d.z)),
+    z: f(f(f(eye.z + f(forward.z * d.x)) + f(right.z * d.y)) + f(up.z * d.z)),
+  };
+}
 
-  const f = scaleVec3(forward, offset.x);
-  const r = scaleVec3(right, offset.y);
-  const u = scaleVec3(up, offset.z);
+/** ent->s.origin + { 0, 0, (float) ent->viewheight }. */
+function eyePosition(ent: Entity): Vec3 {
+  return { x: ent.origin.x, y: ent.origin.y, z: f(ent.origin.z + (ent.viewheight ?? VIEW_HEIGHT)) };
+}
 
-  const point = addVec3(addVec3(addVec3(eye, f), r), u);
-
-  // Wall check: Trace from eye to point
-  // If we hit something, pull back to the hit point to prevent shooting through walls
-  // Rerelease p_weapon.cpp:126-135
-  const tr = game.trace(eye, null, null, point, ent, MASK_SOLID);
-
-  if (tr.fraction < 1.0) {
-      // Pull back by 1 unit in the forward direction to prevent shooting through walls
-      return { x: tr.endpos.x - forward.x, y: tr.endpos.y - forward.y, z: tr.endpos.z - forward.z };
-  }
-
-  return point;
+/** vec3_t::normalized(): times 1 / length, in floats. */
+function normalizedF(v: Vec3): Vec3 {
+  const len = f(Math.sqrt(f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z))));
+  if (!len) return v;
+  const inv = f(1 / len);
+  return { x: f(v.x * inv), y: f(v.y * inv), z: f(v.z * inv) };
 }
 
 export type ProjectedShot = { start: Vec3; dir: Vec3; forward: Vec3; right: Vec3; up: Vec3 };
@@ -58,18 +67,17 @@ export type ProjectedShot = { start: Vec3; dir: Vec3; forward: Vec3; right: Vec3
  * `angles` is usually client.v_angle; the super shotgun turns it 5 degrees each way.
  */
 export function P_ProjectShot(game: GameExports, ent: Entity, angles: Vec3, offset: Vec3): ProjectedShot {
-  const { forward, right, up } = angleVectors(angles);
+  const { forward, right, up } = angleVectorsF(angles);
   const start = P_ProjectSource(game, ent, offset, forward, right, up);
-  const eye = { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + (ent.viewheight ?? VIEW_HEIGHT) };
-  const tr = game.trace(eye, null, null, addVec3(eye, scaleVec3(forward, 8192)), ent, MASK_PROJECTILE & ~CONTENTS_DEADMONSTER);
-  if (!tr || tr.startsolid || ((tr.contents & (CONTENTS_MONSTER | CONTENTS_PLAYER)) && tr.fraction * 8192 < 128)) {
+  const eye = eyePosition(ent);
+  const end = { x: f(eye.x + f(forward.x * 8192)), y: f(eye.y + f(forward.y * 8192)), z: f(eye.z + f(forward.z * 8192)) };
+  // [Paril-KEX] players collide with player shots unless player collision is off (not in single player)
+  const tr = game.trace(eye, null, null, end, ent, MASK_PROJECTILE & ~CONTENTS_DEADMONSTER);
+  // if the point was a monster & close to us, use raw forward so railgun pierces properly
+  if (!tr || tr.startsolid || ((tr.contents & (CONTENTS_MONSTER | CONTENTS_PLAYER)) && f(tr.fraction * 8192) < 128)) {
     return { start, dir: forward, forward, right, up };
   }
-  // tr.endpos, worked out from the fraction (the same point for a real trace) so the aim point is
-  // always on the view line.
-  const toAim = subtractVec3(addVec3(eye, scaleVec3(forward, 8192 * tr.fraction)), start);
-  // The aim point is the gun's own spot (a wall against the muzzle): fly along the view.
-  const dir = toAim.x === 0 && toAim.y === 0 && toAim.z === 0 ? forward : normalizeVec3(toAim);
+  const dir = normalizedF({ x: f(tr.endpos.x - start.x), y: f(tr.endpos.y - start.y), z: f(tr.endpos.z - start.z) });
   return { start, dir, forward, right, up };
 }
 

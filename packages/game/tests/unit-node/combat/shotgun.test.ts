@@ -46,10 +46,10 @@ describe('Shotgun', () => {
         fire(game, player, WeaponId.Shotgun);
 
         expect(player.client!.inventory.ammo.counts[AmmoType.Shells]).toBe(9);
-        expect(imports.trace).toHaveBeenCalledTimes(14); // P_ProjectShot's muzzle check and crosshair trace + 12 pellets
+        expect(imports.trace).toHaveBeenCalledTimes(13); // P_ProjectShot's crosshair trace + 12 pellets
 
         const calls = imports.trace.mock.calls;
-        // calls[0] is P_ProjectSource trace.
+        // calls[0] is P_ProjectShot's crosshair trace.
         // calls[1] to calls[12] are pellets.
 
         const firstPelletEnd = calls[1][3];

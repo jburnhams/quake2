@@ -8,6 +8,7 @@ import type { Entity } from '../../entities/entity.js';
 import type { EntitySystem } from '../../entities/system.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
 import { WeaponStateEnum } from './state.js';
+import { PlayerTrail_Add } from '../../player/trail.js';
 
 import { PlayerButton } from '@quake2ts/shared';
 
@@ -49,11 +50,17 @@ export function fireFromUsercmd(ent: Entity, sys: EntitySystem): void {
   }
 }
 
-/** ClientBeginServerFrame's weapon step: run the weapon unless the usercmd already did. */
+/**
+ * ClientBeginServerFrame's weapon step: run the weapon unless the usercmd already did, then (alive,
+ * single player) drop a player trail node for monsters to follow.
+ */
 export function weaponBeginServerFrame(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
   if (!client) return;
   if (!client.weapon_thunk && !client.pers?.spectator) Think_Weapon(ent, sys);
   else client.weapon_thunk = false;
+  if (ent.deadflag) return;
+  // add player trail so monsters can follow
+  if (!sys.deathmatch) PlayerTrail_Add(ent, sys);
   client.latched_buttons = 0;
 }

@@ -630,6 +630,7 @@ export class Entity {
     this.scale = 0;
 
     this.solid = Solid.Not;
+    this.clipmask = 0;
     this.flags = 0;
     this.svflags = 0;
 

@@ -1,12 +1,12 @@
 /**
  * The rerelease g_ai.cpp: how a monster notices players (sight, other monsters, sounds), decides
  * to attack, and chases. Ported function by function. Left out: Rogue hint paths (no hint_path
- * entities are handled yet) and the player trail (PlayerTrail_Pick returns nothing), so a monster
- * that loses sight goes to where it last saw the player and searches from there.
+ * entities are handled yet). A monster that loses sight follows the player trail (player/trail.ts).
  *
  * One change from the C: ai_run and ai_walk's temporary goal is a detached entity rather than a
  * G_Spawn'd one, so chasing monsters do not churn the entity pool forty times a second.
  */
+import { PlayerTrail_Pick } from '../player/trail.js';
 import {
   CONTENTS_MONSTER,
   CONTENTS_PLAYER,
@@ -854,11 +854,6 @@ function detachedGoal(origin: Vec3): Entity {
   return goal;
 }
 
-/** PlayerTrail_Pick: the player trail is not ported yet. */
-function PlayerTrail_Pick(_self: Entity, _next: boolean): Entity | null {
-  return null;
-}
-
 /** ai_run: the monster has an enemy it is trying to kill. */
 export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   const mi = self.monsterinfo;
@@ -995,9 +990,9 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
       newEnemy = true;
     } else if (mi.aiflags & AIFlags.PursuitLastSeen) {
       mi.aiflags &= ~AIFlags.PursuitLastSeen;
-      marker = PlayerTrail_Pick(self, false);
+      marker = PlayerTrail_Pick(self, false, sys);
     } else {
-      marker = PlayerTrail_Pick(self, true);
+      marker = PlayerTrail_Pick(self, true, sys);
     }
 
     if (marker) {

@@ -31,9 +31,14 @@ export class MersenneTwister19937 {
       this.state[i] = next >>> 0;
     }
     this.index = STATE_SIZE;
+    this.draws = 0;
   }
 
+  /** How many 32-bit words have been drawn since the last seed. */
+  draws = 0;
+
   nextUint32(): number {
+    this.draws++;
     if (this.index >= STATE_SIZE) {
       this.twist();
     }
@@ -112,6 +117,11 @@ export class RandomGenerator {
 
   seed(seed: number): void {
     this.mt.seed(seed);
+  }
+
+  /** How many 32-bit words the engine has produced since it was seeded (to line up two streams). */
+  get draws(): number {
+    return this.mt.draws;
   }
 
   /** std::generate_canonical<float, 24>: a float in [0, 1). */

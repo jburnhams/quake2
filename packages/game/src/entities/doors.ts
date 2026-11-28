@@ -41,17 +41,19 @@ interface MoverSounds {
 const moverSounds = new WeakMap<Entity, MoverSounds>();
 
 /** G_SetMoveinfoSounds: a "noise_*" key overrides the default; "" or "0" means none. */
-function setMoveinfoSounds(ent: Entity, keys: Record<string, string>, start?: string, middle?: string, end?: string): void {
+/** G_SetMoveinfoSounds: each sound is precached (G_GetMoveinfoSoundIndex), start, middle, end. */
+function setMoveinfoSounds(ent: Entity, sys: EntitySystem, keys: Record<string, string>, start?: string, middle?: string, end?: string): void {
   const pick = (fallback: string | undefined, wanted: string | undefined) => {
-    if (wanted === undefined) return fallback;
-    if (!wanted || wanted[0] === '0' || wanted[0] === ' ') return undefined;
-    return wanted;
+    let name = wanted;
+    if (wanted === undefined) name = fallback;
+    else if (!wanted || wanted[0] === '0' || wanted[0] === ' ') name = undefined;
+    if (name) sys.soundIndex(name);
+    return name;
   };
-  moverSounds.set(ent, {
-    start: pick(start, keys.noise_start),
-    middle: pick(middle, keys.noise_middle),
-    end: pick(end, keys.noise_end),
-  });
+  const s = pick(start, keys.noise_start);
+  const m = pick(middle, keys.noise_middle);
+  const e = pick(end, keys.noise_end);
+  moverSounds.set(ent, { start: s, middle: m, end: e });
 }
 
 const sounds = (ent: Entity): MoverSounds => moverSounds.get(ent) ?? {};
@@ -281,8 +283,8 @@ const size = (ent: Entity): Vec3 => ({ x: ent.maxs.x - ent.mins.x, y: ent.maxs.y
 export const SP_func_door: SpawnFunction = (ent, context) => {
   const sys = context.entities;
   const keys = context.keyValues ?? {};
-  if (ent.sounds !== 1) setMoveinfoSounds(ent, keys, 'doors/dr1_strt.wav', 'doors/dr1_mid.wav', 'doors/dr1_end.wav');
-  else setMoveinfoSounds(ent, keys);
+  if (ent.sounds !== 1) setMoveinfoSounds(ent, sys, keys, 'doors/dr1_strt.wav', 'doors/dr1_mid.wav', 'doors/dr1_end.wav');
+  else setMoveinfoSounds(ent, sys, keys);
 
   ent.movedir = setMovedir(ent.angles);
   ent.angles = { ...ZERO }; // G_SetMovedir clears the angles
@@ -402,8 +404,8 @@ export const SP_func_button: SpawnFunction = (ent, context) => {
   ent.solid = Solid.Bsp;
   if (ent.model) sys.setModel(ent, ent.model);
 
-  if (ent.sounds !== 1) setMoveinfoSounds(ent, keys, 'switches/butn2.wav');
-  else setMoveinfoSounds(ent, keys);
+  if (ent.sounds !== 1) setMoveinfoSounds(ent, sys, keys, 'switches/butn2.wav');
+  else setMoveinfoSounds(ent, sys, keys);
 
   if (!ent.speed) ent.speed = 40;
   if (!ent.accel) ent.accel = ent.speed;

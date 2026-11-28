@@ -23,66 +23,72 @@ export function player_noise(ent: Entity, context: EntitySystem) {
     ent.owner = null; // Will be set when spawned
 }
 
-/*
-=================
-PlayerNoise
+/** INVISIBILITY_TIME: how long after a shot an invisible player stays visible. */
+const INVISIBILITY_TIME = 2;
 
-Updates the player_noise entity for the given player.
-Reference: rerelease/p_weapon.cpp PlayerNoise
-=================
-*/
+/** player_noise: one of the player's two noise points, spawned the first time it makes a noise. */
+function spawnNoise(who: Entity, context: EntitySystem): Entity {
+    const noise = context.spawn();
+    noise.classname = 'player_noise';
+    noise.mins = { x: -8, y: -8, z: -8 };
+    noise.maxs = { x: 8, y: 8, z: 8 };
+    noise.owner = who;
+    noise.svflags = ServerFlags.NoClient;
+    return noise;
+}
+
+/**
+ * PlayerNoise (rerelease p_weapon.cpp). Each player can have two noise objects associated with
+ * it: a personal noise (jumping, pain, weapon firing) and a weapon target noise (bullet wall
+ * impacts). Monsters that don't directly see the player can move to a noise in hopes of seeing
+ * the player from there.
+ */
 export function PlayerNoise(who: Entity, where: { x: number; y: number; z: number }, type: number, context: EntitySystem): void {
-    if (!who || !who.client) {
-        return;
-    }
+    const client = who?.client;
+    if (!client) return;
+    const now = context.timeSeconds;
 
-    if (who.flags & EntityFlags.NoTarget) {
-        return;
-    }
-
-    if (!who.client.player_noise_entity) {
-        // Create it if it doesn't exist
-        const noise = context.spawn();
-        player_noise(noise, context);
-        noise.owner = who;
-        who.client.player_noise_entity = noise;
-
-        // Also create second noise entity for impacts if needed, similar to Rerelease
-        // For now, we reuse one or rely on type logic
-    }
-
-    const noise = who.client.player_noise_entity;
-    noise.origin = { ...where };
-    context.linkentity(noise);
-
-    // Update awareness
-    const awareness = context.targetAwareness;
-    if (awareness) {
-        if (type === PNOISE_WEAPON) {
-            if (awareness.soundEntity === noise) {
-                awareness.soundEntityFrame = awareness.frameNumber;
-            } else {
-                awareness.sound2Entity = awareness.soundEntity;
-                awareness.sound2EntityFrame = awareness.soundEntityFrame;
-                awareness.soundEntity = noise;
-                awareness.soundEntityFrame = awareness.frameNumber;
-            }
-        } else if (type === PNOISE_SELF) {
-            if (awareness.sightEntity === noise) {
-                awareness.sightEntityFrame = awareness.frameNumber;
-            } else {
-                awareness.sightClient = noise;
-            }
+    if (type === PNOISE_WEAPON) {
+        const silencer = client.silencer_shots ?? 0;
+        client.invisibility_fade_time = now + (silencer ? INVISIBILITY_TIME / 5 : INVISIBILITY_TIME);
+        if (silencer) {
+            client.silencer_shots = silencer - 1;
+            return;
         }
     }
 
-    // Update Client Fields matching Rerelease/Quake 2 logic
-    // This allows AI_GetSoundClient to work correctly
-    if (type === PNOISE_SELF || type === PNOISE_WEAPON) {
-        who.client.sound_entity = noise;
-        who.client.sound_entity_time = context.timeSeconds;
-    } else { // PNOISE_IMPACT or others
-        who.client.sound2_entity = noise;
-        who.client.sound2_entity_time = context.timeSeconds;
+    if (context.deathmatch) return;
+    if (who.flags & EntityFlags.NoTarget) return;
+    if (type === PNOISE_SELF && (client.landmark_free_fall || (client.landmark_noise_time ?? 0) >= now)) return;
+
+    // ROGUE
+    if (who.flags & EntityFlags.Disguised) {
+        if (type !== PNOISE_WEAPON) return;
+        const level = context.level as { disguise_violator?: Entity | null; disguise_violation_time?: number };
+        level.disguise_violator = who;
+        level.disguise_violation_time = now + 0.5;
     }
+
+    if (!client.player_noise_entity) {
+        client.player_noise_entity = spawnNoise(who, context);
+        client.player_noise2_entity = spawnNoise(who, context);
+    }
+
+    let noise: Entity;
+    if (type === PNOISE_SELF || type === PNOISE_WEAPON) {
+        noise = client.player_noise_entity;
+        client.sound_entity = noise;
+        client.sound_entity_time = now;
+    } else {
+        // PNOISE_IMPACT
+        noise = client.player_noise2_entity!;
+        client.sound2_entity = noise;
+        client.sound2_entity_time = now;
+    }
+
+    noise.origin = { ...where };
+    noise.absmin = { x: where.x - noise.maxs.x, y: where.y - noise.maxs.y, z: where.z - noise.maxs.z };
+    noise.absmax = { x: where.x + noise.maxs.x, y: where.y + noise.maxs.y, z: where.z + noise.maxs.z };
+    noise.teleport_time = now;
+    context.linkentity(noise);
 }

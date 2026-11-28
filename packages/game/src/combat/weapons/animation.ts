@@ -7,11 +7,16 @@ import { Entity } from '../../entities/entity.js';
 import { EntitySystem } from '../../entities/system.js';
 import { WeaponStateEnum } from './state.js';
 import { PowerupId } from '../../inventory/playerInventory.js';
-import { firingRandom } from './firing.js';
 import { ChangeWeapon, NoAmmoWeaponChange } from './switching.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
 import { WeaponId } from '../../inventory/playerInventory.js';
 import { Weapon_AnimationTime } from './common.js';
+import { PmFlag, SoundChannel, ATTN_NORM } from '@quake2ts/shared';
+import { MODELINDEX_PLAYER } from '../../player/view.js';
+import {
+    ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak1, FRAME_crattak9,
+    FRAME_crpain1, FRAME_crpain4, FRAME_pain301, FRAME_pain304,
+} from '../../entities/player_anim.js';
 
 const BUTTON_ATTACK = PlayerButton.Attack;
 const BUTTON_HOLSTER = PlayerButton.Holster;
@@ -37,8 +42,49 @@ function hasAmmoForShot(client: NonNullable<Entity['client']>): boolean {
     return (client.inventory.ammo.counts[item.ammoType] ?? 0) >= (AMMO_PER_SHOT[weaponId] ?? 1);
 }
 
-/** Weapon_CanAnimate: a corpse's weapon does not animate. */
-const canAnimate = (ent: Entity) => !ent.deadflag;
+/** Weapon_CanAnimate: VWep animations screw up corpses (and anything not drawn as the player). */
+const canAnimate = (ent: Entity) => !ent.deadflag && ent.modelindex === MODELINDEX_PLAYER;
+
+/** The body's put-away animation: pain3 (or crouched pain) run backwards (ANIM_ATTACK | ANIM_REVERSED). */
+function putAwayAnimation(ent: Entity) {
+    const client = ent.client!;
+    client.anim_priority = ANIM_ATTACK | ANIM_REVERSED;
+    if (client.pm_flags & PmFlag.Ducked) {
+        ent.frame = FRAME_crpain4 + 1;
+        client.anim_end = FRAME_crpain1;
+    } else {
+        ent.frame = FRAME_pain304 + 1;
+        client.anim_end = FRAME_pain301;
+    }
+    client.anim_time = 0;
+}
+
+/** Weapon_Generic's attack animation, started as the weapon begins firing. */
+function attackAnimation(ent: Entity) {
+    const client = ent.client!;
+    client.anim_priority = ANIM_ATTACK;
+    if (client.pm_flags & PmFlag.Ducked) {
+        ent.frame = FRAME_crattak1 - 1;
+        client.anim_end = FRAME_crattak9;
+    } else {
+        ent.frame = FRAME_attack1 - 1;
+        client.anim_end = FRAME_attack8;
+    }
+    client.anim_time = 0;
+}
+
+/** COOP_DAMAGE_FIRING_TIME: how long after firing a coop player counts as firing. */
+const COOP_DAMAGE_FIRING_TIME = 2.5;
+
+/** Weapon_PowerupSound: the quad and double damage hum on every shot. */
+function powerupSound(ent: Entity, sys: EntitySystem) {
+    const powerups = ent.client!.inventory.powerups;
+    const quad = powerups.has(PowerupId.QuadDamage);
+    const double = powerups.has(PowerupId.DoubleDamage);
+    if (quad && double) sys.sound(ent, SoundChannel.Item, 'ctf/tech2x.wav', 1, ATTN_NORM, 0);
+    else if (quad) sys.sound(ent, SoundChannel.Item, 'items/damage3.wav', 1, ATTN_NORM, 0);
+    else if (double) sys.sound(ent, SoundChannel.Item, 'misc/ddamage3.wav', 1, ATTN_NORM, 0);
+}
 
 /** Weapon_SetFinished: the time until the weapon may fire again. */
 function setFinished(ent: Entity, now: number) {
@@ -46,13 +92,15 @@ function setFinished(ent: Entity, now: number) {
 }
 
 /** Weapon_HandleDropping */
-function handleDropping(ent: Entity, FRAME_DEACTIVATE_LAST: number, now: number): boolean {
+function handleDropping(ent: Entity, FRAME_DEACTIVATE_LAST: number, now: number, sys: EntitySystem): boolean {
     const client = ent.client!;
     if (client.weaponstate !== WeaponStateEnum.WEAPON_DROPPING) return false;
     if (reached(client.weapon_think_time, now)) {
         if (client.gun_frame === FRAME_DEACTIVATE_LAST) {
-            ChangeWeapon(ent);
+            ChangeWeapon(ent, undefined, sys);
             return true;
+        } else if (FRAME_DEACTIVATE_LAST - client.gun_frame === 4) {
+            putAwayAnimation(ent);
         }
         client.gun_frame++;
         client.weapon_think_time = now + Weapon_AnimationTime(ent);
@@ -78,7 +126,7 @@ function handleActivating(ent: Entity, FRAME_ACTIVATE_LAST: number, FRAME_IDLE_F
 }
 
 /** Weapon_HandleNewWeapon */
-function handleNewWeapon(ent: Entity, FRAME_DEACTIVATE_FIRST: number, now: number): boolean {
+function handleNewWeapon(ent: Entity, FRAME_DEACTIVATE_FIRST: number, FRAME_DEACTIVATE_LAST: number, now: number): boolean {
     const client = ent.client!;
     const holstering = !!(((client.latched_buttons ?? 0) | client.buttons) & BUTTON_HOLSTER);
     if (!(client.newWeapon || holstering) || client.weaponstate === WeaponStateEnum.WEAPON_FIRING) return false;
@@ -86,6 +134,7 @@ function handleNewWeapon(ent: Entity, FRAME_DEACTIVATE_FIRST: number, now: numbe
         if (!client.newWeapon) client.newWeapon = client.inventory.currentWeapon ?? undefined;
         client.weaponstate = WeaponStateEnum.WEAPON_DROPPING;
         client.gun_frame = FRAME_DEACTIVATE_FIRST;
+        if (FRAME_DEACTIVATE_LAST - FRAME_DEACTIVATE_FIRST < 4) putAwayAnimation(ent);
         client.weapon_think_time = now + Weapon_AnimationTime(ent);
     }
     return true;
@@ -106,6 +155,7 @@ function handleReady(ent: Entity, sys: EntitySystem, FRAME_IDLE_FIRST: number, F
         client.weapon_think_time = now;
         if (hasAmmoForShot(client)) {
             client.weaponstate = WeaponStateEnum.WEAPON_FIRING;
+            client.last_firing_time = now + COOP_DAMAGE_FIRING_TIME;
             return READY_FIRING;
         }
         NoAmmoWeaponChange(ent, sys);
@@ -120,7 +170,7 @@ function handleReady(ent: Entity, sys: EntitySystem, FRAME_IDLE_FIRST: number, F
         if (pause_frames) {
             for (const frame of pause_frames) {
                 // irandom(16): non-zero fifteen times in sixteen.
-                if (client.gun_frame === frame && firingRandom.irandom(16)) return READY_CHANGING;
+                if (client.gun_frame === frame && sys.rng.irandom(16)) return READY_CHANGING;
             }
         }
         client.gun_frame++;
@@ -169,13 +219,16 @@ export function Weapon_Generic(
     const FRAME_IDLE_FIRST = FRAME_FIRE_LAST + 1;
     const FRAME_DEACTIVATE_FIRST = FRAME_IDLE_LAST + 1;
     const fireOnFireFrame = () => {
-        if (fire_frames?.includes(client.gun_frame)) fire(ent);
+        if (fire_frames?.includes(client.gun_frame)) {
+            powerupSound(ent, sys);
+            fire(ent);
+        }
     };
 
     if (!canAnimate(ent)) return;
-    if (handleDropping(ent, FRAME_DEACTIVATE_LAST, now)) return;
+    if (handleDropping(ent, FRAME_DEACTIVATE_LAST, now, sys)) return;
     if (handleActivating(ent, FRAME_ACTIVATE_LAST, FRAME_IDLE_FIRST, now)) return;
-    if (handleNewWeapon(ent, FRAME_DEACTIVATE_FIRST, now)) return;
+    if (handleNewWeapon(ent, FRAME_DEACTIVATE_FIRST, FRAME_DEACTIVATE_LAST, now)) return;
     const state = handleReady(ent, sys, FRAME_IDLE_FIRST, FRAME_IDLE_LAST, pause_frames, now);
     if (state !== READY_NONE) {
         if (state === READY_FIRING) {
@@ -185,11 +238,14 @@ export function Weapon_Generic(
             client.weapon_think_time = (client.weapon_think_time ?? now) + Weapon_AnimationTime(ent);
             setFinished(ent, now);
             fireOnFireFrame();
+            // start the animation
+            attackAnimation(ent);
         }
         return;
     }
 
     if (client.weaponstate === WeaponStateEnum.WEAPON_FIRING && reached(client.weapon_think_time, now)) {
+        client.last_firing_time = now + COOP_DAMAGE_FIRING_TIME;
         client.gun_frame++;
         handleFiring(ent, FRAME_IDLE_FIRST, fireOnFireFrame, now);
     }
@@ -219,9 +275,9 @@ export function Weapon_Repeating(
     const FRAME_DEACTIVATE_FIRST = FRAME_IDLE_LAST + 1;
 
     if (!canAnimate(ent)) return;
-    if (handleDropping(ent, FRAME_DEACTIVATE_LAST, now)) return;
+    if (handleDropping(ent, FRAME_DEACTIVATE_LAST, now, sys)) return;
     if (handleActivating(ent, FRAME_ACTIVATE_LAST, FRAME_IDLE_FIRST, now)) return;
-    if (handleNewWeapon(ent, FRAME_DEACTIVATE_FIRST, now)) return;
+    if (handleNewWeapon(ent, FRAME_DEACTIVATE_FIRST, FRAME_DEACTIVATE_LAST, now)) return;
     if (handleReady(ent, sys, FRAME_IDLE_FIRST, FRAME_IDLE_LAST, pause_frames, now) === READY_CHANGING) return;
 
     if (client.weaponstate === WeaponStateEnum.WEAPON_FIRING && reached(client.weapon_think_time, now)) {
@@ -284,7 +340,7 @@ export function Throw_Generic(
     // we use a safe fallback to finalize the switch immediately or animate if frames are known.
     // For robust porting, we should finish the switch to avoid getting stuck.
     if (client.weaponstate === WeaponStateEnum.WEAPON_DROPPING) {
-         ChangeWeapon(ent);
+         ChangeWeapon(ent, undefined, sys);
         return;
     }
 

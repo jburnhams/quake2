@@ -29,6 +29,10 @@ export interface LocalHostOptions {
   /** Reads a game file (for example "maps/demo1.bsp") from the mounted paks, or undefined if absent. */
   readonly readFile: (path: string) => Uint8Array | undefined;
   readonly skill?: number;
+  /** Deathmatch rules (the deathmatch cvar): no monsters, DM spawn spots, items respawn. Default off. */
+  readonly deathmatch?: boolean;
+  /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
+  readonly entityString?: (raw: string) => string;
   readonly onWarning?: (message: string) => void;
 }
 
@@ -176,14 +180,15 @@ export class LocalHost {
         imageIndex: (n) => this.imageIndex(n),
         configstring: (index, value) => this.configstrings.set(index, value),
       },
-      { gravity: { x: 0, y: 0, z: -800 }, deathmatch: false, skill: this.options.skill ?? 1 },
+      { gravity: { x: 0, y: 0, z: -800 }, deathmatch: this.options.deathmatch ?? false, skill: this.options.skill ?? 1 },
     );
-    // Single player: maxclients 1, so the player is edict 1 and map entities follow it.
+    // One client (maxclients 1), so the player is edict 1 and map entities follow it.
     game.entities.reserveClientSlots(1);
     game.init(0);
     world.setWorldEntity(game.entities.world);
 
-    const spawned = spawnEntitiesFromText(bsp.entities.raw, {
+    const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;
+    const spawned = spawnEntitiesFromText(raw, {
       registry: { get: (classname: string) => game!.entities.getSpawnFunction(classname) } as never,
       entities: game.entities,
       onWarning: this.options.onWarning,
@@ -262,7 +267,9 @@ export class LocalHost {
       upmove: 0,
       ...cmd,
     } as UserCommand;
-    // SV_Frame: the client's usercmds run (ClientThink) as its packets are read, then the game frame.
+    // The last frame has been sent, so its events are cleared (G_PrepFrame); then, as SV_Frame
+    // does, the client's usercmds run (ClientThink) as its packets are read, then the game frame.
+    game.prepFrame();
     const player = this.player;
     if (player) game.clientThink(player, command);
     return game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });

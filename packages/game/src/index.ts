@@ -80,10 +80,11 @@ import { findPlayerStart, SelectSpawnPoint } from './entities/spawn.js';
 import { player_die, player_think, player_pain } from './entities/player.js';
 import { WeaponStateEnum } from './combat/weapons/state.js';
 import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/weapons/think.js';
+import { finishChangeWeapon } from './combat/weapons/switching.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
 import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
-import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, P_ChangeWeaponAnimation, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
+import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 
 import { GameTraceResult } from './imports.js';
@@ -128,6 +129,8 @@ export interface GameExports extends GameSimulation<GameStateSnapshot>, CustomEn
   clientBegin(client: PlayerClient): Entity;
   clientDisconnect(ent: Entity): void;
   clientThink(ent: Entity, cmd: UserCommand): void;
+  /** G_PrepFrame: after the frame has been sent, each entity's one-frame event is cleared. */
+  prepFrame(): void;
   respawn(ent: Entity): void;
 
   // Admin/Cheat APIs
@@ -643,7 +646,7 @@ export function createGame(
        };
 
        player.pain = (self, other, kick, damage) => {
-           player_pain(self, other, kick, damage, entities.timeSeconds);
+           player_pain(self, other, kick, damage, entities.timeSeconds, entities);
        };
 
        player.think = (self) => {
@@ -739,7 +742,6 @@ export function createGame(
        ent.client.weapon_fire_buffered = false;
        ent.client.weapon_thunk = false;
        ent.client.newWeapon = undefined;
-       P_ChangeWeaponAnimation(ent);
 
        // Reset Inventory for Deathmatch (or initial spawn)
        if (deathmatch) {
@@ -764,6 +766,10 @@ export function createGame(
            // If it is death, we shouldn't be here in SP normally (we reload).
        }
 
+       // force the current weapon up (ChangeWeapon: the view model, frame 0, the body's pain3)
+       ent.client.newWeapon = ent.client.inventory.currentWeapon ?? undefined;
+       finishChangeWeapon(ent, entities);
+
        // Link
        entities.finalizeSpawn(ent);
 
@@ -787,6 +793,11 @@ export function createGame(
     },
     clientThink(ent: Entity, cmd: UserCommand) {
         clientThink(ent, cmd);
+    },
+    prepFrame() {
+      entities.forEachEntity((ent) => {
+        ent.event = 0;
+      });
     },
     frame(step: FixedStepContext, command?: UserCommand) {
       const context = frameLoop.advance(step);

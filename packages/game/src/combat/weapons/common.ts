@@ -1,7 +1,8 @@
 import { angleVectors } from '@quake2ts/shared';
 import { Entity } from '../../entities/entity.js';
 import { Vec3 } from '@quake2ts/shared';
-import { PowerupId } from '../../inventory/playerInventory.js';
+import { PowerupId, WeaponId } from '../../inventory/playerInventory.js';
+import { WeaponStateEnum } from './state.js';
 
 export function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0, now: number = 0) {
     // P_AddWeaponKick: the view kicks back along where it looks, spread over 200 ms
@@ -16,27 +17,36 @@ export function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOr
     }
 }
 
+/** g_quick_weapon_switch (default 1): raising and lowering run at 20 Hz on a server of 20 Hz or more. */
+let quickWeaponSwitch = true;
+export function setQuickWeaponSwitch(enabled: boolean) {
+    quickWeaponSwitch = enabled;
+}
+
+/** Weapons whose firing haste does not speed up (IF_NO_HASTE: the grapple and the chainfist). */
+const NO_HASTE = new Set<WeaponId>([WeaponId.ChainFist]);
+
 /**
- * Calculates the animation time frame for weapons.
- * Handles powerups like Haste (doubles speed) and Quad Fire.
- *
- * Source: p_weapon.cpp (implicit in logic)
+ * Weapon_AnimationTime (rerelease p_weapon.cpp): the time per weapon frame, from ps.gunrate. The
+ * gun is raised and lowered at 20 Hz (g_quick_weapon_switch on a 40 Hz server), otherwise it runs at
+ * 10 Hz; quad fire and haste double it, except while firing a weapon that ignores haste. A rate of 10
+ * is sent as 0 (the client's default).
  */
 export function Weapon_AnimationTime(ent: Entity): number {
-    // Default 10Hz (0.1s)
-    // Haste doubles weapon speed (halves time)
-    // Quad Fire (Xatrix) quadruples weapon speed
-
-    let time = 0.1;
-
-    if (ent.client?.inventory.powerups.has(PowerupId.TechHaste)) {
-        time *= 0.5;
+    const client = ent.client;
+    if (!client) return 0.1;
+    const switching = client.weaponstate === WeaponStateEnum.WEAPON_ACTIVATING || client.weaponstate === WeaponStateEnum.WEAPON_DROPPING;
+    let rate = quickWeaponSwitch && switching ? 20 : 10;
+    const weapon = client.inventory.currentWeapon;
+    if (client.gun_frame !== 0 && (!(weapon && NO_HASTE.has(weapon)) || client.weaponstate !== WeaponStateEnum.WEAPON_FIRING)) {
+        if (client.inventory.powerups.has(PowerupId.QuadFire)) rate *= 2;
+        if (client.inventory.powerups.has(PowerupId.TechHaste)) rate *= 2;
     }
-
-    // Check for QuadFire (if implemented)
-    if (ent.client?.inventory.powerups.has(PowerupId.QuadFire)) {
-        time *= 0.25;
+    if (rate === 10) {
+        client.gunrate = 0;
+        return 0.1;
     }
-
-    return time;
+    client.gunrate = rate;
+    // gtime_t::from_ms((1.f / rate) * 1000): whole milliseconds
+    return Math.trunc(Math.fround(Math.fround(1 / rate) * 1000)) / 1000;
 }

@@ -29,6 +29,13 @@ export interface PlayerState {
   gunoffset?: S3;
   gunindex: number;
   gunframe: number;
+  gunskin?: number;
+  gunrate?: number;
+  blend?: [number, number, number, number];
+  damage_blend?: [number, number, number, number];
+  fov?: number;
+  rdflags?: number;
+  stats?: number[];
 }
 
 export interface Edict {
@@ -45,12 +52,23 @@ export interface Edict {
   svflags: number;
   mins: S3;
   maxs: S3;
+  old_origin?: S3;
+  effects?: number;
+  renderfx?: number;
+  sound?: number;
+  event?: number;
+  alpha?: number;
+  scale?: number;
+  owner?: number;
+  clipmask?: number;
   ps?: PlayerState;
 }
 
 export interface Tick {
   tick: number;
   e: Edict[];
+  /** How many 32-bit words the game's random engine has drawn since it was seeded. */
+  rng?: number;
 }
 
 /** A run: the ticks, and the configstrings once the player has begun (index to value). */
@@ -62,20 +80,35 @@ export interface Run {
 /** CS_MODELS, where the model names start (configstring index of model 0). */
 const CS_MODELS = 62;
 
+/** How a run is set up: single player (the default) or deathmatch, which has no monsters. */
+export interface RunOptions {
+  deathmatch?: boolean;
+  /**
+   * Leaves every monster_ entity out of the map (the host's nomonsters=1). Monsters are slice 4, and
+   * until then their random draws would put every random choice of the player's out of step.
+   */
+  nomonsters?: boolean;
+}
+
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
-export function runRerelease(map: string, ticks: number): Run {
+export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
   const { file } = extractMap(`maps/${map}.bsp`);
-  const out = join(BUILD_DIR, `rgame-${map}.jsonl`);
-  execFileSync(bin, [file, map, out, String(ticks)]);
+  const out = join(BUILD_DIR, `rgame-${map}${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}.jsonl`);
+  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : [])];
+  execFileSync(bin, [file, map, out, String(ticks), ...args]);
   const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  const cs = lines.find((j) => j.t === 'cs').cs as Record<string, string>;
-  const configstrings = new Map(Object.entries(cs).map(([k, v]) => [Number(k), v] as const));
+  // the configstrings once the player has begun, and the indexes precached during the run (the
+  // host dumps them again at the end; an index, once given, never changes)
+  const css = lines.filter((j) => j.t === 'cs').map((j) => j.cs as Record<string, string>);
+  const configstrings = new Map(Object.entries(css[0]!).map(([k, v]) => [Number(k), v] as const));
+  const finalCs = new Map(Object.entries(css[css.length - 1]!).map(([k, v]) => [Number(k), v] as const));
   const ticksOut: Tick[] = lines
     .filter((j) => j.t === 'ents')
     .map((j) => ({
       tick: j.tick,
-      e: (j.e as Edict[]).map((e) => ({ ...e, modelNames: e.model.map((i) => (i ? (configstrings.get(CS_MODELS + i) ?? `?${i}`) : '')) })),
+      rng: j.rng,
+      e: (j.e as Edict[]).map((e) => ({ ...e, modelNames: e.model.map((i) => (i ? (finalCs.get(CS_MODELS + i) ?? `?${i}`) : '')) })),
     }));
   return { ticks: ticksOut, configstrings };
 }
@@ -109,13 +142,31 @@ export function scriptCommand(t: number): UserCommand {
   } as UserCommand;
 }
 
+/** host.cpp's without_monsters: the entity string less every { ... } block of a monster_. */
+export function withoutMonsters(raw: string): string {
+  let out = '';
+  let pos = 0;
+  while (pos < raw.length) {
+    const open = raw.indexOf('{', pos);
+    if (open < 0) break;
+    const close = raw.indexOf('}', open);
+    if (close < 0) break;
+    const block = raw.slice(open, close + 1);
+    if (!block.includes('"classname" "monster_')) out += `${block}\n`;
+    pos = close + 1;
+  }
+  return out;
+}
+
 const v = (p: { x: number; y: number; z: number } | undefined): S3 => (p ? [p.x, p.y, p.z] : [0, 0, 0]);
 
 /** Runs the TS game for `ticks` ticks on `map` and dumps it after each. */
-export function runTsGame(map: string, ticks: number): Run {
+export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Run {
   const buf = readFileSync(PAK_PATH);
   const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  const host = new LocalHost({ readFile: (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined) });
+  const host = new LocalHost({ readFile: (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch,
+    entityString: opts.nomonsters ? withoutMonsters : undefined,
+  });
   host.loadMap(map);
   const configstrings = new Map<number, string>();
   for (let i = 0; i < MAX_CONFIGSTRINGS; i++) {
@@ -141,6 +192,14 @@ export function runTsGame(map: string, ticks: number): Run {
         svflags: ent.svflags,
         mins: v(ent.mins),
         maxs: v(ent.maxs),
+        old_origin: v(ent.old_origin),
+        effects: ent.effects ?? 0,
+        renderfx: ent.renderfx ?? 0,
+        sound: ent.sound ?? 0,
+        event: ent.event ?? 0,
+        alpha: ent.alpha ?? 0,
+        scale: ent.scale ?? 0,
+        clipmask: ent.clipmask ?? 0,
         ps: c
           ? {
               pm_type: c.pm_type ?? 0,
@@ -155,14 +214,21 @@ export function runTsGame(map: string, ticks: number): Run {
               kick: v(c.ps?.kick_angles),
               gunangles: v(c.ps?.gunangles),
               gunoffset: v(c.ps?.gunoffset),
-              gunindex: c.gun_index ?? 0,
+              gunindex: c.gunindex ?? 0,
               gunframe: c.gun_frame ?? 0,
+              gunskin: c.gunskin ?? 0,
+              gunrate: c.gunrate ?? 0,
+              blend: (c.ps as { screen_blend?: [number, number, number, number] } | undefined)?.screen_blend ?? [0, 0, 0, 0],
+              damage_blend: (c.ps as { damage_blend?: [number, number, number, number] } | undefined)?.damage_blend ?? [0, 0, 0, 0],
+              fov: c.fov ?? 0,
+              rdflags: c.rdflags ?? 0,
+              stats: (c.ps as { stats?: number[] } | undefined)?.stats ?? [],
             }
           : undefined,
       });
     });
     e.sort((a, b) => a.n - b.n);
-    out.push({ tick: t, e });
+    out.push({ tick: t, e, rng: host.map.game.random.draws });
   }
   return { ticks: out, configstrings };
 }

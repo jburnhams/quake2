@@ -6,7 +6,7 @@ import { Entity } from '../../entities/entity.js';
 import { EntitySystem } from '../../entities/system.js';
 import { Weapon_Generic } from './animation.js';
 import { Weapon_AnimationTime } from './common.js';
-import { fireGrenadeLauncher, firingRandom } from './firing.js';
+import { fireGrenadeLauncher } from './firing.js';
 import { WeaponStateEnum } from './state.js';
 import {
     FRAME_GRENADELAUNCHER_ACTIVATE_LAST,
@@ -47,7 +47,7 @@ export function grenadeLauncherThink(player: Entity, sys: EntitySystem) {
 
             // Pause frames (mimicking Weapon_Generic logic)
             if (GRENADELAUNCHER_PAUSE_FRAMES.includes(client.gun_frame)) {
-                if (firingRandom.frandom() < 0.9375) {
+                if (sys.rng.frandom() < 0.9375) {
                     return;
                 }
             }

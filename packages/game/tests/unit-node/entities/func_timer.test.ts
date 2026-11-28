@@ -86,7 +86,8 @@ describe('func_timer', () => {
     // Turn off
     entity.use?.(entity, null, activator);
     expect(entity.nextthink).toBe(0);
-    expect(entity.think).toBeUndefined();
+    // func_timer_use only clears nextthink; its think stays set (the rerelease)
+    expect(entity.think).toBeDefined();
   });
 
   it('should respect delay when turning on', () => {
