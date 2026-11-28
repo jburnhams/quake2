@@ -295,7 +295,9 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
 
     const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
     if (tr.fraction < 1) {
-        bolt.origin = { x: tr.endpos.x + tr.plane!.normal.x, y: tr.endpos.y + tr.plane!.normal.y, z: tr.endpos.z + tr.plane!.normal.z };
+        // a start inside a solid has no plane (C's trace_t holds a zero normal there)
+        const n = tr.plane?.normal ?? ZERO_VEC3;
+        bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
         bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null);
     }
     return bolt;
