@@ -977,14 +977,10 @@ export function createGame(
               player.movetype = MoveType.Walk;
               player.solid = Solid.BoundingBox;
               player.client.pm_type = PmType.Normal;
-              // Ideally we restore the original model index.
-              // For now, let's assume standard male model or query engine.
-              // Note: respawn() sets it to 'players/male/tris.md2'.
-              if (engine.modelIndex) {
-                 player.modelindex = engine.modelIndex('players/male/tris.md2');
-              } else {
-                 player.modelindex = 255; // Fallback?
-              }
+              // PutClientOnSpawnPoint: a living player draws its skin through MODELINDEX_PLAYER
+              // (255), which ClientThink also reads to tell a player from a gibbed head.
+              player.modelindex = MODELINDEX_PLAYER;
+              player.modelindex2 = MODELINDEX_PLAYER;
           }
       }
     },

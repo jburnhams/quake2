@@ -48,5 +48,8 @@ describe('Spectator Mode', () => {
         expect(player.movetype).toBe(MoveType.Walk);
         expect(player.solid).toBe(Solid.BoundingBox);
         expect(player.client?.pm_type).toBe(0); // PM_NORMAL
+        // MODELINDEX_PLAYER, which ClientThink reads to tell a player from a gibbed head
+        expect(player.modelindex).toBe(255);
+        expect(player.modelindex2).toBe(255);
     });
 });
