@@ -254,7 +254,9 @@ export class LocalHost {
     const command = {
       msec: FRAME_MSEC,
       buttons: 0,
-      angles: this.player?.client?.v_angle ?? { x: 0, y: 0, z: 0 },
+      // A client sends its own view angles, which the game turns into the world view by adding
+      // delta_angles (ClientThink); with no cmd, keep the last ones sent.
+      angles: this.player?.client?.cmd_angles ?? { x: 0, y: 0, z: 0 },
       forwardmove: 0,
       sidemove: 0,
       upmove: 0,
@@ -264,6 +266,15 @@ export class LocalHost {
     const player = this.player;
     if (player) game.clientThink(player, command);
     return game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+  }
+
+  /**
+   * The usercmd angles that give the player a view in world space: the game adds the client's
+   * delta_angles (set at spawn from the spot's facing), so a client sends the view minus them.
+   */
+  look(pitch: number, yaw: number, roll = 0): { x: number; y: number; z: number } {
+    const delta = this.player?.client?.delta_angles ?? { x: 0, y: 0, z: 0 };
+    return { x: pitch - delta.x, y: yaw - delta.y, z: roll - delta.z };
   }
 
   /** Runs frames for a span of game time. */

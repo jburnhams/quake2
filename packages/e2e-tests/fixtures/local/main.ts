@@ -48,6 +48,8 @@ async function start() {
       return view(host);
     },
     player: () => view(host),
+    /** Usercmd angles for a world-space view (the game adds the player's delta_angles). */
+    look: (pitch: number, yaw: number) => host.look(pitch, yaw),
     find: (classname: string) => host.map.game.entities.findByClassname(classname).map((e) => ({ origin: { ...e.origin }, index: e.index })),
   };
   status.textContent = 'ready';

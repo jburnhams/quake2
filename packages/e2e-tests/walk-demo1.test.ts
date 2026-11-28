@@ -89,7 +89,7 @@ describe('demo1 in the browser', () => {
   it('walks north at run speed', async () => {
     const before = (await page.evaluate(() => (window as any).q2test.player())) as PlayerView;
     const after = (await page.evaluate(() =>
-      (window as any).q2test.run(1, { forwardmove: 400, angles: { x: 0, y: 90, z: 0 } }),
+      (window as any).q2test.run(1, { forwardmove: 400, angles: (window as any).q2test.look(0, 90) }),
     )) as PlayerView;
     expect(after.origin.y - before.origin.y).toBeGreaterThan(250);
     expect(Math.abs(after.origin.x - before.origin.x)).toBeLessThan(2);
