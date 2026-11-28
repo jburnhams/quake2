@@ -25,116 +25,10 @@ import { updateCtfScoreboard } from '../modes/ctf/scoreboard.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
 import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors, createRandomGenerator } from '@quake2ts/shared';
 
-// Based on rerelease/p_client.cpp: P_WorldEffects
-function P_WorldEffects(ent: Entity, sys: EntitySystem) {
-    if (!ent.client) return;
-
-    if (ent.movetype === MoveType.Noclip) {
-        ent.client.air_finished = sys.timeSeconds + 12; // Always full air
-        return;
-    }
-
-    const waterlevel = ent.waterlevel;
-    const breather = ent.client.breather_time && ent.client.breather_time > sys.timeSeconds;
-    const enviro = ent.client.enviro_time && ent.client.enviro_time > sys.timeSeconds;
-
-    //
-    // Check for drowning
-    //
-    if (waterlevel === 3) {
-        // Head is underwater
-
-        // Breather or Enviro Suit prevents drowning
-        if (breather || enviro) {
-            ent.client.air_finished = sys.timeSeconds + 9;
-        } else if (ent.client.air_finished && ent.client.air_finished < sys.timeSeconds) {
-            // Drown!
-            // Damage every second
-            // In Q2, damage is applied and sound played.
-            // "if (ent->client->next_drown_time < level.time)" ...
-
-            // We simplify by checking if it's been a second since last drown damage?
-            // Actually, T_Damage will be called, but we don't want to call it 10 times a second.
-            // The logic in Q2 checks "next_drown_time". We can abuse air_finished?
-            // "ent->client->air_finished = level.time + 1" after damage.
-
-            ent.client.air_finished = sys.timeSeconds + 1;
-
-            // Drowning damage
-            T_Damage(ent as unknown as Damageable,
-                ent.target_ent as unknown as Damageable, // world
-                ent.target_ent as unknown as Damageable, // world
-                ZERO_VEC3, ent.origin, ZERO_VEC3,
-                2, 0, DamageFlags.NO_ARMOR, DamageMod.WATER, sys.timeSeconds);
-        }
-    } else {
-        // Not underwater (head)
-        ent.client.air_finished = sys.timeSeconds + 12;
-
-        // If we just came out of water?
-        // Sound is handled in checkWater usually for enter/leave.
-        // But "gasp" sound for surfacing after holding breath is here in Q2.
-        // "if (ent->waterlevel == 3 && ent->client->air_finished < level.time + 9)" -> sound.
-        // Here we are already out of waterlevel 3.
-        // We can't easily detect "just surfaced" without previous state or sound logic in checkWater.
-        // However, checkWater handles the splash sounds.
-        // P_WorldEffects handles the GASP.
-        // But we just reset air_finished above.
-    }
-
-    //
-    // Check for sizzling (Lava/Slime)
-    //
-    // In Q2 P_WorldEffects also handles lava/slime damage if not handled elsewhere.
-    // However, T_Damage logic already checks for enviro suit for LAVA/SLIME damage.
-    // The actual APPLICATION of environmental damage (burning in lava)
-    // happens in PlayerThink -> P_WorldEffects -> if (ent.watertype & CONTENTS_LAVA)...
-
-    if (ent.waterlevel > 0) {
-       if (ent.watertype & 8) { // CONTENTS_LAVA
-           if (ent.client.invincible_time && ent.client.invincible_time > sys.timeSeconds) {
-               // No damage
-           } else if (enviro) {
-               // No damage
-           } else {
-               // Damage
-               if (ent.damage_debounce_time < sys.timeSeconds) {
-                   ent.damage_debounce_time = sys.timeSeconds + 0.2;
-                   T_Damage(ent as unknown as Damageable,
-                       null, null,
-                       ZERO_VEC3, ent.origin, ZERO_VEC3,
-                       10 * ent.waterlevel, 0, 0, DamageMod.LAVA, sys.timeSeconds);
-               }
-           }
-       }
-       if (ent.watertype & 16) { // CONTENTS_SLIME
-           if (ent.client.invincible_time && ent.client.invincible_time > sys.timeSeconds) {
-               // No damage
-           } else if (enviro) {
-               // No damage
-           } else {
-                if (ent.damage_debounce_time < sys.timeSeconds) {
-                   ent.damage_debounce_time = sys.timeSeconds + 1;
-                   T_Damage(ent as unknown as Damageable,
-                       null, null,
-                       ZERO_VEC3, ent.origin, ZERO_VEC3,
-                       4 * ent.waterlevel, 0, 0, DamageMod.SLIME, sys.timeSeconds);
-               }
-           }
-       }
-    }
-}
-
 export function P_PlayerThink(ent: Entity, sys: EntitySystem) {
     if (!ent.client) return;
 
-    // Decay damage alpha
-    if (ent.client.damage_alpha) {
-        ent.client.damage_alpha -= 0.1 * 2.0;
-        if (ent.client.damage_alpha < 0) {
-            ent.client.damage_alpha = 0;
-        }
-    }
+    // (the damage alpha fades in SV_CalcBlend)
 
     // Decay damage indicators
     if (ent.client.damage_indicators && ent.client.damage_indicators.length > 0) {
@@ -152,65 +46,8 @@ export function P_PlayerThink(ent: Entity, sys: EntitySystem) {
 /** For callers without the game (unit tests): the game's own RNG is used whenever it is given. */
 const fallbackRandom = createRandomGenerator();
 
-export function player_pain(self: Entity, other: Entity | null, kick: number, damage: number, now?: number, sys?: EntitySystem) {
-    if (!self.client) return;
-
-    // Apply view kick
-    let realKick = kick;
-    if (realKick < 10) realKick = 10;
-
-    // Pitch kick (always up/back)
-    const currentKick = self.client.kick_angles || { x: 0, y: 0, z: 0 };
-    let kickX = -realKick;
-    let kickZ = currentKick.z; // Preserve current roll unless updated below
-
-    // Directional roll kick
-    if (other && other !== self) {
-        const dir = subtractVec3(other.origin, self.origin);
-        const dirN = normalizeVec3(dir);
-        const { right } = angleVectors(self.angles);
-        const side = dotVec3(dirN, right);
-
-        kickZ = realKick * side;
-    }
-
-    // Assign new object to handle readonly properties
-    self.client.kick_angles = { x: kickX, y: currentKick.y, z: kickZ };
-    // The view kick as P_DamageFeedback keeps it (v_dmg_*), for ClientEndServerFrame to fade out
-    // over DAMAGE_TIME (the rest of P_DamageFeedback is the second half of slice 2).
-    if (now !== undefined) {
-        self.client.v_dmg_pitch = kickX;
-        self.client.v_dmg_roll = kickZ;
-        self.client.v_dmg_time = Math.round((now + 0.575) * 1000) / 1000;
-    }
-
-    // Pick pain animation
-    if (self.health < 40) {
-        // Heavy pain
-        // Randomly pick
-    }
-
-    // For now, basic implementation
-    if (self.client.anim_priority && self.client.anim_priority >= ANIM_PAIN) {
-        return; // Already in pain or death
-    }
-
-    self.client.anim_priority = ANIM_PAIN;
-    self.client.damage_alpha = 1.0;
-    self.client.damage_blend = [1, 0, 0];
-
-    const r = (sys?.rng ?? fallbackRandom).frandom();
-    if (r < 0.33) {
-        self.frame = FRAME_pain101;
-        self.client.anim_end = FRAME_pain104;
-    } else if (r < 0.66) {
-        self.frame = FRAME_pain201;
-        self.client.anim_end = FRAME_pain204;
-    } else {
-        self.frame = FRAME_pain301;
-        self.client.anim_end = FRAME_pain304;
-    }
-}
+/** player_pain: the player's pain is handled at the end of the frame, in P_DamageFeedback. */
+export function player_pain(_self: Entity, _other: Entity | null, _kick: number, _damage: number, _now?: number, _sys?: EntitySystem) {}
 
 export function player_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: any, mod: DamageMod, sys?: EntitySystem) {
     self.deadflag = DeadFlag.Dead;
@@ -351,8 +188,7 @@ export function player_think(self: Entity, sys: EntitySystem) {
     // Player Animation
     P_PlayerThink(self, sys);
 
-    // World Effects (Drowning, etc)
-    P_WorldEffects(self, sys);
+    // (drowning, lava and slime are P_WorldEffects', in ClientEndServerFrame)
 
     // Update CTF Scoreboard/HUD if appropriate
     if (sys.deathmatch && (sys.configStringIndex ? sys.configStringIndex("pics/ctf_r.pcx") > 0 : true)) {

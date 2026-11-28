@@ -30,6 +30,18 @@ extern "C" void shim_load(const char *path);
 extern "C" game_export_t *GetGameAPI(game_import_t *import);
 extern std::mt19937 mt_rand;
 extern "C" const char *rg_classname(const void *e);
+extern "C" void rg_damage(void *e, const float *dir, const float *off, int damage, int knockback, int dflags);
+
+/* damage=1: the world hurts the player at these ticks, between ClientThink and RunFrame
+ * (oracle/tests/rgame.ts DAMAGE_SCRIPT, the same list). */
+struct scripted_damage { int tick; float dir[3]; float off[3]; int damage, knockback, dflags; };
+static const scripted_damage damage_script[] = {
+	{ 50, { 1, 0, 0 }, { 16, 0, 0 }, 10, 20, 0 },
+	{ 130, { 0, 1, 0 }, { 0, -16, 8 }, 25, 40, 0 },
+	{ 133, { 0, 0, 1 }, { 0, 0, 0 }, 2, 0, 2 /* DAMAGE_NO_ARMOR */ },
+	{ 400, { -1, 0, 0 }, { -16, 0, 0 }, 15, 10, 0 },
+	{ 520, { 0, -1, 0 }, { 8, 16, -8 }, 4, 60, 0 },
+};
 
 static game_import_t gi;
 static game_export_t *ge;
@@ -680,9 +692,14 @@ int main(int argc, char **argv) {
 	PF_cvar("coop", "0", CVAR_LATCH);
 	PF_cvar("skill", "1", CVAR_LATCH);
 	bool nomonsters = false;
+	bool damage = false;
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
 		if (!eq) continue;
+		if (!strncmp(argv[i], "damage=", 7)) {
+			damage = atoi(eq + 1) != 0;
+			continue;
+		}
 		if (!strncmp(argv[i], "nomonsters=", 11)) {
 			nomonsters = atoi(eq + 1) != 0;
 			continue;
@@ -803,6 +820,9 @@ int main(int argc, char **argv) {
 			ge->ClientCommand(player);
 		}
 		ge->ClientThink(player, &cmd);
+		if (damage)
+			for (const scripted_damage &d : damage_script)
+				if (d.tick == tick) rg_damage(player, d.dir, d.off, d.damage, d.knockback, d.dflags);
 		ge->RunFrame(true);
 		server_frame++;
 		dump(tick, cmd);

@@ -8,9 +8,8 @@
  * ps.gunoffset), and the body its animation frame. The view state lives on the client as the
  * rerelease's player_state_t does (`client.ps`).
  *
- * Not ported yet (the second half of slice 2: damage and HUD): P_DamageFeedback, SV_CalcBlend,
- * G_SetStats, G_SetClientSound and P_WorldEffects, which the port's player think still does its own
- * way; of G_SetClientEffects, the flashlight and dual fire (effects bits 32 and 34, past the 32 the
+ * P_DamageFeedback and SV_CalcBlend are in feedback.ts, P_WorldEffects in worldEffects.ts, G_SetStats
+ * and G_SetClientSound in hud.ts. Not ported yet: of G_SetClientEffects, the flashlight and dual fire (effects bits 32 and 34, past the 32 the
  * port's effects hold), power armor and the rogue spheres and tracker. Not ported: the CTF,
  * spectator, bot, fog, compass, mega health, coop and lag compensation parts.
  */
@@ -50,6 +49,9 @@ import type { EntitySystem } from '../entities/system.js';
 import { WEAPON_ITEMS } from '../inventory/items.js';
 import type { WeaponId } from '../inventory/playerInventory.js';
 import { ITEMLIST } from '../items/itemlist.js';
+import { P_DamageFeedback, SV_CalcBlend } from './feedback.js';
+import { G_PlayerNotifyGoal, G_SetClientSound, G_SetStats } from './hud.js';
+import { P_WorldEffects } from './worldEffects.js';
 
 /** MODELINDEX_PLAYER: the entity uses the model its skin names. */
 export const MODELINDEX_PLAYER = 255;
@@ -587,10 +589,16 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   if (!client) return;
   const ps = viewState(client);
 
+  // check goals
+  G_PlayerNotifyGoal(ent, sys);
+
   // (the intermission's frozen view is not ported)
 
   const { forward, right, up } = angleVectorsF(client.v_angle ?? ZERO);
   const fr: Frame = { forward, right, up, xyspeed: 0, bobcycle: 0, bobcycleRun: 0, bobfracsin: 0 };
+
+  // burn from lava, etc
+  P_WorldEffects(ent, sys);
 
   // set model angles from view angles so other things in the world can tell which direction
   // you are looking
@@ -619,14 +627,24 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   fr.bobcycle = Math.trunc(bobtime);
   fr.bobfracsin = Math.abs(f(Math.sin(f(bobtime * f(Math.PI)))));
 
+  // apply all the damage taken this frame
+  P_DamageFeedback(ent, forward, right, sys);
+
   // determine the view offsets
   calcViewOffset(ent, fr, sys);
 
   // determine the gun offsets
   calcGunOffset(ent, fr);
 
+  // determine the full screen color blend; must be after viewoffset, so eye contents can be
+  // accurately determined
+  SV_CalcBlend(ent, sys);
+
+  G_SetStats(ent, sys);
+
   setClientEvent(ent, fr, sys);
   setClientEffects(ent, sys);
+  G_SetClientSound(ent, sys);
 
   setClientFrame(ent, fr, sys);
 

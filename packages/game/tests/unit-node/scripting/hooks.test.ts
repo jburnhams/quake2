@@ -1,3 +1,4 @@
+import { createPlayerInventory } from '../../../src/inventory/index.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ScriptHookRegistry, ScriptHooks } from '../../../src/scripting/hooks.js';
 import { Entity } from '../../../src/entities/entity.js';
@@ -172,7 +173,7 @@ describe('Real GameExports Hooks Integration', () => {
         expect(hooks.onMapLoad).toHaveBeenCalledWith('map1');
 
         // trigger clientBegin -> onPlayerSpawn
-        const client = { inventory: { ammo: { counts: [] } } } as any;
+        const client = { inventory: createPlayerInventory() } as any;
         game.clientBegin(client);
         expect(hooks.onPlayerSpawn).toHaveBeenCalled();
     });

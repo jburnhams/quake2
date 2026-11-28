@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { MAX_CONFIGSTRINGS } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
+import { DamageMod, T_Damage, type Damageable } from '@quake2ts/game';
 import type { UserCommand } from '@quake2ts/shared';
 import { BUILD_DIR, PAK_PATH, extractMap } from './oracle';
 
@@ -88,14 +89,28 @@ export interface RunOptions {
    * until then their random draws would put every random choice of the player's out of step.
    */
   nomonsters?: boolean;
+  /** The world hurts the player at DAMAGE_SCRIPT's ticks (the host's damage=1). */
+  damage?: boolean;
 }
+
+/** host.cpp's damage_script: at each tick, between ClientThink and the game frame, the world hurts
+ * the player, pushing along `dir`, struck `off` its origin. */
+export const DAMAGE_SCRIPT: { tick: number; dir: S3; off: S3; damage: number; knockback: number; dflags: number }[] = [
+  { tick: 50, dir: [1, 0, 0], off: [16, 0, 0], damage: 10, knockback: 20, dflags: 0 },
+  { tick: 130, dir: [0, 1, 0], off: [0, -16, 8], damage: 25, knockback: 40, dflags: 0 },
+  { tick: 133, dir: [0, 0, 1], off: [0, 0, 0], damage: 2, knockback: 0, dflags: 2 /* DAMAGE_NO_ARMOR */ },
+  { tick: 400, dir: [-1, 0, 0], off: [-16, 0, 0], damage: 15, knockback: 10, dflags: 0 },
+  { tick: 520, dir: [0, -1, 0], off: [8, 16, -8], damage: 4, knockback: 60, dflags: 0 },
+];
+
+const suffix = (opts: RunOptions) => `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}`;
 
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
   const { file } = extractMap(`maps/${map}.bsp`);
-  const out = join(BUILD_DIR, `rgame-${map}${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}.jsonl`);
-  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : [])];
+  const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
+  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
   const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   // the configstrings once the player has begun, and the indexes precached during the run (the
@@ -174,8 +189,19 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
     if (v) configstrings.set(i, v);
   }
   const out: Tick[] = [];
+  const f = Math.fround;
   for (let t = 0; t < ticks; t++) {
-    host.frame(scriptCommand(t));
+    const hurt = opts.damage ? DAMAGE_SCRIPT.filter((d) => d.tick === t) : [];
+    host.frame(scriptCommand(t), () => {
+      const game = host.map.game;
+      const player = host.player!;
+      const world = game.entities.world as unknown as Damageable;
+      for (const d of hurt) {
+        const point = { x: f(player.origin.x + d.off[0]), y: f(player.origin.y + d.off[1]), z: f(player.origin.z + d.off[2]) };
+        T_Damage(player as unknown as Damageable, world, world, { x: d.dir[0], y: d.dir[1], z: d.dir[2] }, point, { x: 0, y: 0, z: 0 },
+          d.damage, d.knockback, d.dflags, DamageMod.UNKNOWN, game.entities.timeSeconds, undefined, undefined, game.entities);
+      }
+    });
     const e: Edict[] = [];
     host.map.game.entities.forEachEntity((ent) => {
       const c = ent.client;
@@ -218,11 +244,11 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
               gunframe: c.gun_frame ?? 0,
               gunskin: c.gunskin ?? 0,
               gunrate: c.gunrate ?? 0,
-              blend: (c.ps as { screen_blend?: [number, number, number, number] } | undefined)?.screen_blend ?? [0, 0, 0, 0],
-              damage_blend: (c.ps as { damage_blend?: [number, number, number, number] } | undefined)?.damage_blend ?? [0, 0, 0, 0],
+              blend: [...((c.ps as { screen_blend?: [number, number, number, number] } | undefined)?.screen_blend ?? [0, 0, 0, 0])],
+              damage_blend: [...((c.ps as { damage_blend?: [number, number, number, number] } | undefined)?.damage_blend ?? [0, 0, 0, 0])],
               fov: c.fov ?? 0,
               rdflags: c.rdflags ?? 0,
-              stats: (c.ps as { stats?: number[] } | undefined)?.stats ?? [],
+              stats: [...((c.ps as { stats?: number[] } | undefined)?.stats ?? [])], // a copy: the client keeps one array
             }
           : undefined,
       });

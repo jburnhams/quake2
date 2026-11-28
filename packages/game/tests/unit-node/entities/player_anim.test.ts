@@ -1,6 +1,7 @@
+import { createPlayerInventory } from '../../../src/inventory/index.js';
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { player_die, player_pain } from '../../../src/entities/player.js';
+import { player_die } from '../../../src/entities/player.js';
 import { ClientEndServerFrame, MODELINDEX_PLAYER } from '../../../src/player/view.js';
 import { Entity } from '../../../src/entities/entity.js';
 import { EntitySystem } from '../../../src/entities/system.js';
@@ -19,12 +20,15 @@ describe('Player Animation System', () => {
     sys = {
       timeSeconds: 100,
       sound: vi.fn(),
+      soundIndex: vi.fn(() => 0),
+      imageIndex: vi.fn(() => 0),
       scheduleThink: vi.fn(),
+      rng: { irandom: () => 0 },
     } as unknown as EntitySystem;
 
     entity = {
       client: {
-        inventory: {},
+        inventory: createPlayerInventory(),
         weaponStates: {},
         buttons: 0,
         anim_priority: ANIM_BASIC,
@@ -100,12 +104,11 @@ describe('Player Animation System', () => {
   });
 
   it('should handle pain animation priority', () => {
-      player_pain(entity, null, 10, 10);
-      expect(entity.client!.anim_priority).toBe(ANIM_PAIN);
-
-      // Attempt movement update
+      // the frame's damage starts the pain animation at the end of the frame (P_DamageFeedback)
+      entity.client!.damage_blood = 10;
       entity.velocity = { x: 100, y: 0, z: 0 };
       endFrame();
+      expect(entity.client!.anim_priority).toBe(ANIM_PAIN);
 
       // Should stick to pain
       expect(entity.frame).not.toBe(FRAME_run1);

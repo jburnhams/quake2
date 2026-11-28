@@ -801,7 +801,9 @@ export class EntitySystem {
       ent.movetype !== MoveType.Push &&
       ent.movetype !== MoveType.Stop &&
       ent.movetype !== MoveType.Noclip &&
-      ent.movetype !== MoveType.Step
+      ent.movetype !== MoveType.Step &&
+      // a player's water level is pmove's, and its water sounds P_WorldEffects'
+      ent.movetype !== MoveType.Walk
     ) {
       checkWater(ent, this, this.imports);
     }
