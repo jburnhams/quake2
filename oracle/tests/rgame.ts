@@ -218,11 +218,11 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
               gunframe: c.gun_frame ?? 0,
               gunskin: c.gunskin ?? 0,
               gunrate: c.gunrate ?? 0,
-              blend: (c.ps as { screen_blend?: [number, number, number, number] } | undefined)?.screen_blend ?? [0, 0, 0, 0],
-              damage_blend: (c.ps as { damage_blend?: [number, number, number, number] } | undefined)?.damage_blend ?? [0, 0, 0, 0],
+              blend: [...((c.ps as { screen_blend?: [number, number, number, number] } | undefined)?.screen_blend ?? [0, 0, 0, 0])],
+              damage_blend: [...((c.ps as { damage_blend?: [number, number, number, number] } | undefined)?.damage_blend ?? [0, 0, 0, 0])],
               fov: c.fov ?? 0,
               rdflags: c.rdflags ?? 0,
-              stats: (c.ps as { stats?: number[] } | undefined)?.stats ?? [],
+              stats: [...((c.ps as { stats?: number[] } | undefined)?.stats ?? [])], // a copy: the client keeps one array
             }
           : undefined,
       });

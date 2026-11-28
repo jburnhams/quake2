@@ -50,6 +50,7 @@ import type { EntitySystem } from '../entities/system.js';
 import { WEAPON_ITEMS } from '../inventory/items.js';
 import type { WeaponId } from '../inventory/playerInventory.js';
 import { ITEMLIST } from '../items/itemlist.js';
+import { G_PlayerNotifyGoal, G_SetClientSound, G_SetStats } from './hud.js';
 
 /** MODELINDEX_PLAYER: the entity uses the model its skin names. */
 export const MODELINDEX_PLAYER = 255;
@@ -587,6 +588,9 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   if (!client) return;
   const ps = viewState(client);
 
+  // check goals
+  G_PlayerNotifyGoal(ent, sys);
+
   // (the intermission's frozen view is not ported)
 
   const { forward, right, up } = angleVectorsF(client.v_angle ?? ZERO);
@@ -625,8 +629,12 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   // determine the gun offsets
   calcGunOffset(ent, fr);
 
+  // (SV_CalcBlend is the port's own yet, in the game's snapshot)
+  G_SetStats(ent, sys);
+
   setClientEvent(ent, fr, sys);
   setClientEffects(ent, sys);
+  G_SetClientSound(ent, sys);
 
   setClientFrame(ent, fr, sys);
 

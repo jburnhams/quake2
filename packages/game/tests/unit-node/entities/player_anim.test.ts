@@ -1,3 +1,4 @@
+import { createPlayerInventory } from '../../../src/inventory/index.js';
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { player_die, player_pain } from '../../../src/entities/player.js';
@@ -19,12 +20,14 @@ describe('Player Animation System', () => {
     sys = {
       timeSeconds: 100,
       sound: vi.fn(),
+      soundIndex: vi.fn(() => 0),
+      imageIndex: vi.fn(() => 0),
       scheduleThink: vi.fn(),
     } as unknown as EntitySystem;
 
     entity = {
       client: {
-        inventory: {},
+        inventory: createPlayerInventory(),
         weaponStates: {},
         buttons: 0,
         anim_priority: ANIM_BASIC,

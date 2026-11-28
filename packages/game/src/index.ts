@@ -84,6 +84,7 @@ import { finishChangeWeapon } from './combat/weapons/switching.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
 import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
+import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 
@@ -636,6 +637,11 @@ export function createGame(
     clientBegin(client: PlayerClient): Entity {
        const player = entities.spawnClient();
        player.client = client;
+       // InitClientPersistant: the compass in single player, the held weapon selected
+       if (!deathmatch) client.inventory.items.add('item_compass');
+       if (client.pers) client.pers.selected_item = itemOfWeapon(client.inventory.currentWeapon);
+       // InitClientResp
+       client.entertime = entities.timeSeconds;
        // Initial spawn logic delegated to respawn (reusing code)
        this.respawn(player);
 
@@ -687,6 +693,9 @@ export function createGame(
        client.pm_time = 0;
        client.pm_type = 0;
        client.cmd_angles ??= { x: 0, y: 0, z: 0 };
+       // single player keeps none of client_respawn_t (PutClientInServer zeroes resp), so the time
+       // the client entered reads as the level's start
+       if (!deathmatch) client.entertime = 0;
 
        // clear entity values
        ent.groundentity = null;
@@ -797,6 +806,8 @@ export function createGame(
     prepFrame() {
       entities.forEachEntity((ent) => {
         ent.event = 0;
+        const stats = (ent.client?.ps as { stats?: number[] } | undefined)?.stats;
+        if (stats) stats[STAT_HIT_MARKER] = 0;
       });
     },
     frame(step: FixedStepContext, command?: UserCommand) {

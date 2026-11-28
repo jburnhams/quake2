@@ -82,6 +82,8 @@ export interface PlayerPersistentState {
     max_health: number;
     savedFlags: number;
     selected_item: number;
+    /** Until when the selected item's name shows (seconds) */
+    selected_item_time?: number;
 
     // KEX Fog fields
     wanted_fog?: FogState;
@@ -141,6 +143,10 @@ export interface PlayerClient {
     /** G_SetClientEvent's ladder steps: where the last one sounded, and when the next may (seconds) */
     last_ladder_pos?: Vec3;
     last_ladder_sound?: number;
+    /** Until when the pickup icon and name show (seconds; Touch_Item sets them) */
+    pickup_msg_time?: number;
+    /** resp.entertime: when the client began (seconds) */
+    entertime?: number;
     // Weapon Animation System
     weaponstate?: WeaponStateEnum;
     weapon_think_time?: number;
