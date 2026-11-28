@@ -34,6 +34,7 @@ export const STAT_HELPICON = 11;
 export const STAT_SELECTED_ITEM = 12;
 export const STAT_LAYOUTS = 13;
 export const STAT_FRAGS = 14;
+export const STAT_FLASHES = 15;
 export const STAT_SPECTATOR = 17;
 export const STAT_WEAPONS_OWNED_1 = 32;
 export const STAT_WEAPONS_OWNED_2 = 33;
@@ -119,6 +120,8 @@ const ARMOR_ITEM: Record<string, number> = { body: ItemId.IT_ARMOR_BODY, combat:
 const POWERUP_ITEM: Partial<Record<number, PowerupId>> = {
   [ItemId.IT_ITEM_QUAD]: PowerupId.QuadDamage,
   [ItemId.IT_ITEM_INVULNERABILITY]: PowerupId.Invulnerability,
+  [ItemId.IT_ITEM_DOUBLE]: PowerupId.DoubleDamage,
+  [ItemId.IT_ITEM_INVISIBILITY]: PowerupId.Invisibility,
   [ItemId.IT_ITEM_ENVIROSUIT]: PowerupId.EnviroSuit,
   [ItemId.IT_ITEM_REBREATHER]: PowerupId.Rebreather,
   [ItemId.IT_ITEM_SILENCER]: PowerupId.Silencer,
@@ -138,7 +141,11 @@ export function itemCount(ent: Entity, id: number): number {
   if (id === ItemId.IT_ARMOR_BODY || id === ItemId.IT_ARMOR_COMBAT || id === ItemId.IT_ARMOR_JACKET) {
     return inv.armor && inv.armor.armorType && ARMOR_ITEM[inv.armor.armorType] === id ? inv.armor.armorCount : 0;
   }
-  if (it.flags & IF_KEY) return it.classname && inv.keys.has(it.classname as never) ? 1 : 0;
+  if (it.flags & IF_KEY) {
+    // the port names the coloured keys key_blue..key_yellow, where the game's are key_blue_key
+    const key = it.classname?.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1');
+    return key && inv.keys.has(key as never) ? 1 : 0;
+  }
   const powerup = POWERUP_ITEM[id];
   if (powerup !== undefined && inv.powerups.has(powerup)) return 1;
   return it.classname && inv.items.has(it.classname) ? 1 : 0;

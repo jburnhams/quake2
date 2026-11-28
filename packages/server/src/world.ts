@@ -39,6 +39,8 @@ export interface WorldEntity {
   size: Vec3;
   modelindex: number;
   linkcount: number;
+  /** s.old_origin: SV_LinkEdict makes it the origin on an entity's first link. */
+  old_origin?: Vec3;
   owner: WorldEntity | null;
 }
 
@@ -164,6 +166,8 @@ export class World<E extends WorldEntity> {
     ent.absmax = vec(ent.absmax.x + 1, ent.absmax.y + 1, ent.absmax.z + 1);
 
     const info = this.findClusters(ent.absmin, ent.absmax);
+    // if first time, make sure old_origin is valid
+    if (!ent.linkcount) ent.old_origin = { ...ent.origin };
     ent.linkcount += 1;
 
     if (ent.solid === Solid.Not) return;

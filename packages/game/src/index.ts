@@ -85,6 +85,7 @@ import { populatePlayerStats } from './entities/playerStats.js';
 
 import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
+import { G_AddBlend, type Blend } from './player/feedback.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 
@@ -276,52 +277,13 @@ export function createGame(
   let origin: Vec3 = { ...ZERO_VEC3 };
   let velocity: Vec3 = { ...ZERO_VEC3 };
 
-  // Helper to calculate blend
-  const calculateBlend = (player: Entity | undefined, time: number): [number, number, number, number] => {
-      const blend: [number, number, number, number] = [0, 0, 0, 0];
-      if (!player || !player.client) return blend;
-
-      const inventory = player.client.inventory;
-      const client = player.client;
-
-      // Damage blend
-      if ((client.damage_alpha ?? 0) > 0) {
-        const da = client.damage_alpha!;
-        blend[3] += da * 0.5;
-        blend[0] += (client.damage_blend?.[0] ?? 1) * da;
-        blend[1] += (client.damage_blend?.[1] ?? 0) * da;
-        blend[2] += (client.damage_blend?.[2] ?? 0) * da;
-      }
-
-      // Powerup blends
-      // Quad Damage: Blue
-      if (inventory.powerups.has(PowerupId.QuadDamage)) {
-           blend[2] = 1;
-           blend[3] = 0.08;
-      }
-      // Invulnerability: Yellow/Red?
-      if (inventory.powerups.has(PowerupId.Invulnerability)) {
-           blend[0] = 1;
-           blend[1] = 1;
-           blend[3] = 0.08;
-      }
-      // Enviro Suit: Green
-       if (inventory.powerups.has(PowerupId.EnviroSuit)) {
-           blend[1] = 1;
-           blend[3] = 0.08;
-      }
-       // Rebreather: Whiteish?
-       if (inventory.powerups.has(PowerupId.Rebreather)) {
-           blend[0] = 0.4;
-           blend[1] = 1;
-           blend[2] = 0.4;
-           blend[3] = 0.04;
-      }
-
-      // Clamp alpha
-      if (blend[3] > 1) blend[3] = 1;
-      if (blend[3] < 0) blend[3] = 0;
-
+  // The one blend the port's renderer draws: SV_CalcBlend's screen blend (powerups) with its
+  // damage blend (damage, drowning) mixed over it, as the client draws them.
+  const calculateBlend = (player: Entity | undefined, _time: number): [number, number, number, number] => {
+      const ps = player?.client?.ps as { screen_blend?: Blend; damage_blend?: Blend } | undefined;
+      const blend: Blend = [...(ps?.screen_blend ?? [0, 0, 0, 0])];
+      const damage = ps?.damage_blend;
+      if (damage) G_AddBlend(damage[0], damage[1], damage[2], damage[3], blend);
       return blend;
   };
 

@@ -251,8 +251,9 @@ export class LocalHost {
   /**
    * Runs one 25 ms server frame: the player's usercmd (ClientThink), then the game frame. With no
    * cmd the player still moves, with neutral input, as a connected client always sends one.
+   * `beforeGameFrame` runs between the two (the oracle hurts the player there, as its C host does).
    */
-  frame(cmd?: Partial<UserCommand>): GameFrameResult<GameStateSnapshot> {
+  frame(cmd?: Partial<UserCommand>, beforeGameFrame?: () => void): GameFrameResult<GameStateSnapshot> {
     const { game } = this.map;
     this.frameNumber += 1;
     this.timeMs += FRAME_MSEC;
@@ -272,6 +273,7 @@ export class LocalHost {
     game.prepFrame();
     const player = this.player;
     if (player) game.clientThink(player, command);
+    beforeGameFrame?.();
     return game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
   }
 

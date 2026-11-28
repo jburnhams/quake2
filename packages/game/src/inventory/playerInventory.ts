@@ -172,7 +172,29 @@ export interface PlayerClient {
     // Damage feedback
     damage_alpha?: number;
     damage_blend?: [number, number, number];
+    /** The cgame's indicators, made by P_DamageFeedback from the frame's pending ones (the rerelease sends svc_damage). */
     damage_indicators?: DamageIndicator[];
+    /** T_Damage's totals for this frame, which P_DamageFeedback turns into blends and kicks, then clears. */
+    damage_parmor?: number;
+    damage_armor?: number;
+    damage_blood?: number;
+    damage_knockback?: number;
+    damage_from?: Vec3;
+    /** client->damage_indicators: where this frame's hits came from, and how much each did. */
+    pending_damage_indicators?: { from: Vec3; health: number; armor: number; power: number }[];
+    /** Until when STAT_FLASHES stays up (seconds). */
+    flash_time?: number;
+    /** The screen and damage blends (ps.screen_blend, ps.damage_blend) live in ps; bonus_alpha is the item pickup flash. */
+    bonus_alpha?: number;
+    /** P_WorldEffects: the last frame's water level, when the player next gurgles, which breath sound is next. */
+    old_waterlevel?: number;
+    next_drown_time?: number;
+    /** The edict's slime_debounce_time: when lava or slime next hurts (seconds). */
+    slime_debounce_time?: number;
+    breather_sound?: number;
+    quadfire_time?: number;
+    ir_time?: number;
+    nuke_time?: number;
 
     // Ammo cache for snapshot
     currentAmmoCount?: number;

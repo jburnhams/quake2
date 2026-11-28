@@ -614,6 +614,7 @@ export class Entity {
 
     this.groundentity = null;
     this.groundentity_linkcount = 0;
+    this.linkcount = 0; // G_FreeEdict's memset
     this.waterlevel = 0;
     this.watertype = 0;
 

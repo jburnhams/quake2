@@ -34,11 +34,8 @@ describe('Player State Exports', () => {
     expect(state.fov).toBe(110);
     expect(state.ammo).toBe(50);
 
-    // damage_alpha decays:
-    // In player.ts P_PlayerThink:
-    // if (ent.client.damage_alpha) { ent.client.damage_alpha -= 0.1 * 2.0; ... }
-    // 0.5 - 0.2 = 0.3.
-    expect(state.damageAlpha).toBeCloseTo(0.3, 1);
+    // SV_CalcBlend fades the damage alpha by 0.6 a second, one 25 ms frame at a time
+    expect(state.damageAlpha).toBeCloseTo(0.5 - 0.025 * 0.6, 5);
 
     expect(state.viewangles).toEqual({ x: 10, y: 20, z: 30 });
     expect(state.pm_flags).toBe(123);

@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigStringIndex } from '@quake2ts/shared';
 import { BUILD_DIR } from './oracle';
-import { runRerelease, runTsGame, type Edict, type Run } from './rgame';
+import { runRerelease, runTsGame, type Edict, type Run, type RunOptions } from './rgame';
 
 const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
 
@@ -117,58 +117,66 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
     expect(rows).toEqual([]);
   });
 
-  it.todo('takes damage and shows the HUD as the rerelease does (slice 2: damage feedback, blends, stats)');
 });
 
 /** The script's length: eight one-second phases, twice, with a weapon change as phase 6 starts. */
 const SCRIPT = 640;
 
-describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on demo1 without monsters', () => {
-  it('fires the weapon, runs every edict and fills the HUD stats as the rerelease does, tick by tick (slice 2)', () => {
-    const c = runRerelease('demo1', SCRIPT, { nomonsters: true });
-    const ts = runTsGame('demo1', SCRIPT, { nomonsters: true });
-    const rows: string[] = [];
-    const seen = new Set<string>();
-    const add = (key: string, row: string) => {
-      if (!seen.has(key) && rows.length < 30) rows.push(row);
-      seen.add(key);
-    };
-    for (let t = 0; t < SCRIPT; t++) {
-      const ct = c.ticks[t]!;
-      const tt = ts.ticks[t]!;
-      if (ct.rng !== tt.rng) add('rng', `tick ${t}: random draws C=${ct.rng} TS=${tt.rng}`);
-      const cm = new Map(ct.e.map((e) => [e.n, e]));
-      const tm = new Map(tt.e.map((e) => [e.n, e]));
-      for (const n of new Set([...cm.keys(), ...tm.keys()])) {
-        const a = cm.get(n);
-        const b = tm.get(n);
-        if (!a || !b) {
-          add(`only${n}`, `tick ${t} ${n}: only in ${a ? `C (${a.classname})` : `TS (${b!.classname})`}`);
-          continue;
-        }
-        const check = (field: string, x: unknown, y: unknown, same: boolean) => {
-          if (!same) add(`${a.classname}.${field}`, `tick ${t} ${n} ${a.classname}: ${field} C=${JSON.stringify(x)} TS=${JSON.stringify(y)}`);
-        };
-        for (const d of differences(a, b)) add(`${a.classname}.${d.split(' ')[0]}`, `tick ${t} ${n} ${a.classname}: ${d}`);
-        check('model indexes', a.model, b.model, JSON.stringify(a.model) === JSON.stringify(b.model));
-        check('old_origin', a.old_origin, b.old_origin, near(a.old_origin ?? [], b.old_origin ?? []));
-        for (const k of ['effects', 'renderfx', 'sound', 'event', 'alpha', 'scale', 'clipmask'] as const) check(k, a[k], b[k], a[k] === b[k]);
-        if (!a.ps) continue;
-        const cp = a.ps;
-        const tp = b.ps!;
-        for (const k of ['velocity', 'delta', 'viewangles', 'viewoffset', 'kick', 'gunangles', 'gunoffset', 'blend', 'damage_blend'] as const) {
-          check(`ps.${k}`, cp[k], tp[k], near(cp[k] ?? [], tp[k] ?? []));
-        }
-        for (const k of ['pm_type', 'pm_flags', 'pm_time', 'viewheight', 'gunindex', 'gunframe', 'gunskin', 'gunrate', 'fov', 'rdflags'] as const) {
-          check(`ps.${k}`, cp[k], tp[k], cp[k] === tp[k]);
-        }
-        const cs = cp.stats ?? [];
-        const tsStats = tp.stats ?? [];
-        for (let i = 0; i < Math.max(cs.length, tsStats.length); i++) {
-          check(`ps.stats[${i}]`, cs[i] ?? 0, tsStats[i] ?? 0, (cs[i] ?? 0) === (tsStats[i] ?? 0));
-        }
+/** Every difference between the two games over the whole script, at most 30, each kind once. */
+function lockstepDifferences(opts: RunOptions): string[] {
+  const c = runRerelease('demo1', SCRIPT, opts);
+  const ts = runTsGame('demo1', SCRIPT, opts);
+  const rows: string[] = [];
+  const seen = new Set<string>();
+  const add = (key: string, row: string) => {
+    if (!seen.has(key) && rows.length < 30) rows.push(row);
+    seen.add(key);
+  };
+  for (let t = 0; t < SCRIPT; t++) {
+    const ct = c.ticks[t]!;
+    const tt = ts.ticks[t]!;
+    if (ct.rng !== tt.rng) add('rng', `tick ${t}: random draws C=${ct.rng} TS=${tt.rng}`);
+    const cm = new Map(ct.e.map((e) => [e.n, e]));
+    const tm = new Map(tt.e.map((e) => [e.n, e]));
+    for (const n of new Set([...cm.keys(), ...tm.keys()])) {
+      const a = cm.get(n);
+      const b = tm.get(n);
+      if (!a || !b) {
+        add(`only${n}`, `tick ${t} ${n}: only in ${a ? `C (${a.classname})` : `TS (${b!.classname})`}`);
+        continue;
+      }
+      const check = (field: string, x: unknown, y: unknown, same: boolean) => {
+        if (!same) add(`${a.classname}.${field}`, `tick ${t} ${n} ${a.classname}: ${field} C=${JSON.stringify(x)} TS=${JSON.stringify(y)}`);
+      };
+      for (const d of differences(a, b)) add(`${a.classname}.${d.split(' ')[0]}`, `tick ${t} ${n} ${a.classname}: ${d}`);
+      check('model indexes', a.model, b.model, JSON.stringify(a.model) === JSON.stringify(b.model));
+      check('old_origin', a.old_origin, b.old_origin, near(a.old_origin ?? [], b.old_origin ?? []));
+      for (const k of ['effects', 'renderfx', 'sound', 'event', 'alpha', 'scale', 'clipmask'] as const) check(k, a[k], b[k], a[k] === b[k]);
+      if (!a.ps) continue;
+      const cp = a.ps;
+      const tp = b.ps!;
+      for (const k of ['velocity', 'delta', 'viewangles', 'viewoffset', 'kick', 'gunangles', 'gunoffset', 'blend', 'damage_blend'] as const) {
+        check(`ps.${k}`, cp[k], tp[k], near(cp[k] ?? [], tp[k] ?? []));
+      }
+      for (const k of ['pm_type', 'pm_flags', 'pm_time', 'viewheight', 'gunindex', 'gunframe', 'gunskin', 'gunrate', 'fov', 'rdflags'] as const) {
+        check(`ps.${k}`, cp[k], tp[k], cp[k] === tp[k]);
+      }
+      const cs = cp.stats ?? [];
+      const tsStats = tp.stats ?? [];
+      for (let i = 0; i < Math.max(cs.length, tsStats.length); i++) {
+        check(`ps.stats[${i}]`, cs[i] ?? 0, tsStats[i] ?? 0, (cs[i] ?? 0) === (tsStats[i] ?? 0));
       }
     }
-    expect(rows).toEqual([]);
+  }
+  return rows;
+}
+
+describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on demo1 without monsters', () => {
+  it('fires the weapon, runs every edict and fills the HUD stats as the rerelease does, tick by tick (slice 2)', () => {
+    expect(lockstepDifferences({ nomonsters: true })).toEqual([]);
+  }, 120_000);
+
+  it('takes scripted damage and gives the same pain, kicks, blends and flashes as the rerelease (slice 2: damage feedback)', () => {
+    expect(lockstepDifferences({ nomonsters: true, damage: true })).toEqual([]);
   }, 120_000);
 });

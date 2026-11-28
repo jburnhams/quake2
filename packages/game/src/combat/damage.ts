@@ -4,7 +4,7 @@ import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag } from './damageFlags.
 import { DamageMod } from './damageMods.js';
 import type { Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
-import { ServerCommand, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
+import { ATTN_NORM, ServerCommand, SoundChannel, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 import type { ScriptHookRegistry } from '../scripting/hooks.js';
 
@@ -160,6 +160,9 @@ function targetCenter(ent: DamageSource | Damageable): Vec3 {
   return ent.origin;
 }
 
+/** MAX_DAMAGE_INDICATORS (g_local.h) */
+const MAX_DAMAGE_INDICATORS = 4;
+
 export function T_Damage(
   targ: Damageable,
   inflictor: Damageable | null,
@@ -226,18 +229,19 @@ export function T_Damage(
   const protectedByGod =
     !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION) && (((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 || invincible) && modifiedDamage > 0;
 
-  if (protectedByGod) {
-    return {
-      take: 0,
-      psave: 0,
-      asave: modifiedDamage,
-      knocked: { x: 0, y: 0, z: 0 },
-      killed: false,
-    };
-  }
-
   const knocked = applyKnockback(targ, attacker, dir, modifiedKnockback, dflags);
-  let [take, psave, asave, remainingCells, remainingArmor] = applyProtection(targ, point, normal, modifiedDamage, dflags);
+
+  // god mode and invulnerability take nothing, and count it all as saved by armor
+  let take: number, psave: number, asave: number, remainingCells: number | undefined, remainingArmor: number | undefined;
+  if (protectedByGod) {
+    if (invincible && sys && (targ as Entity).pain_debounce_time < time) {
+      sys.sound(targ as Entity, SoundChannel.Item, 'items/protect4.wav', 1, ATTN_NORM, 0);
+      (targ as Entity).pain_debounce_time = Math.round((time + 2) * 1000) / 1000;
+    }
+    [take, psave, asave] = [0, 0, modifiedDamage];
+  } else {
+    [take, psave, asave, remainingCells, remainingArmor] = applyProtection(targ, point, normal, modifiedDamage, dflags);
+  }
 
   // Freeze Shatter Override
   if ((targ as any).monsterinfo && (targ as any).monsterinfo.freeze_time > time && modifiedDamage > 0) {
@@ -274,41 +278,6 @@ export function T_Damage(
   if (actualTake > 0) {
     targ.health -= actualTake;
 
-    // Add damage indicator for players
-    const targEnt = targ as Entity;
-    if (targEnt.client && attacker) {
-        if (!targEnt.client.damage_indicators) {
-            targEnt.client.damage_indicators = [];
-        }
-
-        // Calculate direction to attacker
-        // The damage 'dir' passed to T_Damage is typically the direction OF the attack (from attacker to target).
-        // The damage indicator expects a direction TO the damage source (attacker).
-        // So we might need to use -dir or calculate it.
-        // However, standard T_Damage usage:
-        // dir = normalize(targ.origin - attacker.origin) [Used for knockback away from attacker]
-        // Wait, applyKnockback uses 'dir'.
-        // If 'dir' is direction of force (away from attacker), then:
-        //   targ.velocity += dir * knockback
-        // This means 'dir' points AWAY from attacker.
-        //
-        // DamageIndicator expects direction TO damage source.
-        // So we use -dir.
-
-        // Alternatively, use attacker.origin - targ.origin.
-        const toAttacker = subtractVec3(attacker.origin, targ.origin);
-        // Normalize
-        const dist = lengthVec3(toAttacker);
-        if (dist > 0.1) { // Avoid zero length
-            const direction = scaleVec3(toAttacker, 1/dist);
-            // Add to indicators
-            targEnt.client.damage_indicators.push({
-                direction,
-                strength: Math.min(1.0, actualTake / 20) // Heuristic: 20 dmg = full alpha
-            });
-        }
-    }
-
     // Spawn blood/sparks if multicast is available and we did damage
     if (multicast && !hasAnyDamageFlag(dflags, DamageFlags.NO_DAMAGE_EFFECTS)) {
         if ((targ as any).classname === 'player' || (targ as any).monsterinfo) {
@@ -329,6 +298,35 @@ export function T_Damage(
     }
   } else if (actualTake > 0 && targ.pain) {
     targ.pain(targ, attacker, knockback, actualTake, currentMod);
+  }
+
+  // add to the damage inflicted on a player this frame; the total is turned into screen blends
+  // and view angle kicks at the end of the frame (P_DamageFeedback). A killing blow returns first.
+  if (client && targ.health > 0) {
+    const knock = ((targ.flags ?? 0) & EntityDamageFlags.NO_KNOCKBACK) !== 0 ? 0 : modifiedKnockback;
+    client.damage_parmor = (client.damage_parmor ?? 0) + psave;
+    client.damage_armor = (client.damage_armor ?? 0) + asave;
+    client.damage_blood = (client.damage_blood ?? 0) + actualTake;
+    client.damage_knockback = (client.damage_knockback ?? 0) + knock;
+    client.damage_from = { ...point };
+
+    const isWorld = (e: Damageable) => (e as Entity).classname === 'worldspawn';
+    if (!hasAnyDamageFlag(dflags, DamageFlags.NO_INDICATOR) && inflictor && attacker && !isWorld(inflictor) && !isWorld(attacker) && (actualTake || psave || asave)) {
+      const list = (client.pending_damage_indicators ??= []);
+      let indicator = list.find((i) => lengthVec3(subtractVec3(point, i.from)) < 32);
+      if (!indicator && list.length !== MAX_DAMAGE_INDICATORS) {
+        // for projectile direct hits, use the attacker; otherwise the inflictor (rocket splash
+        // should point to the rocket)
+        const from = hasAnyDamageFlag(dflags, DamageFlags.RADIUS) ? inflictor.origin : attacker.origin;
+        indicator = { from: { ...from }, health: 0, armor: 0, power: 0 };
+        list.push(indicator);
+      }
+      if (indicator) {
+        indicator.health += actualTake;
+        indicator.power += psave;
+        indicator.armor += asave;
+      }
+    }
   }
 
   return { take: actualTake, psave, asave, knocked, killed, remainingCells, remainingArmor };
