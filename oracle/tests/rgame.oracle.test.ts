@@ -124,7 +124,7 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
 const SCRIPT = 640;
 
 describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on demo1 without monsters', () => {
-  it('fires the weapon and runs every edict as the rerelease does, tick by tick (slice 2: weapons)', () => {
+  it('fires the weapon, runs every edict and fills the HUD stats as the rerelease does, tick by tick (slice 2)', () => {
     const c = runRerelease('demo1', SCRIPT, { nomonsters: true });
     const ts = runTsGame('demo1', SCRIPT, { nomonsters: true });
     const rows: string[] = [];
@@ -161,6 +161,11 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
         }
         for (const k of ['pm_type', 'pm_flags', 'pm_time', 'viewheight', 'gunindex', 'gunframe', 'gunskin', 'gunrate', 'fov', 'rdflags'] as const) {
           check(`ps.${k}`, cp[k], tp[k], cp[k] === tp[k]);
+        }
+        const cs = cp.stats ?? [];
+        const tsStats = tp.stats ?? [];
+        for (let i = 0; i < Math.max(cs.length, tsStats.length); i++) {
+          check(`ps.stats[${i}]`, cs[i] ?? 0, tsStats[i] ?? 0, (cs[i] ?? 0) === (tsStats[i] ?? 0));
         }
       }
     }
