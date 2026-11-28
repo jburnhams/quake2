@@ -81,7 +81,7 @@ describe('Weapon Firing Logic', () => {
             chaingunState.lastFireTime = 0;
         });
 
-        it('should use single-player damage values (no significant falloff at close range)', () => {
+        it('should use single-player damage values ', () => {
             mockGame.deathmatch = false;
             // Mock trace to hit.
             (mockGame.trace as any).mockReturnValue(createTraceMock({
@@ -93,7 +93,7 @@ describe('Weapon Firing Logic', () => {
             fire(mockGame, player, WeaponId.Chaingun);
             expect(damage.T_Damage).toHaveBeenCalledWith(
                 target1, player, player, ZERO_VEC3, { x: 100, y: 0, z: 0 }, ZERO_VEC3,
-                7, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
+                8, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
             );
         });
 
@@ -108,11 +108,11 @@ describe('Weapon Firing Logic', () => {
             fire(mockGame, player, WeaponId.Chaingun);
             expect(damage.T_Damage).toHaveBeenCalledWith(
                 target1, player, player, ZERO_VEC3, { x: 100, y: 0, z: 0 }, ZERO_VEC3,
-                5, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
+                6, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
             );
         });
 
-        it('should apply falloff at range', () => {
+        it('does its full damage at range (fire_lead has no falloff)', () => {
             mockGame.deathmatch = false;
             (mockGame.trace as any).mockReturnValue(createTraceMock({
                 ent: target1,
@@ -123,7 +123,7 @@ describe('Weapon Firing Logic', () => {
             fire(mockGame, player, WeaponId.Chaingun);
             expect(damage.T_Damage).toHaveBeenCalledWith(
                 target1, player, player, ZERO_VEC3, { x: 1000, y: 0, z: 0 }, ZERO_VEC3,
-                7, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
+                8, 1, DamageFlags.BULLET, DamageMod.CHAINGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
             );
         });
     });
@@ -133,7 +133,7 @@ describe('Weapon Firing Logic', () => {
             player.client!.inventory.ammo.counts[AmmoType.Bullets] = 10;
         });
 
-        it('should apply falloff at range (80% at 1000 units)', () => {
+        it('does its full damage at range (fire_lead has no falloff)', () => {
             mockGame.deathmatch = false;
             (mockGame.trace as any).mockReturnValue(createTraceMock({
                 ent: target1,
@@ -144,7 +144,7 @@ describe('Weapon Firing Logic', () => {
             fire(mockGame, player, WeaponId.Machinegun);
              expect(damage.T_Damage).toHaveBeenCalledWith(
                 target1, player, player, ZERO_VEC3, { x: 1000, y: 0, z: 0 }, ZERO_VEC3,
-                7, 1, DamageFlags.BULLET, DamageMod.MACHINEGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
+                8, 1, DamageFlags.BULLET, DamageMod.MACHINEGUN, mockGame.time, mockGame.multicast, { hooks: mockGame.hooks }
             );
         });
     });
@@ -181,7 +181,6 @@ describe('Weapon Firing Logic', () => {
 
         it('should penetrate multiple targets in SP', () => {
             (mockGame.trace as any)
-                .mockReturnValueOnce(createTraceMock({ ent: null, endpos: { x: 0, y: 0, z: 0 }, fraction: 1.0 })) // P_ProjectSource
                 .mockReturnValueOnce(createTraceMock({ fraction: 1.0, endpos: { x: 8192, y: 0, z: 22 }, ent: null })) // P_ProjectShot: the crosshair trace, 8192 along the view
                 .mockReturnValueOnce(createTraceMock({ ent: target1, endpos: { x: 100, y: 0, z: 0 }, fraction: 0.1 }))
                 .mockReturnValueOnce(createTraceMock({ ent: target2, endpos: { x: 200, y: 0, z: 0 }, fraction: 0.2 }))
@@ -202,7 +201,6 @@ describe('Weapon Firing Logic', () => {
         it('should penetrate multiple targets in DM', () => {
             mockGame.deathmatch = true;
             (mockGame.trace as any)
-                .mockReturnValueOnce(createTraceMock({ ent: null, endpos: { x: 0, y: 0, z: 0 }, fraction: 1.0 })) // P_ProjectSource
                 .mockReturnValueOnce(createTraceMock({ fraction: 1.0, endpos: { x: 8192, y: 0, z: 22 }, ent: null })) // P_ProjectShot: the crosshair trace, 8192 along the view
                 .mockReturnValueOnce(createTraceMock({ ent: target1, endpos: { x: 100, y: 0, z: 0 }, fraction: 0.1 }))
                 .mockReturnValueOnce(createTraceMock({ ent: target2, endpos: { x: 200, y: 0, z: 0 }, fraction: 0.2 }))

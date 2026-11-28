@@ -124,7 +124,7 @@ describe('LocalHost: map demo1', () => {
     for (let i = 0; i < 80 && !bolt; i++) {
       host.frame({ angles, buttons: 1 });
       host.map.game.entities.forEachEntity((e) => {
-        if (e.classname === 'blaster_bolt' && e.owner === player) bolt = { velocity: { ...e.velocity }, modelindex: e.modelindex, effects: e.effects, angles: { ...e.angles } };
+        if (e.classname === 'bolt' && e.owner === player) bolt = { velocity: { ...e.velocity }, modelindex: e.modelindex, effects: e.effects, angles: { ...e.angles } };
       });
     }
     host.run(1, { angles });

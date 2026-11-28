@@ -980,6 +980,8 @@ export class DedicatedServer implements GameEngine {
         if (snapshot && snapshot.state) {
             this.SV_SendClientMessages(snapshot.state);
         }
+        // G_PrepFrame: the frame is sent, so its one-frame events are cleared
+        this.game.prepFrame?.();
 
         const endTime = Date.now();
         const elapsed = endTime - startTime;

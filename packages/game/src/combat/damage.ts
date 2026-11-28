@@ -220,8 +220,11 @@ export function T_Damage(
   const modifiedDamage = currentDamage * modifier;
   const modifiedKnockback = knockback * modifier;
 
+  // god mode, and the invulnerability powerup (a client's invincible_time; T_Damage's own sound for
+  // it is not ported)
+  const invincible = ((targ as { client?: { invincible_time?: number } }).client?.invincible_time ?? 0) > time;
   const protectedByGod =
-    !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION) && ((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 && modifiedDamage > 0;
+    !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION) && (((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 || invincible) && modifiedDamage > 0;
 
   if (protectedByGod) {
     return {

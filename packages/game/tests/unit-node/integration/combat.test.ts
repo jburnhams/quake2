@@ -68,14 +68,8 @@ describe('Combat and Items', () => {
        }));
 
        // Mock trace sequence for Railgun loop
-       // 0. P_ProjectSource Check (Eye to Muzzle) -> No hit
+       // 0. P_ProjectShot's crosshair trace, 8192 along the view
        mockImports.trace.mockReturnValueOnce(createTraceMock({
-          fraction: 1.0,
-          endpos: { x: 0, y: 0, z: 0 },
-          ent: null
-       }))
-       // 0b. P_ProjectShot's crosshair trace, 8192 along the view
-       .mockReturnValueOnce(createTraceMock({
           fraction: 1.0,
           endpos: { x: 8192, y: 0, z: 22 },
           ent: null

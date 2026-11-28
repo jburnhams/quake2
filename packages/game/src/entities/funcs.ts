@@ -1439,50 +1439,51 @@ const func_areaportal: SpawnFunction = (entity, context) => {
 
 const SPAWNFLAG_TIMER_START_ON = 1;
 
+/** gtime_t::from_sec(float): whole milliseconds, truncated, as seconds. */
+const fromSec = (seconds: number) => Math.trunc(Math.fround(Math.fround(seconds) * 1000)) / 1000;
+/** level.time plus a gtime_t: both whole milliseconds, so the sum is exact. */
+const msLater = (now: number, seconds: number) => (Math.round(now * 1000) + Math.round(seconds * 1000)) / 1000;
+
+/**
+ * func_timer (rerelease g_func.cpp): fires its targets every wait + crandom() * random seconds
+ * while on; use toggles it. Times are whole milliseconds (gtime_t), so it fires on the same frame.
+ */
 const func_timer: SpawnFunction = (entity, context) => {
     if (!entity.wait) entity.wait = 1.0;
 
     const func_timer_think = (self: Entity, ctx: EntitySystem) => {
         ctx.useTargets(self, self.activator);
-        const variance = ctx.rng.crandom() * self.random;
-        const nextTime = self.wait + variance;
-        ctx.scheduleThink(self, ctx.timeSeconds + nextTime);
+        const next = Math.fround(self.wait + Math.fround(ctx.rng.crandom() * self.random));
+        ctx.scheduleThink(self, msLater(ctx.timeSeconds, fromSec(next)));
     };
+    entity.think = (e) => func_timer_think(e, context.entities);
 
     entity.use = (self, other, activator) => {
         self.activator = activator || null;
 
-        // If on, turn it off
+        // if on, turn it off
         if (self.nextthink > 0) {
             self.nextthink = 0;
-            self.think = undefined;
             return;
         }
 
-        // Turn it on
-        if (self.delay) {
-            self.think = (e) => func_timer_think(e, context.entities);
-            context.entities.scheduleThink(self, context.entities.timeSeconds + self.delay);
-        } else {
-            func_timer_think(self, context.entities);
-        }
+        // turn it on
+        if (self.delay) context.entities.scheduleThink(self, msLater(context.entities.timeSeconds, fromSec(self.delay)));
+        else func_timer_think(self, context.entities);
     };
 
     if (entity.random >= entity.wait) {
-        entity.random = entity.wait - 0.05; // frame_time_s approx
+        entity.random = entity.wait - context.entities.frameTimeSeconds;
         context.warn(`${entity.classname}: random >= wait`);
     }
 
     if (entity.spawnflags & SPAWNFLAG_TIMER_START_ON) {
-        entity.activator = entity;
         const pausetime = (entity as any).pausetime || 0;
         const delay = entity.delay || 0;
-
-        const variance = context.entities.rng.crandom() * entity.random;
-        const nextTime = 1.0 + pausetime + delay + entity.wait + variance;
-
-        entity.think = (e) => func_timer_think(e, context.entities);
-        context.entities.scheduleThink(entity, context.entities.timeSeconds + nextTime);
+        const variance = Math.fround(context.entities.rng.crandom() * entity.random);
+        const next = Math.fround(Math.fround(Math.fround(Math.fround(pausetime + delay) + entity.wait)) + variance);
+        context.entities.scheduleThink(entity, msLater(context.entities.timeSeconds, 1 + fromSec(next)));
+        entity.activator = entity;
     }
 
     entity.svflags |= ServerFlags.NoClient;

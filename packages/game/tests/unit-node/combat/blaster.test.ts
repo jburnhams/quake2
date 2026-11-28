@@ -60,7 +60,7 @@ describe('Blaster', () => {
         // Fire the weapon to create the projectile
         fire(game, player, WeaponId.Blaster);
 
-        const bolt = game.entities.find(e => e.classname === 'blaster_bolt')!;
+        const bolt = game.entities.find(e => e.classname === 'bolt')!;
         expect(bolt).toBeDefined();
 
         const initialPosition = { ...bolt.origin };

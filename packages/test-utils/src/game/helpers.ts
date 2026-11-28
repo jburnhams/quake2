@@ -283,7 +283,8 @@ export function createTestContext(options?: {
       entity.nextthink = time;
     }),
     linkentity: vi.fn(),
-    trace: traceFn,
+    // EntitySystem.trace takes (start, mins, maxs, end), as game.trace does
+    trace: options?.imports?.trace ? traceFn : vi.fn((start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3) => traceFn(start, end, mins ?? undefined, maxs ?? undefined)),
     pointcontents: imports.pointcontents,
     multicast: imports.multicast,
     unicast: imports.unicast,

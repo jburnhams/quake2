@@ -8,7 +8,7 @@ import { AmmoType } from '../../inventory/ammo.js';
 import { WeaponStateEnum } from './state.js';
 import { Weapon_AnimationTime } from './common.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
-import { P_ChangeWeaponAnimation } from '../../player/view.js';
+import { P_ChangeWeaponAnimation, P_AssignClientSkinnum, MODELINDEX_PLAYER } from '../../player/view.js';
 import {
     FRAME_GRENADE_IDLE_LAST,
     FRAME_SHOTGUN_IDLE_LAST,
@@ -55,7 +55,7 @@ function getWeaponIdleLastFrame(weaponId: WeaponId): number {
  * ChangeWeapon
  * Source: p_weapon.cpp:761-809
  */
-export function ChangeWeapon(ent: Entity, weaponId?: WeaponId) {
+export function ChangeWeapon(ent: Entity, weaponId?: WeaponId, sys?: ChangeWeaponSystem) {
     if (!ent.client) return;
 
     const client = ent.client;
@@ -95,14 +95,48 @@ export function ChangeWeapon(ent: Entity, weaponId?: WeaponId) {
     }
 
     // No weaponId means finalize the switch (called from animation end)
-    if (client.newWeapon) {
-        selectWeapon(client.inventory, client.newWeapon);
-        client.weaponstate = WeaponStateEnum.WEAPON_ACTIVATING;
-        client.gun_frame = 0;
-        client.weapon_think_time = 0;
-        client.newWeapon = undefined; // Clear pending
-        P_ChangeWeaponAnimation(ent);
+    if (client.newWeapon) finishChangeWeapon(ent, sys);
+}
+
+/** What ChangeWeapon needs of the game: model indexes and sounds. */
+export interface ChangeWeaponSystem {
+    modelIndex(model: string): number;
+    sound(e: Entity, ch: number, s: string, v: number, a: number, t: number): void;
+}
+
+/**
+ * ChangeWeapon (rerelease p_weapon.cpp): the old weapon is all the way down (or the player has
+ * just been put in the server), so make newWeapon current: the view model, the raise from frame 0
+ * and the body's pain3 animation. The weapon's think times carry on as they were.
+ */
+export function finishChangeWeapon(ent: Entity, sys?: ChangeWeaponSystem) {
+    const client = ent.client;
+    if (!client) return;
+    const current = client.inventory.currentWeapon;
+    if (current && client.newWeapon && client.newWeapon !== current) {
+        sys?.sound(ent, 1, 'weapons/change.wav', 1, 1, 0);
     }
+    if (client.newWeapon) selectWeapon(client.inventory, client.newWeapon);
+    client.newWeapon = undefined;
+    client.machinegun_shots = 0;
+
+    // set visible model
+    if (ent.modelindex === MODELINDEX_PLAYER) P_AssignClientSkinnum(ent);
+
+    const weaponId = client.inventory.currentWeapon;
+    if (!weaponId) {
+        // dead
+        client.gunindex = 0;
+        client.gunskin = 0;
+        return;
+    }
+    client.weaponstate = WeaponStateEnum.WEAPON_ACTIVATING;
+    client.gun_frame = 0;
+    const item = Object.values(WEAPON_ITEMS).find((w) => w.weaponId === weaponId);
+    client.gunindex = item?.viewModel && sys ? sys.modelIndex(item.viewModel) : 0;
+    client.gunskin = 0;
+    client.weapon_sound = 0;
+    P_ChangeWeaponAnimation(ent);
 }
 
 /** The rerelease's no_ammo_order: the first owned weapon with a shot's ammo is switched to. */

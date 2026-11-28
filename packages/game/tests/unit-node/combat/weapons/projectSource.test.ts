@@ -47,27 +47,15 @@ describe('P_ProjectSource', () => {
         expect(result.z).toBeCloseTo(114);
     });
 
-    it('should pull back position if obstructed by wall', () => {
+    it('does not pull the muzzle back from a wall (the rerelease P_ProjectSource draws no trace for it)', () => {
         const offset: Vec3 = { x: 20, y: 0, z: 0 };
         const { forward, right, up } = angleVectors({ x: 0, y: 0, z: 0 });
-
-        // Expected EyePos: 100, 100, 122
-        // Target Muzzle: 120, 100, 122
-
-        // Mock trace hitting a wall at x=110
-        (mockGame.trace as any).mockReturnValue(createTraceMock({
-            fraction: 0.5, // Hit halfway
-            endpos: { x: 110, y: 100, z: 122 }
-        }));
+        (mockGame.trace as any).mockReturnValue(createTraceMock({ fraction: 0.5, endpos: { x: 110, y: 100, z: 122 } }));
 
         const result = P_ProjectSource(mockGame, mockPlayer, offset, forward, right, up);
 
-        // Should return endpos - 1 unit in forward direction
-        // EndPos: 110, 100, 122
-        // -1 * Forward: -1, 0, 0
-        // Result: 109, 100, 122
-
-        expect(result.x).toBeCloseTo(109);
+        expect(mockGame.trace).not.toHaveBeenCalled();
+        expect(result.x).toBeCloseTo(120);
         expect(result.y).toBeCloseTo(100);
         expect(result.z).toBeCloseTo(122);
     });
@@ -113,7 +101,7 @@ describe('P_ProjectShot (the rerelease P_ProjectSource)', () => {
     it.each([[-45], [0], [45]])('aims from the gun at the point under the crosshair (pitch %i)', (pitch) => {
         const angles = { x: pitch, y: 30, z: 0 };
         const { forward } = angleVectors(angles);
-        // The crosshair trace stops 400 units out; the muzzle check is clear.
+        // The crosshair trace stops 400 units out.
         const trace = vi.fn((start: Vec3, _mins: unknown, _maxs: unknown, end: Vec3) => {
             const len = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
             return len > 1000 ? createTraceMock({ fraction: 400 / 8192, endpos: addVec3(eye, scaleVec3(forward, 400)) }) : createTraceMock({ fraction: 1, endpos: end });
@@ -133,7 +121,11 @@ describe('P_ProjectShot (the rerelease P_ProjectSource)', () => {
         const trace = vi.fn(() => createTraceMock({ fraction: 64 / 8192, contents: CONTENTS_MONSTER, endpos: { x: 0, y: 0, z: 0 } }));
         const game = createMockGameExports({ trace }) as GameExports;
         const shot = P_ProjectShot(game, player(), angles, { x: 8, y: 8, z: -8 });
-        expect(shot.dir).toEqual(angleVectors(angles).forward);
+        const { forward } = angleVectors(angles);
+        // AngleVectors in float32, as the rerelease's
+        expect(shot.dir.x).toBeCloseTo(forward.x, 6);
+        expect(shot.dir.y).toBeCloseTo(forward.y, 6);
+        expect(shot.dir.z).toBeCloseTo(forward.z, 6);
     });
 });
 

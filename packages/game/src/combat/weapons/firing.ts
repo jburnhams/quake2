@@ -9,10 +9,10 @@ import { WEAPON_ITEMS, WeaponItem } from '../../inventory/items.js';
 import { PlayerInventory, WeaponId } from '../../inventory/playerInventory.js';
 import { AmmoType } from '../../inventory/ammo.js';
 import {
-    ZERO_VEC3, angleVectors, addVec3, scaleVec3, normalizeVec3, createRandomGenerator, ServerCommand, TempEntity, Vec3,
+    ZERO_VEC3, angleVectors, addVec3, scaleVec3, normalizeVec3, ServerCommand, TempEntity, Vec3,
     MZ_BLASTER, MZ_MACHINEGUN, MZ_SHOTGUN, MZ_CHAINGUN1, MZ_CHAINGUN2, MZ_CHAINGUN3,
     MZ_RAILGUN, MZ_ROCKET, MZ_GRENADE, MZ_LOGIN, MZ_LOGOUT, MZ_SSHOTGUN, MZ_BFG, MZ_HYPERBLASTER,
-    ATTN_NORM, MASK_SHOT, lengthVec3, subtractVec3
+    ATTN_NORM, MASK_SHOT
 } from '@quake2ts/shared';
 import { T_Damage, T_RadiusDamage } from '../damage.js';
 import { DamageFlags } from '../damageFlags.js';
@@ -34,10 +34,9 @@ import {
     ANIM_ATTACK, ANIM_REVERSE
 } from '../../entities/player_anim.js';
 import { fireCustomWeapon } from './registry.js';
+import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import { NoAmmoWeaponChange } from './switching.js';
 
-const random = createRandomGenerator();
-export { random as firingRandom };
 
 // Constants based on g_local.h and original p_weapon.c values
 export const DEFAULT_BULLET_HSPREAD = 300;
@@ -129,15 +128,8 @@ function fireHitscan(game: GameExports, player: Entity, start: Vec3, forward: an
     }
 
     if (trace.ent && trace.ent.takedamage) {
-        let finalDamage = damage;
-
-        // Machinegun & Chaingun have specific distance falloff in Quake 2.
-        // Drops 2 damage units per 1000 units of distance.
-        if (mod === DamageMod.MACHINEGUN || mod === DamageMod.CHAINGUN) {
-            const dist = lengthVec3(subtractVec3(trace.endpos, start));
-            finalDamage = damage - dist * (2.0 / 1000.0);
-            if (finalDamage < 1) finalDamage = 1;
-        }
+        // fire_lead has no falloff: a bullet does its damage at any range.
+        const finalDamage = damage;
 
         T_Damage(
             trace.ent as any,
@@ -172,8 +164,8 @@ function fireMultiplePellets(game: GameExports, player: Entity, start: Vec3, for
             // fire_lead: the spread is in units at the end of an 8192-unit shot (hspread 500 is about
             // 3.5 degrees), not added to the unit direction (which sent pellets out sideways).
             const end = addVec3(
-                addVec3(addVec3(start, scaleVec3(forward, 8192)), scaleVec3(right, random.crandom() * hspread)),
-                scaleVec3(up, random.crandom() * vspread),
+                addVec3(addVec3(start, scaleVec3(forward, 8192)), scaleVec3(right, game.random.crandom() * hspread)),
+                scaleVec3(up, game.random.crandom() * vspread),
             );
             const trace = game.trace(start, null, null, end, player, 0);
 
@@ -194,7 +186,7 @@ function fireMultiplePellets(game: GameExports, player: Entity, start: Vec3, for
                     { hooks: game.hooks }
                 );
             } else if (trace.plane) {
-                if (random.frandom() > 0.9) {
+                if (game.random.frandom() > 0.9) {
                     game.multicast(trace.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.GUNSHOT, trace.endpos, trace.plane.normal);
                 }
             }
@@ -343,7 +335,6 @@ export function fireShotgun(game: GameExports, player: Entity) {
     inventory.ammo.counts[AmmoType.Shells]--;
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_SHOTGUN);
     applyKick(player, -2, 0, -2, game.entities.timeSeconds);
-    setPlayerAttackAnim(player);
 
     const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
 
@@ -364,7 +355,6 @@ export function fireSuperShotgun(game: GameExports, player: Entity) {
     inventory.ammo.counts[AmmoType.Shells] -= 2;
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_SSHOTGUN);
     applyKick(player, -4, 0, -4, game.entities.timeSeconds);
-    setPlayerAttackAnim(player);
 
     // p_weapon.cpp weapon_supershotgun_fire: half the pellets 5 degrees each side of the view,
     // pitch included (the port used the body's angles, so the barrels never aimed up or down).
@@ -395,7 +385,7 @@ export function fireMachinegun(game: GameExports, player: Entity) {
 
     inventory.ammo.counts[AmmoType.Bullets]--;
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_MACHINEGUN);
-    applyKick(player, -1, random.crandom() * 0.5, 0, game.entities.timeSeconds);
+    applyKick(player, -1, game.random.crandom() * 0.5, 0, game.entities.timeSeconds);
     setPlayerAttackAnim(player);
 
     const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
@@ -451,7 +441,7 @@ export function fireChaingun(game: GameExports, player: Entity) {
     const damage = game.deathmatch ? 6 : 8;
     const knockback = 1;
 
-    applyKick(player, -0.5, random.crandom() * (0.5 + (shots * 0.15)), 0, game.entities.timeSeconds);
+    applyKick(player, -0.5, game.random.crandom() * (0.5 + (shots * 0.15)), 0, game.entities.timeSeconds);
     setPlayerAttackAnim(player);
 
     const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
@@ -460,8 +450,8 @@ export function fireChaingun(game: GameExports, player: Entity) {
         // Chaingun_Fire -> fire_bullet: DEFAULT_BULLET_HSPREAD/VSPREAD (300, 500) units at 8192, a
         // few degrees; the port added 4 to the unit direction, spraying bullets up to 80 degrees off.
         const dir = normalizeVec3(addVec3(
-            addVec3(scaleVec3(forward, 8192), scaleVec3(right, random.crandom() * 300)),
-            scaleVec3(up, random.crandom() * 500),
+            addVec3(scaleVec3(forward, 8192), scaleVec3(right, game.random.crandom() * 300)),
+            scaleVec3(up, game.random.crandom() * 500),
         ));
         fireHitscan(game, player, source, dir, damage, knockback, DamageMod.CHAINGUN);
     }
@@ -479,7 +469,6 @@ export function fireRailgunShot(game: GameExports, player: Entity) {
     inventory.ammo.counts[AmmoType.Slugs]--;
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_RAILGUN);
     applyKick(player, -3, 0, -3, game.entities.timeSeconds);
-    setPlayerAttackAnim(player);
 
     const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
 
@@ -554,14 +543,13 @@ export function fireBlaster(game: GameExports, player: Entity) {
         }
     } else {
         // Standard Fire
-        game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_BLASTER);
-        applyKick(player, -0.5, 0, 0, game.entities.timeSeconds);
-        setPlayerAttackAnim(player);
-
-        // Blaster_Fire: the bolt leaves the gun's muzzle, 24 units out.
+        // Blaster_Fire: the bolt leaves the gun's muzzle, 24 units out; the view kicks a degree up
+        // and two units back.
         const { start: source, dir: forward } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 24, y: 8, z: -8 });
-
+        applyKick(player, -1, 0, -2, game.entities.timeSeconds);
         createBlasterBolt(game.entities, player, source, forward, 15, 1500, DamageMod.BLASTER);
+        game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_BLASTER);
+        PlayerNoise(player, source, PNOISE_WEAPON, game.entities);
     }
 }
 
@@ -574,7 +562,6 @@ export function fireRocket(game: GameExports, player: Entity) {
     inventory.ammo.counts[AmmoType.Rockets]--;
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_ROCKET);
     applyKick(player, -2, 0, -2, game.entities.timeSeconds);
-    setPlayerAttackAnim(player);
 
     const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
 
@@ -687,7 +674,6 @@ export function fireBFG(game: GameExports, player: Entity) {
 
         game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_BFG);
         applyKick(player, -5, 0, -2, game.entities.timeSeconds);
-        setPlayerAttackAnim(player);
 
         const { start: source, dir: forward, right, up } = P_ProjectShot(game, player, player.client?.v_angle ?? player.angles, { x: 8, y: 8, z: -8 });
 

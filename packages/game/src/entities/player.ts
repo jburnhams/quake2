@@ -19,12 +19,11 @@ import {
     FRAME_stand01, FRAME_stand40,
     ANIM_BASIC, ANIM_DEATH, ANIM_PAIN, ANIM_REVERSE, ANIM_ATTACK
 } from './player_anim.js';
-import { firingRandom } from '../combat/weapons/firing.js';
 import { checkPlayerFlagDrop } from '../modes/ctf/integration.js';
 import { EntityDamageFlags, DamageFlags } from '../combat/damageFlags.js';
 import { updateCtfScoreboard } from '../modes/ctf/scoreboard.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
-import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors } from '@quake2ts/shared';
+import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors, createRandomGenerator } from '@quake2ts/shared';
 
 // Based on rerelease/p_client.cpp: P_WorldEffects
 function P_WorldEffects(ent: Entity, sys: EntitySystem) {
@@ -150,7 +149,10 @@ export function P_PlayerThink(ent: Entity, sys: EntitySystem) {
     // (the view kick and the body's animation frame are ClientEndServerFrame's, in player/view.ts)
 }
 
-export function player_pain(self: Entity, other: Entity | null, kick: number, damage: number, now?: number) {
+/** For callers without the game (unit tests): the game's own RNG is used whenever it is given. */
+const fallbackRandom = createRandomGenerator();
+
+export function player_pain(self: Entity, other: Entity | null, kick: number, damage: number, now?: number, sys?: EntitySystem) {
     if (!self.client) return;
 
     // Apply view kick
@@ -197,7 +199,7 @@ export function player_pain(self: Entity, other: Entity | null, kick: number, da
     self.client.damage_alpha = 1.0;
     self.client.damage_blend = [1, 0, 0];
 
-    const r = firingRandom.frandom();
+    const r = (sys?.rng ?? fallbackRandom).frandom();
     if (r < 0.33) {
         self.frame = FRAME_pain101;
         self.client.anim_end = FRAME_pain104;
@@ -230,7 +232,7 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
     // Death animation
     if (self.client) {
         self.client.anim_priority = ANIM_DEATH;
-        const r = firingRandom.frandom();
+        const r = (sys?.rng ?? fallbackRandom).frandom();
         if (r < 0.33) {
             self.frame = FRAME_death101;
             self.client.anim_end = FRAME_death106;
@@ -285,12 +287,7 @@ export function player_think(self: Entity, sys: EntitySystem) {
     // Check powerups
     const nowMs = sys.timeSeconds * 1000;
 
-    // Invulnerability
-    if (self.client.invincible_time && self.client.invincible_time > sys.timeSeconds) {
-        self.flags = (self.flags || 0) | EntityDamageFlags.GODMODE;
-    } else {
-        self.flags = (self.flags || 0) & ~EntityDamageFlags.GODMODE;
-    }
+    // (Invulnerability is T_Damage's check of invincible_time, not god mode)
 
     // Quad/Double Damage Sound
     // Ref: rerelease/p_weapon.cpp:656 Weapon_PowerupSound

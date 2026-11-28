@@ -16,6 +16,11 @@ describe('Guided Rocket', () => {
 
     beforeEach(() => {
         const { imports, engine } = createGameImportsAndEngine();
+        // An open world: every trace runs its full length (P_ProjectShot aims at the crosshair trace's end)
+        imports.trace.mockImplementation((_start: any, _mins: any, _maxs: any, end: any) => ({
+            fraction: 1, endpos: { ...end }, allsolid: false, startsolid: false, ent: null,
+            plane: { normal: { x: 0, y: 0, z: 1 }, dist: 0, type: 0, signbits: 0 },
+        }));
         game = createGame(imports, engine, { gravity: { x: 0, y: 0, z: -800 } });
         game.init(0);
 

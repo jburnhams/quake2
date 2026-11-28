@@ -114,6 +114,14 @@ export interface PlayerClient {
     pm_flags: number;
     gun_frame: number;
     gunindex?: number;
+    /** ps.gunrate: the weapon's frames a second, 0 for the default 10 (Weapon_AnimationTime). */
+    gunrate?: number;
+    /** ps.gunskin. */
+    gunskin?: number;
+    /** The machinegun's climb, reset by ChangeWeapon. */
+    machinegun_shots?: number;
+    /** Until when the player counts as firing (coop damage), from Weapon_Generic. */
+    last_firing_time?: number;
     rdflags: number; // View flags
     fov: number;
     // View kick
@@ -130,6 +138,9 @@ export interface PlayerClient {
     quadsound_time?: number;
     invisible_time?: number;
     invisibility_fade_time?: number;
+    /** G_SetClientEvent's ladder steps: where the last one sounded, and when the next may (seconds) */
+    last_ladder_pos?: Vec3;
+    last_ladder_sound?: number;
     // Weapon Animation System
     weaponstate?: WeaponStateEnum;
     weapon_think_time?: number;
@@ -195,9 +206,18 @@ export interface PlayerClient {
     anim_duck?: boolean;
     anim_run?: boolean;
     landmark_free_fall?: boolean;
+    /** The player trail's newest and oldest nodes (p_trail.cpp). */
+    trail_head?: Entity | null;
+    trail_tail?: Entity | null;
 
     // AI Noise Tracking
     player_noise_entity?: Entity;
+    /** The second noise point, for impacts (mynoise2). */
+    player_noise2_entity?: Entity;
+    /** Shots the silencer has left. */
+    silencer_shots?: number;
+    /** A landmark teleport's quiet time: no self noises until then. */
+    landmark_noise_time?: number;
     sight_entity?: Entity;
     sight_entity_time?: number;
     sound_entity?: Entity;

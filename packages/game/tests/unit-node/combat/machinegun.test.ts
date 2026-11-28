@@ -42,8 +42,8 @@ describe('Machinegun', () => {
         fire(game, player, WeaponId.Machinegun);
 
         expect(player.client!.inventory.ammo.counts[AmmoType.Bullets]).toBe(49);
-        // the muzzle check, the crosshair trace (P_ProjectShot) and the bullet
-        expect(imports.trace).toHaveBeenCalledTimes(3);
+        // the crosshair trace (P_ProjectShot) and the bullet
+        expect(imports.trace).toHaveBeenCalledTimes(2);
         expect(T_Damage).toHaveBeenCalled();
     });
 });

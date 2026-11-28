@@ -17,7 +17,6 @@ import { T_Damage, T_RadiusDamage } from '../damage.js';
 import { DamageFlags } from '../damageFlags.js';
 import { DamageMod } from '../damageMods.js';
 import { MulticastType } from '../../imports.js';
-import { firingRandom } from './firing.js';
 import { createIonRipper, createPhalanxBall, createFlechette } from '../../entities/projectiles.js';
 import { P_ProjectSource } from './projectSource.js';
 

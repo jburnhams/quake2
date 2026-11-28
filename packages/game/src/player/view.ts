@@ -8,15 +8,16 @@
  * ps.gunoffset), and the body its animation frame. The view state lives on the client as the
  * rerelease's player_state_t does (`client.ps`).
  *
- * Not ported yet (the second half of slice 2: damage, HUD and weapons): P_DamageFeedback,
- * SV_CalcBlend, G_SetStats, G_SetClientEvent, G_SetClientEffects, G_SetClientSound and
- * P_WorldEffects, which the port's player think still does its own way. Not ported: the CTF,
+ * Not ported yet (the second half of slice 2: damage and HUD): P_DamageFeedback, SV_CalcBlend,
+ * G_SetStats, G_SetClientSound and P_WorldEffects, which the port's player think still does its own
+ * way; of G_SetClientEffects, the flashlight and dual fire (effects bits 32 and 34, past the 32 the
+ * port's effects hold), power armor and the rogue spheres and tracker. Not ported: the CTF,
  * spectator, bot, fog, compass, mega health, coop and lag compensation parts.
  */
-import { angleVectors, type Vec3 } from '@quake2ts/shared';
+import { type Vec3 } from '@quake2ts/shared';
 import { PmFlag } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../combat/damage.js';
-import { DamageFlags } from '../combat/damageFlags.js';
+import { DamageFlags, EntityDamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
 import { MoveType, type Entity } from '../entities/entity.js';
 import {
@@ -55,9 +56,26 @@ export const MODELINDEX_PLAYER = 255;
 
 /** entity_event_t values the player's frame sets. */
 export const EV_FOOTSTEP = 2;
-export const EV_FALLSHORT = 4;
-export const EV_FALL = 5;
-export const EV_FALLFAR = 6;
+export const EV_FALLSHORT = 3;
+export const EV_FALL = 4;
+export const EV_FALLFAR = 5;
+const EV_LADDER_STEP = 9;
+/** LADDER_SOUND_TIME (g_local.h), in ms */
+const LADDER_SOUND_TIME_MS = 300;
+
+/** effects_t and renderfx_t bits (game.h) G_SetClientEffects uses */
+const EF_COLOR_SHELL = 1 << 8;
+const EF_POWERSCREEN = 1 << 9;
+const EF_QUAD = 1 << 15;
+const EF_PENT = 1 << 16;
+const EF_DOUBLE = 1 << 27;
+const RF_SHELL_RED = 1 << 10;
+const RF_SHELL_GREEN = 1 << 11;
+const RF_SHELL_BLUE = 1 << 12;
+const RF_IR_VISIBLE = 1 << 15;
+const RF_STAIR_STEP = 1 << 26;
+/** INVISIBILITY_TIME (g_local.h), in seconds */
+const INVISIBILITY_TIME = 2;
 
 /** water_level_t */
 const WATER_FEET = 1;
@@ -66,6 +84,12 @@ const WATER_UNDER = 3;
 
 /** The cvars p_view.cpp reads, at their defaults (g_main.cpp). */
 const RUN_PITCH = 0.002;
+// the cvars' values, as the floats cvar_t::value holds
+const RUN_PITCH_F = Math.fround(0.002);
+const RUN_ROLL_F = Math.fround(0.005);
+const BOB_UP_F = Math.fround(0.005);
+const BOB_PITCH_F = Math.fround(0.002);
+const BOB_ROLL_F = Math.fround(0.002);
 const RUN_ROLL = 0.005;
 const BOB_UP = 0.005;
 const BOB_PITCH = 0.002;
@@ -83,8 +107,32 @@ const ANIM_STEP = 0.1;
 
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const f = Math.fround;
+/** vec3_t::dot, in floats. */
+const dot = (a: Vec3, b: Vec3) => f(f(f(a.x * b.x) + f(a.y * b.y)) + f(a.z * b.z));
+/** gtime_t::seconds(): whole milliseconds over 1000, as a float. */
+const secondsF = (ms: number) => f(f(ms) / 1000);
+const toMs = (seconds: number) => Math.round(seconds * 1000);
+/** PIf * 2 / 360, worked out in floats. */
+const DEG2RAD_F = f(f(f(Math.PI) * 2) / 360);
+
+/** The rerelease's AngleVectors (q_vec3.h): every step in floats, with sinf and cosf. */
+export function angleVectorsF(angles: Vec3): { forward: Vec3; right: Vec3; up: Vec3 } {
+  let angle = f(angles.y * DEG2RAD_F);
+  const sy = f(Math.sin(angle));
+  const cy = f(Math.cos(angle));
+  angle = f(angles.x * DEG2RAD_F);
+  const sp = f(Math.sin(angle));
+  const cp = f(Math.cos(angle));
+  angle = f(angles.z * DEG2RAD_F);
+  const sr = f(Math.sin(angle));
+  const cr = f(Math.cos(angle));
+  return {
+    forward: { x: f(cp * cy), y: f(cp * sy), z: -sp },
+    right: { x: f(f(f(-sr * sp) * cy) + f(-cr * -sy)), y: f(f(f(-sr * sp) * sy) + f(-cr * cy)), z: f(-sr * cp) },
+    up: { x: f(f(f(cr * sp) * cy) + f(-sr * -sy)), y: f(f(f(cr * sp) * sy) + f(-sr * cy)), z: f(cr * cp) },
+  };
+}
 /** A level time plus a span, in whole milliseconds as gtime_t keeps it, so times compare exactly. */
 const later = (now: number, seconds: number) => Math.round((now + seconds) * 1000) / 1000;
 
@@ -125,22 +173,22 @@ export function P_AddWeaponKick(ent: Entity, origin: Vec3, angles: Vec3, sys: En
 /** P_CurrentKickFactor: what is left of the kick, 1 when it starts and 0 when done. */
 function currentKickFactor(ent: Entity, sys: EntitySystem): number {
   const kick = ent.client?.kick;
-  if (!kick || kick.time < sys.timeSeconds) return 0;
-  return (kick.time - sys.timeSeconds) / kick.total;
+  if (!kick || toMs(kick.time) < toMs(sys.timeSeconds)) return 0;
+  return f(secondsF(toMs(kick.time) - toMs(sys.timeSeconds)) / secondsF(toMs(kick.total)));
 }
 
 /** P_CurrentKickAngles */
 export function P_CurrentKickAngles(ent: Entity, sys: EntitySystem): Vec3 {
   const k = currentKickFactor(ent, sys);
   const a = ent.client?.kick?.angles ?? ZERO;
-  return { x: a.x * k, y: a.y * k, z: a.z * k };
+  return { x: f(a.x * k), y: f(a.y * k), z: f(a.z * k) };
 }
 
 /** P_CurrentKickOrigin */
 export function P_CurrentKickOrigin(ent: Entity, sys: EntitySystem): Vec3 {
   const k = currentKickFactor(ent, sys);
   const o = ent.client?.kick?.origin ?? ZERO;
-  return { x: o.x * k, y: o.y * k, z: o.z * k };
+  return { x: f(o.x * k), y: f(o.y * k), z: f(o.z * k) };
 }
 
 /** The frame's shared values (p_view.cpp's file statics). */
@@ -150,6 +198,7 @@ interface Frame {
   up: Vec3;
   xyspeed: number;
   bobcycle: number;
+  bobcycleRun: number;
   bobfracsin: number;
 }
 
@@ -164,16 +213,18 @@ function calcRoll(velocity: Vec3, fr: Frame): number {
   let side = dot(velocity, fr.right);
   const sign = side < 0 ? -1 : 1;
   side = Math.abs(side);
-  if (side < SV_ROLLSPEED) side = (side * SV_ROLLANGLE) / SV_ROLLSPEED;
+  if (side < SV_ROLLSPEED) side = f(f(side * SV_ROLLANGLE) / SV_ROLLSPEED);
   else side = SV_ROLLANGLE;
-  return side * sign;
+  return f(side * sign);
 }
 
-/** The share of a view kick still to come, with the 75 ms of slack the rerelease adds. */
+/** The share of a view kick still to come, with the 75 ms of slack the rerelease adds (gtime_t, floats). */
 function kickRatio(until: number, total: number, now: number): number {
-  const diff = until - now;
-  if (diff > total - DAMAGE_TIME_SLACK) return (total - diff) / DAMAGE_TIME_SLACK;
-  return diff / (total - DAMAGE_TIME_SLACK);
+  const diff = toMs(until) - toMs(now);
+  const totalMs = toMs(total);
+  const slackMs = toMs(DAMAGE_TIME_SLACK);
+  if (diff > totalMs - slackMs) return f(secondsF(totalMs - diff) / secondsF(slackMs));
+  return f(secondsF(diff) / secondsF(totalMs - slackMs));
 }
 
 /** SV_CalcViewOffset */
@@ -196,39 +247,39 @@ function calcViewOffset(ent: Entity, fr: Frame, sys: EntitySystem): void {
     // add angles based on damage kick
     if ((client.v_dmg_time ?? 0) > now) {
       const ratio = kickRatio(client.v_dmg_time!, DAMAGE_TIME, now);
-      angles.x += ratio * (client.v_dmg_pitch ?? 0);
-      angles.z += ratio * (client.v_dmg_roll ?? 0);
+      angles.x = f(angles.x + f(ratio * (client.v_dmg_pitch ?? 0)));
+      angles.z = f(angles.z + f(ratio * (client.v_dmg_roll ?? 0)));
     }
 
     // add pitch based on fall kick
     if ((client.fall_time ?? 0) > now) {
       const ratio = kickRatio(client.fall_time!, FALL_TIME, now);
-      angles.x += ratio * (client.fall_value ?? 0);
+      angles.x = f(angles.x + f(ratio * (client.fall_value ?? 0)));
     }
 
     // add angles based on velocity
     let delta = dot(ent.velocity, fr.forward);
-    angles.x += delta * RUN_PITCH;
+    angles.x = f(angles.x + f(delta * RUN_PITCH_F));
     delta = dot(ent.velocity, fr.right);
-    angles.z += delta * RUN_ROLL;
+    angles.z = f(angles.z + f(delta * RUN_ROLL_F));
 
     // add angles based on bob
-    delta = fr.bobfracsin * BOB_PITCH * fr.xyspeed;
-    if (ducked) delta *= 6; // crouching
-    delta = Math.min(delta, 1.2);
-    angles.x += delta;
-    delta = fr.bobfracsin * BOB_ROLL * fr.xyspeed;
-    if (ducked) delta *= 6; // crouching
-    delta = Math.min(delta, 1.2);
+    delta = f(f(fr.bobfracsin * BOB_PITCH_F) * fr.xyspeed);
+    if (ducked) delta = f(delta * 6); // crouching
+    delta = Math.min(delta, f(1.2));
+    angles.x = f(angles.x + delta);
+    delta = f(f(fr.bobfracsin * BOB_ROLL_F) * fr.xyspeed);
+    if (ducked) delta = f(delta * 6); // crouching
+    delta = Math.min(delta, f(1.2));
     if (fr.bobcycle & 1) delta = -delta;
-    angles.z += delta;
+    angles.z = f(angles.z + delta);
 
     // add earthquake angles
     if ((client.quake_time ?? 0) > now) {
-      const factor = Math.min(1, (client.quake_time! / now) * 0.25);
-      angles.x += sys.rng.crandomOpen() * factor;
-      angles.z += sys.rng.crandomOpen() * factor;
-      angles.y += sys.rng.crandomOpen() * factor;
+      const factor = Math.min(1, f(f(secondsF(toMs(client.quake_time!)) / secondsF(toMs(now))) * f(0.25)));
+      angles.x = f(angles.x + f(sys.rng.crandomOpen() * factor));
+      angles.z = f(angles.z + f(sys.rng.crandomOpen() * factor));
+      angles.y = f(angles.y + f(sys.rng.crandomOpen() * factor));
     }
   }
 
@@ -241,19 +292,19 @@ function calcViewOffset(ent: Entity, fr: Frame, sys: EntitySystem): void {
   // add fall height
   if ((client.fall_time ?? 0) > now) {
     const ratio = kickRatio(client.fall_time!, FALL_TIME, now);
-    v.z -= ratio * (client.fall_value ?? 0) * 0.4;
+    v.z = f(v.z - f(f(ratio * (client.fall_value ?? 0)) * f(0.4)));
   }
 
   // add bob height
-  let bob = fr.bobfracsin * fr.xyspeed * BOB_UP;
+  let bob = f(f(fr.bobfracsin * fr.xyspeed) * BOB_UP_F);
   if (bob > 6) bob = 6;
-  v.z += bob;
+  v.z = f(v.z + bob);
 
   // add kick offset
   const kick = P_CurrentKickOrigin(ent, sys);
-  v.x += kick.x;
-  v.y += kick.y;
-  v.z += kick.z;
+  v.x = f(v.x + kick.x);
+  v.y = f(v.y + kick.y);
+  v.z = f(v.z + kick.z);
 
   // absolutely bound offsets so the view can never be outside the player box
   ps.viewoffset = { x: clamp(v.x, -14, 14), y: clamp(v.y, -14, 14), z: clamp(v.z, -22, 30) };
@@ -266,16 +317,17 @@ function calcGunOffset(ent: Entity, fr: Frame): void {
   // (the heat beam and the grapple don't bob while firing: neither is in the port's weapon list yet)
   if (client.inventory.currentWeapon) {
     // gun angles from bobbing
-    const g = { x: fr.xyspeed * fr.bobfracsin * 0.005, y: fr.xyspeed * fr.bobfracsin * 0.01, z: fr.xyspeed * fr.bobfracsin * 0.005 };
+    const sway = f(fr.xyspeed * fr.bobfracsin);
+    const g = { x: f(sway * f(0.005)), y: f(sway * f(0.01)), z: f(sway * f(0.005)) };
     if (fr.bobcycle & 1) {
       g.z = -g.z;
       g.y = -g.y;
     }
 
     const old = client.oldviewangles ?? ZERO;
-    const delta = [old.x - ps.viewangles.x, old.y - ps.viewangles.y, old.z - ps.viewangles.z];
+    const delta = [f(old.x - ps.viewangles.x), f(old.y - ps.viewangles.y), f(old.z - ps.viewangles.z)];
     const slow = (client.slow_view_angles ??= [0, 0, 0]);
-    for (let i = 0; i < 3; i++) slow[i]! += delta[i]!;
+    for (let i = 0; i < 3; i++) slow[i] = f(slow[i]! + delta[i]!);
 
     // gun angles from delta movement
     const gun = [g.x, g.y, g.z];
@@ -288,12 +340,12 @@ function calcGunOffset(ent: Entity, fr: Frame): void {
       if (d < -45) d = -45;
 
       // [Sam-KEX] Apply only half-delta. Makes the weapons look less detatched from the player.
-      if (i === 2) gun[i]! += 0.1 * d * 0.5;
-      else gun[i]! += 0.2 * d * 0.5;
+      if (i === 2) gun[i] = f(gun[i]! + f(f(f(0.1) * d) * 0.5));
+      else gun[i] = f(gun[i]! + f(f(f(0.2) * d) * 0.5));
 
-      const reduction = delta[i] ? 0.05 : 0.15;
-      if (d > 0) d = Math.max(0, d - FRAME_TIME_MS * reduction);
-      else if (d < 0) d = Math.min(0, d + FRAME_TIME_MS * reduction);
+      const reduction = delta[i] ? f(0.05) : f(0.15);
+      if (d > 0) d = Math.max(0, f(d - f(FRAME_TIME_MS * reduction)));
+      else if (d < 0) d = Math.min(0, f(d + f(FRAME_TIME_MS * reduction)));
       slow[i] = d;
     }
 
@@ -478,6 +530,57 @@ export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: nu
   // (falling damage noises alert monsters: PlayerNoise is the AI's slice)
 }
 
+/** G_PowerUpExpiring: a powerup's shell blinks in its last three seconds. */
+function powerUpExpiring(until: number, now: number): boolean {
+  const left = toMs(until) - toMs(now);
+  return left > 3000 || left % 1000 < 500;
+}
+
+/** G_SetClientEffects */
+function setClientEffects(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  const now = sys.timeSeconds;
+  ent.effects = 0;
+  ent.renderfx &= RF_STAIR_STEP;
+  ent.renderfx |= RF_IR_VISIBLE;
+  ent.alpha = 1;
+
+  if (ent.health <= 0 || (sys.level as { intermissiontime?: number } | undefined)?.intermissiontime) return;
+
+  // (CTFSetPowerUpEffect outside CTF: the effect itself)
+  if ((client.quad_time ?? 0) > now && powerUpExpiring(client.quad_time!, now)) ent.effects |= EF_QUAD;
+  if ((client.double_time ?? 0) > now && powerUpExpiring(client.double_time!, now)) ent.effects |= EF_DOUBLE;
+  if ((client.invisible_time ?? 0) > now) {
+    const fade = client.invisibility_fade_time ?? 0;
+    if (fade <= now) ent.alpha = f(0.1);
+    else ent.alpha = Math.min(1, Math.max(f(0.1), f(f(secondsF(toMs(fade) - toMs(now))) / INVISIBILITY_TIME)));
+  }
+  if ((client.invincible_time ?? 0) > now && powerUpExpiring(client.invincible_time!, now)) ent.effects |= EF_PENT;
+
+  // show cheaters!!!
+  if (ent.flags & EntityDamageFlags.GODMODE) {
+    ent.effects |= EF_COLOR_SHELL;
+    ent.renderfx |= RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE;
+  }
+}
+
+/** G_SetClientEvent: footsteps from the bob cycle, ladder steps from distance climbed. */
+function setClientEvent(ent: Entity, fr: Frame, sys: EntitySystem): void {
+  const client = ent.client!;
+  if (ent.event) return;
+  if (client.pm_flags & PmFlag.OnLadder) {
+    const last = client.last_ladder_pos ?? ZERO;
+    const d = Math.hypot(last.x - ent.origin.x, last.y - ent.origin.y, last.z - ent.origin.z);
+    if (!sys.deathmatch && toMs(client.last_ladder_sound ?? 0) < toMs(sys.timeSeconds) && d > 48) {
+      ent.event = EV_LADDER_STEP;
+      client.last_ladder_pos = { ...ent.origin };
+      client.last_ladder_sound = (toMs(sys.timeSeconds) + LADDER_SOUND_TIME_MS) / 1000;
+    }
+  } else if (ent.groundentity && fr.xyspeed > 225) {
+    if (Math.trunc(f((client.bobtime ?? 0) + bobmove)) !== fr.bobcycleRun) ent.event = EV_FOOTSTEP;
+  }
+}
+
 /** ClientEndServerFrame */
 export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
@@ -486,40 +589,44 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
 
   // (the intermission's frozen view is not ported)
 
-  const { forward, right, up } = angleVectors(client.v_angle ?? ZERO);
-  const fr: Frame = { forward, right, up, xyspeed: 0, bobcycle: 0, bobfracsin: 0 };
+  const { forward, right, up } = angleVectorsF(client.v_angle ?? ZERO);
+  const fr: Frame = { forward, right, up, xyspeed: 0, bobcycle: 0, bobcycleRun: 0, bobfracsin: 0 };
 
   // set model angles from view angles so other things in the world can tell which direction
   // you are looking
   const v = client.v_angle ?? ZERO;
-  const pitch = v.x > 180 ? (-360 + v.x) / 3 : v.x / 3;
+  const pitch = v.x > 180 ? f(f(-360 + v.x) / 3) : f(v.x / 3);
   ent.angles = { x: pitch, y: v.y, z: 0 };
   // [Paril-KEX] cl_rollhack
-  const roll = calcRoll(ent.velocity, fr) * 4;
+  const roll = f(calcRoll(ent.velocity, fr) * 4);
   ent.angles = { ...ent.angles, z: roll ? -roll : 0 }; // (0, not -0, so a save's JSON reads back the same)
 
   // calculate speed and cycle to be used for all cyclic walking effects
-  fr.xyspeed = Math.sqrt(ent.velocity.x * ent.velocity.x + ent.velocity.y * ent.velocity.y);
+  fr.xyspeed = f(Math.sqrt(f(f(ent.velocity.x * ent.velocity.x) + f(ent.velocity.y * ent.velocity.y))));
   if (fr.xyspeed < 5) {
     bobmove = 0;
     client.bobtime = 0; // start at beginning of cycle again
   } else if (ent.groundentity) {
     // so bobbing only cycles when on ground
-    if (fr.xyspeed > 210) bobmove = FRAME_TIME_MS / 400;
-    else if (fr.xyspeed > 100) bobmove = FRAME_TIME_MS / 800;
-    else bobmove = FRAME_TIME_MS / 1600;
+    if (fr.xyspeed > 210) bobmove = f(FRAME_TIME_MS / 400);
+    else if (fr.xyspeed > 100) bobmove = f(FRAME_TIME_MS / 800);
+    else bobmove = f(FRAME_TIME_MS / 1600);
   }
   client.bobtime = f((client.bobtime ?? 0) + bobmove);
   let bobtime = client.bobtime;
-  if (client.pm_flags & PmFlag.Ducked && ent.groundentity) bobtime *= 4;
+  fr.bobcycleRun = Math.trunc(bobtime);
+  if (client.pm_flags & PmFlag.Ducked && ent.groundentity) bobtime = f(bobtime * 4);
   fr.bobcycle = Math.trunc(bobtime);
-  fr.bobfracsin = Math.abs(Math.sin(bobtime * Math.PI));
+  fr.bobfracsin = Math.abs(f(Math.sin(f(bobtime * f(Math.PI)))));
 
   // determine the view offsets
   calcViewOffset(ent, fr, sys);
 
   // determine the gun offsets
   calcGunOffset(ent, fr);
+
+  setClientEvent(ent, fr, sys);
+  setClientEffects(ent, sys);
 
   setClientFrame(ent, fr, sys);
 

@@ -211,6 +211,7 @@ export function createPlayerEntityFactory(overrides: FactoryOverrides<Entity> = 
     movetype: MoveType.Walk,
     svflags: ServerFlags.Player,
     viewheight: 22,
+    modelindex: 255, // MODELINDEX_PLAYER: Weapon_CanAnimate checks it (a gibbed head is not one)
     client: createPlayerClientFactory(),
     ...overrides
   });
