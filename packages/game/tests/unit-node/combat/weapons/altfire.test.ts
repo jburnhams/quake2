@@ -89,7 +89,7 @@ describe('Weapon Alt-Fires', () => {
       expect(player.client!.inventory.ammo.counts[AmmoType.Shells]).toBe(98);
 
       // Verify kick
-      expect(player.client!.kick_angles.x).toBe(-4);
+      expect(player.client!.kick!.angles.x).toBe(-4); // P_AddWeaponKick
 
       // Verify traces (spread check implies multiple pellets)
       expect(context.entities.trace).toHaveBeenCalled();

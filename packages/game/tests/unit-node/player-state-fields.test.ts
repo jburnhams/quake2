@@ -23,7 +23,7 @@ describe('Player State Exports', () => {
     }
 
     player.client.damage_alpha = 0.5;
-    player.angles = { x: 10, y: 20, z: 30 };
+    player.client.v_angle = { x: 10, y: 20, z: 30 }; // the view (ClientEndServerFrame turns the body to it)
 
     // Get snapshot
     const frame = game.frame({ deltaSeconds: 0.1, nowMs: 100, frame: 1 });

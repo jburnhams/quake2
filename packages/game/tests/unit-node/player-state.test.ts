@@ -41,7 +41,7 @@ describe('Player State Snapshot', () => {
     });
 
     it('should report correct viewangles', () => {
-        player.angles = { x: 10, y: 20, z: 5 };
+        player.client!.v_angle = { x: 10, y: 20, z: 5 }; // the view (ClientEndServerFrame turns the body to it)
         const snapshot = game.frame({ deltaSeconds: 0.1, frame: 1, nowMs: 100 });
 
         expect(snapshot.state.viewangles.x).toBe(10);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createTestContext, spawnEntity, createEntityFactory, createPlayerEntityFactory } from '@quake2ts/test-utils';
-import { player_pain, P_PlayerThink } from '../../../src/entities/player.js';
+import { player_pain } from '../../../src/entities/player.js';
+import { ClientEndServerFrame } from '../../../src/player/view.js';
 import { Entity } from '../../../src/entities/entity.js';
 
 describe('Player Damage Kick', () => {
@@ -66,18 +67,21 @@ describe('Player Damage Kick', () => {
         expect(player.client!.kick_angles.z).toBeCloseTo(-10, 0);
     });
 
-    it('decays kick angles over time', () => {
-        // Set initial kick
-        player.client!.kick_angles = { x: -20, y: 0, z: 20 };
+    it('fades the damage kick out over the next half second (SV_CalcViewOffset)', () => {
+        player.client!.v_angle = { x: 0, y: 0, z: 0 };
+        player_pain(player, attacker, 20, 20, context.entities.timeSeconds);
+        const pitch = player.client!.v_dmg_pitch!;
+        expect(pitch).toBeLessThan(0);
 
-        // Run think
-        P_PlayerThink(player, context.entities);
-
-        // Should decay towards 0
-        expect(player.client!.kick_angles.x).toBeGreaterThan(-20); // Closer to 0
-        expect(player.client!.kick_angles.x).toBeLessThan(0);
-
-        expect(player.client!.kick_angles.z).toBeLessThan(20);
-        expect(player.client!.kick_angles.z).toBeGreaterThan(0);
+        // the first 75 ms ramp the kick in, the rest fade it out
+        const at = (dt: number) => {
+            (context.entities as any).timeSeconds = player.client!.v_dmg_time! - 0.575 + dt;
+            ClientEndServerFrame(player, context.entities);
+            return player.client!.ps!.kick_angles.x;
+        };
+        expect(at(0.075)).toBeCloseTo(pitch, 5);
+        expect(at(0.3)).toBeGreaterThan(pitch);
+        expect(at(0.3)).toBeLessThan(0);
+        expect(at(0.6)).toBeCloseTo(0, 5);
     });
 });

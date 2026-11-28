@@ -8,6 +8,7 @@ import { AmmoType } from '../../inventory/ammo.js';
 import { WeaponStateEnum } from './state.js';
 import { Weapon_AnimationTime } from './common.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
+import { P_ChangeWeaponAnimation } from '../../player/view.js';
 import {
     FRAME_GRENADE_IDLE_LAST,
     FRAME_SHOTGUN_IDLE_LAST,
@@ -100,6 +101,7 @@ export function ChangeWeapon(ent: Entity, weaponId?: WeaponId) {
         client.gun_frame = 0;
         client.weapon_think_time = 0;
         client.newWeapon = undefined; // Clear pending
+        P_ChangeWeaponAnimation(ent);
     }
 }
 

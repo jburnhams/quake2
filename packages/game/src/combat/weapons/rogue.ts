@@ -21,10 +21,16 @@ import { firingRandom } from './firing.js';
 import { createIonRipper, createPhalanxBall, createFlechette } from '../../entities/projectiles.js';
 import { P_ProjectSource } from './projectSource.js';
 
-function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0) {
+function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0, now: number = 0) {
+    // P_AddWeaponKick: the view kicks back along where it looks, spread over 200 ms
     if (player.client) {
-        player.client.kick_angles = { x: pitch, y: yaw, z: 0 };
-        player.client.kick_origin = { x: kickOrigin, y: 0, z: 0 };
+        const forward = angleVectors(player.client.v_angle ?? player.angles).forward;
+        player.client.kick = {
+            origin: { x: forward.x * kickOrigin, y: forward.y * kickOrigin, z: forward.z * kickOrigin },
+            angles: { x: pitch, y: yaw, z: 0 },
+            total: 0.2,
+            time: Math.round((now + 0.2) * 1000) / 1000,
+        };
     }
 }
 
@@ -75,7 +81,7 @@ export function firePlasmaBeam(game: GameExports, player: Entity, inventory: Pla
     }
 
     // Player Kick / Recoil
-    applyKick(player, -0.5, 0, 0);
+    applyKick(player, -0.5, 0, 0, game.entities.timeSeconds);
 }
 
 // Rogue Ion Ripper
@@ -110,7 +116,7 @@ export function fireIonRipper(game: GameExports, player: Entity, inventory: Play
     inventory.ammo.counts[AmmoType.Cells] -= 2;
 
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_IONRIPPER);
-    applyKick(player, -3, 0, 0);
+    applyKick(player, -3, 0, 0, game.entities.timeSeconds);
 
     const speed = 500;
     createIonRipper(game.entities, player, source, fwd2, damage, speed);
@@ -156,7 +162,7 @@ export function firePhalanx(game: GameExports, player: Entity, inventory: Player
     const source = P_ProjectSource(game, player, { x: 0, y: 8, z: -8 }, fwd2, right2, up2);
 
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, flash);
-    applyKick(player, -2, 0, 0);
+    applyKick(player, -2, 0, 0, game.entities.timeSeconds);
 
     createPhalanxBall(game.entities, player, source, fwd2, damage, frameRadiusDamage, speed);
 }
@@ -171,7 +177,7 @@ export function fireEtfRifle(game: GameExports, player: Entity, inventory: Playe
     inventory.ammo.counts[AmmoType.Flechettes]--;
 
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_MACHINEGUN); // Placeholder
-    applyKick(player, -1, 0, 0);
+    applyKick(player, -1, 0, 0, game.entities.timeSeconds);
 
     const damage = 10;
     const speed = 900;

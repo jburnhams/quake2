@@ -79,7 +79,7 @@ export function grenadeThink(player: Entity, sys: EntitySystem) {
                 if (timer < 0.5) timer = 0.5;
 
                 game.multicast(ent.origin, MulticastType.Pvs, ServerCommand.muzzleflash, ent.index, MZ_GRENADE);
-                applyKick(ent, -2, 0, -2);
+                applyKick(ent, -2, 0, -2, sys.timeSeconds);
 
                 // weapon_grenade_fire: thrown where the player looks, but no higher than 62.5
                 // degrees up so it never goes over their head (the port threw along the body's yaw only).

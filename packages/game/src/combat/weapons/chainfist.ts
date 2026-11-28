@@ -177,7 +177,7 @@ export function fireChainfist(game: GameExports, player: Entity, inventory: Play
          // Sound?
     }
 
-    applyKick(player, -0.5, 0, 0);
+    applyKick(player, -0.5, 0, 0, game.entities.timeSeconds);
 }
 
 export function Weapon_ChainFist(player: Entity, sys: EntitySystem) {

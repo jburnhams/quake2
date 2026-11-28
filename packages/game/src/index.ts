@@ -82,7 +82,8 @@ import { WeaponStateEnum } from './combat/weapons/state.js';
 import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/weapons/think.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
-import { UserCommand, runPmove, PmType, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
+import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
+import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, P_ChangeWeaponAnimation, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 
 import { GameTraceResult } from './imports.js';
@@ -262,6 +263,10 @@ export function createGame(
     };
 
     entities.runFrame();
+    // ClientEndServerFrames: build each player's view after everything has moved.
+    entities.forEachEntity((ent) => {
+      if (ent.client && ent.inUse) ClientEndServerFrame(ent, entities);
+    });
   });
 
   let origin: Vec3 = { ...ZERO_VEC3 };
@@ -392,7 +397,7 @@ export function createGame(
         pm_time: player?.client?.pm_time ?? 0,
         waterlevel: player ? player.waterlevel : 0,
         watertype: player ? player.watertype : 0, // Populate watertype
-        deltaAngles: { x: 0, y: 0, z: 0 },
+        deltaAngles: { ...(player?.client?.delta_angles ?? ZERO_VEC3) },
         client: player?.client,
         health: player?.health ?? 0,
         armor: player?.client?.inventory.armor?.armorCount ?? 0,
@@ -403,10 +408,11 @@ export function createGame(
         damageIndicators,
 
         stats: player ? populatePlayerStats(player, levelClock.current.timeSeconds) : [],
-        kick_angles: player?.client?.kick_angles ?? ZERO_VEC3,
-        kick_origin: player?.client?.kick_origin ?? ZERO_VEC3,
-        gunoffset: ZERO_VEC3,
-        gunangles: ZERO_VEC3,
+        kick_angles: player?.client?.ps?.kick_angles ?? ZERO_VEC3,
+        // (the rerelease's view offset holds the weapon kick's origin)
+        kick_origin: player?.client?.ps?.viewoffset ?? ZERO_VEC3,
+        gunoffset: player?.client?.ps?.gunoffset ?? ZERO_VEC3,
+        gunangles: player?.client?.ps?.gunangles ?? ZERO_VEC3,
         gunindex: 0,
         gun_frame: player?.client?.gun_frame ?? 0,
         rdflags: player?.client?.rdflags ?? 0,
@@ -436,16 +442,29 @@ export function createGame(
   const hookRegistry = new ScriptHookRegistry();
 
   /**
-   * ClientThink's Pmove: the full player move (gravity, jump, duck, step, slide, water)
-   * from runPmove, traced through the server world as the player's box.
+   * ClientThink (p_client.cpp): latch the buttons, run the player move from the client's pmove
+   * state (gravity, jump, duck, step, slide, water, the view from the usercmd plus delta_angles),
+   * take falling damage, touch what the move ran into, then fire from where the move ended.
    */
-  const runPlayerMove = (player: Entity, command: UserCommand) => {
+  const clientThink = (player: Entity, command: UserCommand) => {
     const client = player.client;
-    const pmType: PmType = player.deadflag ? PmType.Dead : (client?.pm_type ?? PmType.Normal);
+    latchButtons(player, command.buttons ?? 0);
+    if (!client) return;
+
+    // set up for pmove
+    if (player.movetype === MoveType.Noclip) client.pm_type = PmType.NoClip;
+    else if (player.modelindex !== MODELINDEX_PLAYER) client.pm_type = PmType.Gib;
+    else if (player.deadflag) client.pm_type = PmType.Dead;
+    else client.pm_type = PmType.Normal;
+
+    // PGM trigger_gravity support
+    const pmGravity = Math.trunc(-gravity.z * (player.gravity || 1));
+    const delta = client.delta_angles ?? ZERO_VEC3;
+    const pmoveKey = JSON.stringify([player.origin, player.velocity, client.pm_type, client.pm_flags, client.pm_time, pmGravity, delta, player.viewheight]);
     const state: PmoveState = {
-      pmType,
-      pmFlags: client?.pm_flags ?? 0,
-      pmTime: client?.pm_time ?? 0,
+      pmType: client.pm_type,
+      pmFlags: client.pm_flags ?? 0,
+      pmTime: client.pm_time ?? 0,
       origin: player.origin,
       velocity: player.velocity,
       angles: player.angles,
@@ -461,12 +480,15 @@ export function createGame(
         angles: command.angles,
         msec: command.msec,
       },
-      delta_angles: ZERO_VEC3,
-      gravity: -gravity.z,
+      delta_angles: delta,
+      gravity: pmGravity,
       mins: player.mins,
       maxs: player.maxs,
+      // the state was changed since the last move (a spawn, a push, a teleport)
+      snapInitial: client.old_pmove !== pmoveKey,
     };
 
+    // perform a pmove
     const next = runPmove(state, {
       // p_move.cpp passes its own mask for the ladder probe and the water checks.
       trace: (start, end, mins, maxs, mask) => {
@@ -485,38 +507,51 @@ export function createGame(
       pointcontents: (point) => pointcontents(point),
     });
 
+    P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities);
+
     player.origin = next.origin;
     player.velocity = next.velocity;
+
+    // save results of pmove
+    client.pm_flags = next.pmFlags;
+    client.pm_type = next.pmType;
+    client.pm_time = next.pmTime ?? 0;
     player.mins = next.mins;
     player.maxs = next.maxs;
-    player.viewheight = next.viewHeight;
+    client.cmd_angles = { ...command.angles };
+
+    if (next.jumpSound && !(next.pmFlags & PmFlag.OnLadder)) entities.sound(player, 2, '*jump1.wav', 1, 1, 0); // CHAN_VOICE
+
+    player.viewheight = Math.trunc(next.viewHeight);
     player.waterlevel = next.waterlevel;
     player.watertype = next.watertype;
-    // The body turns with the view's yaw only, as ClientThink does.
-    player.angles = { x: 0, y: command.angles.y, z: 0 };
+    player.groundentity = (next.groundEntity as Entity | undefined) ?? null;
+    if (player.groundentity) player.groundentity_linkcount = player.groundentity.linkcount;
 
-    if (client) {
-      client.pm_flags = next.pmFlags;
-      client.pm_type = next.pmType;
-      client.pm_time = next.pmTime ?? 0;
-      // The full view (pitch included) is what aim and the camera use.
-      client.v_angle = { ...command.angles };
+    const ps = viewState(client);
+    if (player.deadflag) {
+      ps.viewangles = { x: -15, y: client.killer_yaw ?? 0, z: 40 };
+    } else {
+      client.v_angle = { ...next.viewAngles };
+      ps.viewangles = { ...next.viewAngles };
     }
+    client.old_pmove = JSON.stringify([player.origin, player.velocity, client.pm_type, client.pm_flags, client.pm_time, pmGravity, delta, player.viewheight]);
+
     // Through the entity system, so its fallback grid moves with the player too.
     entities.linkentity(player);
 
-    // ClientThink: set off the triggers the player is in, then touch what the move ran into.
-    if (pmType !== PmType.NoClip) entities.touchTriggers(player);
+    // PGM trigger_gravity support
+    player.gravity = 1;
+
+    if (player.movetype !== MoveType.Noclip) entities.touchTriggers(player);
+
+    // touch other objects
     for (const tr of next.touch ?? []) {
       const other = tr.ent as Entity | undefined;
       if (other && other.touch) other.touch(other, player, null, null);
     }
-  };
 
-  /** ClientThink: latch the buttons, move, then fire from where the move ended. */
-  const clientThink = (player: Entity, command: UserCommand) => {
-    latchButtons(player, command.buttons ?? 0);
-    runPlayerMove(player, command);
+    // fire weapon from final position if needed
     fireFromUsercmd(player, entities);
   };
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
@@ -608,7 +643,7 @@ export function createGame(
        };
 
        player.pain = (self, other, kick, damage) => {
-           player_pain(self, other, kick, damage);
+           player_pain(self, other, kick, damage, entities.timeSeconds);
        };
 
        player.think = (self) => {
@@ -617,34 +652,84 @@ export function createGame(
        player.nextthink = entities.timeSeconds + 0.1;
        entities.scheduleThink(player, player.nextthink);
 
+       // ClientBegin ends with the player's view built once.
+       ClientEndServerFrame(player, entities);
        return player;
     },
     respawn(ent: Entity): void {
        if (!ent.client) return;
 
+       // PutClientInServer: clear velocity, find a spawn point, then the entity and the view.
+       ent.velocity = { x: 0, y: 0, z: 0 };
        const spawnPoint = SelectSpawnPoint(entities);
-       ent.classname = 'player';
        // SelectSpawnPoint: a deathmatch spot is 9 units above its origin, a single-player one at it.
-       ent.origin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch ? 9 : 0) } : { x: 0, y: 0, z: 0 };
-       ent.angles = spawnPoint ? { ...spawnPoint.angles } : { x: 0, y: 0, z: 0 };
-       ent.health = 100;
+       const spawnOrigin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch ? 9 : 0) } : { x: 0, y: 0, z: 0 };
+       const spawnAngles = spawnPoint ? { ...spawnPoint.angles } : { x: 0, y: 0, z: 0 };
+
+       // clear everything but the persistant data (the port keeps the inventory on the client)
+       const client = ent.client;
+       client.ps = createPlayerViewState();
+       client.kick = undefined;
+       client.bobtime = 0;
+       client.fall_time = 0;
+       client.fall_value = 0;
+       client.v_dmg_time = 0;
+       client.slow_view_angles = [0, 0, 0];
+       client.anim_duck = false;
+       client.anim_run = false;
+       client.old_pmove = undefined;
+       client.oldviewangles = { x: 0, y: 0, z: 0 };
+       client.oldvelocity = { x: 0, y: 0, z: 0 };
+       client.pm_flags = 0;
+       client.pm_time = 0;
+       client.pm_type = 0;
+       client.cmd_angles ??= { x: 0, y: 0, z: 0 };
+
+       // clear entity values
+       ent.groundentity = null;
        ent.takedamage = true;
        ent.movetype = MoveType.Walk;
        ent.viewheight = 22;
+       ent.classname = 'player';
+       ent.mass = 200;
+       ent.solid = Solid.BoundingBox;
+       ent.deadflag = 0; // Alive
+       ent.air_finished = entities.timeSeconds + 12;
        ent.clipmask = MASK_PLAYERSOLID;
+       ent.health = 100;
+       ent.waterlevel = 0;
+       ent.watertype = 0;
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
        ent.mins = { x: -16, y: -16, z: -24 };
        ent.maxs = { x: 16, y: 16, z: 32 };
-       ent.solid = Solid.BoundingBox;
-       ent.deadflag = 0; // Alive
-       ent.modelindex = engine.modelIndex?.('players/male/tris.md2') || 0; // Ensure model is set
+       client.fov = 90;
+
+       // clear entity state values: the player model is the one the skin names
+       ent.effects = 0;
+       ent.modelindex = MODELINDEX_PLAYER;
+       ent.modelindex2 = MODELINDEX_PLAYER; // custom gun model
+       ent.frame = 0;
+
+       // PutClientOnSpawnPoint
+       ent.origin = { ...spawnOrigin, z: spawnOrigin.z + 1 }; // make sure off ground
+       ent.old_origin = { ...ent.origin };
+       // set the delta angle
+       client.delta_angles = {
+         x: spawnAngles.x - client.cmd_angles.x,
+         y: spawnAngles.y - client.cmd_angles.y,
+         z: spawnAngles.z - client.cmd_angles.z,
+       };
+       ent.angles = { ...spawnAngles, x: spawnAngles.x / 3 };
+       client.ps.viewangles = { ...ent.angles };
+       client.v_angle = { ...ent.angles };
+       P_AssignClientSkinnum(ent);
 
        // Reset client state
        ent.client.damage_alpha = 0;
        ent.client.damage_blend = [0, 0, 0];
        ent.client.anim_priority = 0;
        ent.client.anim_end = 0;
-       ent.frame = 0; // Stand
+       ent.client.anim_time = 0;
        ent.client.damage_indicators = []; // Clear indicators
        // PutClientInServer's ChangeWeapon: raise the held weapon from its first frame.
        ent.client.weaponstate = WeaponStateEnum.WEAPON_ACTIVATING;
@@ -654,6 +739,7 @@ export function createGame(
        ent.client.weapon_fire_buffered = false;
        ent.client.weapon_thunk = false;
        ent.client.newWeapon = undefined;
+       P_ChangeWeaponAnimation(ent);
 
        // Reset Inventory for Deathmatch (or initial spawn)
        if (deathmatch) {
