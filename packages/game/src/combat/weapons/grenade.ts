@@ -61,7 +61,7 @@ export function grenadeThink(player: Entity, sys: EntitySystem) {
 
             if (held) {
                 const dmg = 120;
-                T_RadiusDamage([ent] as any, ent as any, ent as any, dmg, ent as any, 120, DamageFlags.NONE, DamageMod.GRENADE, game.time, {}, game.multicast);
+                T_RadiusDamage([ent] as any, ent as any, ent as any, dmg, ent as any, 120, DamageFlags.NONE, DamageMod.GRENADE, game.time, { sys: game.entities }, game.multicast);
                 game.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.GRENADE_EXPLOSION, ent.origin);
             } else {
                 let heldTime = 0;

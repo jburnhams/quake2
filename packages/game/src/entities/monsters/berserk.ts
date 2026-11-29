@@ -243,7 +243,9 @@ function fire_hit(self: Entity, aim: Vec3, damage: number, kick: number, context
     DamageFlags.NONE,
     DamageMod.UNKNOWN,
     context.timeSeconds,
-    context.multicast.bind(context)
+    context.multicast.bind(context),
+    undefined,
+    context,
   );
   return true;
 }
@@ -328,7 +330,7 @@ function T_SlamRadiusDamage(inflictor: Entity, attacker: Entity, damage: number,
 
     const dir = normalizeVec3(subtractVec3(ent.origin, inflictor.origin));
 
-    T_Damage(ent as any, inflictor as any, attacker as any, dir, ent.origin, dir, points, k, DamageFlags.RADIUS, DamageMod.UNKNOWN, context.timeSeconds, context.multicast.bind(context));
+    T_Damage(ent as any, inflictor as any, attacker as any, dir, ent.origin, dir, points, k, DamageFlags.RADIUS, DamageMod.UNKNOWN, context.timeSeconds, context.multicast.bind(context), undefined, context);
 
     // Kick upwards
     if (ent.client) {

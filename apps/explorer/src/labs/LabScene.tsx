@@ -33,7 +33,7 @@ import type { BspMap } from '@quake2ts/formats/bsp';
 import { traceBox, type CollisionModel } from '@quake2ts/shared/bsp/collision';
 import { MASK_SOLID } from '@quake2ts/shared/bsp/contents';
 import { useLibrary } from '../library/context';
-import { clipEye, describeOrbit, dragOrbit, keyOrbit, orbitEye, zoomOrbit, type Orbit, type Vec } from './orbit';
+import { clipEye, describeOrbit, dragOrbit, flyOrbit, keyOrbit, orbitEye, zoomOrbit, type Orbit, type Vec } from './orbit';
 
 /** A colour for the lab's lines, 0 to 1 per channel. */
 export type LineColour = { r: number; g: number; b: number; a: number };
@@ -142,11 +142,16 @@ export interface LabSceneProps {
   particles?: readonly SceneParticle[];
   /** Dynamic lights to light the world with this frame. */
   lights?: readonly SceneLight[];
+  /**
+   * A free camera (with standAt): W, A, S, D, Q and E fly the eye through the level, on top of
+   * dragging and the arrow keys to look round.
+   */
+  fly?: boolean;
   /** Told of every turn of the camera (a drag, a key, a new home), so a lab can show the way it faces elsewhere. */
   onTurn?: (orbit: Orbit) => void;
 }
 
-export function LabScene({ label, shows, legend, map, model, home, draw, standAt = false, portals = NO_PORTALS, lightStyles = NO_STYLES, timeSeconds = 0, look = 'lit', entities, follow, particles, lights, onTurn }: LabSceneProps) {
+export function LabScene({ label, shows, legend, map, model, home, draw, standAt = false, portals = NO_PORTALS, lightStyles = NO_STYLES, timeSeconds = 0, look = 'lit', entities, follow, particles, lights, fly = false, onTurn }: LabSceneProps) {
   const { library } = useLibrary();
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const [state, setState] = React.useState<SceneState>({ status: 'loading' });
@@ -173,7 +178,9 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
         const renderer = createRenderer(gl);
         const world = renderer.uploadWorld(prepared);
         const camera = new Camera(canvas.width || 1, canvas.height || 1);
-        camera.fov = 75;
+        // As far as id's GL renderer draws (R_SetupGL: zFar 4096); the camera's own 1000 cut off a
+        // big room's far wall, and the frustum culled every leaf past it.
+        camera.setPerspective(75, (canvas.width || 1) / (canvas.height || 1), 0.1, 4096);
         // The lab's own particles: it places every one each frame, so nothing here moves them.
         const own = new ParticleSystem(4096, new RandomGenerator({ seed: 1 }));
         setState({ status: 'ready', scene: { gl, renderer, world, camera, particles: own } });
@@ -305,7 +312,7 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (standAt && ['+', '=', '-', '_'].includes(e.key)) return;
-    const next = keyOrbit(orbit, e.key, home);
+    const next = (fly && !e.ctrlKey && !e.metaKey && !e.altKey ? flyOrbit(orbit, e.key, e.shiftKey) : null) ?? keyOrbit(orbit, e.key, home);
     if (!next) return;
     e.preventDefault();
     setOrbit(next);
@@ -325,7 +332,9 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
             tabIndex={0}
             role="img"
             aria-label={
-              standAt
+              fly
+                ? `${shows} ${describeOrbit(view, true)} W, A, S and D fly, Q and E go down and up, Shift goes faster; drag or the arrow keys look around, 0 to go back.`
+                : standAt
                 ? `${shows} ${describeOrbit(view, true)} Drag or use the arrow keys to look around, 0 to go back.`
                 : `${shows} ${describeOrbit(view)} Drag or use the arrow keys to turn, Control and the wheel or plus and minus to zoom, 0 to go back.`
             }

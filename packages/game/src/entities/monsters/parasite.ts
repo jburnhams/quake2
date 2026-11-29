@@ -252,6 +252,9 @@ function parasite_drain_attack(self: Entity, context: EntitySystem): void {
     DamageFlags.NO_KNOCKBACK,
     DamageMod.UNKNOWN,
     context.timeSeconds,
+    undefined,
+    undefined,
+    context,
   );
 
   // Heal self

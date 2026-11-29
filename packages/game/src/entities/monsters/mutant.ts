@@ -110,6 +110,9 @@ function mutant_swing(self: Entity, damage: number, context: EntitySystem): void
       0,
       DamageMod.UNKNOWN,
       context.timeSeconds,
+      undefined,
+      undefined,
+      context,
   );
 }
 

@@ -97,7 +97,7 @@ export function selectSplitPlane(
     for (const side of brush.sides) {
       if (!side.winding || side.bevel) continue;
 
-      const planeNum = side.planeNum;
+      const planeNum = planeSet.positive(side.planeNum);
       if (usedPlanes.has(planeNum)) continue;
       if (testedPlanes.has(planeNum)) continue;
       testedPlanes.add(planeNum);

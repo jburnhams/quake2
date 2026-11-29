@@ -4,6 +4,20 @@ import type { TreeElement, TreeNode } from '../compiler/tree.js';
 import type { CompilePlane, CompileFace } from '../types/compile.js';
 import type { BspTexInfo } from '../types/bsp.js';
 import { isInShadow } from './trace.js';
+import { windingPlane } from '@quake2ts/shared';
+
+/**
+ * The way a face looks out: its plane's normal, turned round for a face on the back of its plane
+ * (qbsp's face->side). Lighting from the plane's normal alone nudged a back face's samples into
+ * the solid behind it and lit it from the wrong side, so it came out black.
+ */
+export function faceNormal(face: CompileFace, planes: CompilePlane[]): Vec3 {
+  const n = planes[face.planeNum]!.normal;
+  if (face.side === 1) return { x: -n.x, y: -n.y, z: -n.z } as Vec3;
+  if (face.side === 0 || face.winding.numPoints < 3) return n;
+  const w = windingPlane(face.winding).normal;
+  return dotVec3(w, n) < 0 ? ({ x: -n.x, y: -n.y, z: -n.z } as Vec3) : n;
+}
 import { LightmapInfo, generateSamplePoints } from './lightmap.js';
 
 export interface LightSample {
@@ -147,7 +161,7 @@ export function lightFaceStyles(
   planes: CompilePlane[]
 ): Map<number, LightSample[]> {
   const points = generateSamplePoints(face, lightmapInfo, texInfo, planes);
-  const normal = planes[face.planeNum].normal;
+  const normal = faceNormal(face, planes);
 
   // Q2 nudges sample points slightly off the face to avoid self-shadowing
   const NUDGE_EPSILON = 1.0; // 1 unit in Q2
@@ -196,7 +210,7 @@ export function lightFace(
 ): LightSample[] {
   const samples: LightSample[] = [];
   const points = generateSamplePoints(face, lightmapInfo, texInfo, planes);
-  const normal = planes[face.planeNum].normal;
+  const normal = faceNormal(face, planes);
 
   const NUDGE_EPSILON = 1.0;
 

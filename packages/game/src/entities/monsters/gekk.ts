@@ -131,7 +131,7 @@ function gekk_hit_left(self: Entity, context: EntitySystem): void {
 
     if (dist <= range) {
          context.engine.sound?.(self, 0, 'gek/gk_atck2.wav', 1, 1, 0);
-         T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, damage, 0, DamageMod.UNKNOWN, context.timeSeconds);
+         T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, damage, 0, DamageMod.UNKNOWN, context.timeSeconds, undefined, undefined, context);
     } else {
          context.engine.sound?.(self, 0, 'gek/gk_atck1.wav', 1, 1, 0);
     }
@@ -146,7 +146,7 @@ function gekk_hit_right(self: Entity, context: EntitySystem): void {
 
     if (dist <= range) {
          context.engine.sound?.(self, 0, 'gek/gk_atck3.wav', 1, 1, 0);
-         T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, damage, 0, DamageMod.UNKNOWN, context.timeSeconds);
+         T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, damage, 0, DamageMod.UNKNOWN, context.timeSeconds, undefined, undefined, context);
     } else {
          context.engine.sound?.(self, 0, 'gek/gk_atck1.wav', 1, 1, 0);
     }
@@ -160,7 +160,7 @@ function gekk_bite(self: Entity, context: EntitySystem): void {
     const dist = lengthVec3(dir);
 
     if (dist <= range) {
-        T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, 0, 0, DamageMod.UNKNOWN, context.timeSeconds);
+        T_Damage(self.enemy as any, self as any, self as any, normalizeVec3(dir), self.enemy.origin, ZERO_VEC3, damage, 0, 0, DamageMod.UNKNOWN, context.timeSeconds, undefined, undefined, context);
     }
 }
 

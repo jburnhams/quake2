@@ -64,6 +64,14 @@ can be linked.
   with latency, jitter and loss, on the port's NetChan and runPmove arranged as id's client and
   server are (`simulate.ts`: three commands a packet, net_drop, CL_PredictMovement,
   CL_CheckPredictionError), with a packet strip and id's code beside the port's.
+- `src/labs/monsters/`: the monsters lab (`/labs/monsters`): an arena compiled in the browser
+  (`buildArena` from bsp-tools: floor, walls, a ring of pillars, lights) and the real game run on it
+  through `LocalHost` (`run.ts`), with a roster of monsters held in the URL (`roster.ts`: kind, place,
+  facing, health and scale multipliers, ambush, arrival time), a player who stands, fights back or
+  circles, and the AI's senses (g_ai.cpp's sight and alert ranges, view cone, hearing) and the
+  rerelease's ai_movement_disabled and ai_damage_scale on sliders. Cameras: from above, a free camera
+  flown with the keys (`LabScene fly`), through any monster's or the player's eyes, or behind them.
+  id's FindTarget, G_MonsterSourceVisible and infront beside the port's.
 - `src/labs/pvs/`: the visibility lab (`/labs/pvs`): demo1 from above, each floor filled by what
   the renderer does with it from an eye held in the URL (its own cluster, drawn, cut off by the shut
   door's area portal, or outside the PVS), by the engine's own culling (`pvs.ts`); a click on a floor

@@ -65,7 +65,8 @@ export function firePlasmaBeam(game: GameExports, player: Entity, inventory: Pla
             DamageFlags.ENERGY,
             DamageMod.HEATBEAM,
             game.time,
-            game.multicast
+            game.multicast,
+            { sys: game.entities },
         );
     }
 

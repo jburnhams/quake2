@@ -14,6 +14,7 @@ import {
   createGame,
   createLocalPlayerClient,
   spawnEntitiesFromText,
+  spawnEntityFromDictionary,
   type Entity,
   type GameExports,
   type GameImports,
@@ -34,6 +35,11 @@ export interface LocalHostOptions {
   readonly deathmatch?: boolean;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
   readonly entityString?: (raw: string) => string;
+  /**
+   * Runs once the game is made and before the map's entities spawn, so settings a lab changes on
+   * the game (its AI senses, ai_movement_disabled) hold from the first frame.
+   */
+  readonly beforeSpawn?: (game: GameExports) => void;
   readonly onWarning?: (message: string) => void;
 }
 
@@ -191,6 +197,7 @@ export class LocalHost {
     game.entities.reserveClientSlots(1);
     game.init(0);
     world.setWorldEntity(game.entities.world);
+    this.options.beforeSpawn?.(game);
 
     const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;
     const spawned = spawnEntitiesFromText(raw, {
@@ -212,6 +219,20 @@ export class LocalHost {
     // Deathmatch: the local client connects and begins as a deathmatch player.
     if (this.options.deathmatch) game.clientBegin(createLocalPlayerClient());
     return this.current;
+  }
+
+  /**
+   * ED_CallSpawn for one entity in the running game, as the map's entities were spawned (a
+   * monster dropped into the level part way through). Returns null when its classname has no
+   * spawn function or the spawn function freed it.
+   */
+  spawn(dictionary: Readonly<Record<string, string>>): Entity | null {
+    const { game } = this.map;
+    return spawnEntityFromDictionary({ ...dictionary }, {
+      registry: { get: (classname: string) => game.entities.getSpawnFunction(classname) } as never,
+      entities: game.entities,
+      onWarning: this.options.onWarning,
+    });
   }
 
   /** The effect events since the last call, oldest first; the queue is emptied. */

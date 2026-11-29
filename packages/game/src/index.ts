@@ -14,6 +14,7 @@ export * from './entities/index.js';
 export * from './entities/templates.js';
 export * from './ai/index.js';
 export * from './ai/noise.js';
+export { visible as aiVisible, range_to } from './ai/g_ai.js';
 
 const ZERO_VEC3: Vec3 = { x: 0, y: 0, z: 0 } as const;
 

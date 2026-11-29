@@ -2,6 +2,33 @@ export const RANGE_MELEE = 20; // bboxes basically touching
 export const RANGE_NEAR = 440;
 export const RANGE_MID = 940;
 
+/**
+ * The numbers a monster's senses are made of (g_ai.cpp), kept per game so a lab can change them
+ * one at a time. The defaults are id's: in id's code each is a literal, so a game that never
+ * touches them plays exactly as the rerelease does.
+ */
+export interface AiSenses {
+  /** G_MonsterSourceVisible: a player further than this is never seen (RANGE_MID). */
+  sightRange: number;
+  /** G_MonsterSourceVisible: a player who fired (show_hostile) wakes monsters this close without being seen (RANGE_NEAR). */
+  alertRange: number;
+  /** infront: the cosine a target must be above to be in front; -0.3 is a cone about 215 degrees wide. */
+  frontDot: number;
+  /** infront: the same for an ambush monster that has not had an enemy yet (a narrower cone). */
+  ambushFrontDot: number;
+  /** FindTarget: a noise further than this is not heard ("too far to hear"). */
+  hearingRange: number;
+}
+
+/** id's values: every monster in the rerelease senses with these. */
+export const ID_AI_SENSES: Readonly<AiSenses> = {
+  sightRange: RANGE_MID,
+  alertRange: RANGE_NEAR,
+  frontDot: -0.3,
+  ambushFrontDot: 0.15,
+  hearingRange: 1000,
+};
+
 export const FL_NOTARGET = 1 << 5;
 export const FL_NOVISIBLE = 1 << 24; // super invisibility
 export const SPAWNFLAG_MONSTER_AMBUSH = 1 << 0;

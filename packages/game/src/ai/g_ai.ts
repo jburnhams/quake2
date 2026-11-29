@@ -28,7 +28,7 @@ import { Entity, ServerFlags, Solid } from '../entities/entity.js';
 import { EntityFlags } from '../entities/enums.js';
 import type { EntitySystem } from '../entities/system.js';
 import { G_PickTarget } from '../entities/utils.js';
-import { AIFlags, AttackState, RANGE_MELEE, RANGE_MID, RANGE_NEAR, SPAWNFLAG_MONSTER_AMBUSH } from './constants.js';
+import { AIFlags, AttackState, ID_AI_SENSES, RANGE_MELEE, RANGE_MID, RANGE_NEAR, SPAWNFLAG_MONSTER_AMBUSH, type AiSenses } from './constants.js';
 import { FacingIdeal, M_ChangeYaw, M_MoveToGoal, M_walkmove, SV_CloseEnough, vectoyaw } from './m_move.js';
 
 const MAX_SIDESTEP = 8;
@@ -114,7 +114,7 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
 
     // if we're touching them, allow to pass through
     if (!boxesIntersect(self.absmin, self.absmax, player.absmin, player.absmax)) {
-      if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player)) || !visible(self, player, sys)) continue;
+      if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) continue;
     }
     visiblePlayers.push(player);
   }
@@ -314,14 +314,14 @@ export function visible(self: Entity, other: Entity, sys: EntitySystem, throughG
   return tr.fraction === 1 || tr.ent === other;
 }
 
-/** infront: within the monster's cone of vision. */
-export function infront(self: Entity, other: Entity): boolean {
+/** infront: within the monster's cone of vision (id's cone unless `senses` widens or narrows it). */
+export function infront(self: Entity, other: Entity, senses: Readonly<AiSenses> = ID_AI_SENSES): boolean {
   const { forward } = angleVectors(self.angles);
   const dot = dotVec3(normalizeVec3(sub(other.origin, self.origin)), forward);
 
   // [Paril-KEX] an ambush monster has a narrower cone, unless it already had an enemy.
-  if (self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH && !self.monsterinfo.trail_time && !self.enemy) return dot > 0.15;
-  return dot > -0.3;
+  if (self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH && !self.monsterinfo.trail_time && !self.enemy) return dot > senses.ambushFrontDot;
+  return dot > senses.frontDot;
 }
 
 /** HuntTarget */
@@ -422,10 +422,11 @@ function AI_GetSoundClient(self: Entity, direct: boolean, sys: EntitySystem): En
 /** Monsters woken by a player another monster saw, if close enough; they need not see it. */
 function sourceVisible(self: Entity, client: Entity, sys: EntitySystem): boolean {
   const r = range_to(self, client);
-  if (r > RANGE_MID) return false;
+  const senses = sys.aiSenses ?? ID_AI_SENSES;
+  if (r > senses.sightRange) return false;
   return (
-    (r <= RANGE_NEAR && client.show_hostile >= sys.timeSeconds && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH)) ||
-    (visible(self, client, sys) && (r <= RANGE_MELEE || !!(self.monsterinfo.aiflags & AIFlags.ThirdEye) || infront(self, client)))
+    (r <= senses.alertRange && client.show_hostile >= sys.timeSeconds && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH)) ||
+    (visible(self, client, sys) && (r <= RANGE_MELEE || !!(self.monsterinfo.aiflags & AIFlags.ThirdEye) || infront(self, client, senses)))
   );
 }
 
@@ -537,7 +538,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     }
 
     const temp = sub(client.origin, self.origin);
-    if (len(temp) > 1000) return false; // too far to hear
+    if (len(temp) > (sys.aiSenses ?? ID_AI_SENSES).hearingRange) return false; // too far to hear
 
     // (the C also checks gi.AreasConnected here; area portals are not ported yet)
 
@@ -815,7 +816,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
     recordSighting(self, sys);
   }
 
-  enemy_infront = infront(self, enemy);
+  enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
   enemy_yaw = vectoyaw(sub(enemy.origin, self.origin));
 
   // PMM - the monster's checkattack runs before run_missile/melee, so they can attack while

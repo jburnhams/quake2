@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@quake2ts/bsp-tools": "workspace:*",
     "@quake2ts/cgame": "workspace:*",
     "@quake2ts/client": "workspace:*",
     "@quake2ts/engine": "workspace:*",

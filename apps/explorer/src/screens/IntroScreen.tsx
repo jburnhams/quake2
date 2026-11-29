@@ -118,6 +118,12 @@ export function IntroScreen() {
             title="Visibility lab"
             description="Click anywhere on demo1 to see what the renderer draws from there, and the doors that cut off the rest."
           />
+          <LinkCard
+            as="h2"
+            to="/labs/monsters"
+            title="Monsters lab"
+            description="Put monsters in an open arena, turn their senses and the player up or down, and watch the game's own AI hunt and fight, from above or through any of their eyes."
+          />
           <LinkCard as="h2" href={REPO} title="Source" description="The code, the plan, and the tests that hold each piece to the original." />
         </LinkCardList>
 

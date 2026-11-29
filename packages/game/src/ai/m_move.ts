@@ -424,6 +424,11 @@ const boxesIntersect = (amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3) =>
 
 /** M_MoveToGoal: steps toward goalentity, going round what is in the way. */
 export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void {
+  if (sys.aiMovementDisabled) {
+    // mal: don't move, but still face toward target
+    if (!FacingIdeal(ent)) M_ChangeYaw(ent, sys);
+    return;
+  }
   const goal = ent.goalentity;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
   if (!goal) return;
@@ -488,6 +493,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
 
 /** M_walkmove: one step along a yaw, if the monster is on the ground (or flies or swims). */
 export function M_walkmove(ent: Entity, yaw: number, dist: number, sys: EntitySystem): boolean {
+  if (sys.aiMovementDisabled) return false;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return false;
   const rad = (yaw * Math.PI * 2) / 360;
   const move = { x: Math.cos(rad) * dist, y: Math.sin(rad) * dist, z: 0 };
@@ -500,6 +506,7 @@ export { AttackState };
 
 /** ai_check_move: could the monster step dist forward? Puts it back either way. */
 export function ai_check_move(self: Entity, dist: number, sys: EntitySystem): boolean {
+  if (sys.aiMovementDisabled) return false;
   const yaw = Math.fround((self.angles.y * Math.PI * 2) / 360);
   const move = { x: Math.fround(Math.cos(yaw) * dist), y: Math.fround(Math.sin(yaw) * dist), z: 0 };
   const oldOrigin = { ...self.origin };

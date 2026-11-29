@@ -333,6 +333,24 @@ describe('winding', () => {
       expect(plane.normal.z).toBeCloseTo(normal.z);
       expect(plane.dist).toBeCloseTo(10);
     });
+
+    it('derives the plane when the first three points are in a line', () => {
+      // A wall face after T-junction fixing: its first corner is followed by a point on the same
+      // edge. A plane from the first three points alone pointed nowhere in particular.
+      const w = createWinding(5);
+      w.points[0] = { x: 1024, y: 1024, z: 512 };
+      w.points[1] = { x: 1024, y: 1024, z: 0 };
+      w.points[2] = { x: 395, y: 1024, z: 0 };
+      w.points[3] = { x: -1024, y: 1024, z: 0 };
+      w.points[4] = { x: -1024, y: 1024, z: 512 };
+      const collinear = createWinding(5);
+      collinear.points = [w.points[1]!, w.points[2]!, w.points[3]!, w.points[4]!, w.points[0]!];
+      for (const v of [w, collinear]) {
+        const plane = windingPlane(v);
+        expect(plane.normal.y).toBeCloseTo(-1);
+        expect(plane.dist).toBeCloseTo(-1024);
+      }
+    });
   });
 
   describe('validation', () => {

@@ -78,11 +78,12 @@ describe('direct lighting', () => {
       };
 
       const winding: Winding = {
+        // Clockwise seen from above, as Quake winds a face that looks up its plane's normal.
         points: [
           { x: 0, y: 0, z: 0 } as Vec3,
-          { x: 32, y: 0, z: 0 } as Vec3,
+          { x: 0, y: 32, z: 0 } as Vec3,
           { x: 32, y: 32, z: 0 } as Vec3,
-          { x: 0, y: 32, z: 0 } as Vec3
+          { x: 32, y: 0, z: 0 } as Vec3
         ],
         numPoints: 4,
         maxPoints: 4

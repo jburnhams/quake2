@@ -13,6 +13,7 @@ import { LIGHT_PATH, LightLab } from './labs/light/LightLab';
 import { EFFECTS_PATH, EffectsLab } from './labs/effects/EffectsLab';
 import { SOUND_PATH, SoundLab } from './labs/sound/SoundLab';
 import { WATCH_PATH, WatchScreen } from './labs/demo/WatchScreen';
+import { MONSTERS_PATH, MonstersLab } from './labs/monsters/MonstersLab';
 
 /** The site's route tree: the intro at /, the explorer at /explore, the game at /play, the demo's recording at /watch, the movement lab at /labs/movement. The library sits above them all, so the demo downloads once. Shared by main.tsx and the tests (renderRoutes). */
 export const routes: RouteObject[] = [
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
       { path: LIGHT_PATH, element: <LightLab /> },
       { path: EFFECTS_PATH, element: <EffectsLab /> },
       { path: SOUND_PATH, element: <SoundLab /> },
+      { path: MONSTERS_PATH, element: <MonstersLab /> },
     ],
   },
 ];

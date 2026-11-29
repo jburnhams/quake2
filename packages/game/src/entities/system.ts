@@ -22,6 +22,7 @@ import { M_CheckGround } from '../ai/monsterStart.js';
 import { lengthVec3, subtractVec3, ServerCommand, RenderFx } from '@quake2ts/shared';
 import type { AnyCallback, CallbackRegistry } from './callbacks.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
+import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import { SpatialGrid } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
@@ -228,6 +229,14 @@ export class EntitySystem {
   readonly deathmatch: boolean;
   readonly skill: number;
   readonly coop: boolean;
+  /** The numbers monsters see and hear by (id's unless a lab changes them). */
+  aiSenses: AiSenses = { ...ID_AI_SENSES };
+  /** ai_movement_disabled: monsters turn but never step. */
+  aiMovementDisabled = false;
+  /** ai_damage_scale: damage to a monster is multiplied by this whole number. */
+  aiDamageScale = 1;
+  /** g_damage_scale: damage to anything else (the player) is multiplied by this whole number. */
+  damageScale = 1;
   /** game.spawnpoint: the targetname of the info_player_start the level was entered by ("" for none). */
   spawnpoint = '';
 

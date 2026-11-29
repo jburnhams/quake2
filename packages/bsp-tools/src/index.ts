@@ -16,3 +16,4 @@ export * from './compiler/faces.js';
 export * from './compiler/validation.js';
 export * from './compiler/portals.js';
 export * from './lighting/index.js';
+export * from './builder/arena.js';
