@@ -7,6 +7,7 @@ import { ITEMLIST, ItemId } from '../../../../src/items/itemlist.js';
 import { playerStats, STAT_PICKUP_STRING } from '../../../../src/player/hud.js';
 import { createPlayerInventory } from '../../../../src/inventory/index.js';
 import { ArmorType } from '../../../../src/combat/armor.js';
+import { P_RunMegaHealth } from '../../../../src/player/view.js';
 import { AmmoType } from '../../../../src/inventory/ammo.js';
 
 describe('Touch_Item', () => {
@@ -80,6 +81,22 @@ describe('Touch_Item', () => {
     Touch_Item(medkit, player, sys());
     expect(fired).toEqual([player]);
     expect(medkit.spawnflags & SPAWNFLAG_ITEM_TARGETS_USED).toBeTruthy();
+  });
+
+  it('wears single-player mega health off a point a second after five seconds (P_RunMegaHealth)', () => {
+    Touch_Item(item(ItemId.IT_HEALTH_MEGA), player, sys());
+    expect(player.health).toBe(200);
+    for (let i = 0; i < 200; i++) P_RunMegaHealth(player); // 5 s of 25 ms frames
+    expect(player.health).toBe(199);
+    for (let i = 0; i < 40; i++) P_RunMegaHealth(player);
+    expect(player.health).toBe(198);
+  });
+
+  it('tells the scripting hooks what was picked up', () => {
+    const picked: string[] = [];
+    Object.defineProperty(sys(), 'game', { configurable: true, value: { hooks: { onPickup: (_p: Entity, it: Entity) => picked.push(it.classname) } } });
+    Touch_Item(item(ItemId.IT_ARMOR_SHARD), player, sys());
+    expect(picked).toEqual(['item_armor_shard']);
   });
 
   it('is not picked up by the dead', () => {

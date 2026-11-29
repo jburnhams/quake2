@@ -101,6 +101,8 @@ export interface PlayerPersistentState {
     /** The userinfo string and handedness ClientUserinfoChanged keeps. */
     userinfo?: string;
     hand?: number;
+    /** Single player's mega health: until the next point wears off (P_RunMegaHealth), 0 for none. */
+    megahealth_time?: number;
 }
 
 import type { PlayerViewState, WeaponKick } from '../player/view.js';

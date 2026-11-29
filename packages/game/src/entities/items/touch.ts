@@ -96,12 +96,16 @@ const Pickup_Health: Pickup = (ent, other, sys) => {
   return true;
 };
 
-/** MegaHealth_think: in deathmatch, the mega health respawns 20 s after its holder is back to max. */
+/**
+ * MegaHealth_think: in deathmatch the mega health wears off its holder a point a second, and the
+ * item respawns 20 s after they are back to max.
+ */
 function megaHealthThink(self: Entity, sys: EntitySystem): void {
   const owner = self.owner;
   if (owner && owner.health > owner.max_health) {
     self.nextthink = sys.timeSeconds + 1;
     sys.scheduleThink(self, self.nextthink);
+    owner.health -= 1;
     return;
   }
   if (!(self.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(self, 20, sys);
@@ -247,6 +251,9 @@ export function Touch_Item(ent: Entity, other: Entity | null, sys: EntitySystem)
 
     // (an item's own noise_index is never set by the port's spawns, so the item's sound plays)
     if (item.pickup_sound) sys.sound(other, SoundChannel.Item, item.pickup_sound, 1, ATTN_NORM, 0);
+
+    // the port's scripting hook, as its own pickups call it (handleItemPickup)
+    (sys.game as { hooks?: { onPickup?(player: Entity, item: Entity): void } } | undefined)?.hooks?.onPickup?.(other, ent);
   }
 
   if (!(ent.spawnflags & SPAWNFLAG_ITEM_TARGETS_USED)) {

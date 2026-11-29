@@ -583,6 +583,21 @@ function setClientEvent(ent: Entity, fr: Frame, sys: EntitySystem): void {
   }
 }
 
+/** P_RunMegaHealth: single player's mega health wears off a point a second, once five seconds have passed. */
+export function P_RunMegaHealth(ent: Entity): void {
+  const pers = ent.client!.pers as { megahealth_time?: number } | undefined;
+  if (!pers?.megahealth_time) return;
+  if (ent.health <= ent.max_health) {
+    pers.megahealth_time = 0;
+    return;
+  }
+  pers.megahealth_time = Math.round((pers.megahealth_time - FRAME_TIME_MS / 1000) * 1000) / 1000;
+  if (pers.megahealth_time <= 0) {
+    ent.health--;
+    pers.megahealth_time = ent.health > ent.max_health ? 1 : 0;
+  }
+}
+
 /** ClientEndServerFrame */
 export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
@@ -591,6 +606,9 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
 
   // check goals
   G_PlayerNotifyGoal(ent, sys);
+
+  // mega health
+  P_RunMegaHealth(ent);
 
   // If the end of unit layout is displayed, don't give the player any normal movement attributes
   const level = sys.level as { intermissiontime?: number; intermission_eou?: boolean } | undefined;
