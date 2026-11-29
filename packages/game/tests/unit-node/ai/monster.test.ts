@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { createDefaultSpawnRegistry } from '../../../src/entities/spawn.js';
 import { createTestContext, createMonsterEntityFactory, spawnEntity, createMonsterMoveFactory, createMonsterInfoFactory } from '@quake2ts/test-utils';
-import { monster_think } from '../../../src/ai/monster.js';
+import { monster_think, monsterThinkFor } from '../../../src/ai/monster.js';
 import { RenderFx } from '@quake2ts/shared';
 import { Entity } from '../../../src/entities/entity.js';
 
@@ -29,11 +29,15 @@ describe('Monster AI - Soldier', () => {
 
     spawnFunc(soldier, testContext);
 
-    expect(soldier.health).toBe(20);
-    expect(soldier.max_health).toBe(20);
+    // the shotgun soldier (SP_monster_soldier)
+    expect(soldier.health).toBe(30);
+    expect(soldier.max_health).toBe(30);
     expect(soldier.classname).toBe('monster_soldier');
-    expect(soldier.monsterinfo.current_move).toBeDefined();
-    expect(soldier.monsterinfo.current_move?.firstframe).toBe(0);
+    // standing, on a random frame of the stand (monster_start)
+    const move = soldier.monsterinfo.current_move!;
+    expect(move).toBeDefined();
+    expect(soldier.frame).toBeGreaterThanOrEqual(move.firstframe);
+    expect(soldier.frame).toBeLessThanOrEqual(move.lastframe);
   });
 
   it('advances frames in think', () => {
@@ -44,13 +48,14 @@ describe('Monster AI - Soldier', () => {
     spawnFunc(soldier, testContext);
 
     system.beginFrame(1.0);
-
-    expect(soldier.frame).toBe(0);
+    const move = soldier.monsterinfo.current_move!;
+    soldier.frame = move.firstframe;
 
     // The spawn's own think is walkmonster_start_go; monster_think animates once it has run.
+    soldier.think = monsterThinkFor(system);
     monster_think(soldier, system);
 
-    expect(soldier.frame).toBe(1);
+    expect(soldier.frame).toBe(move.firstframe + 1);
     expect(soldier.nextthink).toBeGreaterThan(soldier.timestamp);
   });
 
@@ -67,19 +72,21 @@ describe('Monster AI - Soldier', () => {
     soldier.frame = move.lastframe;
     soldier.monsterinfo.pausetime = Number.MAX_SAFE_INTEGER;
 
-    // M_MoveFrame: the frame after the last wraps to the first, and frames step at 10 Hz
-    // however often the monster thinks.
+    // M_MoveFrame: the frame after the last runs the move's endfunc (soldier_stand may pick
+    // another stand) and wraps to the first, and frames step at 10 Hz however often the monster thinks.
+    soldier.think = monsterThinkFor(system);
     system.beginFrame(1.0);
     monster_think(soldier, system);
-    expect(soldier.frame).toBe(move.firstframe);
+    const next = soldier.monsterinfo.current_move!;
+    expect(soldier.frame).toBe(next.firstframe);
 
     system.beginFrame(1.025);
     monster_think(soldier, system);
-    expect(soldier.frame).toBe(move.firstframe);
+    expect(soldier.frame).toBe(next.firstframe);
 
     system.beginFrame(1.1);
     monster_think(soldier, system);
-    expect(soldier.frame).toBe(move.firstframe + 1);
+    expect(soldier.frame).toBe(next.firstframe + 1);
   });
 });
 
@@ -128,6 +135,7 @@ describe('monster_think (Freeze Logic)', () => {
     });
 
     entity = spawnEntity(context, monsterData);
+    entity.think = monsterThinkFor(context);
   });
 
   it('should apply freeze effect and stop animation when frozen', () => {

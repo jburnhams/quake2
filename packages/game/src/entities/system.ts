@@ -753,6 +753,8 @@ export class EntitySystem {
    */
   /** Set by the game: ClientBeginServerFrame's per-frame client work. */
   beginClientFrame?: (ent: Entity) => void;
+  /** Set by the game: respawn(), for a dead player who pressed a button. */
+  respawnClient?: (ent: Entity) => void;
 
   runFrame(): void {
     const capacity = this.pool.capacity;

@@ -1,6 +1,6 @@
 import { M_CheckGround, M_droptofloor as dropToFloor } from './monsterStart.js';
 import { getClipMask } from '../physics/pusher.js';
-import { angleMod, degToRad, vectorToYaw, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
+import { angleMod, degToRad, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
 import type { Vec3 } from '@quake2ts/shared';
 import type { Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -20,6 +20,7 @@ export {
   SV_NewChaseDir,
   M_MoveToGoal,
 } from './m_move.js';
+import { vectoyaw as vectorToYaw } from './m_move.js';
 
 export type MutableVec3 = { x: number; y: number; z: number };
 

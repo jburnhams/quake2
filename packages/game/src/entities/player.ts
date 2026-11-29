@@ -9,7 +9,7 @@ import { ClientObituary } from '../combat/obituary.js';
 import {
     FRAME_death101, FRAME_death106,
     FRAME_death201, FRAME_death206,
-    FRAME_death301, FRAME_death306,
+    FRAME_death301, FRAME_death308,
     FRAME_crdeath1, FRAME_crdeath5,
     FRAME_pain101, FRAME_pain104,
     FRAME_pain201, FRAME_pain204,
@@ -23,7 +23,13 @@ import { checkPlayerFlagDrop } from '../modes/ctf/integration.js';
 import { EntityDamageFlags, DamageFlags } from '../combat/damageFlags.js';
 import { updateCtfScoreboard } from '../modes/ctf/scoreboard.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
-import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors, createRandomGenerator } from '@quake2ts/shared';
+import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors, createRandomGenerator, PmFlag, PmType, RenderFx, ATTN_NORM, SoundChannel } from '@quake2ts/shared';
+import { ServerFlags, EntityFlags, EntityEffects } from './entity.js';
+import { PlayerTrail_Destroy } from '../player/trail.js';
+import { ThrowGibs, VelocityForDamage } from './monsters/support.js';
+
+const CHAN_VOICE = SoundChannel.Voice;
+const CHAN_BODY = SoundChannel.Body;
 
 export function P_PlayerThink(ent: Entity, sys: EntitySystem) {
     if (!ent.client) return;
@@ -49,70 +55,167 @@ const fallbackRandom = createRandomGenerator();
 /** player_pain: the player's pain is handled at the end of the frame, in P_DamageFeedback. */
 export function player_pain(_self: Entity, _other: Entity | null, _kick: number, _damage: number, _now?: number, _sys?: EntitySystem) {}
 
-export function player_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: any, mod: DamageMod, sys?: EntitySystem) {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-    self.movetype = MoveType.Toss;
-    self.takedamage = false; // Can be gibbed? If dead, further damage usually gibs.
+/** LookAtKiller: the yaw the dead player's view turns to. */
+function LookAtKiller(self: Entity, inflictor: Entity | null, attacker: Entity | null, sys: EntitySystem): void {
+    const client = self.client!;
+    let dir: { x: number; y: number };
+    if (attacker && attacker !== sys.world && attacker !== self) {
+        dir = { x: Math.fround(attacker.origin.x - self.origin.x), y: Math.fround(attacker.origin.y - self.origin.y) };
+    } else if (inflictor && inflictor !== sys.world && inflictor !== self) {
+        dir = { x: Math.fround(inflictor.origin.x - self.origin.x), y: Math.fround(inflictor.origin.y - self.origin.y) };
+    } else {
+        client.killer_yaw = self.angles.y;
+        return;
+    }
+    // PMM - fixed to correct for pitch of 0
+    if (dir.x) client.killer_yaw = Math.fround(DEG_PER_RADIAN * Math.fround(Math.atan2(dir.y, dir.x)));
+    else if (dir.y > 0) client.killer_yaw = 90;
+    else if (dir.y < 0) client.killer_yaw = 270;
+    else client.killer_yaw = 0;
+}
+const DEG_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 
-    // CTF: Drop flag if carrying
-    if (sys) {
+/** ThrowClientHead: the player (or a body in the queue) becomes its head. */
+function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {
+    let gibname: string;
+    if (sys.rng.irandom(2) === 0) {
+        gibname = 'models/objects/gibs/head2/tris.md2';
+        self.skin = 1; // second skin is player
+    } else {
+        gibname = 'models/objects/gibs/skull/tris.md2';
+        self.skin = 0;
+    }
+    self.origin = { ...self.origin, z: self.origin.z + 32 };
+    self.frame = 0;
+    self.modelindex = sys.modelIndex(gibname);
+    self.mins = { x: -16, y: -16, z: 0 };
+    self.maxs = { x: 16, y: 16, z: 16 };
+
+    self.takedamage = true; // [Paril-KEX] allow takedamage so we get crushed
+    self.solid = Solid.Trigger; // [Paril-KEX] make 'trigger' so we still move but don't block shots/explode
+    self.svflags |= ServerFlags.DeadMonster;
+    self.effects = EntityEffects.Gib;
+    self.renderfx |= RenderFx.IrVisible;
+    self.sound = 0;
+    self.flags |= EntityFlags.NoKnockback | EntityFlags.NoDamageEffects;
+
+    self.movetype = MoveType.Bounce;
+    const vd = VelocityForDamage(damage, sys);
+    self.velocity = { x: Math.fround(self.velocity.x + vd.x), y: Math.fround(self.velocity.y + vd.y), z: Math.fround(self.velocity.z + vd.z) };
+
+    if (self.client) {
+        // bodies in the queue don't have a client anymore
+        self.client.anim_priority = ANIM_DEATH;
+        self.client.anim_end = self.frame;
+    } else {
+        self.think = undefined;
+        self.nextthink = 0;
+    }
+    sys.linkentity(self);
+}
+
+const DEATH_SOUNDS = ['*death1.wav', '*death2.wav', '*death3.wav', '*death4.wav'];
+
+/**
+ * player_die, from the rerelease p_client.cpp. Not ported: the deathmatch weapon toss and scores,
+ * coop's inventory and lives, and the Rogue spheres and trackers' pain daemons.
+ */
+export function player_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, _point: any, mod: DamageMod, sys?: EntitySystem) {
+    if (!sys) {
+        self.deadflag = DeadFlag.Dead;
+        return;
+    }
+    const client = self.client;
+    PlayerTrail_Destroy(self, sys);
+
+    self.avelocity = { x: 0, y: 0, z: 0 };
+    self.takedamage = true;
+    self.movetype = MoveType.Toss;
+    self.modelindex2 = 0; // remove linked weapon model
+    // (modelindex3, the linked ctf flag: the port keeps none on the entity)
+    self.angles = { x: 0, y: self.angles.y, z: 0 };
+    self.sound = 0;
+    if (client) client.weapon_sound = 0;
+    self.maxs = { ...self.maxs, z: -8 };
+    self.svflags |= ServerFlags.DeadMonster;
+
+    if (!self.deadflag && client) {
+        client.respawn_time = Math.round(sys.timeSeconds * 1000 + 1000) / 1000;
+        LookAtKiller(self, inflictor, attacker, sys);
+        client.pm_type = PmType.Dead;
+        ClientObituary(self, inflictor, attacker, mod, sys);
+        // ZOID
         checkPlayerFlagDrop(self, sys);
     }
+    sys.scriptHooks?.onPlayerDeath?.(self, inflictor, attacker, damage);
 
-    // Check for gibbing
-    if (self.health < -40 && sys) {
-        throwGibs(sys, self.origin, damage);
-        return; // No death anim if gibbed
+    // remove powerups
+    if (client) {
+        client.quad_time = 0;
+        client.invincible_time = 0;
+        client.breather_time = 0;
+        client.enviro_time = 0;
+        client.invisible_time = 0;
+        client.quadfire_time = 0;
+        client.double_time = 0;
+    }
+    self.flags &= ~EntityFlags.PowerArmor;
+
+    // if we've been killed by the tracker, GIB!
+    if (mod === DamageMod.TRACKER) {
+        self.health = -100;
+        damage = 400;
     }
 
-    // Death animation
-    if (self.client) {
-        self.client.anim_priority = ANIM_DEATH;
-        const r = (sys?.rng ?? fallbackRandom).frandom();
-        if (r < 0.33) {
-            self.frame = FRAME_death101;
-            self.client.anim_end = FRAME_death106;
-        } else if (r < 0.66) {
-            self.frame = FRAME_death201;
-            self.client.anim_end = FRAME_death206;
-        } else {
-            self.frame = FRAME_death301;
-            self.client.anim_end = FRAME_death306;
+    if (self.health < -40) {
+        if (!(self.flags & EntityFlags.NoGib)) {
+            sys.sound(self, CHAN_BODY, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+            // more meaty gibs for your dollar!
+            if (sys.deathmatch && self.health < -80) ThrowGibs(self, damage, [{ count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' }], sys);
+            ThrowGibs(self, damage, [{ count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' }], sys);
         }
-    } else {
-        self.frame = 0;
+        self.flags &= ~EntityFlags.NoGib;
+        ThrowClientHead(self, damage, sys);
+        if (client) {
+            client.anim_priority = ANIM_DEATH;
+            client.anim_end = 0;
+        }
+        self.takedamage = false;
+    } else if (!self.deadflag && client) {
+        // start a death animation
+        client.anim_priority = ANIM_DEATH;
+        if (client.pm_flags & PmFlag.Ducked) {
+            self.frame = FRAME_crdeath1 - 1;
+            client.anim_end = FRAME_crdeath5;
+        } else {
+            switch (sys.rng.irandom(3)) {
+                case 0:
+                    self.frame = FRAME_death101 - 1;
+                    client.anim_end = FRAME_death106;
+                    break;
+                case 1:
+                    self.frame = FRAME_death201 - 1;
+                    client.anim_end = FRAME_death206;
+                    break;
+                default:
+                    self.frame = FRAME_death301 - 1;
+                    client.anim_end = FRAME_death308;
+                    break;
+            }
+        }
+        sys.sound(self, CHAN_VOICE, DEATH_SOUNDS[sys.rng.irandom(DEATH_SOUNDS.length)]!, 1, ATTN_NORM, 0);
+        client.anim_time = 0;
     }
 
-    // Obituaries
-    if (sys) {
-        ClientObituary(self, inflictor, attacker, mod, sys);
-        sys.scriptHooks?.onPlayerDeath?.(self, inflictor, attacker, damage);
-    }
-
-    // Weapon drop (optional)
-
-    // Respawn logic?
-    // In SP, player death usually restarts level.
-    // We need `game` context to restart level?
+    self.deadflag = DeadFlag.Dead;
+    sys.linkentity(self);
 }
 
 export function player_think(self: Entity, sys: EntitySystem) {
     if (!self.client) return;
 
-    // Check for respawn if dead
+    // A dead player respawns from ClientBeginServerFrame (combat/weapons/think.ts).
     if (self.deadflag) {
-        // Wait for any button press
-        // Also ensure a minimum delay after death so they don't accidentally respawn instantly
-        // In Q2, there's usually a short delay or checks on specific buttons
-        if (self.client.buttons) {
-             // Try to respawn
-             if (sys.game && sys.game.respawn) {
-                 sys.game.respawn(self);
-                 return;
-             }
-        }
-
         // Continue animation or dead frame logic
         P_PlayerThink(self, sys);
 

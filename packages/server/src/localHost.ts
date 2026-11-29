@@ -9,7 +9,7 @@
  */
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
 import type { CollisionModel, UserCommand, Vec3 } from '@quake2ts/shared';
-import { inPHS, ServerCommand, type TempEntity } from '@quake2ts/shared';
+import { ConfigStringIndex, inPHS, ServerCommand, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
   createLocalPlayerClient,
@@ -62,6 +62,9 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
 export class LocalHost {
   private current: LoadedMap | null = null;
   private frameNumber = 0;
+  /** A frame has gone to the client since the map loaded, so the next one starts with G_PrepFrame. */
+  private sentFrame = false;
+  private settling = false;
   private timeMs = 0;
   private readonly configstrings = new Map<number, string>();
   /** Model names by index; index 1 is the world, then the submodels, as SV_SpawnServer lays them out. */
@@ -125,6 +128,7 @@ export class LocalHost {
     this.effects = [];
     this.frameNumber = 0;
     this.timeMs = 0;
+    this.sentFrame = false;
 
     let game: GameExports | null = null;
     const world = new World<Entity>({
@@ -198,8 +202,10 @@ export class LocalHost {
     this.current = { name, bsp, model, world, game, spawned: spawned.length };
 
     // SV_SpawnServer: run two frames to allow everything to settle, before any client is in.
+    this.settling = true;
     this.frame();
     this.frame();
+    this.settling = false;
 
     // Single player: the client connects and begins; spawnWorld puts the player at info_player_start.
     game.spawnWorld();
@@ -247,7 +253,11 @@ export class LocalHost {
     return i;
   }
 
+  /** A configstring, the model, sound and image lists among them (CS_MODELS, CS_SOUNDS, CS_IMAGES). */
   configstring(index: number): string | undefined {
+    if (index >= ConfigStringIndex.Models && index < ConfigStringIndex.Sounds) return this.models[index - ConfigStringIndex.Models] || undefined;
+    if (index >= ConfigStringIndex.Sounds && index < ConfigStringIndex.Images) return this.sounds[index - ConfigStringIndex.Sounds] || undefined;
+    if (index >= ConfigStringIndex.Images && index < ConfigStringIndex.Lights) return this.images[index - ConfigStringIndex.Images] || undefined;
     return this.configstrings.get(index);
   }
 
@@ -273,11 +283,15 @@ export class LocalHost {
     } as UserCommand;
     // The last frame has been sent, so its events are cleared (G_PrepFrame); then, as SV_Frame
     // does, the client's usercmds run (ClientThink) as its packets are read, then the game frame.
-    game.prepFrame();
+    // The settle frames of SV_SpawnServer are never sent, so the first frame keeps their events
+    // (a monster's first footstep).
+    if (this.sentFrame) game.prepFrame();
     const player = this.player;
     if (player) game.clientThink(player, command);
     beforeGameFrame?.();
-    return game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+    const result = game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+    this.sentFrame = !this.settling;
+    return result;
   }
 
   /**

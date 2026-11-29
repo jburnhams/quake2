@@ -9,6 +9,7 @@ import type { EntitySystem } from '../../entities/system.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
 import { WeaponStateEnum } from './state.js';
 import { PlayerTrail_Add } from '../../player/trail.js';
+import { P_AssignClientSkinnum } from '../../player/view.js';
 
 import { PlayerButton } from '@quake2ts/shared';
 
@@ -18,9 +19,17 @@ const FIRE_BUTTONS = PlayerButton.Attack | PlayerButton.Attack2;
 export function Think_Weapon(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
   if (!client || client.pers?.spectator) return;
-  // If just died, the weapon is put away (ChangeWeapon to none), so nothing runs.
+  // if just died, put the weapon away: ChangeWeapon with no new weapon
   if (ent.health < 1) {
+    client.newWeapon = undefined;
+    if (client.inventory.currentWeapon) (client.pers as { lastweapon?: unknown } | undefined ?? {}).lastweapon = client.inventory.currentWeapon;
+    client.inventory.currentWeapon = undefined;
+    client.machinegun_shots = 0;
+    // set visible model
+    P_AssignClientSkinnum(ent);
+    // dead
     client.gunindex = 0;
+    client.gunskin = 0;
     return;
   }
   const weaponId = client.inventory.currentWeapon;
@@ -59,7 +68,18 @@ export function weaponBeginServerFrame(ent: Entity, sys: EntitySystem): void {
   if (!client) return;
   if (!client.weapon_thunk && !client.pers?.spectator) Think_Weapon(ent, sys);
   else client.weapon_thunk = false;
-  if (ent.deadflag) return;
+  if (ent.deadflag) {
+    // don't respawn if level is waiting to restart (coop's restart and G_CoopRespawn are not ported)
+    if (sys.timeSeconds > (client.respawn_time ?? 0)) {
+      // in deathmatch, only wait for attack button
+      const buttonMask = sys.deathmatch ? PlayerButton.Attack : -1;
+      if ((client.latched_buttons ?? 0) & buttonMask) {
+        sys.respawnClient?.(ent);
+        client.latched_buttons = 0;
+      }
+    }
+    return;
+  }
   // add player trail so monsters can follow
   if (!sys.deathmatch) PlayerTrail_Add(ent, sys);
   client.latched_buttons = 0;

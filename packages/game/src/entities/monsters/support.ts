@@ -1,0 +1,451 @@
+/**
+ * What every rerelease monster file leans on, ported from g_monster.cpp, g_local.h, g_misc.cpp and
+ * rogue/g_rogue_newai.cpp: setting an animation, footsteps, muzzle flashes and the monster_fire_*
+ * calls, the clear-shot check, ducking and dodging, dying and gibs.
+ *
+ * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
+ * monster ported whole (soldier, infantry) uses these.
+ */
+import {
+  CONTENTS_DEADMONSTER,
+  EntityEffects,
+  MASK_PROJECTILE,
+  MASK_SOLID,
+  MASK_WATER,
+  RenderFx,
+  ServerCommand,
+  angleVectors,
+  type Vec3,
+} from '@quake2ts/shared';
+import { DamageMod } from '../../combat/damageMods.js';
+import { FoundTarget } from '../../ai/g_ai.js';
+import { AIFlags, AttackState } from '../../ai/constants.js';
+import { Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
+import type { EntitySystem } from '../system.js';
+import { MulticastType } from '../../imports.js';
+import { createBlasterBolt } from '../projectiles.js';
+import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
+
+/** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
+const EV_OTHER_FOOTSTEP = 8;
+const EV_OTHER_TELEPORT = 7;
+
+/** DUCK_INTERVAL */
+const DUCK_INTERVAL = 5;
+
+export const MELEE_DISTANCE = 50;
+export const DEFAULT_BULLET_HSPREAD = 300;
+export const DEFAULT_BULLET_VSPREAD = 500;
+
+/** level.time plus some milliseconds, kept on the millisecond like gtime_t. */
+export function timeAfter(sys: EntitySystem, ms: number): number {
+  return Math.round(sys.timeSeconds * 1000 + ms) / 1000;
+}
+
+/** random_time(min, max) in seconds, from milliseconds. */
+export function randomTime(sys: EntitySystem, minMs: number, maxMs: number): number {
+  return sys.rng.randomTimeRange(minMs, maxMs) / 1000;
+}
+
+/** brandom() */
+export function brandom(sys: EntitySystem): boolean {
+  return sys.rng.irandom(2) === 0;
+}
+
+/** M_SetAnimation: an instant switch starts the move now; otherwise it waits for the frame to finish. */
+export function M_SetAnimation(self: Entity, move: MonsterMove, sys: EntitySystem, instant = true): void {
+  // [Paril-KEX] free the beams if we switch animations.
+  if (self.beam) {
+    sys.free(self.beam);
+    self.beam = null;
+  }
+  if (self.beam2) {
+    sys.free(self.beam2);
+    self.beam2 = null;
+  }
+  if (instant) {
+    self.monsterinfo.current_move = move;
+    self.monsterinfo.next_move = undefined;
+    return;
+  }
+  self.monsterinfo.next_move = move;
+}
+
+/** M_AllowSpawn: no monsters in deathmatch (the ai_allow_dm_spawn cvar is not ported). */
+export function M_AllowSpawn(_self: Entity, sys: EntitySystem): boolean {
+  return !sys.deathmatch;
+}
+
+/** monster_footstep */
+export function monster_footstep(self: Entity): void {
+  if (self.groundentity) self.event = EV_OTHER_FOOTSTEP;
+}
+
+/** monster_muzzleflash: svc_muzzleflash2 (or 3, past 255) to everyone who can hear it. */
+export function monster_muzzleflash(self: Entity, start: Vec3, id: number, sys: EntitySystem): void {
+  sys.multicast(start, MulticastType.Phs, id <= 255 ? ServerCommand.muzzleflash2 : ServerCommand.muzzleflash3, self.index, id);
+}
+
+export function monster_fire_bullet(
+  self: Entity, start: Vec3, dir: Vec3, damage: number, kick: number, hspread: number, vspread: number, flashtype: number, sys: EntitySystem,
+): void {
+  fire_bullet(self, start, dir, damage, kick, hspread, vspread, DamageMod.UNKNOWN, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+export function monster_fire_shotgun(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, hspread: number, vspread: number, count: number, flashtype: number,
+  sys: EntitySystem,
+): void {
+  fire_shotgun(self, start, aimdir, damage, kick, hspread, vspread, count, DamageMod.UNKNOWN, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+export function monster_fire_blaster(
+  self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, effect: number, sys: EntitySystem,
+): void {
+  createBlasterBolt(sys, self, start, dir, damage, speed, DamageMod.BLASTER, effect);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+/** M_ProjectFlashSource: G_ProjectSource with the offset scaled by the model's scale. */
+export function M_ProjectFlashSource(self: Entity, offset: Vec3, forward: Vec3, right: Vec3): Vec3 {
+  const s = self.scale || 1;
+  const o = self.scale ? { x: offset.x * s, y: offset.y * s, z: offset.z * s } : offset;
+  return {
+    x: self.origin.x + forward.x * o.x + right.x * o.y,
+    y: self.origin.y + forward.y * o.x + right.y * o.y,
+    z: self.origin.z + forward.z * o.x + right.z * o.y + o.z,
+  };
+}
+
+/** [Paril-KEX] M_CheckClearShot: might shots fired from this offset be blocked? */
+export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem): boolean {
+  const enemy = self.enemy;
+  if (!enemy) return false;
+
+  const { forward: f, right: r } = angleVectors({ x: self.angles.x, y: self.ideal_yaw, z: 0 });
+  const start = M_ProjectFlashSource(self, offset, f, r);
+  const mi = self.monsterinfo;
+  const isBlind = mi.attack_state === AttackState.Blind || !!(mi.aiflags & (AIFlags.ManualSteering | AIFlags.LostSight));
+  const mask = MASK_PROJECTILE & ~CONTENTS_DEADMONSTER;
+  const clear = (target: Vec3) => {
+    const tr = sys.trace(start, null, null, target, self, mask);
+    return tr.ent === enemy || !!tr.ent?.client || (tr.fraction > 0.8 && !tr.startsolid);
+  };
+
+  const target = isBlind ? (mi.blind_fire_target ?? { x: 0, y: 0, z: 0 }) : { ...enemy.origin, z: enemy.origin.z + enemy.viewheight };
+  if (clear(target)) return true;
+  if (!isBlind && clear(enemy.origin)) return true;
+  return false;
+}
+
+/** M_ShouldReactToPain: no pain animations while ducked or at a combat point, or in nightmare. */
+export function M_ShouldReactToPain(self: Entity, mod: DamageMod, sys: EntitySystem): boolean {
+  if (self.monsterinfo.aiflags & (AIFlags.Ducked | AIFlags.CombatPoint)) return false;
+  return mod === DamageMod.CHAINFIST || sys.skill < 3;
+}
+
+/** M_CheckGib */
+export function M_CheckGib(self: Entity, mod: DamageMod): boolean {
+  if (self.deadflag && mod === DamageMod.CRUSH) return true;
+  return self.health <= (self.gib_health ?? 0);
+}
+
+/** monster_done_dodge */
+export function monster_done_dodge(self: Entity): void {
+  self.monsterinfo.aiflags &= ~AIFlags.Dodging;
+  if (self.monsterinfo.attack_state === AttackState.Sliding) self.monsterinfo.attack_state = AttackState.Straight;
+}
+
+/** monster_duck_down */
+export function monster_duck_down(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags |= AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: (self.monsterinfo.base_height ?? self.maxs.z) - 32 };
+  self.takedamage = true;
+  self.monsterinfo.next_duck_time = timeAfter(sys, DUCK_INTERVAL * 1000);
+  sys.linkentity(self);
+}
+
+/** monster_duck_hold */
+export function monster_duck_hold(self: Entity, sys: EntitySystem): void {
+  if (sys.timeSeconds >= (self.monsterinfo.duck_wait_time ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+}
+
+/** monster_duck_up */
+export function monster_duck_up(self: Entity, sys: EntitySystem): void {
+  if (!(self.monsterinfo.aiflags & AIFlags.Ducked)) return;
+  self.monsterinfo.aiflags &= ~AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.monsterinfo.base_height ?? self.maxs.z };
+  self.takedamage = true;
+  // we finished a duck-up successfully, so cut the time remaining in half
+  const next = self.monsterinfo.next_duck_time ?? 0;
+  if (next > sys.timeSeconds) self.monsterinfo.next_duck_time = timeAfter(sys, Math.trunc(((next - sys.timeSeconds) * 1000) / 2));
+  sys.linkentity(self);
+}
+
+/** G_SkillCheck: true if the skill's chance passes (always at 1). */
+function G_SkillCheck(skills: number[], sys: EntitySystem): boolean {
+  if (skills.length < sys.skill) return true;
+  const chance = skills[sys.skill]!;
+  return chance === 1 ? true : sys.rng.frandom() < Math.fround(chance);
+}
+
+/** M_MonsterDodge: sidestep or duck a projectile that is about to hit. eta in seconds. */
+export function M_MonsterDodge(
+  self: Entity, attacker: Entity | null, eta: number, tr: { endpos: Vec3 } | null | undefined, gravity: boolean, sys: EntitySystem,
+): void {
+  const mi = self.monsterinfo;
+  const r = sys.rng.frandom();
+
+  // this needs to be here since this can be called after the monster has "died"
+  if (self.health < 1) return;
+
+  const ducker = !!(mi.duck && mi.unduck && !gravity);
+  const dodger = !!(mi.sidestep && !(mi.aiflags & AIFlags.StandGround));
+  if (!ducker && !dodger) return;
+
+  if (!self.enemy) {
+    self.enemy = attacker;
+    FoundTarget(self, sys);
+  }
+
+  // don't bother if it's going to hit anyway
+  if (eta < sys.frameTimeSeconds || eta > 2.5) return;
+
+  // skill level determination..
+  if (r > 0.5) return;
+
+  let height: number;
+  if (ducker && tr) {
+    height = self.absmax.z - 32 - 1; // the -1 is because the absmax is s.origin + maxs + 1
+    if (!dodger && (tr.endpos.z <= height || mi.aiflags & AIFlags.Ducked)) return;
+  } else {
+    height = self.absmax.z;
+  }
+
+  if (dodger) {
+    // if we're already dodging, just finish the sequence
+    if (mi.aiflags & AIFlags.Dodging) return;
+
+    // if we're ducking already, or the shot is at our knees
+    if (!ducker || !tr || tr.endpos.z <= height || mi.aiflags & AIFlags.Ducked) {
+      // on Easy & Normal, don't sidestep as often (25% on Easy, 50% on Normal)
+      if (!G_SkillCheck([0.25, 0.5, 1, 1], sys)) {
+        mi.dodge_time = sys.timeSeconds + randomTime(sys, 800, 1400);
+        return;
+      }
+      if (tr) {
+        const { right } = angleVectors(self.angles);
+        const diff = { x: tr.endpos.x - self.origin.x, y: tr.endpos.y - self.origin.y, z: tr.endpos.z - self.origin.z };
+        mi.lefty = right.x * diff.x + right.y * diff.y + right.z * diff.z < 0 ? 0 : 1;
+      } else {
+        mi.lefty = brandom(sys) ? 1 : 0;
+      }
+
+      // call the monster specific code here
+      if (mi.sidestep!(self)) {
+        // if we are currently ducked, unduck
+        if (ducker && mi.aiflags & AIFlags.Ducked) mi.unduck!(self);
+        mi.aiflags |= AIFlags.Dodging;
+        mi.attack_state = AttackState.Sliding;
+        mi.dodge_time = sys.timeSeconds + randomTime(sys, 400, 2000);
+      }
+      return;
+    }
+  }
+
+  // [Paril-KEX] we don't need to duck until projectiles are going to hit us very soon.
+  if (ducker && tr && eta < 0.5) {
+    if ((mi.next_duck_time ?? 0) > sys.timeSeconds) return;
+    monster_done_dodge(self);
+    if (mi.duck!(self, eta)) {
+      // if duck didn't set us yet, do it now
+      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.duck_wait_time = sys.timeSeconds + eta;
+      monster_duck_down(self, sys);
+      // on Easy & Normal mode, duck longer
+      if (sys.skill === 0) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 500, 1000);
+      else if (sys.skill === 1) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 100, 350);
+    }
+    mi.dodge_time = sys.timeSeconds + randomTime(sys, 200, 700);
+  }
+}
+
+/** monster_dead_think: flies on a stinky corpse, and the death move played out to its last frame. */
+export function monster_dead_think(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  if (mi.stinky && !mi.stunk) {
+    if (!self.fly_sound_debounce_time) {
+      self.fly_sound_debounce_time = sys.timeSeconds + randomTime(sys, 5000, 15000);
+    } else if (self.fly_sound_debounce_time < sys.timeSeconds) {
+      if (!self.sound) {
+        self.effects |= EntityEffects.Flies;
+        self.sound = sys.soundIndex('infantry/inflies1.wav');
+        self.fly_sound_debounce_time = sys.timeSeconds + 60;
+      } else {
+        self.effects &= ~EntityEffects.Flies;
+        self.sound = 0;
+        mi.stunk = true;
+      }
+    }
+  }
+
+  if (!mi.damage_blood && mi.current_move && self.frame !== mi.current_move.lastframe) self.frame++;
+  self.nextthink = timeAfter(sys, 100);
+}
+
+/** monster_dead */
+export function monster_dead(self: Entity, sys: EntitySystem): void {
+  self.think = (s) => monster_dead_think(s, sys);
+  self.nextthink = timeAfter(sys, 100);
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  self.monsterinfo.damage_blood = 0;
+  self.fly_sound_debounce_time = 0;
+  self.monsterinfo.stunk = false;
+  sys.linkentity(self);
+}
+
+/** gib_type_t */
+export const GIB_NONE = 0;
+export const GIB_METALLIC = 1;
+export const GIB_ACID = 2;
+export const GIB_HEAD = 4;
+export const GIB_DEBRIS = 8;
+export const GIB_SKINNED = 16;
+export const GIB_UPRIGHT = 32;
+
+/** VelocityForDamage */
+export function VelocityForDamage(damage: number, sys: EntitySystem): Vec3 {
+  const f = Math.fround;
+  const x = f(100 * sys.rng.crandom());
+  const y = f(100 * sys.rng.crandom());
+  const z = sys.rng.frandomRange(200, 300);
+  const s = damage < 50 ? f(0.7) : f(1.2);
+  return { x: f(x * s), y: f(y * s), z: f(z * s) };
+}
+
+/** ClipGibVelocity */
+function ClipGibVelocity(ent: Entity): void {
+  const v = ent.velocity;
+  ent.velocity = {
+    x: Math.min(300, Math.max(-300, v.x)),
+    y: Math.min(300, Math.max(-300, v.y)),
+    z: Math.min(500, Math.max(200, v.z)),
+  };
+}
+
+/** ThrowGib: a gib from the monster's box, or, for GIB_HEAD, the monster itself turned into its head. */
+export function ThrowGib(self: Entity, gibname: string, damage: number, type: number, scale: number, sys: EntitySystem): Entity | null {
+  const f = Math.fround;
+  let gib: Entity;
+  if (type & GIB_HEAD) {
+    gib = self;
+    gib.event = EV_OTHER_TELEPORT;
+    // remove setskin so that it doesn't set the skin wrongly later
+    self.monsterinfo.setskin = undefined;
+  } else {
+    gib = sys.spawn();
+  }
+
+  const size = { x: f(self.size.x * 0.5), y: f(self.size.y * 0.5), z: f(self.size.z * 0.5) };
+  // since absmin is bloated by 1, un-bloat it here
+  const origin = { x: f(self.absmin.x + 1 + size.x), y: f(self.absmin.y + 1 + size.y), z: f(self.absmin.z + 1 + size.z) };
+
+  let i = 0;
+  for (; i < 3; i++) {
+    const c = { x: sys.rng.crandom(), y: sys.rng.crandom(), z: sys.rng.crandom() };
+    gib.origin = { x: f(origin.x + f(c.x * size.x)), y: f(origin.y + f(c.y * size.y)), z: f(origin.z + f(c.z * size.z)) };
+    // try 3 times to get a good, non-solid position
+    if (!(sys.pointcontents(gib.origin) & MASK_SOLID)) break;
+  }
+  if (i === 3 && gib !== self) {
+    // only free us if we're not being turned into the gib, otherwise just spawn inside a wall
+    sys.free(gib);
+    return null;
+  }
+
+  gib.model = gibname;
+  gib.modelindex = sys.modelIndex(gibname);
+  gib.modelindex2 = 0;
+  gib.scale = scale;
+  gib.solid = Solid.Not;
+  gib.svflags |= ServerFlags.DeadMonster;
+  gib.svflags &= ~ServerFlags.Monster;
+  gib.clipmask = MASK_SOLID;
+  gib.effects = 0;
+  gib.renderfx = RenderFx.LowPriority | RENDERFX_NOSHADOW;
+  if (!(type & GIB_DEBRIS)) {
+    gib.effects |= type & GIB_ACID ? EntityEffects.Greengibs : EntityEffects.Gib;
+    gib.renderfx |= RenderFx.IrVisible;
+  }
+  gib.flags |= EntityFlags.NoKnockback | EntityFlags.NoDamageEffects;
+  gib.takedamage = true;
+  gib.die = (g, _inflictor, _attacker, _damage, _point, mod) => {
+    if (mod === DamageMod.CRUSH) sys.free(g);
+  };
+  gib.classname = 'gib';
+  gib.skin = type & GIB_SKINNED ? self.skin : 0;
+  gib.frame = 0;
+  gib.mins = { x: 0, y: 0, z: 0 };
+  gib.maxs = { x: 0, y: 0, z: 0 };
+  gib.sound = 0;
+  gib.monsterinfo.engine_sound = 0;
+
+  let vscale: number;
+  if (!(type & GIB_METALLIC)) {
+    gib.movetype = MoveType.Toss;
+    vscale = type & GIB_ACID ? 3 : 0.5;
+  } else {
+    gib.movetype = MoveType.Bounce;
+    vscale = 1;
+  }
+
+  if (type & GIB_DEBRIS) {
+    const v = { x: f(100 * sys.rng.crandom()), y: f(100 * sys.rng.crandom()), z: f(100 + f(100 * sys.rng.crandom())) };
+    gib.velocity = { x: f(self.velocity.x + f(v.x * damage)), y: f(self.velocity.y + f(v.y * damage)), z: f(self.velocity.z + f(v.z * damage)) };
+  } else {
+    const vd = VelocityForDamage(damage, sys);
+    gib.velocity = { x: f(self.velocity.x + f(vd.x * vscale)), y: f(self.velocity.y + f(vd.y * vscale)), z: f(self.velocity.z + f(vd.z * vscale)) };
+    ClipGibVelocity(gib);
+  }
+
+  if (type & GIB_UPRIGHT) {
+    gib.touch = (g, _other, plane) => {
+      if ((plane?.normal.z ?? 0) > 0.7) {
+        g.angles = { x: Math.min(5, Math.max(-5, g.angles.x)), y: g.angles.y, z: Math.min(5, Math.max(-5, g.angles.z)) };
+      }
+    };
+    gib.flags |= EntityFlags.AlwaysTouch;
+  }
+
+  gib.avelocity = { x: sys.rng.frandomMax(600), y: sys.rng.frandomMax(600), z: sys.rng.frandomMax(600) };
+  gib.angles = { x: sys.rng.frandomMax(359), y: sys.rng.frandomMax(359), z: sys.rng.frandomMax(359) };
+
+  gib.think = (g) => sys.free(g);
+  gib.nextthink = sys.timeSeconds + randomTime(sys, 10000, 20000);
+
+  sys.linkentity(gib);
+
+  gib.watertype = sys.pointcontents(gib.origin);
+  gib.waterlevel = gib.watertype & MASK_WATER ? 1 : 0;
+  return gib;
+}
+
+/** RF_NOSHADOW */
+const RENDERFX_NOSHADOW = 1 << 13;
+
+export interface GibDef {
+  count?: number;
+  name: string;
+  type?: number;
+  scale?: number;
+}
+
+/** ThrowGibs: each gib in the list, count times, scaled with the monster. */
+export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: EntitySystem): void {
+  for (const gib of gibs) {
+    for (let i = 0; i < (gib.count ?? 1); i++) ThrowGib(self, gib.name, damage, gib.type ?? GIB_NONE, (gib.scale ?? 1) * (self.scale || 1), sys);
+  }
+}

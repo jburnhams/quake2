@@ -21,6 +21,7 @@ import {
   dotVec3,
   crossVec3,
   MASK_SHOT,
+  MASK_PROJECTILE,
   MASK_SOLID,
   MASK_MONSTERSOLID,
   MASK_WATER,
@@ -76,9 +77,7 @@ export function PredictAim(
   let dist = lengthVec3(dir);
 
   // [Paril-KEX] if our current attempt is blocked, try the opposite one
-  // MASK_PROJECTILE equivalent? Usually MASK_SHOT includes projectiles.
-  // rerelease uses MASK_PROJECTILE which is MASK_SHOT | CONTENTS_HITBOX usually.
-  const tr = context.trace(start, null, null, addVec3(start, dir), self, MASK_SHOT);
+  const tr = context.trace(start, null, null, addVec3(start, dir), self, MASK_PROJECTILE);
 
   if (tr.ent !== target) {
     eye_height = !eye_height;
@@ -315,7 +314,7 @@ export function blocked_checkplat(context: EntitySystem, self: Entity, dist: num
 
 export function monster_jump_start(context: EntitySystem, self: Entity): void {
   monster_done_dodge(self);
-  self.monsterinfo.jump_time = context.timeSeconds + 3.0;
+  self.monsterinfo.jump_time = Math.round((context.timeSeconds + 3.0) * 1000) / 1000;
 }
 
 export function monster_jump_finished(context: EntitySystem, self: Entity): boolean {

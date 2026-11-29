@@ -254,9 +254,12 @@ describe('patrols', () => {
     const [m, c1, c2] = spawned;
     run(0.1);
     expect(m.movetarget).toBe(c1);
-    run(6);
+    const until = (target: unknown, seconds: number) => {
+      for (let t = 0; t < seconds && m.movetarget !== target; t += 0.1) run(0.1);
+    };
+    until(c2, 6);
     expect(m.movetarget).toBe(c2);
-    run(9);
+    until(c1, 6);
     expect(m.movetarget).toBe(c1);
     expect(m.origin.y).toBeGreaterThan(50);
   });

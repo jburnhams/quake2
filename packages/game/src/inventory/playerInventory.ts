@@ -240,6 +240,8 @@ export interface PlayerClient {
     v_dmg_pitch?: number;
     v_dmg_roll?: number;
     killer_yaw?: number;
+    /** When a dead player may respawn (level time, seconds). */
+    respawn_time?: number;
     slow_view_angles?: number[];
     anim_duck?: boolean;
     anim_run?: boolean;

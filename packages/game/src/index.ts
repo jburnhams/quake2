@@ -90,6 +90,7 @@ import { G_AddBlend, type Blend } from './player/feedback.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
+import { M_ProcessPain } from './ai/monsterPain.js';
 
 import { GameTraceResult } from './imports.js';
 import { throwGibs } from './entities/gibs.js';
@@ -302,6 +303,12 @@ export function createGame(
 
     entities.runFrame();
     clientEndServerFrames();
+
+    // pain is processed for every monster at the end of the frame, so a corpse's queued damage
+    // (it no longer runs monster_think) is not left for later (G_RunFrame)
+    entities.forEachEntity((e) => {
+      if (e.svflags & ServerFlags.Monster) M_ProcessPain(e, entities);
+    });
   });
 
   /** ClientEndServerFrames: build each player's view after everything has moved. */
@@ -569,6 +576,11 @@ export function createGame(
     fireFromUsercmd(player, entities);
   };
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
+  // respawn: in single player, restart the entire server (the engine loads the last save)
+  entities.respawnClient = (ent) => {
+    if (deathmatch || entities.coop) gameExports.respawn(ent);
+    else serverCommand('menu_loadgame\n');
+  };
 
   const gameExports: GameExports = {
     // CustomEntityRegistration implementation
@@ -768,6 +780,13 @@ export function createGame(
            // If we are here in SP, it might be the initial level start.
            // If it is initial start, clientBegin passed the inventory.
            // If it is death, we shouldn't be here in SP normally (we reload).
+           // A co-op player who died put the weapon away (Think_Weapon): take back the one held
+           // before, or the blaster, as the rerelease's coop respawn restores pers.weapon.
+           const inv = ent.client.inventory;
+           if (!inv.currentWeapon) {
+             const last = (ent.client.pers as { lastweapon?: WeaponId } | undefined)?.lastweapon;
+             inv.currentWeapon = last !== undefined && inv.ownedWeapons.has(last) ? last : WeaponId.Blaster;
+           }
        }
 
        // force the current weapon up (ChangeWeapon: the view model, frame 0, the body's pain3)

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { createTestContext, spawnEntity, createMonsterEntityFactory, createPlayerEntityFactory, TestContext } from '@quake2ts/test-utils';
 import { EntitySystem, T_Damage, DamageMod } from '@quake2ts/game';
+import { M_ProcessPain } from '../../../src/ai/monsterPain.js';
 
 describe('Combat System Unit Tests', () => {
   let entitySystem: EntitySystem;
@@ -53,8 +54,10 @@ describe('Combat System Unit Tests', () => {
         imports.multicast // multicast
     );
 
-    // Verify state changes
+    // Verify state changes: a monster's pain is queued for its next think (M_ProcessPain)
     expect(target.health).toBe(80);
+    expect(target.pain).not.toHaveBeenCalled();
+    M_ProcessPain(target, entitySystem);
     expect(target.pain).toHaveBeenCalled();
     expect(result).toBeDefined();
     expect(result?.take).toBe(20);
@@ -63,6 +66,7 @@ describe('Combat System Unit Tests', () => {
     T_Damage(target, attacker, attacker, dir, point, dir, 100, 100, dflags, mod, 0, imports.multicast);
 
     expect(target.health).toBeLessThanOrEqual(0);
+    M_ProcessPain(target, entitySystem);
     expect(target.die).toHaveBeenCalled();
   });
 });

@@ -151,6 +151,8 @@ export interface MonsterFrame {
   ai: AIAction | null;
   dist: number;
   think?: MonsterAction | null;
+  /** [Paril-KEX] the frame the model lerps from on this one (RF_OLD_FRAME_LERP); none when absent. */
+  lerp_frame?: number;
 }
 
 export interface MonsterMove {
@@ -158,6 +160,8 @@ export interface MonsterMove {
   lastframe: number;
   frames: MonsterFrame[];
   endfunc: MonsterAction | null;
+  /** How far ai_charge's circle strafe moves, as a share of the frame's distance. */
+  sidestep_scale?: number;
 }
 
 export interface MoveInfo {
@@ -265,10 +269,31 @@ export interface MonsterInfo {
   fly_max_distance?: number;
   fly_buzzard?: boolean; // Added
   blindfire?: boolean;
-  dodge?: (self: Entity, attacker: Entity, eta: number) => void;
+  /** M_MonsterDodge and kin: tr is the projectile's trace into the monster, gravity whether it falls. */
+  dodge?: (self: Entity, attacker: Entity, eta: number, tr?: { endpos: Vec3 } | null, gravity?: boolean) => void;
   unduck?: (self: Entity) => void;
   duck?: (self: Entity, eta: number) => boolean;
   sidestep?: (self: Entity) => boolean;
+  /** [Paril-KEX] when the next dodge check may run, and the duck timers (seconds). */
+  dodge_time?: number;
+  duck_wait_time?: number;
+  next_duck_time?: number;
+  /** COMBAT_*: how the monster prefers to fight (0 unknown, 1 melee, 2 ranged, 3 mixed). */
+  combat_style?: number;
+  /** PMM: the monster's own powerups, until these times. */
+  quad_time?: number;
+  double_time?: number;
+  invincible_time?: number;
+  /** The damage queued this frame for M_ProcessPain. */
+  damage_blood?: number;
+  damage_knockback?: number;
+  damage_attacker?: Entity | null;
+  damage_inflictor?: Entity | null;
+  damage_from?: Vec3;
+  damage_mod?: number;
+  /** AI_STINKY and AI_STUNK, which do not fit in the 32-bit aiflags. */
+  stinky?: boolean;
+  stunk?: boolean;
   blocked?: MonsterBlockedCallback;
   setskin?: (self: Entity) => void;
   freeze_time?: number;
@@ -335,6 +360,14 @@ export class Entity {
   itemTouch?: Entity['touch'];
   /** s.event: an impulse event (footstep, item respawn, teleport) sent for one frame; PrepFrame clears it. */
   event = 0;
+  /** [Paril-KEX] s.old_frame: the frame RF_OLD_FRAME_LERP lerps from. */
+  old_frame = 0;
+  /** [Paril-KEX] s.loop_attenuation: how far the looping sound carries (0 is the default). */
+  loop_attenuation = 0;
+  /** When the power armour last showed (its effect is drawn until then). */
+  powerarmor_time = 0;
+  /** When it died (level.time). */
+  dead_time = 0;
   map?: string;
 
   inventory: Record<string, number> = {};
@@ -357,6 +390,8 @@ export class Entity {
   absmax: Vec3 = copyVec3();
   size: Vec3 = copyVec3();
   mass = 0;
+  /** The health at or below which a monster gibs (gib_health). */
+  gib_health?: number;
   gravity = 1;
   bounce = 1;
   movetype: MoveType = MoveType.None;

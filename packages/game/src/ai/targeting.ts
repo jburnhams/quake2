@@ -2,11 +2,11 @@ import {
   angleMod,
   lengthVec3,
   subtractVec3,
-  vectorToYaw,
   addVec3,
   scaleVec3,
   type Vec3,
 } from '@quake2ts/shared';
+import { vectoyaw as vectorToYaw } from './m_move.js';
 import {
   AIFlags,
   FL_NOTARGET,

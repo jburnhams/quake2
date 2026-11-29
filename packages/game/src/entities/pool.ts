@@ -115,8 +115,8 @@ export class EntityPool implements Iterable<Entity> {
     for (; i < this.numEdicts; i += 1) {
       const e = this.entities[i];
       // the first couple seconds of server time can involve a lot of
-      // freeing and allocating, so relax the replacement policy
-      if (!e.inUse && (e.freetime < 2 || this.now - e.freetime > 0.5)) {
+      // freeing and allocating, so relax the replacement policy (gtime_t is whole milliseconds)
+      if (!e.inUse && (e.freetime < 2 || Math.round((this.now - e.freetime) * 1000) > 500)) {
         return this.initEdict(e);
       }
     }

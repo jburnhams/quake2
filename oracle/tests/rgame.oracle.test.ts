@@ -6,23 +6,17 @@
  *
  * 1. spawning: after the map loads, the player begins and one tick runs, every edict has
  *    the same number, class, position, angles, models, frame, skin, solidity, server flags and
- *    size, and every configstring outside the model, sound and image lists is the same;
+ *    size, and every configstring is the same;
  * 2. the player: its movement and view every tick (here, up to the script's first shot); then, on
  *    the map without its monsters (their AI is slice 4, and its random draws would put every random
  *    choice after it out of step), the whole script: its weapon (switching, firing, the bolts it
  *    fires, the noises and trail it leaves), every edict's state and the random draws, tick by tick;
- *    then damage feedback, blends and the HUD; 3. items, doors and triggers; 4. monsters and combat.
- *
- * What a later slice ports is left out of this one, each with the slice that brings it in:
- * the configstrings the player sets (status bar, name, skin) wait for the second half of slice 2;
- * a monster's animation frame, skin and the steps its first frames take wait for slice 4, as do
- * model and sound indexes (a monster's precaches come in the middle of the lists, so every index
- * after the first monster depends on them; models are compared by name meanwhile).
+ *    then damage feedback, blends and the HUD; 3. items, doors and triggers; 4. monsters and combat:
+ *    the script among demo1's monsters, and the route walked among them until they kill the player.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ConfigStringIndex } from '@quake2ts/shared';
 import { BUILD_DIR } from './oracle';
 import { DEMO1_ROUTE } from './route';
 import { runRerelease, runTsGame, type Edict, type Run, type RunOptions } from './rgame';
@@ -32,11 +26,10 @@ const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
 /** The script's first shot (phase 3 starts at tick 120): the player's weapon is the second half of slice 2. */
 const FIRST_SHOT = 120;
 
-/** The configstrings that differ once the player has begun, leaving out the model, sound and image lists. */
+/** The configstrings that differ once the player has begun, the model, sound and image lists among them. */
 function configstringDifferences(c: Run, ts: Run): string[] {
   const rows: string[] = [];
   for (const i of [...new Set([...c.configstrings.keys(), ...ts.configstrings.keys()])].sort((a, b) => a - b)) {
-    if (i >= ConfigStringIndex.Models && i < ConfigStringIndex.Lights) continue; // model, sound and image lists
     const a = c.configstrings.get(i) ?? '';
     const b = ts.configstrings.get(i) ?? '';
     if (a !== b) rows.push(`${i}: C=${JSON.stringify(a)} TS=${JSON.stringify(b)}`);
@@ -46,19 +39,18 @@ function configstringDifferences(c: Run, ts: Run): string[] {
 
 const near = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) <= 1 / 128);
 
-/** The differences between two edicts, as "field C=… TS=…", leaving out what a later slice ports. */
+/** The differences between two edicts, as "field C=… TS=…". */
 function differences(c: Edict, t: Edict): string[] {
-  const monster = c.classname.startsWith('monster_');
   const out: string[] = [];
   const check = (field: string, a: unknown, b: unknown, same: boolean) => {
     if (!same) out.push(`${field} C=${JSON.stringify(a)} TS=${JSON.stringify(b)}`);
   };
   check('classname', c.classname, t.classname, c.classname === t.classname);
-  if (!monster) check('origin', c.origin, t.origin, near(c.origin, t.origin));
+  check('origin', c.origin, t.origin, near(c.origin, t.origin));
   check('angles', c.angles, t.angles, near(c.angles, t.angles));
   check('models', c.modelNames, t.modelNames, JSON.stringify(c.modelNames) === JSON.stringify(t.modelNames));
-  if (!monster) check('frame', c.frame, t.frame, c.frame === t.frame);
-  if (!monster) check('skin', c.skin, t.skin, c.skin === t.skin);
+  check('frame', c.frame, t.frame, c.frame === t.frame);
+  check('skin', c.skin, t.skin, c.skin === t.skin);
   check('solid', c.solid, t.solid, c.solid === t.solid);
   check('svflags', c.svflags, t.svflags, c.svflags === t.svflags);
   check('mins', c.mins, t.mins, near(c.mins, t.mins));
@@ -189,5 +181,13 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
 
   it('walks demo1 from the start to the exit as the rerelease does: doors, the lift button, the lift and the exit trigger (slice 3)', () => {
     expect(lockstepDifferences({ nomonsters: true, route: DEMO1_ROUTE }, 100_000)).toEqual([]);
+  }, 300_000);
+
+  it("runs the script among demo1's monsters as the rerelease does: their spawning, animation, sight, chase, attacks and the damage they deal (slice 4)", () => {
+    expect(lockstepDifferences({})).toEqual([]);
+  }, 120_000);
+
+  it("walks the demo1 route among its monsters as the rerelease does, until they kill the player and on past its death (slice 4)", () => {
+    expect(lockstepDifferences({ route: DEMO1_ROUTE }, 100_000)).toEqual([]);
   }, 300_000);
 });

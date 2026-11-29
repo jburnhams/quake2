@@ -66,7 +66,7 @@ export function PlayerNoise(who: Entity, where: { x: number; y: number; z: numbe
         if (type !== PNOISE_WEAPON) return;
         const level = context.level as { disguise_violator?: Entity | null; disguise_violation_time?: number };
         level.disguise_violator = who;
-        level.disguise_violation_time = now + 0.5;
+        level.disguise_violation_time = Math.round((now + 0.5) * 1000) / 1000;
     }
 
     if (!client.player_noise_entity) {

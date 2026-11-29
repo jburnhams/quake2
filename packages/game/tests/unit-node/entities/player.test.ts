@@ -21,10 +21,12 @@ describe('Player Death', () => {
         // Pass game.entities as system
         player_die(player, null, null, 10, { x: 0, y: 0, z: 0 }, DamageMod.UNKNOWN, game.entities);
 
+        // player_die leaves the body solid and damageable (so it can be gibbed), with its box lowered
         expect(player.deadflag).toBe(DeadFlag.Dead);
-        expect(player.solid).toBe(Solid.Not);
+        expect(player.solid).toBe(Solid.BoundingBox);
         expect(player.movetype).toBe(MoveType.Toss);
-        expect(player.takedamage).toBe(false);
+        expect(player.takedamage).toBe(true);
+        expect(player.maxs.z).toBe(-8);
     });
 
     it('should throw gibs if health is low enough', () => {

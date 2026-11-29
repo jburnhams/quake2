@@ -1,5 +1,5 @@
 import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
-import { monster_think, ai_stand, ai_walk, ai_run, ai_move, ai_turn, ai_charge, AIFlags } from '../../ai/index.js';
+import { monsterThinkFor, ai_stand, ai_walk, ai_run, ai_move, ai_turn, ai_charge, AIFlags } from '../../ai/index.js';
 import { throwGibs } from '../gibs.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -482,10 +482,7 @@ export function SP_misc_actor(self: Entity, context: SpawnContext) {
     // walkmonster_start(self);
     // Equivalent of walkmonster_start:
     // Equivalent of walkmonster_start:
-    self.think = (s: Entity) => {
-        const c = (s.monsterinfo as any).context;
-        if (c) monster_think(s, c);
-    };
+    self.think = monsterThinkFor(context.entities);
     self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 
     // actors always start in a dormant state, they *must* be used to get going

@@ -3,8 +3,8 @@
  * to attack, and chases. Ported function by function. Left out: Rogue hint paths (no hint_path
  * entities are handled yet). A monster that loses sight follows the player trail (player/trail.ts).
  *
- * One change from the C: ai_run and ai_walk's temporary goal is a detached entity rather than a
- * G_Spawn'd one, so chasing monsters do not churn the entity pool forty times a second.
+ * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
+ * slot it takes and frees decides where the next projectile lands in the edict list.
  */
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
@@ -66,8 +66,8 @@ function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): n
   return Math.sqrt(d);
 }
 
-/** random_time(min, max), in seconds. */
-const randomTime = (sys: EntitySystem, min: number, max: number) => min + (max - min) * sys.rng.frandom();
+/** random_time(min, max), in seconds: a whole number of milliseconds, as gtime_t is. */
+const randomTime = (sys: EntitySystem, min: number, max: number) => sys.rng.randomTimeRange(Math.round(min * 1000), Math.round(max * 1000)) / 1000;
 
 /** active_players(): the in-use client entities. */
 function activePlayers(sys: EntitySystem): Entity[] {
@@ -208,13 +208,16 @@ export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
   let tempGoal: Entity | null = null;
   if (!self.goalentity && self.monsterinfo.aiflags & AIFlags.GoodGuy) {
     const { forward } = angleVectors(self.angles);
-    tempGoal = detachedGoal(add(self.origin, scale(forward, 64)));
+    tempGoal = tempGoalAt(add(self.origin, scale(forward, 64)), sys);
     self.goalentity = tempGoal;
   }
 
   M_MoveToGoal(self, dist, sys);
 
-  if (tempGoal) self.goalentity = null;
+  if (tempGoal) {
+    sys.free(tempGoal);
+    self.goalentity = null;
+  }
 
   // check for noticing a player
   if (FindTarget(self, sys)) return;
@@ -347,7 +350,7 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   }
 
   // [Paril-KEX] the first time we spot something, a grace period on firing
-  if (!mi.trail_time) mi.attack_finished = now + 0.6;
+  if (!mi.trail_time) mi.attack_finished = Math.round((now + 0.6) * 1000) / 1000;
   // give easy/medium a little more reaction time
   mi.attack_finished = (mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0);
 
@@ -819,7 +822,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   // strafing or in ai_run
   let retval = false;
   if ((mi.checkattack_time ?? 0) <= now) {
-    mi.checkattack_time = now + 0.1;
+    mi.checkattack_time = Math.round((now + 0.1) * 1000) / 1000;
     retval = (mi.checkattack ?? M_CheckAttack)(self, sys);
   }
 
@@ -844,10 +847,9 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   return retval;
 }
 
-/** A goal entity that lives outside the entity pool (see the file comment). */
-function detachedGoal(origin: Vec3): Entity {
-  const goal = new Entity(-1);
-  goal.inUse = true;
+/** G_Spawn for a temporary goal at `origin` (see the file comment). */
+function tempGoalAt(origin: Vec3, sys: EntitySystem): Entity {
+  const goal = sys.spawn();
   goal.origin = copy(origin);
   goal.absmin = copy(origin);
   goal.absmax = copy(origin);
@@ -961,7 +963,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   }
 
   const save = self.goalentity;
-  const tempgoal = detachedGoal(self.origin);
+  const tempgoal = sys.spawn();
   self.goalentity = tempgoal;
 
   let newEnemy = false;
@@ -1011,7 +1013,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
     mi.aiflags |= AIFlags.PursueNext;
     dist = Math.min(dist, len(sub(self.origin, mi.last_sighting)));
     // [Paril-KEX] helps them navigate corners when two next pursuits are close together
-    mi.random_change_time = now + 0.1;
+    mi.random_change_time = Math.round((now + 0.1) * 1000) / 1000;
   }
 
   tempgoal.origin = copy(mi.last_sighting);
@@ -1064,6 +1066,8 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
 
   M_MoveToGoal(self, dist, sys);
 
-  if (!self.inUse) return;
+  sys.free(tempgoal);
+
+  if (!self.inUse) return; // PGM - g_touchtrigger free problem
   self.goalentity = save;
 }
