@@ -305,10 +305,12 @@ it('activates trigger_multiple when walked into', () => {
 
         const player = game.entities.spawn();
         player.classname = 'player';
-        player.client = { inventory: { armor: null } } as any;
+        player.client = { inventory: { armor: null, ammo: { counts: [], caps: [] }, ownedWeapons: new Set(), keys: new Set(), powerups: new Map(), items: new Set() }, pers: {} } as any;
+        player.health = 100; // (dead people can't pick up)
 
         item.touch?.(item, player);
 
+        expect(player.client!.inventory.armor).toEqual({ armorType: 'body', armorCount: 100 });
         expect(item.inUse).toBe(false);
     });
 

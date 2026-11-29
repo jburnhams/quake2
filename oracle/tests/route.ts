@@ -20,8 +20,32 @@ export const DEMO1_ROUTE = join(__dirname, 'fixtures', 'demo1-route.txt');
 const byTarget = (t: string) => (h: LocalHost) => h.map.game.entities.find((e) => e.inUse && e.target === t);
 const byName = (t: string) => (h: LocalHost) => h.map.game.entities.find((e) => e.inUse && e.targetname === t);
 
-/** demo1, start to exit: the button that calls the lift, then the lift down to the exit. */
+/** The item of this class nearest (x, y), while it is still there to pick up. */
+const item = (classname: string, x: number, y: number) => (h: LocalHost) => {
+  let best: ReturnType<LocalHost['map']['game']['entities']['find']>;
+  let bestD = Infinity;
+  h.map.game.entities.forEachEntity((e) => {
+    if (!e.inUse || e.classname !== classname || !e.solid) return;
+    const d = Math.hypot(e.origin.x - x, e.origin.y - y);
+    if (d < bestD) [best, bestD] = [e, d];
+  });
+  return bestD < 32 ? best : undefined; // (gone: picked up on the way to another)
+};
+const pickUp = (classname: string, x: number, y: number): Objective => ({ name: `pick up the ${classname} at (${x} ${y})`, find: item(classname, x, y) });
+
+/**
+ * demo1, start to exit: the armour shards and shells on the way (picked up), the health (walked
+ * over at full health, so left), the button that calls the lift, then the lift down to the exit.
+ * The level's secrets are out of the walker's reach: one is a button shot from the lift, the
+ * others are past drops and a func_explosive.
+ */
 const OBJECTIVES: Objective[] = [
+  pickUp('item_health_small', -384, 80),
+  pickUp('item_armor_shard', -928, 264),
+  pickUp('item_armor_shard', -976, 296),
+  pickUp('item_health_large', -1176, 1520),
+  pickUp('ammo_shells', -1644, 1584),
+  pickUp('ammo_shells', -1644, 1624),
   { name: 'press the lift button', find: byTarget('t4'), press: true },
   { name: 'ride the lift down to the exit', find: byTarget('t37'), waitFor: (h) => byName('t4')(h)?.moveinfo?.state === 0, waitSeconds: 15 },
 ];
@@ -45,6 +69,7 @@ export function recordDemo1Route(): string[] {
   host.run(0.5);
   const exited = () => host.serverCommands.some((c) => /^gamemap "demo2/.test(c));
   for (const objective of OBJECTIVES) {
+    if (!objective.find(host)) continue; // picked up on the way to another
     const leg = walkObjective(host, objective);
     if (exited()) break; // the lift rides down into the exit trigger
     if (!leg.reached) throw new Error(`${leg.objective}: ${leg.failure}`);

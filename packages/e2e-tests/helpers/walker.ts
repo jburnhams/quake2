@@ -238,7 +238,8 @@ export function walkObjective(host: LocalHost, objective: Objective, stuckSecond
     const startState = target.moveinfo?.state;
     while (host.timeSeconds < until && target.moveinfo?.state === startState) stepToward(host, center(target));
     if (target.moveinfo?.state === startState) return result(false, route.length, `${target.classname} did not move`);
-  } else if (!overlaps(host.player!.origin, target, 0)) {
+  } else if (target.inUse && !overlaps(host.player!.origin, target, 0)) {
+    // (a target no longer in use was touched and removed on the way in: an item picked up)
     return result(false, route.length, `ended at ${fmt(host.player!.origin)}, outside ${target.classname}`);
   }
   return result(true, route.length);
