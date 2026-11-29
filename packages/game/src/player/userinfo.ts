@@ -33,6 +33,11 @@ const atoi = (s: string | undefined) => {
   return Number.isNaN(n) ? 0 : n;
 };
 
+/** The fov a userinfo asks for, clamped to 1..160 (ClientUserinfoChanged, PutClientInServer). */
+export function userinfoFov(userinfo: string): number {
+  return Math.min(160, Math.max(1, atoi(infoValueForKey(userinfo, 'fov'))));
+}
+
 /** ClientUserinfoChanged */
 export function ClientUserinfoChanged(ent: Entity, userinfo: string, sys: EntitySystem): void {
   const client = ent.client!;
@@ -57,7 +62,7 @@ export function ClientUserinfoChanged(ent: Entity, userinfo: string, sys: Entity
   sys.imports.configstring(CONFIG_CTF_PLAYER_NAME + playernum, pers.netname);
 
   // fov
-  client.fov = Math.min(160, Math.max(1, atoi(infoValueForKey(userinfo, 'fov'))));
+  client.fov = userinfoFov(userinfo);
 
   // handedness
   const hand = infoValueForKey(userinfo, 'hand');

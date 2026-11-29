@@ -85,7 +85,7 @@ import { populatePlayerStats } from './entities/playerStats.js';
 
 import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
-import { ClientUserinfoChanged, DEFAULT_USERINFO } from './player/userinfo.js';
+import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
 import { G_AddBlend, type Blend } from './player/feedback.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
@@ -686,7 +686,8 @@ export function createGame(
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
        ent.mins = { x: -16, y: -16, z: -24 };
        ent.maxs = { x: 16, y: 16, z: 32 };
-       client.fov = 90;
+       // clear playerstate values: the fov is the userinfo's
+       client.fov = userinfoFov((client.pers as { userinfo?: string } | undefined)?.userinfo ?? DEFAULT_USERINFO);
 
        // clear entity state values: the player model is the one the skin names
        ent.effects = 0;

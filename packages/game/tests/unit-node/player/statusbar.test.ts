@@ -68,3 +68,17 @@ describe('ClientUserinfoChanged', () => {
     expect(infoValueForKey('\\name\\player', 'skin')).toBeUndefined();
   });
 });
+
+describe('the userinfo fov through spawning (PutClientInServer)', () => {
+  it('keeps the fov the client asked for once the player has spawned', async () => {
+    const { createGame, createLocalPlayerClient } = await import('../../../src/index.js');
+    const { createGameImportsAndEngine } = await import('@quake2ts/test-utils');
+    const { imports, engine } = createGameImportsAndEngine();
+    const game = createGame(imports, engine, { gravity: { x: 0, y: 0, z: -800 } });
+    game.init(0);
+    const player = game.clientBegin(createLocalPlayerClient('\\name\\Ranger\\fov\\110'));
+    expect(player.client!.fov).toBe(110);
+    game.respawn(player);
+    expect(player.client!.fov).toBe(110);
+  });
+});
