@@ -4,9 +4,9 @@
  * droptofloor a frame later, once the solids it may stand on have spawned. Every item in itemlist
  * spawns, keys and the mission packs' items included.
  *
- * What happens when an item is touched is still the port's own pickup code (Touch_Item and the
- * Pickup_ functions are not ported yet): an item the port has no pickup for spawns, falls to the
- * floor and glows, but nothing picks it up.
+ * What happens when an item is touched is Touch_Item (touch.ts) for health, armour and ammo, and
+ * the port's own pickup code for the rest: an item with neither spawns, falls to the floor and
+ * glows, but nothing picks it up.
  */
 import { MASK_SOLID, RenderFx, angleVectors, fixStuckObjectGeneric, type Vec3 } from '@quake2ts/shared';
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';

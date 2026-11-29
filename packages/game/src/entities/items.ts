@@ -27,6 +27,7 @@ import { AmmoItemId } from '../inventory/ammo.js';
 import { Entity } from './entity.js';
 import { ITEMLIST, type ItemDef } from '../items/itemlist.js';
 import { spawnItem, findItemByClassname, ITEM_CLASSNAME_ALIASES } from './items/spawnItem.js';
+import { portedPickup, Touch_Item } from './items/touch.js';
 
 /** The port's pickup for an item: the touch its own pickup entity has, if it has one. */
 function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
@@ -46,13 +47,17 @@ function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
 
 /**
  * ED_CallSpawn's item half: every classname in itemlist (and its three old aliases) spawns
- * through SpawnItem. What a touch does is the port's pickup where it has one.
+ * through SpawnItem. A touch is Touch_Item for the items whose pickup is ported (entities/items/touch.ts),
+ * and the port's own pickup for the rest.
  */
 export function registerItemSpawns(game: GameExports, registry: SpawnRegistry) {
     const pickups = legacyPickups(game);
     const register = (classname: string, def: ItemDef) => {
         registry.register(classname, (entity: Entity, context) => {
-            const touch = pickups.get(def.classname ?? '')?.().touch;
+            const ported = portedPickup(def);
+            const touch: Entity['touch'] = ported
+                ? (self, other) => Touch_Item(self, other, context.entities)
+                : pickups.get(def.classname ?? '')?.().touch;
             spawnItem(entity, def, context.entities, touch);
         });
     };
