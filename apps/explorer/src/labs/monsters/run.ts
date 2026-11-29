@@ -215,7 +215,20 @@ export class ArenaRun {
     }
   }
 
+  /**
+   * Lets go of each roster monster whose edict is gone: freed when it gibbed, or turned into
+   * something else. A freed edict is handed out again (at once in a level's first two seconds), and
+   * without this the next arrival, or a gib, would be taken for the monster that was there.
+   */
+  private retire(): void {
+    this.slots.forEach((e, slot) => {
+      const classname = kindById(this.setup.roster[slot]!.kind)?.classname;
+      if (e && (!e.inUse || e.classname !== classname || !(e.svflags & (ServerFlags.Monster | ServerFlags.DeadMonster)))) this.slots[slot] = null;
+    });
+  }
+
   private spawnDue(time: number): void {
+    this.retire();
     this.setup.roster.forEach((m, slot) => {
       if (this.spawned[slot] || m.at > time + 1e-9) return;
       this.spawned[slot] = true;
@@ -305,6 +318,7 @@ export class ArenaRun {
       });
     });
 
+    this.retire();
     const monsters = this.setup.roster.map((m, slot): MonsterView => {
       const e = this.slots[slot];
       const name = this.names[slot]!;

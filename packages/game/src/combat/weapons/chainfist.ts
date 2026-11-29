@@ -131,7 +131,8 @@ function firePlayerMelee(game: GameExports, self: Entity, start: Vec3, aim: Vec3
             DamageFlags.NO_KNOCKBACK,
             mod,
             game.time,
-            game.multicast
+            game.multicast,
+            { sys: game.entities },
         );
 
         wasHit = true;

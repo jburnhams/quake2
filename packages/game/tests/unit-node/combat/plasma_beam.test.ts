@@ -68,7 +68,8 @@ describe('Plasma Beam (Heatbeam)', () => {
             expect.anything(), // flags
             DamageMod.HEATBEAM,
             expect.anything(),
-            expect.anything()
+            expect.anything(),
+            expect.objectContaining({ sys: expect.anything() })
         );
 
         // Visual effects

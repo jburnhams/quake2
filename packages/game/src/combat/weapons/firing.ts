@@ -144,7 +144,7 @@ function fireHitscan(game: GameExports, player: Entity, start: Vec3, forward: an
             mod,
             game.time,
             game.multicast,
-            { hooks: game.hooks }
+            { hooks: game.hooks, sys: game.entities },
         );
     } else {
         // Wall impact
@@ -183,7 +183,7 @@ function fireMultiplePellets(game: GameExports, player: Entity, start: Vec3, for
                     mod,
                     game.time,
                     game.multicast,
-                    { hooks: game.hooks }
+                    { hooks: game.hooks, sys: game.entities },
                 );
             } else if (trace.plane) {
                 if (game.random.frandom() > 0.9) {
@@ -235,7 +235,7 @@ function fireRailgun(game: GameExports, player: Entity, start: Vec3, forward: an
                     DamageMod.RAILGUN,
                     game.time,
                     game.multicast,
-                    { hooks: game.hooks }
+                    { hooks: game.hooks, sys: game.entities },
                 );
             }
 
@@ -280,7 +280,7 @@ export function fireHandGrenade(game: GameExports, player: Entity, inventory: Pl
 
             if (held) {
                 const dmg = 120;
-                T_RadiusDamage([ent] as any, ent as any, ent as any, dmg, ent as any, 120, DamageFlags.NONE, DamageMod.GRENADE, game.time, { hooks: game.hooks }, game.multicast);
+                T_RadiusDamage([ent] as any, ent as any, ent as any, dmg, ent as any, 120, DamageFlags.NONE, DamageMod.GRENADE, game.time, { hooks: game.hooks, sys: game.entities }, game.multicast);
                 game.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.GRENADE_EXPLOSION, ent.origin);
             } else {
                 let heldTime = 0;
@@ -529,7 +529,7 @@ export function fireBlaster(game: GameExports, player: Entity) {
                     DamageMod.BLASTER,
                     game.time,
                     game.multicast,
-                    { hooks: game.hooks }
+                    { hooks: game.hooks, sys: game.entities },
                 );
                 // Hit sound
                 game.sound(player, 0, 'weapons/tink1.wav', 1, ATTN_NORM, 0);
@@ -637,7 +637,7 @@ export function fireHyperBlasterBeam(game: GameExports, player: Entity, weaponSt
             DamageMod.HYPERBLASTER, // Or new mod?
             game.time,
             game.multicast,
-            { hooks: game.hooks }
+            { hooks: game.hooks, sys: game.entities },
         );
     }
 

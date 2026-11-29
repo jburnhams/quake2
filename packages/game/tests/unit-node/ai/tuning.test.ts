@@ -13,6 +13,7 @@ import { EntityDamageFlags, hasImmortalFlag } from '../../../src/combat/damageFl
 import { EntityFlags } from '../../../src/entities/enums.js';
 import type { Entity } from '../../../src/entities/entity.js';
 import type { EntitySystem } from '../../../src/entities/system.js';
+import { monster_fire_bullet_v2 } from '../../../src/entities/monsters/attack.js';
 import { floorWorld } from './floorWorld.js';
 
 const soldier = (x: number, angle = 0, extra = '') =>
@@ -69,6 +70,20 @@ describe('damage scales', () => {
     entities.aiDamageScale = 0;
     hit(entities, b!, 5);
     expect(b!.health).toBe(before);
+  });
+
+  it('applies to a monster’s bullets at another monster too', () => {
+    const { entities, spawned, run } = floorWorld(soldier(0) + soldier(200, 180));
+    run(0.1);
+    const [shooter, target] = spawned;
+    const before = target!.health;
+    entities.aiDamageScale = 0;
+    const start = { x: shooter!.origin.x + 20, y: 0, z: target!.origin.z };
+    monster_fire_bullet_v2(shooter!, start, { x: 1, y: 0, z: 0 }, 10, 0, 0, 0, 0, entities);
+    expect(target!.health).toBe(before);
+    entities.aiDamageScale = 1;
+    monster_fire_bullet_v2(shooter!, start, { x: 1, y: 0, z: 0 }, 10, 0, 0, 0, 0, entities);
+    expect(target!.health).toBeLessThan(before);
   });
 
   it('g_damage_scale multiplies damage to players, and skill 0 halves it first', () => {
