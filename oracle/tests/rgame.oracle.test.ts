@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigStringIndex } from '@quake2ts/shared';
 import { BUILD_DIR } from './oracle';
+import { DEMO1_ROUTE } from './route';
 import { runRerelease, runTsGame, type Edict, type Run, type RunOptions } from './rgame';
 
 const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
@@ -128,16 +129,17 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
 const SCRIPT = 640;
 
 /** Every difference between the two games over the whole script, at most 30, each kind once. */
-function lockstepDifferences(opts: RunOptions): string[] {
-  const c = runRerelease('demo1', SCRIPT, opts);
-  const ts = runTsGame('demo1', SCRIPT, opts);
+function lockstepDifferences(opts: RunOptions, ticks = SCRIPT): string[] {
+  const c = runRerelease('demo1', ticks, opts);
+  const ts = runTsGame('demo1', ticks, opts);
+  if (c.ticks.length !== ts.ticks.length) return [`ticks: C=${c.ticks.length} TS=${ts.ticks.length}`];
   const rows: string[] = [];
   const seen = new Set<string>();
   const add = (key: string, row: string) => {
     if (!seen.has(key) && rows.length < 30) rows.push(row);
     seen.add(key);
   };
-  for (let t = 0; t < SCRIPT; t++) {
+  for (let t = 0; t < c.ticks.length; t++) {
     const ct = c.ticks[t]!;
     const tt = ts.ticks[t]!;
     if (ct.rng !== tt.rng) add('rng', `tick ${t}: random draws C=${ct.rng} TS=${tt.rng}`);
@@ -184,4 +186,8 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
   it('takes scripted damage and gives the same pain, kicks, blends and flashes as the rerelease (slice 2: damage feedback)', () => {
     expect(lockstepDifferences({ nomonsters: true, damage: true })).toEqual([]);
   }, 120_000);
+
+  it('walks demo1 from the start to the exit as the rerelease does: doors, the lift button, the lift and the exit trigger (slice 3)', () => {
+    expect(lockstepDifferences({ nomonsters: true, route: DEMO1_ROUTE }, 100_000)).toEqual([]);
+  }, 300_000);
 });

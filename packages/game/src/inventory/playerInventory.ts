@@ -98,6 +98,9 @@ export interface PlayerPersistentState {
     game_help2changed?: number;
     netname?: string;
     spectator?: boolean;
+    /** The userinfo string and handedness ClientUserinfoChanged keeps. */
+    userinfo?: string;
+    hand?: number;
 }
 
 import type { PlayerViewState, WeaponKick } from '../player/view.js';
@@ -133,6 +136,11 @@ export interface PlayerClient {
     // Powerups
     quad_time?: number;
     double_time?: number;
+    /** ROGUE: the tracker's pain tint, until. */
+    tracker_pain_time?: number;
+    /** The help computer and the scoreboard are up. */
+    showhelp?: boolean;
+    showscores?: boolean;
     invincible_time?: number;
     breather_time?: number;
     enviro_time?: number;

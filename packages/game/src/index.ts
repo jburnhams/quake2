@@ -83,10 +83,11 @@ import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/
 import { finishChangeWeapon } from './combat/weapons/switching.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
-import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
+import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
 import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
 import { G_AddBlend, type Blend } from './player/feedback.js';
+import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 
@@ -293,12 +294,22 @@ export function createGame(
       z: origin.z + velocity.z * deltaSeconds,
     };
 
+    // exit intermissions: the level is over, so nothing else runs (G_RunFrame)
+    if ((entities.level as IntermissionLevel).exitintermission) {
+      ExitLevel(entities, clientEndServerFrames);
+      return;
+    }
+
     entities.runFrame();
-    // ClientEndServerFrames: build each player's view after everything has moved.
+    clientEndServerFrames();
+  });
+
+  /** ClientEndServerFrames: build each player's view after everything has moved. */
+  function clientEndServerFrames(): void {
     entities.forEachEntity((ent) => {
       if (ent.client && ent.inUse) ClientEndServerFrame(ent, entities);
     });
-  });
+  }
 
   let origin: Vec3 = { ...ZERO_VEC3 };
   let velocity: Vec3 = { ...ZERO_VEC3 };
@@ -442,6 +453,17 @@ export function createGame(
     const client = player.client;
     latchButtons(player, command.buttons ?? 0);
     if (!client) return;
+
+    // in intermission the player is frozen, and can leave once five seconds have passed
+    const level = entities.level as IntermissionLevel;
+    if (level.intermissiontime) {
+      client.pm_type = PmType.Freeze;
+      if (level.changemap && entities.timeSeconds > level.intermissiontime + 5 && (command.buttons ?? 0) & PlayerButton.Any)
+        level.exitintermission = true;
+      player.viewheight = 22;
+      player.movetype = MoveType.Noclip;
+      return;
+    }
 
     // set up for pmove
     if (player.movetype === MoveType.Noclip) client.pm_type = PmType.NoClip;
@@ -754,6 +776,9 @@ export function createGame(
 
        // Link
        entities.finalizeSpawn(ent);
+
+       // a player who comes back during an intermission goes straight to its view (respawn)
+       if ((entities.level as IntermissionLevel).intermissiontime) MoveClientToIntermission(ent, entities);
 
        // Telefrag check
        // TODO: killBox(ent);

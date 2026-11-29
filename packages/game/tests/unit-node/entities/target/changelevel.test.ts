@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createDefaultSpawnRegistry, spawnEntityFromDictionary } from '../../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../../src/entities/system.js';
 import { Entity } from '../../../../src/entities/entity.js';
+import { ExitLevel } from '../../../../src/player/intermission.js';
 
 describe('target_changelevel', () => {
   let entities: EntitySystem;
@@ -23,9 +24,13 @@ describe('target_changelevel', () => {
     );
     registry = createDefaultSpawnRegistry();
     entities.setSpawnRegistry(registry);
+    const player = entities.spawnClient();
+    player.client = {} as Entity['client'];
+    player.health = 100;
+    entities.beginFrame(5); // level time 0 reads as no intermission, as level.intermissiontime does
   });
 
-  it('should change level when used', () => {
+  it('ends a single-player level on the next frame: the intermission starts, then ExitLevel asks for the map', () => {
     const target = spawnEntityFromDictionary({
         classname: 'target_changelevel',
         map: 'q2dm1'
@@ -38,7 +43,22 @@ describe('target_changelevel', () => {
         target.use(target, null, null, entities);
     }
 
-    expect(mockEngine.serverCommand).toHaveBeenCalledWith('changelevel q2dm1\n');
+    // BeginIntermission: an ordinary map in single player goes immediately to the next level
+    expect(entities.level).toMatchObject({ intermissiontime: entities.timeSeconds, exitintermission: true, changemap: 'q2dm1' });
+    expect(mockEngine.serverCommand).not.toHaveBeenCalled();
+
+    const endServerFrames = vi.fn();
+    ExitLevel(entities, endServerFrames);
+    expect(endServerFrames).toHaveBeenCalledOnce();
+    expect(mockEngine.serverCommand).toHaveBeenCalledWith('gamemap "q2dm1"\n');
+    expect(entities.level).toMatchObject({ intermissiontime: 0, exitintermission: false, changemap: null });
+  });
+
+  it('asks for the end of the game for a victory picture', () => {
+    const target = spawnEntityFromDictionary({ classname: 'target_changelevel', map: 'victor.pcx' }, { registry, entities });
+    target!.use!(target!, null, null, entities);
+    ExitLevel(entities, () => {});
+    expect(mockEngine.serverCommand).toHaveBeenCalledWith('endgame "victor.pcx"\n');
   });
 
   it('should remove itself if no map is specified', () => {

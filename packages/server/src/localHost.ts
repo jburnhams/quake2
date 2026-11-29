@@ -68,7 +68,7 @@ export class LocalHost {
   private models: string[] = [];
   private sounds: string[] = [];
   private images: string[] = [];
-  /** Commands the game sent to the server (gi.AddCommandString), such as `changelevel demo2`. */
+  /** Commands the game sent to the server (gi.AddCommandString), such as `gamemap "demo2"`. */
   readonly serverCommands: string[] = [];
   /** Effects the game multicast since the last takeEffects(), oldest first. */
   private effects: LocalEffectEvent[] = [];

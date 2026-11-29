@@ -592,7 +592,19 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   // check goals
   G_PlayerNotifyGoal(ent, sys);
 
-  // (the intermission's frozen view is not ported)
+  // If the end of unit layout is displayed, don't give the player any normal movement attributes
+  const level = sys.level as { intermissiontime?: number; intermission_eou?: boolean } | undefined;
+  if (level?.intermissiontime) {
+    if (level.intermission_eou || sys.deathmatch) {
+      const blends = ps as { screen_blend?: number[]; damage_blend?: number[] };
+      if (blends.screen_blend) blends.screen_blend[3] = 0;
+      if (blends.damage_blend) blends.damage_blend[3] = 0;
+      client.fov = 90;
+      client.gunindex = 0;
+    }
+    G_SetStats(ent, sys);
+    return;
+  }
 
   const { forward, right, up } = angleVectorsF(client.v_angle ?? ZERO);
   const fr: Frame = { forward, right, up, xyspeed: 0, bobcycle: 0, bobcycleRun: 0, bobfracsin: 0 };

@@ -532,8 +532,10 @@ static void PF_WriteFloat(float) {}
 static void PF_WriteString(const char *) {}
 static void PF_WriteVec(gvec3_cref_t) {}
 static void PF_WriteEntity(const edict_t *) {}
+static bool level_exited; // the game asked for the next map (ExitLevel): the run ends there
 static void PF_AddCommandString(const char *text) {
 	if (getenv("Q2RGAME_LOG")) fprintf(stderr, "command: %s", text);
+	if (!strncmp(text, "gamemap ", 8) || !strncmp(text, "endgame ", 8)) level_exited = true;
 }
 static void PF_DebugGraph(float, int) {}
 static void *PF_GetExtension(const char *) { return nullptr; }
@@ -693,9 +695,30 @@ int main(int argc, char **argv) {
 	PF_cvar("skill", "1", CVAR_LATCH);
 	bool nomonsters = false;
 	bool damage = false;
+	std::vector<usercmd_t> route; // route=<file>: the usercmds to replay (oracle/tests/route.ts)
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
 		if (!eq) continue;
+		if (!strncmp(argv[i], "route=", 6)) {
+			FILE *rf = fopen(eq + 1, "r");
+			if (!rf) { perror(eq + 1); return 1; }
+			int msec, buttons;
+			float pitch, yaw, roll, fwd, side, up;
+			while (fscanf(rf, "%d %d %f %f %f %f %f %f", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) == 8) {
+				usercmd_t c = {};
+				c.msec = msec;
+				c.buttons = (button_t) buttons;
+				c.angles[PITCH] = pitch;
+				c.angles[YAW] = yaw;
+				c.angles[ROLL] = roll;
+				c.forwardmove = fwd;
+				c.sidemove = side;
+				route.push_back(c);
+				(void) up;
+			}
+			fclose(rf);
+			continue;
+		}
 		if (!strncmp(argv[i], "damage=", 7)) {
 			damage = atoi(eq + 1) != 0;
 			continue;
@@ -814,8 +837,13 @@ int main(int argc, char **argv) {
 
 	for (int tick = 0; tick < ticks; tick++) {
 		usercmd_t cmd;
-		script(cmd, tick);
-		if (tick % 320 == 240) { // weapnext as phase 6 starts
+		if (!route.empty()) {
+			if (tick >= (int) route.size()) break;
+			cmd = route[tick];
+			cmd.server_frame = server_frame;
+		} else
+			script(cmd, tick);
+		if (route.empty() && tick % 320 == 240) { // weapnext as phase 6 starts
 			tokenize("weapnext");
 			ge->ClientCommand(player);
 		}
@@ -827,6 +855,7 @@ int main(int argc, char **argv) {
 		server_frame++;
 		dump(tick, cmd);
 		ge->PrepFrame();
+		if (level_exited) break; // a server would load the next map here
 	}
 	dump_configstrings(); // again, with what was precached during the run (a bolt's model)
 	fclose(out);

@@ -56,12 +56,15 @@ describe('demo1 walkthrough', () => {
     });
     expect(falling).toEqual([]);
 
+    // The lift rides down into the exit trigger, so the level can end before the last leg is walked.
+    const exited = () => host.serverCommands.some((c) => /^gamemap "demo2/.test(c));
     for (const objective of objectives) {
       const leg = walkObjective(host, objective);
+      if (exited()) break; // the level ended on the way (the player is frozen there)
       expect(leg, `${leg.objective}: ${leg.failure}`).toMatchObject({ reached: true });
     }
     host.run(1);
-    expect(host.serverCommands.some((c) => /^changelevel\s+demo2/.test(c))).toBe(true);
+    expect(exited()).toBe(true);
     expect(player.health).toBeGreaterThan(0);
   }, 120_000);
 
