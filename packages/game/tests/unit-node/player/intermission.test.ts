@@ -19,6 +19,7 @@ describe('MoveClientToIntermission', () => {
 
     expect(player.origin).toEqual({ x: 100, y: 200, z: 300 });
     expect((client.ps as { viewangles: unknown }).viewangles).toEqual({ x: 10, y: 90, z: 0 });
+    expect(client.v_angle).toEqual({ x: 10, y: 90, z: 0 }); // what the snapshot sends as the view
     expect(client.pm_type).toBe(PmType.Freeze);
     expect(player.event).toBe(EntityEvent.OtherTeleport);
     expect(client.gunindex).toBe(0);

@@ -176,6 +176,8 @@ export function MoveClientToIntermission(ent: Entity, sys: EntitySystem): void {
   ent.origin = { ...level.intermission_origin };
   const ps = viewState(client) as PlayerViewState & { damage_blend?: number[]; screen_blend?: number[] };
   ps.viewangles = { ...level.intermission_angle };
+  // the port's snapshot sends the client v_angle as the view, so it follows the intermission view too
+  client.v_angle = { ...level.intermission_angle };
   if (ps.damage_blend) ps.damage_blend[3] = 0;
   if (ps.screen_blend) ps.screen_blend[3] = 0;
   client.pm_type = PmType.Freeze;

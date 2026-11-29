@@ -269,6 +269,13 @@ function parsePool(raw: unknown): EntitySystemSnapshot['pool'] {
   };
 }
 
+/** A level vector ({x, y, z}), or the origin for one that is missing or malformed. */
+function parseLevelVec(raw: unknown): { x: number; y: number; z: number } {
+  const v = raw as { x?: unknown; y?: unknown; z?: unknown } | undefined;
+  const n = (c: unknown) => (typeof c === 'number' && Number.isFinite(c) ? c : 0);
+  return { x: n(v?.x), y: n(v?.y), z: n(v?.z) };
+}
+
 function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
   const snapshot = ensureObject(raw, 'entities');
 
@@ -286,8 +293,8 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
     level: {
         next_auto_save: ensureNumberOrDefault(levelState.next_auto_save, 'level.next_auto_save', 0),
         health_bar_entities: [null, null, null, null],
-        intermission_angle: { x: 0, y: 0, z: 0 },
-        intermission_origin: { x: 0, y: 0, z: 0 },
+        intermission_angle: parseLevelVec(levelState.intermission_angle),
+        intermission_origin: parseLevelVec(levelState.intermission_origin),
         helpmessage1: ensureString(levelState.helpmessage1 || "", 'level.helpmessage1'),
         helpmessage2: ensureString(levelState.helpmessage2 || "", 'level.helpmessage2'),
         help1changed: ensureNumberOrDefault(levelState.help1changed, 'level.help1changed', 0),
@@ -296,6 +303,11 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
         found_secrets: ensureNumberOrDefault(levelState.found_secrets, 'level.found_secrets', 0),
         total_goals: ensureNumberOrDefault(levelState.total_goals, 'level.total_goals', 0),
         found_goals: ensureNumberOrDefault(levelState.found_goals, 'level.found_goals', 0),
+        intermissiontime: ensureNumberOrDefault(levelState.intermissiontime, 'level.intermissiontime', 0),
+        exitintermission: levelState.exitintermission === true,
+        changemap: typeof levelState.changemap === 'string' ? levelState.changemap : null,
+        intermission_eou: levelState.intermission_eou === true,
+        level_intermission_set: levelState.level_intermission_set === true,
     },
   };
 }
