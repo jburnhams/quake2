@@ -7,6 +7,7 @@
  * (G_InitStatusbar, with the HUD stats), sv_gravity from the "gravity" key (the port takes
  * gravity from its options), hub maps, goals, start items and the N64 settings.
  */
+import { statusbarLayout } from '../player/statusbar.js';
 import { ConfigStringIndex, DEFAULT_LIGHT_STYLES, MAX_WHEEL_ITEMS } from '@quake2ts/shared';
 import { ITEMLIST, ItemId, type ItemDef } from '../items/itemlist.js';
 import { Entity, MoveType, Solid } from './entity.js';
@@ -106,6 +107,9 @@ export function SP_worldspawn(self: Entity, context: SpawnContext): void {
   cs(ConfigStringIndex.GameStyle, `${sys.deathmatch ? GAME_STYLE_FFA : GAME_STYLE_PVE}`);
 
   cs(ConfigStringIndex.MaxClients, `${sys.maxClients}`);
+
+  // statusbar prog
+  cs(ConfigStringIndex.StatusBar, statusbarLayout(sys));
 
   // [Paril-KEX] air accel handled by game DLL now
   cs(ConfigStringIndex.AirAccel, `${SV_AIRACCELERATE}`);

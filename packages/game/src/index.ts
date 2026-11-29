@@ -85,6 +85,7 @@ import { populatePlayerStats } from './entities/playerStats.js';
 
 import { UserCommand, runPmove, PmType, PmFlag, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
+import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
 import { G_AddBlend, type Blend } from './player/feedback.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
@@ -174,6 +175,31 @@ import { GameImports } from './imports.js';
 export type { GameImports }; // Export GameImports type
 import { checkPlayerFlagDrop } from './modes/ctf/integration.js';
 import { createDefaultSpawnRegistry, registerDefaultSpawns, SpawnRegistry } from './entities/spawn.js';
+
+/** A new client as a local player's ClientConnect makes it, before ClientBegin (single player, or the local host's deathmatch). */
+export function createLocalPlayerClient(userinfo?: string): PlayerClient {
+  const client: PlayerClient = {
+    inventory: createPlayerInventory(),
+    weaponStates: createPlayerWeaponStates(),
+    buttons: 0,
+    pm_type: 0,
+    pm_time: 0,
+    pm_flags: 0,
+    gun_frame: 0,
+    rdflags: 0,
+    fov: 90,
+    pers: {
+      connected: true,
+      inventory: [],
+      health: 100,
+      max_health: 100,
+      savedFlags: 0,
+      selected_item: 0
+    }
+  };
+  if (userinfo) (client.pers as { userinfo?: string }).userinfo = userinfo;
+  return client;
+}
 
 export function createGame(
   imports: Partial<GameImports>,
@@ -571,25 +597,7 @@ export function createGame(
       // For now, preserving existing behavior for SP.
       if (!deathmatch) {
            // SP logic: clientBegin makes the player entity.
-           this.clientBegin({
-             inventory: createPlayerInventory(),
-             weaponStates: createPlayerWeaponStates(),
-             buttons: 0,
-             pm_type: 0,
-             pm_time: 0,
-             pm_flags: 0,
-             gun_frame: 0,
-             rdflags: 0,
-             fov: 90,
-             pers: {
-               connected: true,
-               inventory: [],
-               health: 100,
-               max_health: 100,
-               savedFlags: 0,
-               selected_item: 0
-             }
-           });
+           this.clientBegin(createLocalPlayerClient());
       }
     },
     clientConnect(ent: Entity | null, userInfo: string): string | true {
@@ -599,6 +607,8 @@ export function createGame(
     clientBegin(client: PlayerClient): Entity {
        const player = entities.spawnClient();
        player.client = client;
+       // ClientConnect's ClientUserinfoChanged: the name, skin, fov and hand
+       ClientUserinfoChanged(player, (client.pers as { userinfo?: string } | undefined)?.userinfo ?? DEFAULT_USERINFO, entities);
        // InitClientPersistant: the compass in single player, the held weapon selected
        if (!deathmatch) client.inventory.items.add('item_compass');
        if (client.pers) client.pers.selected_item = itemOfWeapon(client.inventory.currentWeapon);
@@ -676,7 +686,8 @@ export function createGame(
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
        ent.mins = { x: -16, y: -16, z: -24 };
        ent.maxs = { x: 16, y: 16, z: 32 };
-       client.fov = 90;
+       // clear playerstate values: the fov is the userinfo's
+       client.fov = userinfoFov((client.pers as { userinfo?: string } | undefined)?.userinfo ?? DEFAULT_USERINFO);
 
        // clear entity state values: the player model is the one the skin names
        ent.effects = 0;

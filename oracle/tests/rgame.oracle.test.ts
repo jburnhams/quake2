@@ -28,11 +28,20 @@ import { runRerelease, runTsGame, type Edict, type Run, type RunOptions } from '
 
 const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
 
-/** Configstrings slice 2 brings in: the status bar, and the player's name and skin. */
-const PLAYER_CONFIGSTRINGS = new Set([ConfigStringIndex.StatusBar, ConfigStringIndex.Players, ConfigStringIndex.General + 2]);
-
 /** The script's first shot (phase 3 starts at tick 120): the player's weapon is the second half of slice 2. */
 const FIRST_SHOT = 120;
+
+/** The configstrings that differ once the player has begun, leaving out the model, sound and image lists. */
+function configstringDifferences(c: Run, ts: Run): string[] {
+  const rows: string[] = [];
+  for (const i of [...new Set([...c.configstrings.keys(), ...ts.configstrings.keys()])].sort((a, b) => a - b)) {
+    if (i >= ConfigStringIndex.Models && i < ConfigStringIndex.Lights) continue; // model, sound and image lists
+    const a = c.configstrings.get(i) ?? '';
+    const b = ts.configstrings.get(i) ?? '';
+    if (a !== b) rows.push(`${i}: C=${JSON.stringify(a)} TS=${JSON.stringify(b)}`);
+  }
+  return rows;
+}
 
 const near = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) <= 1 / 128);
 
@@ -84,17 +93,13 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
     expect(tEdicts.size).toBe(cEdicts.size);
   });
 
-  it('sets the same configstrings (slice 1)', () => {
+  it('sets the same configstrings, the status bar and the player name and skin among them (slices 1 and 2)', () => {
     const { c, ts } = runs();
-    const rows: string[] = [];
-    for (const i of [...new Set([...c.configstrings.keys(), ...ts.configstrings.keys()])].sort((a, b) => a - b)) {
-      if (i >= ConfigStringIndex.Models && i < ConfigStringIndex.Lights) continue; // model, sound and image lists
-      if (PLAYER_CONFIGSTRINGS.has(i)) continue;
-      const a = c.configstrings.get(i) ?? '';
-      const b = ts.configstrings.get(i) ?? '';
-      if (a !== b) rows.push(`${i}: C=${JSON.stringify(a)} TS=${JSON.stringify(b)}`);
-    }
-    expect(rows).toEqual([]);
+    expect(configstringDifferences(c, ts)).toEqual([]);
+  });
+
+  it('sets the deathmatch status bar and the rest of the configstrings as the rerelease does', () => {
+    expect(configstringDifferences(runRerelease('demo1', 1, { deathmatch: true }), runTsGame('demo1', 1, { deathmatch: true }))).toEqual([]);
   });
 
   it('moves the player and builds its view as the rerelease does (slice 2: movement and view)', () => {

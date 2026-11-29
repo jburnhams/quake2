@@ -12,6 +12,7 @@ import type { CollisionModel, UserCommand, Vec3 } from '@quake2ts/shared';
 import { inPHS, ServerCommand, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
+  createLocalPlayerClient,
   spawnEntitiesFromText,
   type Entity,
   type GameExports,
@@ -202,6 +203,8 @@ export class LocalHost {
 
     // Single player: the client connects and begins; spawnWorld puts the player at info_player_start.
     game.spawnWorld();
+    // Deathmatch: the local client connects and begins as a deathmatch player.
+    if (this.options.deathmatch) game.clientBegin(createLocalPlayerClient());
     return this.current;
   }
 
