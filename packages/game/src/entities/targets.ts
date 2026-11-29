@@ -9,6 +9,7 @@ import { DamageMod } from '../combat/damageMods.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { EntitySystem } from './system.js';
+import { useTargetChangelevel } from '../player/intermission.js';
 
 const ATTN_NONE = 0;
 const ATTN_NORM = 1;
@@ -22,12 +23,6 @@ const SPEAKER_SPAWNFLAGS = {
   LoopedOff: 1 << 1,
   Reliable: 1 << 2,
 } as const;
-
-function useChangeLevel(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
-  if (self.map) {
-    context.entities.imports.serverCommand(`changelevel ${self.map}\n`);
-  }
-}
 
 function targetSpeakerUse(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
   let noiseIndex = self.noise_index;
@@ -682,7 +677,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
     entity.map = keyValues.map;
-    entity.use = (self, other, activator) => useChangeLevel(self, other, activator ?? null, context);
+    entity.use = (self, other, activator) => useTargetChangelevel(self, other ?? null, activator ?? null, context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
 

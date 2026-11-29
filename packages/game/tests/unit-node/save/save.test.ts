@@ -7,6 +7,32 @@ import { applySaveFile, createSaveFile, parseSaveFile, SAVE_FORMAT_VERSION } fro
 import { createGameImportsAndEngine } from '@quake2ts/test-utils';
 
 describe('save/load determinism', () => {
+  it('keeps a pending intermission: its time, view and the map it leaves for', () => {
+    const { engine } = createGameImportsAndEngine();
+    const entitySystem = new EntitySystem(engine);
+    entitySystem.beginFrame(10);
+    Object.assign(entitySystem.level, {
+      intermissiontime: 9.5,
+      exitintermission: false,
+      changemap: 'base2',
+      intermission_eou: false,
+      level_intermission_set: false,
+      intermission_origin: { x: 1, y: 2, z: 3 },
+      intermission_angle: { x: 0, y: 90, z: 0 },
+    });
+    const save = createSaveFile({
+      map: 'base1', difficulty: 1, playtimeSeconds: 1,
+      levelState: { frameNumber: 0, timeSeconds: 10, previousTimeSeconds: 10, deltaSeconds: 0 },
+      entitySystem, rngState: new RandomGenerator({ seed: 1 }).getState(), configstrings: [],
+    });
+    const restored = new EntitySystem(engine);
+    applySaveFile(parseSaveFile(JSON.parse(JSON.stringify(save))), { levelClock: new LevelClock(), entitySystem: restored, rng: new RandomGenerator({ seed: 2 }) });
+    expect(restored.level).toMatchObject({
+      intermissiontime: 9.5, exitintermission: false, changemap: 'base2',
+      intermission_origin: { x: 1, y: 2, z: 3 }, intermission_angle: { x: 0, y: 90, z: 0 },
+    });
+  });
+
   it('restores entity wiring, timing, and RNG deterministically', () => {
     const { engine } = createGameImportsAndEngine();
     const entitySystem = new EntitySystem(engine);

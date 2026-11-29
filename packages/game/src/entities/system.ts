@@ -119,6 +119,13 @@ export interface LevelState {
   found_secrets?: number;
   total_goals?: number;
   found_goals?: number;
+  /** The intermission (player/intermission.ts): when it began (0 for none), whether the next frame
+   * leaves the level, the map it leaves for, and whether it ends a unit. */
+  intermissiontime?: number;
+  exitintermission?: boolean;
+  changemap?: string | null;
+  intermission_eou?: boolean;
+  level_intermission_set?: boolean;
 }
 
 
@@ -908,6 +915,11 @@ export class EntitySystem {
         found_secrets: this.level.found_secrets ?? 0,
         total_goals: this.level.total_goals ?? 0,
         found_goals: this.level.found_goals ?? 0,
+        intermissiontime: this.level.intermissiontime ?? 0,
+        exitintermission: this.level.exitintermission ?? false,
+        changemap: this.level.changemap ?? null,
+        intermission_eou: this.level.intermission_eou ?? false,
+        level_intermission_set: this.level.level_intermission_set ?? false,
       },
     };
   }

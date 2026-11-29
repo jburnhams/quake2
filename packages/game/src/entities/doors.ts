@@ -57,6 +57,11 @@ function setMoveinfoSounds(ent: Entity, sys: EntitySystem, keys: Record<string, 
 }
 
 const sounds = (ent: Entity): MoverSounds => moverSounds.get(ent) ?? {};
+/** moveinfo.sound_middle as s.sound holds it: the looping sound while the mover moves. */
+const middleSound = (ent: Entity, sys: EntitySystem): number => {
+  const middle = sounds(ent).middle;
+  return middle ? sys.soundIndex(middle) : 0;
+};
 
 /** CHAN_NO_PHS_ADD | CHAN_VOICE */
 const MOVER_CHANNEL = 8 | 2;
@@ -88,6 +93,7 @@ function doorHitTop(self: Entity, sys: EntitySystem): void {
     const end = sounds(self).end;
     if (end) doorPlaySound(self, end, sys);
   }
+  self.sound = 0;
   mi.state = STATE_TOP;
   if (self.spawnflags & SPAWNFLAG_DOOR_TOGGLE) return;
   if ((mi.wait ?? 0) >= 0) {
@@ -101,6 +107,7 @@ function doorHitBottom(self: Entity, sys: EntitySystem): void {
     const end = sounds(self).end;
     if (end) doorPlaySound(self, end, sys);
   }
+  self.sound = 0;
   moveinfo(self).state = STATE_BOTTOM;
 }
 
@@ -110,6 +117,7 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
     const start = sounds(self).start;
     if (start) doorPlaySound(self, start, sys);
   }
+  self.sound = middleSound(self, sys);
   if (self.max_health) {
     self.takedamage = true;
     self.health = self.max_health;
@@ -130,6 +138,7 @@ export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySyst
     const start = sounds(self).start;
     if (start) doorPlaySound(self, start, sys);
   }
+  self.sound = middleSound(self, sys);
   mi.state = STATE_UP;
   moveCalc(self, mi.end_origin!, (e) => doorHitTop(e, sys), sys);
   sys.useTargets(self, activator);

@@ -5,13 +5,14 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { MAX_CONFIGSTRINGS } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
 import { DamageMod, T_Damage, type Damageable } from '@quake2ts/game';
 import type { UserCommand } from '@quake2ts/shared';
 import { BUILD_DIR, PAK_PATH, extractMap } from './oracle';
+import { routeCommand } from './route';
 
 type S3 = [number, number, number];
 
@@ -91,6 +92,8 @@ export interface RunOptions {
   nomonsters?: boolean;
   /** The world hurts the player at DAMAGE_SCRIPT's ticks (the host's damage=1). */
   damage?: boolean;
+  /** Replays this route file's usercmds in place of the script (the host's route=<file>; oracle/tests/route.ts). */
+  route?: string;
 }
 
 /** host.cpp's damage_script: at each tick, between ClientThink and the game frame, the world hurts
@@ -103,14 +106,14 @@ export const DAMAGE_SCRIPT: { tick: number; dir: S3; off: S3; damage: number; kn
   { tick: 520, dir: [0, -1, 0], off: [8, 16, -8], damage: 4, knockback: 60, dflags: 0 },
 ];
 
-const suffix = (opts: RunOptions) => `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}`;
+const suffix = (opts: RunOptions) => `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}`;
 
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
   const { file } = extractMap(`maps/${map}.bsp`);
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
-  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : [])];
+  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.route ? [`route=${opts.route}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
   const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   // the configstrings once the player has begun, and the indexes precached during the run (the
@@ -190,9 +193,10 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
   }
   const out: Tick[] = [];
   const f = Math.fround;
-  for (let t = 0; t < ticks; t++) {
+  const route = opts.route ? readFileSync(opts.route, 'utf8').trim().split('\n') : undefined;
+  for (let t = 0; t < (route ? Math.min(ticks, route.length) : ticks); t++) {
     const hurt = opts.damage ? DAMAGE_SCRIPT.filter((d) => d.tick === t) : [];
-    host.frame(scriptCommand(t), () => {
+    host.frame(route ? routeCommand(route[t]!, t) : scriptCommand(t), () => {
       const game = host.map.game;
       const player = host.player!;
       const world = game.entities.world as unknown as Damageable;
@@ -255,6 +259,7 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
     });
     e.sort((a, b) => a.n - b.n);
     out.push({ tick: t, e, rng: host.map.game.random.draws });
+    if (host.serverCommands.some((c) => /^(gamemap|endgame) /.test(c))) break; // ExitLevel: the next map would load here
   }
   return { ticks: out, configstrings };
 }

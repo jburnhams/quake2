@@ -2,6 +2,9 @@ import { Entity, MoveType, Solid, ServerFlags, AiFlags } from './entity.js';
 import { EntitySystem } from './system.js';
 import { scaleVec3, normalizeVec3, subtractVec3, addVec3, copyVec3, ZERO_VEC3, lengthVec3, Vec3, ConfigStringIndex, PmType } from '@quake2ts/shared';
 import { G_PickTarget } from './utils.js';
+import { MoveClientToIntermission } from '../player/intermission.js';
+
+export { MoveClientToIntermission };
 
 // Replaced HACKFLAGs with semantic constants
 const CAMERA_TELEPORT_OUT = 2;
@@ -11,23 +14,6 @@ const CAMERA_END_OF_UNIT = 128;
 const YAW = 1;
 const PITCH = 0;
 const ROLL = 2;
-
-export function MoveClientToIntermission(ent: Entity, context: EntitySystem) {
-    if (!ent.client) return;
-
-    ent.origin = { ...context.level.intermission_origin };
-    ent.velocity = { ...ZERO_VEC3 };
-    ent.angles = { ...context.level.intermission_angle };
-    ent.client.pm_type = PmType.Freeze;
-    ent.client.v_angle = { ...context.level.intermission_angle };
-
-    // Clear velocity in client state if present (client.oldvelocity)
-    if (ent.client.oldvelocity) {
-        ent.client.oldvelocity = { ...ZERO_VEC3 };
-    }
-
-    context.linkentity(ent);
-}
 
 function camera_lookat_pathtarget(self: Entity, origin: Vec3, dest: Vec3, context: EntitySystem): Vec3 {
     let result = { ...dest };
