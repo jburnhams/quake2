@@ -79,8 +79,12 @@ const PAIN_SOUNDS = [
   '*pain100_2.wav',
 ];
 
-/** P_DamageFeedback's `static int i`: which of the three pain animations is next. */
-let painAnim = 0;
+/**
+ * P_DamageFeedback's `static int i`: which of the three pain animations was last. The C's lives as
+ * long as the game DLL; here it lives as long as the game's entity system, so two games in one
+ * process (the oracle's runs) each start from the first.
+ */
+const painAnims = new WeakMap<EntitySystem, number>();
 
 /** P_DamageFeedback: handles colour blends and view kicks. */
 export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys: EntitySystem): void {
@@ -116,7 +120,8 @@ export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys
       player.frame = FRAME_crpain1 - 1;
       client.anim_end = FRAME_crpain4;
     } else {
-      painAnim = (painAnim + 1) % 3;
+      const painAnim = ((painAnims.get(sys) ?? 0) + 1) % 3;
+      painAnims.set(sys, painAnim);
       const [first, last] = [
         [FRAME_pain101, FRAME_pain104],
         [FRAME_pain201, FRAME_pain204],

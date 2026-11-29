@@ -2,7 +2,8 @@ import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtr
 import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
-import type { Entity } from '../entities/entity.js';
+import { EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
+import { M_ReactToDamage } from '../ai/monsterPain.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ATTN_NORM, ServerCommand, SoundChannel, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
@@ -160,6 +161,19 @@ function targetCenter(ent: DamageSource | Damageable): Vec3 {
   return ent.origin;
 }
 
+/** The damage a monster takes this frame, for its next M_ProcessPain. */
+function queueMonsterDamage(
+  ent: Entity, inflictor: Entity | null, attacker: Entity | null, take: number, knockback: number, point: Vec3, mod: DamageMod,
+): void {
+  const mi = ent.monsterinfo;
+  mi.damage_attacker = attacker;
+  mi.damage_inflictor = inflictor;
+  mi.damage_blood = (mi.damage_blood ?? 0) + take;
+  mi.damage_from = { ...point };
+  mi.damage_mod = mod;
+  mi.damage_knockback = (mi.damage_knockback ?? 0) + knockback;
+}
+
 /** MAX_DAMAGE_INDICATORS (g_local.h) */
 const MAX_DAMAGE_INDICATORS = 4;
 
@@ -289,13 +303,31 @@ export function T_Damage(
     }
   }
 
+  const ent = targ as Entity;
+  const isMonster = !!(ent.svflags & ServerFlags.Monster) && !!ent.monsterinfo;
   const killed = targ.health <= 0;
-  if (killed) {
-    if (targ.flags && (targ.flags & EntityDamageFlags.IMMORTAL)) {
-      targ.health = Math.max(1, targ.health);
-    } else if (targ.die) {
-      targ.die(targ, inflictor, attacker, actualTake, point, currentMod);
+  if (killed && targ.flags && targ.flags & EntityDamageFlags.IMMORTAL) {
+    targ.health = Math.max(1, targ.health);
+  } else if (killed) {
+    if (isMonster || client) {
+      ent.flags |= EntityFlags.AliveKnockbackOnly;
+      ent.dead_time = time;
     }
+    if (isMonster) queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
+    // Killed: [Paril-KEX] monsters call die in their damage handler (M_ProcessPain)
+    if (targ.health < -999) targ.health = -999;
+    if (ent.monsterinfo) ent.enemy = (attacker as Entity | null) ?? null;
+    if (!isMonster) {
+      targ.die?.(targ, inflictor, attacker, actualTake, point, currentMod);
+      ent.monsterinfo?.setskin?.(ent);
+    }
+  } else if (isMonster) {
+    // the rerelease queues a monster's pain for its next think (M_ProcessPain)
+    if (damage > 0) {
+      if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
+      queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
+    }
+    ent.monsterinfo.setskin?.(ent);
   } else if (actualTake > 0 && targ.pain) {
     targ.pain(targ, attacker, knockback, actualTake, currentMod);
   }

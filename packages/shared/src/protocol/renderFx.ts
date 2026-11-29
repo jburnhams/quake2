@@ -19,4 +19,13 @@ export enum RenderFx {
   ExtraLight = 524288,
   BeamLightning = 1048576,
   Flashlight = 2097152, // 1 << 21
+  /** [Paril-KEX] lerp from the entity's old_frame rather than the last frame received. */
+  OldFrameLerp = 1 << 22,
+  /** [Paril-KEX] a blob shadow under the model. */
+  DotShadow = 1 << 23,
+  /** [Paril-KEX] dropped first when the scene is full (gibs). */
+  LowPriority = 1 << 24,
+  NoLod = 1 << 25,
+  /** [Paril-KEX] a monster stepped up or down a stair this frame. */
+  StairStep = 1 << 26,
 }

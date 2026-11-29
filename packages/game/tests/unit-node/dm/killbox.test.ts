@@ -44,8 +44,8 @@ describe('KillBox', () => {
         // Actually, T_Damage operates on the object passed.
         // We manually added die mock to victim.
 
-        // Let's verify health dropped massive amount
-        expect(victim.health).toBeLessThan(-90000);
+        // Killed clamps the health at -999
+        expect(victim.health).toBe(-999);
         expect(victim.die).toHaveBeenCalled();
     });
 });

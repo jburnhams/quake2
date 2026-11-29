@@ -16,6 +16,7 @@ import {
   CONTENTS_SOLID,
   MASK_MONSTERSOLID,
   MASK_SOLID,
+  RenderFx,
   angleMod,
   angleVectors,
   clipVelocityVec3,
@@ -38,13 +39,20 @@ const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - 
 const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
 const length = (a: Vec3) => Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
 
-/** vectoyaw, as the C computes it. */
+/**
+ * vectoyaw, as the rerelease computes it: the angle is the double atan2 times the float 180/PIf,
+ * stored as a float (so straight back is 179.999985, not 180), and a vector with no x is 0, 90 or 270.
+ */
 export function vectoyaw(v: Vec3): number {
-  if (v.y === 0 && v.x === 0) return 0;
-  let yaw = (Math.atan2(v.y, v.x) * 180) / Math.PI;
-  if (yaw < 0) yaw += 360;
+  if (v.x === 0) {
+    if (v.y === 0) return 0;
+    return v.y > 0 ? 90 : 270;
+  }
+  let yaw = Math.fround(Math.atan2(v.y, v.x) * YAW_PER_RADIAN);
+  if (yaw < 0) yaw = Math.fround(yaw + 360);
   return yaw;
 }
+const YAW_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 
 /** The 10 Hz design rate's share of a server frame (gi.tick_rate / 10). */
 const tickScale = (sys: EntitySystem) => 1 / ((sys.frameTimeSeconds || 0.025) * 10);
@@ -191,7 +199,7 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
 
   // [Paril-KEX] if we didn't move at all (or barely moved), don't count it.
   if (length(sub(trace.endpos, oldorg)) < length(move) * 0.05) {
-    ent.monsterinfo.bad_move_time = sys.timeSeconds + 1;
+    ent.monsterinfo.bad_move_time = Math.round((sys.timeSeconds + 1) * 1000) / 1000;
     if ((ent.monsterinfo.bump_time ?? 0) < sys.timeSeconds && chosen.fraction < 1 && chosen.plane) {
       // Adjust ideal_yaw to move against the object we hit and try again.
       const forward = angleVectors({ x: 0, y: ent.ideal_yaw, z: 0 }).forward;
@@ -199,8 +207,8 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
       const newYaw = vectoyaw(dir);
       if (dir.x * dir.x + dir.y * dir.y + dir.z * dir.z > 0.1 && ent.ideal_yaw !== newYaw) {
         ent.ideal_yaw = newYaw;
-        ent.monsterinfo.random_change_time = sys.timeSeconds + 0.1;
-        ent.monsterinfo.bump_time = sys.timeSeconds + 0.2;
+        ent.monsterinfo.random_change_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+        ent.monsterinfo.bump_time = Math.round((sys.timeSeconds + 0.2) * 1000) / 1000;
         return true;
       }
     }
@@ -253,31 +261,38 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
     sys.touchTriggers(ent);
   }
 
-  if (stepped) ent.renderfx |= 1 << 18; // RF_STAIR_STEP
+  if (stepped) ent.renderfx |= RenderFx.StairStep;
   if (trace.fraction < 1) impact(ent, trace);
   return true;
 }
 
 /** M_ChangeYaw: turns toward ideal_yaw at yaw_speed degrees per 10 Hz frame. */
 export function M_ChangeYaw(ent: Entity, sys: EntitySystem): void {
-  const current = angleMod(ent.angles.y);
+  const f = Math.fround;
+  const current = anglemodf(ent.angles.y);
   const ideal = ent.ideal_yaw;
   if (current === ideal) return;
 
-  let move = ideal - current;
+  let move = f(ideal - current);
   // [Paril-KEX] high tick rate
-  const speed = ent.yaw_speed / tickScale(sys);
+  const speed = f(ent.yaw_speed / tickScale(sys));
   if (ideal > current) {
-    if (move >= 180) move -= 360;
+    if (move >= 180) move = f(move - 360);
   } else if (move <= -180) {
-    move += 360;
+    move = f(move + 360);
   }
   if (move > 0) {
     if (move > speed) move = speed;
   } else if (move < -speed) {
     move = -speed;
   }
-  ent.angles = { ...ent.angles, y: angleMod(current + move) };
+  ent.angles = { ...ent.angles, y: anglemodf(f(current + move)) };
+}
+
+/** anglemod on floats, as q_std.h has it: fmod (exact), then 360.f + v for a negative angle. */
+export function anglemodf(a: number): number {
+  const v = Math.fround(Math.fround(a) % 360);
+  return v < 0 ? Math.fround(360 + v) : v;
 }
 
 /** FacingIdeal */
@@ -366,7 +381,7 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
       actor.monsterinfo.move_block_counter = (actor.monsterinfo.move_block_counter ?? 0) + 1;
       if (actor.monsterinfo.move_block_counter > 2) {
         actor.monsterinfo.aiflags |= AIFlags.TempMeleeCombat;
-        actor.monsterinfo.move_block_change_time = sys.timeSeconds + 3;
+        actor.monsterinfo.move_block_change_time = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
         actor.monsterinfo.move_block_counter = 0;
       }
     }
@@ -376,7 +391,8 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
   if (olddir !== DI_NODIR && SV_StepDirection(actor, olddir, dist, false, sys)) return true;
 
   // Randomly determine the direction of the search.
-  if (sys.rng.frandom() < 0.5) {
+  if (sys.rng.irandom(2) === 0) {
+    // brandom(): randomly determine direction of search
     for (let tdir = 0; tdir <= 315; tdir += 45)
       if (tdir !== turnaround && SV_StepDirection(actor, tdir, dist, false, sys)) return true;
   } else {
@@ -386,7 +402,7 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
 
   if (turnaround !== DI_NODIR && SV_StepDirection(actor, turnaround, dist, false, sys)) return true;
 
-  actor.ideal_yaw = sys.rng.frandom() * 360; // can't move; pick a random yaw...
+  actor.ideal_yaw = sys.rng.frandomRange(0, 360); // can't move; pick a random yaw...
 
   // If a bridge was pulled out from underneath a monster, it may not have a valid standing
   // position at all.
@@ -454,7 +470,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   // Bump around...
   const randomBump =
     (ent.monsterinfo.random_change_time ?? 0) <= now &&
-    Math.floor(sys.rng.frandom() * 4) === 1 &&
+    sys.rng.irandom(4) === 1 &&
     !(ent.monsterinfo.aiflags & AIFlags.Charging) &&
     !(ent.monsterinfo.aiflags & AIFlags.AlternateFly && ent.enemy && !(ent.monsterinfo.aiflags & AIFlags.LostSight));
   if (randomBump || !SV_StepDirection(ent, ent.ideal_yaw, dist, (ent.monsterinfo.bad_move_time ?? 0) > now, sys)) {
@@ -462,7 +478,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
       ent.monsterinfo.aiflags &= ~AIFlags.Blocked;
       return;
     }
-    ent.monsterinfo.random_change_time = now + 0.5 + sys.rng.frandom() * 0.5;
+    ent.monsterinfo.random_change_time = Math.round(now * 1000 + sys.rng.randomTimeRange(500, 1000)) / 1000;
     SV_NewChaseDir(ent, goal.origin, dist, sys);
     ent.monsterinfo.move_block_counter = 0;
   } else {
@@ -481,3 +497,14 @@ export function M_walkmove(ent: Entity, yaw: number, dist: number, sys: EntitySy
 }
 
 export { AttackState };
+
+/** ai_check_move: could the monster step dist forward? Puts it back either way. */
+export function ai_check_move(self: Entity, dist: number, sys: EntitySystem): boolean {
+  const yaw = Math.fround((self.angles.y * Math.PI * 2) / 360);
+  const move = { x: Math.fround(Math.cos(yaw) * dist), y: Math.fround(Math.sin(yaw) * dist), z: 0 };
+  const oldOrigin = { ...self.origin };
+  if (!SV_movestep(self, move, false, sys)) return false;
+  self.origin = oldOrigin;
+  sys.linkentity(self);
+  return true;
+}

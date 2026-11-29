@@ -569,6 +569,11 @@ export function createGame(
     fireFromUsercmd(player, entities);
   };
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
+  // respawn: in single player, restart the entire server (the engine loads the last save)
+  entities.respawnClient = (ent) => {
+    if (deathmatch || entities.coop) gameExports.respawn(ent);
+    else serverCommand('menu_loadgame\n');
+  };
 
   const gameExports: GameExports = {
     // CustomEntityRegistration implementation

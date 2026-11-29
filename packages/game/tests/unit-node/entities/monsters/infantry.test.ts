@@ -1,111 +1,98 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { registerInfantrySpawns } from '../../../../src/entities/monsters/infantry.js';
-import { MoveType, Solid } from '../../../../src/entities/entity.js';
-import { SpawnRegistry } from '../../../../src/entities/spawn.js';
-import { EntitySystem } from '../../../../src/entities/system.js';
-import { monster_fire_bullet } from '../../../../src/entities/monsters/attack.js';
-import { createTestContext, createMonsterEntityFactory, createPlayerEntityFactory } from '@quake2ts/test-utils';
+/**
+ * The rerelease infantry (m_infantry.cpp) run through the real frame loop on the analytic floor
+ * world: its spawn, the machinegun it fires at a player it sees, its pain, death and duck. Its exact
+ * behaviour tick by tick is the rerelease lockstep's (oracle/tests/rgame.oracle.test.ts).
+ */
+import { describe, expect, it } from 'vitest';
+import { ServerCommand } from '@quake2ts/shared';
+import { T_Damage, type Damageable } from '../../../../src/combat/damage.js';
+import { DamageMod } from '../../../../src/combat/damageMods.js';
+import { AIFlags } from '../../../../src/ai/constants.js';
+import { DeadFlag, MoveType, ServerFlags, Solid, type Entity } from '../../../../src/entities/entity.js';
+import { MZ2 } from '../../../../src/entities/monsters/flash.js';
+import { floorWorld } from '../../ai/floorWorld.js';
 
-// Mock dependencies
-vi.mock('../../../../src/entities/monsters/attack.js', () => ({
-  monster_fire_bullet: vi.fn(),
-}));
+const infantry = (x = 0, angle = 0) => `{ "classname" "monster_infantry" "origin" "${x} 0 40" "angle" "${angle}" }`;
+
+function hurt(targ: Entity, damage: number, entities: ReturnType<typeof floorWorld>['entities']) {
+  const world = entities.world as unknown as Damageable;
+  T_Damage(targ as unknown as Damageable, world, world, { x: 1, y: 0, z: 0 }, targ.origin, { x: 0, y: 0, z: 0 }, damage, 0, 0,
+    DamageMod.UNKNOWN, entities.timeSeconds, entities.multicast.bind(entities), undefined, entities);
+}
 
 describe('monster_infantry', () => {
-  let sys: EntitySystem;
-  let context: any;
-  let infantry: any;
-  let spawnRegistry: SpawnRegistry;
-
-  beforeEach(() => {
-    const testCtx = createTestContext();
-    sys = testCtx.entities;
-    context = testCtx;
-
-    infantry = createMonsterEntityFactory('monster_infantry', {
-        number: 1,
-        origin: { x: 0, y: 0, z: 0 },
-        angles: { x: 0, y: 0, z: 0 }
-    });
-
-    spawnRegistry = {
-        register: vi.fn(),
-    } as unknown as SpawnRegistry;
-
-    vi.clearAllMocks();
+  it('spawns with the rerelease health, gib health, mass and box', () => {
+    const { spawned } = floorWorld(infantry());
+    const m = spawned[0]!;
+    expect(m.health).toBe(100);
+    expect(m.gib_health).toBe(-65);
+    expect(m.mass).toBe(200);
+    expect(m.movetype).toBe(MoveType.Step);
+    expect(m.solid).toBe(Solid.BoundingBox);
+    expect(m.mins).toEqual({ x: -16, y: -16, z: -24 });
+    expect(m.maxs).toEqual({ x: 16, y: 16, z: 32 });
+    expect(m.monsterinfo.stinky).toBe(true);
   });
 
-  it('registerInfantrySpawns registers monster_infantry', () => {
-    registerInfantrySpawns(spawnRegistry);
-    expect(spawnRegistry.register).toHaveBeenCalledWith('monster_infantry', expect.any(Function));
+  it('is left out of deathmatch', () => {
+    const { entities } = floorWorld(infantry(), { deathmatch: true });
+    expect(entities.findByClassname('monster_infantry')).toHaveLength(0);
   });
 
-  it('SP_monster_infantry sets default properties', () => {
-    registerInfantrySpawns(spawnRegistry);
-    const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
-
-    spawnFn(infantry, context);
-
-    expect(infantry.model).toBe('models/monsters/infantry/tris.md2');
-    expect(infantry.health).toBe(100);
-    expect(infantry.solid).toBe(Solid.BoundingBox);
-    expect(infantry.movetype).toBe(MoveType.Step);
-    expect(infantry.monsterinfo.stand).toBeDefined();
-    expect(infantry.monsterinfo.attack).toBeDefined();
-    expect(infantry.monsterinfo.idle).toBeDefined();
+  it('fires its machinegun at a player it sees, and the bullets hurt him', () => {
+    const { spawned, run, player, imports } = floorWorld(infantry());
+    const m = spawned[0]!;
+    run(0.1);
+    const p = player({ x: 300, y: 0, z: 0 });
+    for (let t = 0; t < 6 && p.health === 100; t += 0.1) run(0.1);
+    expect(m.enemy).toBe(p);
+    const flashes = imports.multicast.mock.calls.filter((c: unknown[]) => c[2] === ServerCommand.muzzleflash2).map((c: unknown[]) => c[4]);
+    expect(flashes).toContain(MZ2.INFANTRY_MACHINEGUN_1);
+    expect(p.health).toBeLessThan(100);
   });
 
-  it('infantry attack fires machinegun', () => {
-    registerInfantrySpawns(spawnRegistry);
-    const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
-    spawnFn(infantry, context);
-
-    infantry.enemy = createPlayerEntityFactory({
-        number: 2,
-        origin: { x: 100, y: 0, z: 0 }
-    });
-    infantry.origin = { x: 0, y: 0, z: 0 };
-
-    infantry.monsterinfo.attack!(infantry, context.entities as any);
-    const move = infantry.monsterinfo.current_move;
-
-    // Check frames 5, 6, 7
-    const fireFn = move!.frames[5].think;
-    expect(fireFn).toBeDefined();
-
-    fireFn!(infantry, sys);
-
-    expect(monster_fire_bullet).toHaveBeenCalledWith(
-        infantry,
-        expect.anything(),
-        expect.anything(),
-        5, // damage
-        2, // kick
-        expect.any(Number), expect.any(Number), 0, // spread (using expect.any to avoid strict float issues)
-        sys,
-        expect.anything()
-    );
+  it('takes its pain on its next think, with one of its two pain sounds', () => {
+    const { entities, spawned, run } = floorWorld(infantry());
+    const m = spawned[0]!;
+    run(0.1);
+    hurt(m, 10, entities);
+    expect(m.monsterinfo.damage_blood).toBe(10);
+    run(0.025);
+    expect(m.monsterinfo.damage_blood).toBe(0);
+    const sounds = (entities.engine.sound as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter((c) => c[0] === m).map((c) => c[2]);
+    expect(sounds.some((s) => s === 'infantry/infpain1.wav' || s === 'infantry/infpain2.wav')).toBe(true);
   });
 
-  it('infantry plays idle sound periodically', () => {
-    registerInfantrySpawns(spawnRegistry);
-    const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
-    spawnFn(infantry, context);
+  it('dies into a death animation and lies as a dead monster', () => {
+    const { entities, spawned, run } = floorWorld(infantry());
+    const m = spawned[0]!;
+    run(0.1);
+    hurt(m, 110, entities);
+    run(0.025);
+    expect(m.deadflag).toBe(DeadFlag.Dead);
+    run(3);
+    expect(m.svflags & ServerFlags.DeadMonster).toBeTruthy();
+  });
 
-    // Mock rng to trigger the sound
-    vi.spyOn(sys.rng, 'frandom').mockReturnValue(0.1);
-
-    // Execute the idle function
-    infantry.monsterinfo.idle!(infantry);
-
-    // Check if sound was played
-    expect(sys.sound).toHaveBeenCalledWith(
-        infantry,
-        expect.anything(), // channel
-        expect.stringMatching(/infantry\/idle1.wav/), // sound path
-        1, // volume
-        expect.anything(), // attenuation
-        0
-    );
+  it('ducks out of the way of a shot it is told is coming', () => {
+    const { entities, spawned, run, player } = floorWorld(infantry());
+    const m = spawned[0]!;
+    run(0.1);
+    const p = player({ x: 300, y: 0, z: 0 });
+    run(0.1);
+    // a shot from the player that arrives in a fifth of a second, at its middle
+    expect(m.monsterinfo.duck!(m, 0.2)).toBe(true);
+    // the duck's frames lower its box (monster_duck_down), then raise it again
+    let ducked = false;
+    let lowest = m.maxs.z;
+    for (let t = 0; t < 0.6; t += 0.025) {
+      run(0.025);
+      ducked ||= !!(m.monsterinfo.aiflags & AIFlags.Ducked);
+      lowest = Math.min(lowest, m.maxs.z);
+    }
+    expect(ducked).toBe(true);
+    expect(lowest).toBeLessThan(32);
+    void p;
+    void entities;
   });
 });

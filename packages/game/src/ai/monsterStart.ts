@@ -27,10 +27,17 @@ import { KillBox } from '../dm/game.js';
 import { getClipMask } from '../physics/pusher.js';
 import { AIFlags, SPAWNFLAG_MONSTER_AMBUSH } from './constants.js';
 import { M_walkmove } from './movement.js';
-import { monster_think } from './monster.js';
+import { vectoyaw } from './m_move.js';
+import { monsterThinkFor } from './monster.js';
 import { foundTarget } from './targeting.js';
+import { M_CheckAttack } from './g_ai.js';
+
+/** COMBAT_MELEE, COMBAT_MIXED */
+const COMBAT_MELEE = 1;
+const COMBAT_MIXED = 3;
 
 export const SPAWNFLAG_MONSTER_TRIGGER_SPAWN = 2;
+const SPAWNFLAG_MONSTER_FUBAR = 4;
 export const SPAWNFLAG_MONSTER_DEAD = 1 << 16;
 export const SPAWNFLAG_MONSTER_SUPER_STEP = 1 << 17;
 export const SPAWNFLAG_MONSTER_NO_DROP = 1 << 18;
@@ -143,11 +150,11 @@ export function M_WorldEffects(ent: Entity, sys: EntitySystem): void {
   }
 
   if (ent.watertype & CONTENTS_LAVA && !(ent.flags & EntityFlags.ImmuneLava) && ent.damage_debounce_time < now) {
-    ent.damage_debounce_time = now + 0.1;
+    ent.damage_debounce_time = Math.round((now + 0.1) * 1000) / 1000;
     worldDamage(ent, 10 * ent.waterlevel, DamageFlags.NONE, DamageMod.LAVA, sys);
   }
   if (ent.watertype & CONTENTS_SLIME && !(ent.flags & EntityFlags.ImmuneSlime) && ent.damage_debounce_time < now) {
-    ent.damage_debounce_time = now + 0.1;
+    ent.damage_debounce_time = Math.round((now + 0.1) * 1000) / 1000;
     worldDamage(ent, 4 * ent.waterlevel, DamageFlags.NONE, DamageMod.SLIME, sys);
   }
 
@@ -214,7 +221,18 @@ export function monster_use(self: Entity, _other: Entity | null, activator: Enti
 
 /** monster_start: what every monster's spawn function ends with. */
 export function monster_start(self: Entity, sys: EntitySystem): boolean {
+  // M_AllowSpawn: no monsters in deathmatch (the ai_allow_dm_spawn cvar is not ported)
+  if (sys.deathmatch) {
+    sys.free(self);
+    return false;
+  }
   if (self.spawnflags & SPAWNFLAG_MONSTER_SCENIC) self.monsterinfo.aiflags |= AIFlags.GoodGuy;
+  // [Paril-KEX] n64: HACKFLAG_END_CUTSCENE | HACKFLAG_ATTACK_PLAYER
+  if (self.hackflags & (4 | 1)) self.monsterinfo.aiflags |= AI_DO_NOT_COUNT;
+  if (self.spawnflags & SPAWNFLAG_MONSTER_FUBAR && !(self.monsterinfo.aiflags & AIFlags.GoodGuy)) {
+    self.spawnflags &= ~SPAWNFLAG_MONSTER_FUBAR;
+    self.spawnflags |= SPAWNFLAG_MONSTER_AMBUSH;
+  }
   if (self.monsterinfo.aiflags & AIFlags.GoodGuy) self.monsterinfo.aiflags |= AI_DO_NOT_COUNT;
 
   if (!(self.monsterinfo.aiflags & AI_DO_NOT_COUNT) && !(self.spawnflags & SPAWNFLAG_MONSTER_DEAD)) {
@@ -225,7 +243,7 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
   self.nextthink = sys.timeSeconds + FRAME_TIME(sys);
   self.svflags |= ServerFlags.Monster;
   self.takedamage = true;
-  self.air_finished = sys.timeSeconds + 12;
+  self.air_finished = Math.round((sys.timeSeconds + 12) * 1000) / 1000;
   self.use = (s, other, activator) => monster_use(s, other, activator ?? null, sys);
   self.max_health = self.health;
   self.clipmask = MASK_MONSTERSOLID;
@@ -234,11 +252,39 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
   self.flags &= ~EntityFlags.AliveKnockbackOnly;
   self.flags |= EntityFlags.CoopHealthScale;
   self.old_origin = { ...self.origin };
+  self.monsterinfo.initial_power_armor_type = self.monsterinfo.power_armor_type;
+  self.monsterinfo.max_power_armor_power = self.monsterinfo.power_armor_power;
+
+  if (!self.monsterinfo.checkattack) self.monsterinfo.checkattack = M_CheckAttack;
+
+  if (self.scale) {
+    const s = self.scale;
+    self.monsterinfo.scale = (self.monsterinfo.scale ?? 1) * s;
+    self.mins = { x: self.mins.x * s, y: self.mins.y * s, z: self.mins.z * s };
+    self.maxs = { x: self.maxs.x * s, y: self.maxs.y * s, z: self.maxs.z * s };
+    self.mass *= s;
+  }
+
+  // set combat style if unset
+  if (!self.monsterinfo.combat_style) self.monsterinfo.combat_style = !self.monsterinfo.attack && self.monsterinfo.melee ? COMBAT_MELEE : COMBAT_MIXED;
+
+  // randomize what frame they start on
+  const move = self.monsterinfo.current_move;
+  if (move) self.frame = sys.rng.irandomRange(move.firstframe, move.lastframe + 1);
 
   // PMM - get this so I don't have to do it in all of the monsters
   self.monsterinfo.base_height = self.maxs.z;
   // Paril: calculate the viewheight from maxs when a monster has none.
   if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
+
+  // PMM - clear these
+  self.monsterinfo.quad_time = 0;
+  self.monsterinfo.double_time = 0;
+  self.monsterinfo.invincible_time = 0;
+
+  // set base health & set base scaling to 1 player
+  self.monsterinfo.base_health = self.health;
+  self.monsterinfo.health_scaling = 1;
   return true;
 }
 
@@ -322,9 +368,7 @@ export function monster_start_go(self: Entity, sys: EntitySystem): void {
       self.monsterinfo.pausetime = HOLD_FOREVER;
       stand();
     } else if (self.movetarget.classname === 'path_corner') {
-      const v = { x: self.goalentity!.origin.x - self.origin.x, y: self.goalentity!.origin.y - self.origin.y };
-      const yaw = v.x === 0 && v.y === 0 ? 0 : (Math.atan2(v.y, v.x) * 180) / Math.PI;
-      self.ideal_yaw = yaw < 0 ? yaw + 360 : yaw;
+      self.ideal_yaw = vectoyaw({ x: self.goalentity!.origin.x - self.origin.x, y: self.goalentity!.origin.y - self.origin.y, z: 0 });
       self.angles = { ...self.angles, y: self.ideal_yaw };
       if (!spawnDead) self.monsterinfo.walk?.(self, sys);
       self.target = undefined;
@@ -364,7 +408,7 @@ export function monster_start_go(self: Entity, sys: EntitySystem): void {
     return;
   }
 
-  self.think = (s) => monster_think(s, sys);
+  self.think = monsterThinkFor(sys);
   self.nextthink = sys.timeSeconds + FRAME_TIME(sys);
   self.monsterinfo.aiflags |= AI_SPAWNED_ALIVE;
 }
@@ -375,7 +419,7 @@ function monster_triggered_spawn(self: Entity, sys: EntitySystem): void {
   self.solid = Solid.BoundingBox;
   self.movetype = MoveType.Step;
   self.svflags &= ~ServerFlags.NoClient;
-  self.air_finished = sys.timeSeconds + 12;
+  self.air_finished = Math.round((sys.timeSeconds + 12) * 1000) / 1000;
   sys.linkentity(self);
   KillBox(self, sys);
   monster_start_go(self, sys);

@@ -9,7 +9,7 @@ describe('Monster Spawning', () => {
   const registry = createDefaultSpawnRegistry(game);
 
   const monsters = [
-    { classname: 'monster_soldier', expectedHealth: 20 },
+    { classname: 'monster_soldier', expectedHealth: 30 },
     { classname: 'monster_gunner', expectedHealth: 175 },
     { classname: 'monster_berserk', expectedHealth: 240 },
     { classname: 'monster_gladiator', expectedHealth: 400 },

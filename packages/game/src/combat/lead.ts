@@ -1,0 +1,244 @@
+/**
+ * Bullets and pellets, ported from the rerelease g_weapon.cpp: pierce_trace, fire_lead, fire_bullet
+ * and fire_shotgun. A shot first traces from the shooter's origin to the muzzle (so a gun poking
+ * through a wall does not fire from inside it), then out 8192 units with its spread, piercing dead
+ * monsters, bending as it enters water and leaving a bubble trail.
+ *
+ * The monsters fire through these. Differences from the C: a trace carries no surface name, so the
+ * "brwater" splash colour and the "sky" name check go by the surface flags alone.
+ */
+import {
+  CONTENTS_LAVA,
+  CONTENTS_PLAYER,
+  CONTENTS_SLIME,
+  CONTENTS_WATER,
+  MASK_PROJECTILE,
+  MASK_WATER,
+  SURF_SKY,
+  ServerCommand,
+  TempEntity,
+  angleVectors,
+  normalizeVec3,
+  vectorToAngles,
+  type Vec3,
+} from '@quake2ts/shared';
+import { T_Damage, type Damageable } from './damage.js';
+import { DamageFlags } from './damageFlags.js';
+import { DamageMod } from './damageMods.js';
+import { Entity, ServerFlags, Solid } from '../entities/entity.js';
+import type { EntitySystem } from '../entities/system.js';
+import type { GameTraceResult } from '../imports.js';
+import { MulticastType } from '../imports.js';
+
+/** MAX_PIERCE */
+const MAX_PIERCE = 16;
+/** MAX_EDICTS: pierce_trace's runaway guard. */
+const MAX_EDICTS = 8192;
+
+const SPLASH_UNKNOWN = 0;
+const SPLASH_BLUE_WATER = 2;
+const SPLASH_SLIME = 4;
+const SPLASH_LAVA = 5;
+
+const f = Math.fround;
+
+/** pierce_args_t: what a piercing trace went through, put back solid when it is done. */
+abstract class PierceArgs {
+  private readonly pierced: Entity[] = [];
+  private readonly solidities: Solid[] = [];
+  tr!: GameTraceResult;
+
+  constructor(protected readonly sys: EntitySystem) {}
+
+  /** mark: make the entity non-solid so the trace passes through it. */
+  mark(ent: Entity): boolean {
+    if (this.pierced.length === MAX_PIERCE) return false;
+    this.pierced.push(ent);
+    this.solidities.push(ent.solid);
+    ent.solid = Solid.Not;
+    this.sys.linkentity(ent);
+    return true;
+  }
+
+  /** restore: the entities' previous solidities. */
+  restore(): void {
+    for (let i = 0; i < this.pierced.length; i++) {
+      this.pierced[i]!.solid = this.solidities[i]!;
+      this.sys.linkentity(this.pierced[i]!);
+    }
+    this.pierced.length = 0;
+    this.solidities.length = 0;
+  }
+
+  /** We hit something; false stops the piercing. May change the mask and end for the re-trace. */
+  abstract hit(state: { mask: number; end: Vec3 }): boolean;
+}
+
+/** pierce_trace. Like the C, every re-trace starts from the original start. */
+function pierce_trace(start: Vec3, end: Vec3, ignore: Entity, pierce: PierceArgs, mask: number, sys: EntitySystem): void {
+  let loopCount = MAX_EDICTS;
+  const state = { mask, end: { ...end } };
+  while (--loopCount) {
+    pierce.tr = sys.trace(start, null, null, state.end, ignore, state.mask);
+    // didn't hit anything, so we're done
+    if (!pierce.tr.ent || pierce.tr.fraction === 1) return;
+    // hit callback said we're done
+    if (!pierce.hit(state)) return;
+  }
+}
+
+class FireLeadPierce extends PierceArgs {
+  water = false;
+  waterStart: Vec3 = { x: 0, y: 0, z: 0 };
+
+  constructor(
+    sys: EntitySystem,
+    readonly self: Entity,
+    readonly start: Vec3,
+    readonly aimdir: Vec3,
+    readonly damage: number,
+    readonly kick: number,
+    readonly hspread: number,
+    readonly vspread: number,
+    readonly mod: DamageMod,
+    readonly teImpact: number,
+    public mask: number,
+  ) {
+    super(sys);
+  }
+
+  hit(state: { mask: number; end: Vec3 }): boolean {
+    const { tr, sys } = this;
+    // see if we hit water
+    if (tr.contents & MASK_WATER) {
+      this.water = true;
+      this.waterStart = { ...tr.endpos };
+
+      // CHECK: is this compare ever true?
+      const s = this.start;
+      if (this.teImpact !== -1 && (s.x !== tr.endpos.x || s.y !== tr.endpos.y || s.z !== tr.endpos.z)) {
+        let color: number;
+        if (tr.contents & CONTENTS_WATER) color = SPLASH_BLUE_WATER;
+        else if (tr.contents & CONTENTS_SLIME) color = SPLASH_SLIME;
+        else if (tr.contents & CONTENTS_LAVA) color = SPLASH_LAVA;
+        else color = SPLASH_UNKNOWN;
+
+        if (color !== SPLASH_UNKNOWN) {
+          sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 8, tr.endpos, tr.plane?.normal, color);
+        }
+
+        // change bullet's course when it enters water
+        const dir = vectorToAngles({ x: state.end.x - s.x, y: state.end.y - s.y, z: state.end.z - s.z });
+        const { forward, right, up } = angleVectors(dir);
+        const r = f(f(this.sys.rng.crandom() * this.hspread) * 2);
+        const u = f(f(this.sys.rng.crandom() * this.vspread) * 2);
+        state.end = {
+          x: this.waterStart.x + forward.x * 8192 + right.x * r + up.x * u,
+          y: this.waterStart.y + forward.y * 8192 + right.y * r + up.y * u,
+          z: this.waterStart.z + forward.z * 8192 + right.z * r + up.z * u,
+        };
+      }
+
+      // re-trace ignoring water this time
+      state.mask &= ~MASK_WATER;
+      return true;
+    }
+
+    const ent = tr.ent!;
+    // did we hit an hurtable entity?
+    if (ent.takedamage) {
+      T_Damage(
+        ent as unknown as Damageable, this.self as unknown as Damageable, this.self as unknown as Damageable, this.aimdir, tr.endpos,
+        tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, this.damage, this.kick, this.mod === DamageMod.TESLA ? DamageFlags.ENERGY : DamageFlags.BULLET,
+        this.mod, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+      );
+
+      // only deadmonster is pierceable, or actual dead monsters that haven't been made non-solid yet
+      if (ent.svflags & ServerFlags.DeadMonster || (ent.health <= 0 && ent.svflags & ServerFlags.Monster)) {
+        return this.mark(ent);
+      }
+    } else if (this.teImpact !== -1 && !(tr.surfaceFlags & SURF_SKY)) {
+      // send gun puff / flash; don't mark the sky
+      sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, this.teImpact, tr.endpos, tr.plane?.normal);
+    }
+
+    // hit a solid, so we're stopping here
+    return false;
+  }
+}
+
+/** fire_lead */
+function fire_lead(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, teImpact: number, hspread: number, vspread: number, mod: DamageMod,
+  sys: EntitySystem,
+): void {
+  const args = new FireLeadPierce(sys, self, start, aimdir, damage, kick, hspread, vspread, mod, teImpact, MASK_PROJECTILE | MASK_WATER);
+
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (self.client && sys.coop) args.mask &= ~CONTENTS_PLAYER;
+
+  // special case: we started in water.
+  if (sys.pointcontents(start) & MASK_WATER) {
+    args.water = true;
+    args.waterStart = { ...start };
+    args.mask &= ~MASK_WATER;
+  }
+
+  try {
+    // check initial firing position
+    pierce_trace(self.origin, start, self, args, args.mask, sys);
+
+    // we're clear, so do the second pierce
+    if (args.tr.fraction === 1) {
+      args.restore();
+      const { forward, right, up } = angleVectors(vectorToAngles(aimdir));
+      const r = f(sys.rng.crandom() * hspread);
+      const u = f(sys.rng.crandom() * vspread);
+      const end = {
+        x: start.x + forward.x * 8192 + right.x * r + up.x * u,
+        y: start.y + forward.y * 8192 + right.y * r + up.y * u,
+        z: start.z + forward.z * 8192 + right.z * r + up.z * u,
+      };
+      pierce_trace(args.tr.endpos, end, self, args, args.mask, sys);
+    }
+
+    // if went through water, determine where the end is and make a bubble trail
+    if (args.water && teImpact !== -1) {
+      const dir = normalizeVec3({
+        x: args.tr.endpos.x - args.waterStart.x,
+        y: args.tr.endpos.y - args.waterStart.y,
+        z: args.tr.endpos.z - args.waterStart.z,
+      });
+      const pos = { x: args.tr.endpos.x - dir.x * 2, y: args.tr.endpos.y - dir.y * 2, z: args.tr.endpos.z - dir.z * 2 };
+      let endpos: Vec3;
+      if (sys.pointcontents(pos) & MASK_WATER) endpos = pos;
+      else {
+        const ignore = args.tr.ent && args.tr.ent !== sys.world ? args.tr.ent : null;
+        endpos = sys.trace(pos, null, null, args.waterStart, ignore, MASK_WATER).endpos;
+      }
+      const mid = {
+        x: (args.waterStart.x + endpos.x) * 0.5,
+        y: (args.waterStart.y + endpos.y) * 0.5,
+        z: (args.waterStart.z + endpos.z) * 0.5,
+      };
+      sys.multicast(mid, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.BUBBLETRAIL, args.waterStart, endpos);
+    }
+  } finally {
+    args.restore();
+  }
+}
+
+/** fire_bullet: a single round (machinegun, chaingun). */
+export function fire_bullet(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, hspread: number, vspread: number, mod: DamageMod, sys: EntitySystem,
+): void {
+  fire_lead(self, start, aimdir, damage, kick, mod === DamageMod.TESLA ? -1 : TempEntity.GUNSHOT, hspread, vspread, mod, sys);
+}
+
+/** fire_shotgun: count pellets. */
+export function fire_shotgun(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, hspread: number, vspread: number, count: number, mod: DamageMod,
+  sys: EntitySystem,
+): void {
+  for (let i = 0; i < count; i++) fire_lead(self, start, aimdir, damage, kick, TempEntity.SHOTGUN, hspread, vspread, mod, sys);
+}
