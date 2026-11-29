@@ -33,6 +33,8 @@ export interface SceneEntitySource {
   readonly skin?: number;
   /** EF_ flags; EF_ROTATE (1) spins items in place. */
   readonly effects?: number;
+  /** s.scale: the model drawn bigger or smaller about its origin; 0 or left out draws it as it is. */
+  readonly scale?: number;
 }
 
 const SVF_NOCLIENT = 1;
@@ -76,8 +78,11 @@ function frameBlend(model: Md2Model, frame: number, oldFrame: number | undefined
  * An alias model's matrix, as R_DrawAliasModel builds it: R_RotateForEntity with only the pitch
  * negated first ("sigh."), so pitch turns the model like the view and roll keeps the negation.
  */
-export function aliasModelTransform(origin: Vec, angles: Vec): Float32Array {
-  return rotateForEntity(origin, { x: -angles.x, y: angles.y, z: angles.z });
+export function aliasModelTransform(origin: Vec, angles: Vec, scale = 0): Float32Array {
+  const m = rotateForEntity(origin, { x: -angles.x, y: angles.y, z: angles.z });
+  // The rerelease's client scales the model's axes by s.scale (0 means 1).
+  if (scale && scale !== 1) for (let i = 0; i < 12; i++) if (i % 4 !== 3) m[i] *= scale;
+  return m;
 }
 
 export interface ModelEntitiesOptions {
@@ -116,7 +121,7 @@ export function modelEntitiesFromEntities(
       type: 'md2',
       model,
       blend: frameBlend(model, entity.frame ?? 0, entity.oldFrame, entity.frameLerp),
-      transform: aliasModelTransform(entity.origin, angles),
+      transform: aliasModelTransform(entity.origin, angles, entity.scale),
       skin: skin?.name,
       id,
     });

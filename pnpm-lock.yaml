@@ -258,6 +258,9 @@ importers:
 
   apps/explorer:
     dependencies:
+      '@quake2ts/bsp-tools':
+        specifier: workspace:*
+        version: link:../../packages/bsp-tools
       '@quake2ts/cgame':
         specifier: workspace:*
         version: link:../../packages/cgame

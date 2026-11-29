@@ -49,6 +49,7 @@ import { serializeEntities } from '../output/entityString.js';
 
 // Lighting logic (currently simple placeholders or partial implementations)
 import { generateFullbrightLighting } from './lighting.js';
+import { fillLeafFacesAndBounds } from './leafFaces.js';
 import { parseLights } from '../lighting/lights.js';
 import { computeFastLighting } from '../lighting/fast.js';
 
@@ -198,6 +199,10 @@ export class BspCompiler {
     if (this.options.verbose) console.log('Building Edges...');
     const edgeData = buildEdges(flattened.serializedFaces);
 
+    // A face names the node's (positive) plane and says by its side which way it faces, as qbsp
+    // writes it (faces.c: `f->planenum & ~1`, side `f->planenum & 1`).
+    const facePlanes = flattened.serializedFaces.map((f) => this.planeSet.positive(f.planeNum));
+
     // 10. Generate Output Data
     const planes = this.planeSet.getPlanes().map(p => ({
       normal: p.normal,
@@ -240,12 +245,12 @@ export class BspCompiler {
 
     const finalFaces: BspFace[] = flattened.serializedFaces.map((f, i) => {
       const meta = faceMetadata[i];
-      const facePlane = planes[f.planeNum];
+      const facePlane = planes[facePlanes[i]!]!;
       const faceWindingPlane = windingPlane(f.winding);
-      const side = dotVec3(faceWindingPlane.normal, facePlane.normal) > 0.99 ? 0 : 1;
+      const side = dotVec3(faceWindingPlane.normal, facePlane.normal) > 0 ? 0 : 1;
 
       return {
-        planeIndex: f.planeNum,
+        planeIndex: facePlanes[i]!,
         side: side,
         firstEdge: meta.firstEdge,
         numEdges: meta.numEdges,
@@ -380,7 +385,7 @@ export class BspCompiler {
     };
 
     return {
-      bsp,
+      bsp: fillLeafFacesAndBounds(bsp),
       stats: {
         planes: planes.length,
         nodes: flattened.nodes.length,

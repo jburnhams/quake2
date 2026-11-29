@@ -81,6 +81,37 @@ export function keyOrbit(o: Orbit, key: string, home: Orbit): Orbit | null {
   }
 }
 
+/** How far one press of a flying key moves the camera, in world units. */
+export const FLY_STEP = 32;
+
+/**
+ * A free camera's move for a key, or null for a key that does not fly: W and S along the way it
+ * looks, A and D to the side, E and Q straight up and down. Shift moves four times as far.
+ */
+export function flyOrbit(o: Orbit, key: string, fast = false): Orbit | null {
+  const step = fast ? FLY_STEP * 4 : FLY_STEP;
+  const cp = Math.cos(o.pitch * RAD);
+  const forward = { x: cp * Math.cos(o.yaw * RAD), y: cp * Math.sin(o.yaw * RAD), z: -Math.sin(o.pitch * RAD) };
+  const right = { x: Math.sin(o.yaw * RAD), y: -Math.cos(o.yaw * RAD), z: 0 };
+  const along = (v: Vec, n: number): Orbit => ({ ...o, target: { x: o.target.x + v.x * n, y: o.target.y + v.y * n, z: o.target.z + v.z * n } });
+  switch (key.toLowerCase()) {
+    case 'w':
+      return along(forward, step);
+    case 's':
+      return along(forward, -step);
+    case 'd':
+      return along(right, step);
+    case 'a':
+      return along(right, -step);
+    case 'e':
+      return along({ x: 0, y: 0, z: 1 }, step);
+    case 'q':
+      return along({ x: 0, y: 0, z: 1 }, -step);
+    default:
+      return null;
+  }
+}
+
 /** The view in words, for the canvas's description; `standing` for a camera at the target looking out. */
 export function describeOrbit(o: Orbit, standing = false): string {
   const compass = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'];

@@ -72,6 +72,22 @@ export class PlaneSet {
   }
 
   /**
+   * The plane facing the same way as id's qbsp would store it for a node: an axial plane with its
+   * normal along +x, +y or +z, any other with its largest component positive. Quake 2 keeps planes
+   * in pairs and points every node at the positive one (brushbsp.c SelectSplitSide, `pnum &= ~1`),
+   * and the engine relies on it: for an axial plane CM_PointLeafnum, CM_RecursiveHullCheck and
+   * R_RecursiveWorldNode take `p[plane->type] - plane->dist` as the distance, which is only right
+   * when the normal is positive. A node on a -y plane sent points to the wrong child.
+   */
+  positive(planeNum: number): number {
+    const p = this.planes[planeNum]!;
+    const n = [p.normal.x, p.normal.y, p.normal.z];
+    const axis = p.type < 3 ? p.type : p.type - 3;
+    if (n[axis]! >= 0) return planeNum;
+    return this.findOrAdd({ x: -p.normal.x || 0, y: -p.normal.y || 0, z: -p.normal.z || 0 }, -p.dist || 0);
+  }
+
+  /**
    * Determine the type of the plane (axial or non-axial).
    */
   private getPlaneType(normal: Vec3): number {

@@ -420,16 +420,22 @@ export function windingPlane(w: Winding): { normal: Vec3; dist: number } {
     return { normal: { x: 0, y: 0, z: 1 }, dist: 0 };
   }
 
-  const p0 = w.points[0];
-  const p1 = w.points[1];
-  const p2 = w.points[2];
-
-  const d1 = subtractVec3(p1, p0);
-  const d2 = subtractVec3(p2, p0);
-
-  // Use (p2-p0) x (p1-p0) for standard Quake CW winding normal
-  const n = normalizeVec3(crossVec3(d2, d1));
-  const d = dotVec3(p0, n);
+  // Newell's method: summed over every edge, so the normal is right however many points lie on a
+  // line. Taking only the first three points gave the wrong way (or none) when they were in a line,
+  // as fixing T-junctions makes them. The sum points the way a counter-clockwise winding faces;
+  // Quake winds a face clockwise seen from the front, hence the minus.
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (let i = 0; i < w.numPoints; i++) {
+    const a = w.points[i]!;
+    const b = w.points[(i + 1) % w.numPoints]!;
+    x += (a.y - b.y) * (a.z + b.z);
+    y += (a.z - b.z) * (a.x + b.x);
+    z += (a.x - b.x) * (a.y + b.y);
+  }
+  const n = normalizeVec3({ x: -x, y: -y, z: -z });
+  const d = dotVec3(w.points[0]!, n);
 
   return { normal: n, dist: d };
 }

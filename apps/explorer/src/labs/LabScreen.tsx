@@ -17,6 +17,7 @@ import {
   Workspace,
   format,
   useWorkspaceState,
+  type Load,
 } from 'strata-react';
 import { RotateCcw } from 'lucide-react';
 import type { BspMap } from '@quake2ts/formats/bsp';
@@ -44,14 +45,21 @@ export interface LabScreenProps<K extends string> {
   extraControls?: React.ReactNode;
   /** The names of those controls that differ from their defaults, for the top line and Reset. */
   extraChanged?: readonly string[];
+  /** The stage's world, for a lab that does not run on demo1 (the monsters lab builds its own level); null when it cannot be had. */
+  lab?: Load<{ map: BspMap; world: LabWorld } | null>;
+  /** What the stage says when `lab` is null. */
+  empty?: React.ReactNode;
+  /** Controls above the sliders (the monsters lab's spawn list). */
+  leadControls?: React.ReactNode;
   children: (lab: { map: BspMap; world: LabWorld }) => React.ReactNode;
 }
 
 export function LabScreen<K extends string>(props: LabScreenProps<K>) {
-  const { title, path, stageName, params, state, defaults, defaultWords, unchanged, noun, extraControls, extraChanged = [], children } = props;
+  const { title, path, stageName, params, state, defaults, defaultWords, unchanged, noun, extraControls, extraChanged = [], leadControls, children } = props;
   const changed = [...state.changed.map((c) => c.label.toLowerCase()), ...extraChanged];
   const workspace = useWorkspaceState(path);
-  const lab = useLabMap();
+  const demo1 = useLabMap(!props.lab);
+  const lab = props.lab ?? demo1;
   // A degree sign sits on its number; other units are a non-breaking space apart.
   const say = (p: NumberParam<K>, n: number) => `${format.decimal.format(n)}${p.unit ? `${p.unit === '°' ? '' : ' '}${p.unit}` : ''}`;
 
@@ -85,6 +93,7 @@ export function LabScreen<K extends string>(props: LabScreenProps<K>) {
             }
           >
             <div className="grid gap-4 p-3">
+              {leadControls}
               {params.map((p) => (
                 <Field key={p.key} label={p.label} hint={`${p.hint} ${defaultWords} ${say(p, defaults[p.key])}.`}>
                   <Slider value={state.values[p.key]} onChange={(v) => state.set(p.key, v)} min={p.min} max={p.max} step={p.step} unit={p.unit} />
@@ -99,9 +108,11 @@ export function LabScreen<K extends string>(props: LabScreenProps<K>) {
               skeleton={<StageSkeleton />}
               isEmpty={(w) => w === null}
               empty={
-                <EmptyState title="demo1 is not open">
-                  The lab runs on {LAB_MAP}, from the demo PAK. Open a PAK that has it in the <TextLink to="/explore">explorer</TextLink>.
-                </EmptyState>
+                props.empty ?? (
+                  <EmptyState title="demo1 is not open">
+                    The lab runs on {LAB_MAP}, from the demo PAK. Open a PAK that has it in the <TextLink to="/explore">explorer</TextLink>.
+                  </EmptyState>
+                )
               }
             >
               {(w) => children(w!)}

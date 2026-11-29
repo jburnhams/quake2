@@ -1,6 +1,6 @@
 import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, type Vec3 } from '@quake2ts/shared';
 import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
-import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag } from './damageFlags.js';
+import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
 import { EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
 import { M_ReactToDamage } from '../ai/monsterPain.js';
@@ -16,6 +16,8 @@ export interface DamageOptions {
   noFriendlyFire?: boolean;
   /** Hooks registry to trigger onDamage event */
   hooks?: ScriptHookRegistry;
+  /** The game, when the caller has no `sys` argument to pass (a projectile's touch, radius damage). */
+  sys?: EntitySystem;
 }
 
 function onSameTeam(ent1: Entity, ent2: Entity): boolean {
@@ -191,8 +193,9 @@ export function T_Damage(
   time: number,
   multicast?: (origin: Vec3, type: MulticastType, event: ServerCommand, ...args: any[]) => void,
   options?: DamageOptions,
-  sys?: EntitySystem
+  sysArg?: EntitySystem
 ): DamageApplicationResult | null {
+  const sys = sysArg ?? options?.sys;
   // Trigger hook if present
   if (options?.hooks) {
      const hookRegistry = options.hooks;
@@ -219,8 +222,16 @@ export function T_Damage(
     }
   }
 
-  // Check for Environment Suit protection
   const client = (targ as Entity).client;
+
+  // easy mode takes half damage
+  if (sys && sys.skill === 0 && !sys.deathmatch && client && currentDamage) {
+    currentDamage = Math.trunc(currentDamage / 2) || 1;
+  }
+  // ai_damage_scale and g_damage_scale (whole numbers, as the C reads them with ->integer)
+  if (sys) currentDamage *= ((targ as Entity).svflags ?? 0) & ServerFlags.Monster ? Math.trunc(sys.aiDamageScale ?? 1) : Math.trunc(sys.damageScale ?? 1);
+
+  // Check for Environment Suit protection
   if (client && client.enviro_time && client.enviro_time > time) {
       if (mod === DamageMod.SLIME || mod === DamageMod.LAVA) {
           return {
@@ -306,7 +317,7 @@ export function T_Damage(
   const ent = targ as Entity;
   const isMonster = !!(ent.svflags & ServerFlags.Monster) && !!ent.monsterinfo;
   const killed = targ.health <= 0;
-  if (killed && targ.flags && targ.flags & EntityDamageFlags.IMMORTAL) {
+  if (killed && hasImmortalFlag(targ.flags)) {
     targ.health = Math.max(1, targ.health);
   } else if (killed) {
     if (isMonster || client) {
