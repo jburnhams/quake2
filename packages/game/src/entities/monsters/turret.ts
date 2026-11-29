@@ -3,7 +3,7 @@ import {
     ai_charge,
     ai_run,
     ai_stand,
-    monster_think,
+    monsterThinkFor,
 } from '../../ai/index.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
@@ -209,7 +209,7 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
         context.entities.sound?.(self, 0, 'turret/sight.wav', 1, 1, 0);
     }
 
-    self.think = monster_think;
+    self.think = monsterThinkFor(context.entities);
 
     turret_stand(self);
     self.nextthink = self.timestamp + MONSTER_TICK;

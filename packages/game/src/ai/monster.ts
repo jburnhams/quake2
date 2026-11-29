@@ -184,10 +184,13 @@ export function monster_think(self: Entity, context: EntitySystem): void {
 
   self.renderfx &= ~(RenderFx.StairStep | RenderFx.OldFrameLerp);
 
+  // the C checks think == monster_think after the pain; here, that pain or die left the think it
+  // was called through (which may be a monster's own wrapper around monster_think)
+  const think = self.think;
   M_ProcessPain(self, context);
 
   // pain/die above freed us
-  if (!self.inUse || self.think !== monsterThinkFor(context)) return;
+  if (!self.inUse || self.think !== think) return;
 
   if (self.hackflags & HACKFLAG_ATTACK_PLAYER) {
     const player = context.getByIndex(1);

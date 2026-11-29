@@ -1,5 +1,5 @@
 import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, AiFlags, AttackState } from '../entity.js';
-import { monster_think, ai_stand, ai_walk, ai_run, ai_charge } from '../../ai/index.js';
+import { monsterThinkFor, ai_stand, ai_walk, ai_run, ai_charge } from '../../ai/index.js';
 import { SpawnContext } from '../spawn.js';
 import { throwGibs, GIB_ORGANIC } from '../gibs.js';
 import { Vec3, addVec3, scaleVec3, MASK_SHOT, ZERO_VEC3, normalizeVec3, subtractVec3 } from '@quake2ts/shared';
@@ -108,7 +108,7 @@ export function createMonsterSpawn(config: MonsterConfig) {
     self.monsterinfo.run = (self, context) => { self.monsterinfo.current_move = generic_run_move; };
     self.monsterinfo.attack = (self, context) => { self.monsterinfo.current_move = generic_run_move; }; // No attack move yet
 
-    self.think = monster_think;
+    self.think = monsterThinkFor(context.entities);
 
     self.monsterinfo.stand(self, context.entities);
     self.nextthink = self.timestamp + MONSTER_TICK;
