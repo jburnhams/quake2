@@ -195,6 +195,11 @@ export class GameSession {
     this.audio?.resume();
   }
 
+  /** The AudioContext's state ("running" once a press has let the page make sound), or "none" without Web Audio. */
+  audioState(): string {
+    return this.audio?.state ?? 'none';
+  }
+
   /** Lets go of what the session holds outside the page (its AudioContext); `run`'s stop does this too. */
   dispose(): void {
     this.audio?.close();

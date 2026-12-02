@@ -102,8 +102,14 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     // from the corner. Then capture it as a click does: headless Chromium grants no pointer lock,
     // so the page is told the canvas has it (the page reads document.pointerLockElement).
     await page.mouse.move(512, 320);
-    // the click that captures the mouse is the press that lets the page make sound
-    await page.evaluate(() => (window as unknown as { q2play: { enableSound(): void } }).q2play.enableSound());
+    // the click that captures the mouse is the press that lets the page make sound (a real click:
+    // a call from the test is no user gesture, and the browser would keep the AudioContext suspended)
+    await page.getByRole('button', { name: 'Click to play' }).click();
+    await page.waitForFunction(() => {
+      const ctx = (window as unknown as { q2play: { audioState(): string } }).q2play.audioState();
+      return ctx === 'running';
+    }, null, { timeout: 10_000 });
+    await page.mouse.move(512, 320);
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
       Object.defineProperty(document, 'pointerLockElement', { get: () => canvas, configurable: true });

@@ -53,6 +53,10 @@ export class GameAudio {
     this.mixer.resume();
   }
 
+  get state(): string {
+    return this.mixer.state;
+  }
+
   setMuted(muted: boolean): void {
     this.mixer.setMuted(muted);
   }

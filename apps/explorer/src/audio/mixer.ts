@@ -106,6 +106,11 @@ export class PageMixer {
     if (this.context.state !== 'running') void this.context.resume().catch(() => undefined);
   }
 
+  /** The AudioContext's state: "suspended" until a press, then "running". */
+  get state(): string {
+    return this.context.state;
+  }
+
   get running(): boolean {
     return this.context.state === 'running';
   }
