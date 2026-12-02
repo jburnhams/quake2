@@ -3,12 +3,17 @@
 // player's health, which is the one figure a person checks while playing. What is not drawn yet
 // is said beside the game, so a missing weapon or effect is not taken for a bug.
 //
+// `embed` is the same game for another page's iframe (/embed/play, e.g. jonathanburnhams.com's Code
+// page): the frame is the whole viewport, so the strip and the stats readout go, and the card that
+// says how to start also says what this is, offers full screen (the host's iframe needs
+// allow="fullscreen") and opens the intro in a new tab rather than navigating the frame.
+//
 // Movement keys are held, not pressed, so they are read from keydown/keyup on the canvas rather
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
 import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, format } from 'strata-react';
-import { RotateCcw } from 'lucide-react';
+import { Maximize, RotateCcw } from 'lucide-react';
 import { useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type PlayerStatus } from '../play/session';
@@ -23,12 +28,15 @@ const CONTROLS: [string, string][] = [
   ['Esc', 'Let go of the mouse'],
 ];
 
-export function PlayScreen() {
+/** The address of the frame-ready game, for another site's iframe. */
+export const EMBED_PATH = '/embed/play';
+
+export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const demo = useDemoPak();
   const { library } = useLibrary();
   return (
     <div className="flex h-dvh flex-col bg-background">
-      <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
+      {embed ? null : <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
         <h1 className="type-label">Play demo1</h1>
         <p className="type-body-sm text-muted-foreground">
           The world, doors, lifts, monsters, items, muzzle flashes and impacts are drawn. Not yet: sound.
@@ -41,7 +49,7 @@ export function PlayScreen() {
             About quake2ts
           </ButtonLink>
         </div>
-      </header>
+      </header>}
       <div className="relative min-h-0 flex-1">
       <DataView
         state={demo}
@@ -59,7 +67,7 @@ export function PlayScreen() {
           </div>
         )}
       >
-        {() => <Game />}
+        {() => <Game embed={embed} />}
       </DataView>
       </div>
     </div>
@@ -68,7 +76,7 @@ export function PlayScreen() {
 
 type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | { phase: 'running'; session: GameSession };
 
-function Game() {
+function Game({ embed }: { embed: boolean }) {
   const { library } = useLibrary();
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const [state, setState] = React.useState<GameState>({ phase: 'loading' });
@@ -156,7 +164,7 @@ function Game() {
             {status.dead ? 'Dead' : `Health ${status.health}`}
           </Status>
         ) : null}
-        {session ? <StatsReadout session={session} canvas={canvas} /> : null}
+        {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
       </div>
       {state.phase === 'failed' ? (
         <div className="absolute inset-0 grid place-items-center p-4">
@@ -173,6 +181,11 @@ function Game() {
       ) : !captured ? (
         <div className="absolute inset-0 grid place-items-center p-4">
           <div className="grid max-w-sm gap-3 rounded-surface border border-border bg-popover p-4 text-popover-foreground shadow-overlay">
+            {embed ? (
+              <p className="type-body-sm text-muted-foreground">
+                Quake 2's first level, demo1, on quake2ts: id Software's engine and game rewritten by hand in TypeScript, not compiled to WebAssembly. No sound yet.
+              </p>
+            ) : null}
             {status?.dead ? (
               <Button variant="default" onPress={() => session?.restart()}>
                 <RotateCcw aria-hidden className="size-4" />
@@ -193,9 +206,29 @@ function Game() {
                 </React.Fragment>
               ))}
             </dl>
+            {embed ? <EmbedActions /> : null}
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Full screen (where the host frame allows it) and the project's intro in a new tab, so the host page stays put. */
+function EmbedActions() {
+  const [canFill, setCanFill] = React.useState(false);
+  React.useEffect(() => setCanFill(document.fullscreenEnabled), []);
+  return (
+    <div className="flex flex-wrap gap-2">
+      {canFill ? (
+        <Button size="sm" variant="outline" onPress={() => void document.documentElement.requestFullscreen()}>
+          <Maximize aria-hidden className="size-4" />
+          Full screen
+        </Button>
+      ) : null}
+      <ButtonLink to="/" newTab size="sm" variant="ghost">
+        About quake2ts
+      </ButtonLink>
     </div>
   );
 }
