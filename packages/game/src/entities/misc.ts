@@ -150,61 +150,6 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     // Simplified, just a destination marker
   });
 
-  // SP_misc_explobox: a barrel. It steps (it can be pushed and falls), starts a frame later by
-  // dropping to the floor, and then checks its water every frame (barrel_start, barrel_think).
-  // Shooting it (barrel_delay, burn and explode) is still to port.
-  registry.register('misc_explobox', (self, context) => {
-    const sys = context.entities;
-    if (sys.deathmatch) {
-      // auto-remove for deathmatch
-      context.free(self);
-      return;
-    }
-    sys.modelIndex('models/objects/debris1/tris.md2');
-    sys.modelIndex('models/objects/debris2/tris.md2');
-    sys.modelIndex('models/objects/debris3/tris.md2');
-    sys.soundIndex('weapons/bfg__l1a.wav');
-
-    self.solid = Solid.BoundingBox;
-    self.movetype = MoveType.Step;
-    self.model = 'models/objects/barrels/tris.md2';
-    self.modelindex = sys.modelIndex(self.model);
-    self.mins = { x: -16, y: -16, z: 0 };
-    self.maxs = { x: 16, y: 16, z: 40 };
-    if (!self.mass) self.mass = 50;
-    if (!self.health) self.health = 10;
-    if (!self.dmg) self.dmg = 150;
-    self.takedamage = true;
-    // (FL_TRAP is bit 32 of the rerelease's 64-bit flags, past the port's 32)
-
-    // barrel_touch: something standing on the ground pushes it
-    self.touch = (barrel, other, _plane, _surf) => {
-      if (!other || !other.groundentity || other.groundentity === barrel) return;
-      const ratio = other.mass / barrel.mass;
-      const v = { x: barrel.origin.x - other.origin.x, y: barrel.origin.y - other.origin.y, z: barrel.origin.z - other.origin.z };
-      M_walkmove(barrel, vectoyaw(v), 20 * ratio * sys.frameTimeSeconds, sys);
-    };
-
-    // PGM - change so barrels will think and hence, blow up
-    const barrelThink = (barrel: Entity) => {
-      // the think needs to be first since later stuff may override.
-      barrel.think = barrelThink;
-      barrel.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
-      M_CatagorizePosition(barrel, barrel.origin, sys);
-      barrel.flags |= EntityFlags.ImmuneSlime;
-      barrel.air_finished = sys.timeSeconds + 100;
-      M_WorldEffects(barrel, sys);
-    };
-    self.think = (barrel) => {
-      // barrel_start
-      M_droptofloor(barrel, sys);
-      barrel.think = barrelThink;
-      barrel.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
-    };
-    self.nextthink = sys.timeSeconds + 0.05;
-    sys.linkentity(self);
-  });
-
   // SP_misc_banner: the origin is the bottom of the banner, which waves through 16 frames at 10 Hz.
   registry.register('misc_banner', (entity, context) => {
     const sys = context.entities;

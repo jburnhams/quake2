@@ -7,16 +7,21 @@
  * together and finish together (Think_CalcMoveSpeed). A button moves in when touched,
  * used or shot, fires its targets, and returns after "wait" seconds.
  *
- * Not yet ported here: func_door_rotating, func_water and func_door_secret (still in
- * funcs.ts), area portals (visibility only), and bmodel_anim.
+ * func_door_rotating turns about an axis instead (AngleMove_Calc), func_water is a door that
+ * moves water, and func_plat is the lift that waits at the bottom for a player to step on.
+ *
+ * Not yet ported here: func_door_secret (still in funcs.ts), area portals (visibility only),
+ * and bmodel_anim.
  */
-import { CONTENTS_SOLID, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_SOLID, MASK_WATER, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from './entity.js';
 import { EntityEffects } from './enums.js';
-import { STATE_BOTTOM, STATE_DOWN, STATE_TOP, STATE_UP, moveCalc, moveinfo } from './movers.js';
+import { STATE_BOTTOM, STATE_DOWN, STATE_TOP, STATE_UP, angleMoveCalc, moveCalc, moveinfo } from './movers.js';
+import { fadd, fscale } from '../fvec.js';
+import { becomeExplosion1 } from './train.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { setMovedir } from './utils.js';
@@ -27,10 +32,23 @@ export const SPAWNFLAG_DOOR_NOMONSTER = 8;
 export const SPAWNFLAG_DOOR_ANIMATED = 16;
 export const SPAWNFLAG_DOOR_TOGGLE = 32;
 export const SPAWNFLAG_DOOR_ANIMATED_FAST = 64;
+export const SPAWNFLAG_DOOR_REVERSE = 2;
+export const SPAWNFLAG_DOOR_ROTATING_X_AXIS = 64;
+export const SPAWNFLAG_DOOR_ROTATING_Y_AXIS = 128;
+export const SPAWNFLAG_DOOR_ROTATING_INACTIVE = 0x10000;
+export const SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN = 0x20000;
+export const SPAWNFLAG_WATER_SMART = 2;
+
+const f = Math.fround;
 
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
-const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
+// float, as the C
+const add = fadd;
+const scale = fscale;
+const F = Math.fround;
+/** abs_movedir . size - lip, in float. */
+const moveDistance = (d: Vec3, s: Vec3, lip: number) =>
+  F(F(F(F(Math.abs(d.x) * s.x) + F(Math.abs(d.y) * s.y)) + F(Math.abs(d.z) * s.z)) - lip);
 
 /** The sounds a mover plays, by name (moveinfo keeps sound indexes in the original). */
 interface MoverSounds {
@@ -123,7 +141,11 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
     self.health = self.max_health;
   }
   mi.state = STATE_DOWN;
-  moveCalc(self, mi.start_origin!, (e) => doorHitBottom(e, sys), sys);
+  if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
+    moveCalc(self, mi.start_origin!, (e) => doorHitBottom(e, sys), sys);
+  } else if (self.classname === 'func_door_rotating') {
+    angleMoveCalc(self, (e) => doorHitBottom(e, sys), sys);
+  }
 }
 
 export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySystem): void {
@@ -140,13 +162,78 @@ export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySyst
   }
   self.sound = middleSound(self, sys);
   mi.state = STATE_UP;
-  moveCalc(self, mi.end_origin!, (e) => doorHitTop(e, sys), sys);
+  if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
+    moveCalc(self, mi.end_origin!, (e) => doorHitTop(e, sys), sys);
+  } else if (self.classname === 'func_door_rotating') {
+    angleMoveCalc(self, (e) => doorHitTop(e, sys), sys);
+  }
   sys.useTargets(self, activator);
+}
+
+/** smart_water_go_up (rogue): rises toward the lowest living player, faster the further away. */
+function smartWaterGoUp(self: Entity, sys: EntitySystem): void {
+  const mi = moveinfo(self);
+  if (mi.state === STATE_TOP) {
+    // reset top wait time
+    if ((mi.wait ?? 0) >= 0) self.nextthink = sys.timeSeconds + (mi.wait ?? 0);
+    return;
+  }
+  if (self.health && self.absmax.z >= self.health) {
+    self.velocity = { ...ZERO };
+    self.nextthink = 0;
+    mi.state = STATE_TOP;
+    return;
+  }
+  if (!(self.flags & EntityFlags.TeamSlave)) {
+    const start = sounds(self).start;
+    if (start) sys.sound(self, MOVER_CHANNEL, start, 1, ATTN_STATIC, 0);
+  }
+  self.sound = middleSound(self, sys);
+
+  // find the lowest player point
+  let lowestPlayerPt = 999999;
+  let lowestPlayer: Entity | null = null;
+  for (let i = 1; i <= sys.maxClients; i++) {
+    const ent = sys.entities[i];
+    if (ent?.inUse && ent.health > 0 && ent.absmin.z < lowestPlayerPt) {
+      lowestPlayerPt = ent.absmin.z;
+      lowestPlayer = ent;
+    }
+  }
+  if (!lowestPlayer) return;
+
+  let distance = f(lowestPlayerPt - self.absmax.z);
+  // for the calculations, make sure we intend to go up at least a little
+  if (distance < self.accel) {
+    distance = 100;
+    mi.speed = 5;
+  } else mi.speed = f(distance / self.accel);
+  if (mi.speed < 5) mi.speed = 5;
+  else if (mi.speed > self.speed) mi.speed = self.speed;
+
+  mi.dir = { x: 0, y: 0, z: 1 };
+  self.velocity = { x: 0, y: 0, z: mi.speed };
+  mi.remaining_distance = distance;
+  if (mi.state !== STATE_UP) {
+    sys.useTargets(self, lowestPlayer);
+    mi.state = STATE_UP;
+  }
+  self.think = (e) => smartWaterGoUp(e, sys);
+  self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
 }
 
 export function doorUse(self: Entity, _other: Entity | null, activator: Entity | null, sys: EntitySystem): void {
   if (self.flags & EntityFlags.TeamSlave) return;
   const mi = moveinfo(self);
+  if (self.classname === 'func_door_rotating' && self.spawnflags & SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN && (mi.state === STATE_BOTTOM || mi.state === STATE_DOWN)) {
+    const dir = mi.dir;
+    if (dir && (dir.x || dir.y || dir.z) && activator) {
+      const d = { x: f(activator.origin.x - self.origin.x), y: f(activator.origin.y - self.origin.y), z: f(activator.origin.z - self.origin.z) };
+      const len = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+      const inv = len ? f(1 / len) : 0;
+      mi.reversing = f(d.x * inv) * dir.x + f(d.y * inv) * dir.y + f(d.z * inv) * dir.z > 0;
+    }
+  }
   if (self.spawnflags & SPAWNFLAG_DOOR_TOGGLE && (mi.state === STATE_UP || mi.state === STATE_TOP)) {
     // trigger all paired doors
     for (let ent: Entity | null = self; ent; ent = ent.teamchain) {
@@ -154,6 +241,15 @@ export function doorUse(self: Entity, _other: Entity | null, activator: Entity |
       ent.touch = undefined;
       doorGoDown(ent, sys);
     }
+    return;
+  }
+  // PGM: smart water is different
+  const center = { x: f(f(self.mins.x + self.maxs.x) * 0.5), y: f(f(self.mins.y + self.maxs.y) * 0.5), z: f(f(self.mins.z + self.maxs.z) * 0.5) };
+  if (self.classname === 'func_water' && sys.pointcontents(center) & MASK_WATER && self.spawnflags & SPAWNFLAG_WATER_SMART) {
+    self.message = undefined as unknown as string;
+    self.touch = undefined;
+    self.enemy = activator;
+    smartWaterGoUp(self, sys);
     return;
   }
   // trigger all paired doors
@@ -234,7 +330,7 @@ function doorBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
     // give it a chance to go away on its own terms (like gibs)
     crush(other, self, 100000, sys);
     // if it's still there, nuke it
-    if (other.inUse && !other.freePending) sys.free(other);
+    if (other.inUse && !other.freePending) becomeExplosion1(other, sys);
     return;
   }
   if (self.dmg && !(sys.timeSeconds < self.touch_debounce_time)) {
@@ -253,7 +349,7 @@ function doorBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
   }
 }
 
-function crush(targ: Entity, door: Entity, damage: number, sys: EntitySystem): void {
+function crush(targ: Entity, door: Entity, damage: number, sys: EntitySystem, mod = DamageMod.CRUSH): void {
   if (!targ.takedamage) return;
   T_Damage(
     targ as unknown as Damageable,
@@ -265,7 +361,7 @@ function crush(targ: Entity, door: Entity, damage: number, sys: EntitySystem): v
     damage,
     1,
     DamageFlags.NONE,
-    DamageMod.CRUSH,
+    mod,
     sys.timeSeconds,
     sys.multicast.bind(sys),
   );
@@ -317,7 +413,7 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
   // the second position
   ent.pos1 = { ...ent.origin };
   const s = size(ent);
-  mi.distance = Math.abs(ent.movedir.x) * s.x + Math.abs(ent.movedir.y) * s.y + Math.abs(ent.movedir.z) * s.z - lip;
+  mi.distance = moveDistance(ent.movedir, s, lip);
   ent.pos2 = add(ent.pos1, scale(ent.movedir, mi.distance));
 
   // if it starts open, switch the positions
@@ -334,7 +430,10 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
     ent.die = (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys);
     ent.max_health = ent.health;
   } else if (ent.targetname) {
-    if (ent.message) ent.touch = (self, other) => doorTouch(self, other, sys);
+    if (ent.message) {
+      sys.soundIndex('misc/talk.wav');
+      ent.touch = (self, other) => doorTouch(self, other, sys);
+    }
     ent.flags |= EntityFlags.Locked;
   }
 
@@ -424,7 +523,7 @@ export const SP_func_button: SpawnFunction = (ent, context) => {
 
   ent.pos1 = { ...ent.origin };
   const s = size(ent);
-  const dist = Math.abs(ent.movedir.x) * s.x + Math.abs(ent.movedir.y) * s.y + Math.abs(ent.movedir.z) * s.z - lip;
+  const dist = moveDistance(ent.movedir, s, lip);
   ent.pos2 = add(ent.pos1, scale(ent.movedir, dist));
 
   ent.use = (self, _other, activator) => {
@@ -464,7 +563,394 @@ export const SP_func_button: SpawnFunction = (ent, context) => {
   sys.linkentity(ent);
 };
 
+// ============================================================================
+// func_door_rotating
+// ============================================================================
+
+/** Door_Activate (rogue): an INACTIVE rotating door starts working when used. */
+function doorActivate(self: Entity, sys: EntitySystem): void {
+  self.use = undefined;
+  if (self.health) {
+    self.takedamage = true;
+    self.die = (e, _inflictor, attacker) => doorKilled(e, attacker ?? null, sys);
+    self.max_health = self.health;
+  }
+  self.think = self.health ? (e) => calcMoveSpeed(e) : (e) => spawnDoorTrigger(e, sys);
+  self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+}
+
+const keyNumber = (keys: Record<string, string>, key: string): number => (keys[key] !== undefined ? Number(keys[key]) || 0 : 0);
+
+export const SP_func_door_rotating: SpawnFunction = (ent, context) => {
+  const sys = context.entities;
+  const keys = context.keyValues ?? {};
+  const mi = moveinfo(ent);
+  if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN) mi.dir = setMovedir(ent.angles);
+  ent.angles = { ...ZERO };
+
+  // set the axis of rotation
+  let axis: Vec3;
+  if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_X_AXIS) axis = { x: 0, y: 0, z: 1 };
+  else if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_Y_AXIS) axis = { x: 1, y: 0, z: 0 };
+  else axis = { x: 0, y: 1, z: 0 }; // Z_AXIS
+  // check for reverse rotation
+  if (ent.spawnflags & SPAWNFLAG_DOOR_REVERSE) axis = { x: -axis.x, y: -axis.y, z: -axis.z };
+  ent.movedir = axis;
+
+  let distance = keyNumber(keys, 'distance');
+  if (!distance) {
+    context.warn?.(`${ent.classname}: no distance set`);
+    distance = 90;
+  }
+  const along = (k: number): Vec3 => ({ x: f(ent.angles.x + f(axis.x * k)), y: f(ent.angles.y + f(axis.y * k)), z: f(ent.angles.z + f(axis.z * k)) });
+  ent.pos1 = { ...ent.angles };
+  ent.pos2 = along(distance);
+  const pos3 = along(-distance);
+  mi.distance = f(distance);
+
+  ent.movetype = MoveType.Push;
+  ent.solid = Solid.Bsp;
+  ent.svflags |= ServerFlags.Door;
+  if (ent.model) sys.setModel(ent, ent.model);
+
+  mi.blocked = (self, other) => doorBlocked(self, other, sys);
+  ent.use = (self, other, activator) => doorUse(self, other, activator ?? null, sys);
+
+  if (!ent.speed) ent.speed = 100;
+  if (!ent.accel) ent.accel = ent.speed;
+  if (!ent.decel) ent.decel = ent.speed;
+  if (!ent.wait) ent.wait = 3;
+  if (!ent.dmg) ent.dmg = 2;
+
+  if (ent.sounds !== 1) setMoveinfoSounds(ent, sys, keys, 'doors/dr1_strt.wav', 'doors/dr1_mid.wav', 'doors/dr1_end.wav');
+  else setMoveinfoSounds(ent, sys, keys);
+
+  // [Paril-KEX] for rhangar1 doors
+  if (keys.attenuation === undefined) ent.attenuation = ATTN_STATIC;
+  else if (ent.attenuation === -1) {
+    ent.loop_attenuation = -1; // ATTN_LOOP_NONE
+    ent.attenuation = 0; // ATTN_NONE
+  } else ent.loop_attenuation = ent.attenuation;
+
+  // if it starts open, switch the positions
+  if (ent.spawnflags & SPAWNFLAG_DOOR_START_OPEN) {
+    if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN) {
+      ent.spawnflags &= ~SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN;
+      context.warn?.(`${ent.classname}: SAFE_OPEN is not compatible with START_OPEN`);
+    }
+    ent.angles = { ...ent.pos2 };
+    ent.pos2 = ent.pos1;
+    ent.pos1 = { ...ent.angles };
+    ent.movedir = { x: -ent.movedir.x, y: -ent.movedir.y, z: -ent.movedir.z };
+  }
+
+  if (ent.health) {
+    ent.takedamage = true;
+    ent.die = (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys);
+    ent.max_health = ent.health;
+  }
+
+  if (ent.targetname && ent.message) {
+    sys.soundIndex('misc/talk.wav');
+    ent.touch = (self, other) => doorTouch(self, other, sys);
+  }
+
+  mi.state = STATE_BOTTOM;
+  mi.speed = ent.speed;
+  mi.accel = ent.accel;
+  mi.decel = ent.decel;
+  mi.wait = ent.wait;
+  mi.start_origin = { ...ent.origin };
+  mi.start_angles = { ...ent.pos1 };
+  mi.end_origin = { ...ent.origin };
+  mi.end_angles = { ...ent.pos2 };
+  mi.end_angles_reversed = pos3;
+
+  if (ent.spawnflags & SPAWNFLAG_DOOR_ANIMATED) ent.effects |= EntityEffects.AnimAll;
+
+  // to simplify logic elsewhere, make non-teamed doors into a team of one
+  if (!ent.team) ent.teammaster = ent;
+
+  sys.linkentity(ent);
+
+  ent.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+  if (ent.health || ent.targetname) ent.think = (self) => calcMoveSpeed(self);
+  else ent.think = (self) => spawnDoorTrigger(self, sys);
+
+  // PGM
+  if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_INACTIVE) {
+    ent.takedamage = false;
+    ent.die = undefined;
+    ent.think = undefined;
+    ent.nextthink = 0;
+    ent.use = (self) => doorActivate(self, sys);
+  }
+};
+
+// ============================================================================
+// func_water
+// ============================================================================
+
+/** smart_water_blocked (rogue) */
+function smartWaterBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
+  if (!(other.svflags & ServerFlags.Monster) && !other.client) {
+    // give it a chance to go away on its own terms (like gibs)
+    crush(other, self, 100000, sys, DamageMod.LAVA);
+    // if it's still there, nuke it
+    if (other.inUse && other.solid) becomeExplosion1(other, sys);
+    return;
+  }
+  crush(other, self, 100, sys, DamageMod.LAVA);
+}
+
+export const SP_func_water: SpawnFunction = (self, context) => {
+  const sys = context.entities;
+  const keys = context.keyValues ?? {};
+  self.movedir = setMovedir(self.angles);
+  self.angles = { ...ZERO }; // G_SetMovedir clears the angles
+  self.movetype = MoveType.Push;
+  self.solid = Solid.Bsp;
+  if (self.model) sys.setModel(self, self.model);
+
+  if (self.sounds === 1 || self.sounds === 2) setMoveinfoSounds(self, sys, keys, 'world/mov_watr.wav', undefined, 'world/stp_watr.wav');
+  else setMoveinfoSounds(self, sys, keys);
+
+  self.attenuation = ATTN_STATIC;
+
+  // calculate second position
+  const mi = moveinfo(self);
+  const lip = keyNumber(keys, 'lip');
+  const s = size(self);
+  self.pos1 = { ...self.origin };
+  mi.distance = f(f(f(f(Math.abs(self.movedir.x) * s.x) + f(Math.abs(self.movedir.y) * s.y)) + f(Math.abs(self.movedir.z) * s.z)) - lip);
+  self.pos2 = {
+    x: f(self.pos1.x + f(self.movedir.x * mi.distance)),
+    y: f(self.pos1.y + f(self.movedir.y * mi.distance)),
+    z: f(self.pos1.z + f(self.movedir.z * mi.distance)),
+  };
+
+  // if it starts open, switch the positions
+  if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) {
+    self.origin = { ...self.pos2 };
+    self.pos2 = self.pos1;
+    self.pos1 = { ...self.origin };
+  }
+
+  mi.start_origin = { ...self.pos1 };
+  mi.start_angles = { ...self.angles };
+  mi.end_origin = { ...self.pos2 };
+  mi.end_angles = { ...self.angles };
+  mi.state = STATE_BOTTOM;
+
+  if (!self.speed) self.speed = 25;
+  mi.accel = mi.decel = mi.speed = self.speed;
+
+  // ROGUE: smart water
+  if (self.spawnflags & SPAWNFLAG_WATER_SMART) {
+    if (!self.accel) self.accel = 20;
+    mi.blocked = (e, other) => smartWaterBlocked(e, other, sys);
+  }
+
+  if (!self.wait) self.wait = -1;
+  mi.wait = self.wait;
+
+  self.use = (e, other, activator) => doorUse(e, other, activator ?? null, sys);
+
+  if (self.wait === -1) self.spawnflags |= SPAWNFLAG_DOOR_TOGGLE;
+
+  sys.linkentity(self);
+};
+
+// ============================================================================
+// func_plat
+// ============================================================================
+
+export const SPAWNFLAG_PLAT_LOW_TRIGGER = 1;
+export const SPAWNFLAG_PLAT_NO_MONSTER = 2;
+
+/** SpawnBadArea (rogue): a trigger monsters keep out of, here under a moving plat. */
+function spawnBadArea(mins: Vec3, maxs: Vec3, owner: Entity, sys: EntitySystem): Entity {
+  const origin = { x: f(f(mins.x + maxs.x) * 0.5), y: f(f(mins.y + maxs.y) * 0.5), z: f(f(mins.z + maxs.z) * 0.5) };
+  const badarea = sys.spawn();
+  badarea.origin = origin;
+  badarea.maxs = { x: f(maxs.x - origin.x), y: f(maxs.y - origin.y), z: f(maxs.z - origin.z) };
+  badarea.mins = { x: f(mins.x - origin.x), y: f(mins.y - origin.y), z: f(mins.z - origin.z) };
+  badarea.touch = () => {};
+  badarea.movetype = MoveType.None;
+  badarea.solid = Solid.Trigger;
+  badarea.classname = 'bad_area';
+  sys.linkentity(badarea);
+  badarea.owner = owner;
+  return badarea;
+}
+
+/** plat2_spawn_danger_area (rogue): the bad area under a plat, 64 units tall. */
+export function plat2SpawnDangerArea(ent: Entity, sys: EntitySystem): void {
+  spawnBadArea(ent.mins, { x: ent.maxs.x, y: ent.maxs.y, z: f(ent.mins.z + 64) }, ent, sys);
+}
+
+/** plat2_kill_danger_area (rogue) */
+export function plat2KillDangerArea(ent: Entity, sys: EntitySystem): void {
+  sys.forEachEntity((t) => {
+    if (t.classname === 'bad_area' && t.owner === ent) sys.free(t);
+  });
+}
+
+function platPlay(ent: Entity, sound: string | undefined, sys: EntitySystem): void {
+  if (!(ent.flags & EntityFlags.TeamSlave) && sound) sys.sound(ent, MOVER_CHANNEL, sound, 1, ATTN_STATIC, 0);
+}
+
+function platHitTop(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).end, sys);
+  ent.sound = 0;
+  moveinfo(ent).state = STATE_TOP;
+  ent.think = (e) => platGoDown(e, sys);
+  ent.nextthink = sys.timeSeconds + 3;
+}
+
+function platHitBottom(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).end, sys);
+  ent.sound = 0;
+  moveinfo(ent).state = STATE_BOTTOM;
+  plat2KillDangerArea(ent, sys);
+}
+
+function platGoDown(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).start, sys);
+  ent.sound = middleSound(ent, sys);
+  const mi = moveinfo(ent);
+  mi.state = STATE_DOWN;
+  moveCalc(ent, mi.end_origin!, (e) => platHitBottom(e, sys), sys);
+}
+
+function platGoUp(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).start, sys);
+  ent.sound = middleSound(ent, sys);
+  const mi = moveinfo(ent);
+  mi.state = STATE_UP;
+  moveCalc(ent, mi.start_origin!, (e) => platHitTop(e, sys), sys);
+  plat2SpawnDangerArea(ent, sys);
+}
+
+function platBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
+  if (!(other.svflags & ServerFlags.Monster) && !other.client) {
+    // give it a chance to go away on its own terms (like gibs)
+    crush(other, self, 100000, sys);
+    // if it's still there, nuke it
+    if (other.inUse && other.solid) becomeExplosion1(other, sys);
+    return;
+  }
+  // PGM: gib dead things
+  if (other.health < 1) crush(other, self, 100, sys);
+  crush(other, self, self.dmg, sys);
+  // [Paril-KEX] killed the thing, so don't switch directions
+  if (!other.inUse || !other.solid) return;
+  const mi = moveinfo(self);
+  if (mi.state === STATE_UP) platGoDown(self, sys);
+  else if (mi.state === STATE_DOWN) platGoUp(self, sys);
+}
+
+function usePlat(ent: Entity, other: Entity | null, sys: EntitySystem): void {
+  // ROGUE: if a monster is using us, then allow the activity when stopped
+  if (other && other.svflags & ServerFlags.Monster && !(ent.spawnflags & SPAWNFLAG_PLAT_NO_MONSTER)) {
+    const mi = moveinfo(ent);
+    if (mi.state === STATE_TOP) platGoDown(ent, sys);
+    else if (mi.state === STATE_BOTTOM) platGoUp(ent, sys);
+    return;
+  }
+  if (ent.think) return; // already down
+  platGoDown(ent, sys);
+}
+
+function touchPlatCenter(trigger: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other?.client) return;
+  if (other.health <= 0) return;
+  const ent = trigger.enemy; // now point at the plat, not the trigger
+  if (!ent) return;
+  const mi = moveinfo(ent);
+  if (mi.state === STATE_BOTTOM) platGoUp(ent, sys);
+  else if (mi.state === STATE_TOP) ent.nextthink = sys.timeSeconds + 1; // the player is still on the plat, so delay going down
+}
+
+/** plat_spawn_inside_trigger: the "start moving" trigger, on top of the plat at its bottom. */
+function platSpawnInsideTrigger(ent: Entity, lip: number, sys: EntitySystem): Entity {
+  const trigger = sys.spawn();
+  trigger.touch = (self, other) => touchPlatCenter(self, other, sys);
+  trigger.movetype = MoveType.None;
+  trigger.solid = Solid.Trigger;
+  trigger.enemy = ent;
+
+  const tmin = { x: f(ent.mins.x + 25), y: f(ent.mins.y + 25), z: ent.mins.z };
+  const tmax = { x: f(ent.maxs.x - 25), y: f(ent.maxs.y - 25), z: f(ent.maxs.z + 8) };
+  tmin.z = f(tmax.z - f(f(ent.pos1.z - ent.pos2.z) + lip));
+  if (ent.spawnflags & SPAWNFLAG_PLAT_LOW_TRIGGER) tmax.z = f(tmin.z + 8);
+  if (f(tmax.x - tmin.x) <= 0) {
+    tmin.x = f(f(ent.mins.x + ent.maxs.x) * 0.5);
+    tmax.x = f(tmin.x + 1);
+  }
+  if (f(tmax.y - tmin.y) <= 0) {
+    tmin.y = f(f(ent.mins.y + ent.maxs.y) * 0.5);
+    tmax.y = f(tmin.y + 1);
+  }
+  trigger.mins = tmin;
+  trigger.maxs = tmax;
+  sys.linkentity(trigger);
+  return trigger;
+}
+
+export const SP_func_plat: SpawnFunction = (ent, context) => {
+  const sys = context.entities;
+  const keys = context.keyValues ?? {};
+  ent.angles = { ...ZERO };
+  ent.solid = Solid.Bsp;
+  ent.movetype = MoveType.Push;
+  if (ent.model) sys.setModel(ent, ent.model);
+
+  const mi = moveinfo(ent);
+  mi.blocked = (self, other) => platBlocked(self, other, sys);
+
+  ent.speed = ent.speed ? f(ent.speed * f(0.1)) : 20;
+  ent.accel = ent.accel ? f(ent.accel * f(0.1)) : 5;
+  ent.decel = ent.decel ? f(ent.decel * f(0.1)) : 5;
+  if (!ent.dmg) ent.dmg = 2;
+  const lip = keyNumber(keys, 'lip') || 8;
+  const height = keyNumber(keys, 'height');
+
+  // pos1 is the top position, pos2 is the bottom
+  ent.pos1 = { ...ent.origin };
+  ent.pos2 = {
+    ...ent.origin,
+    z: height ? f(ent.origin.z - height) : f(ent.origin.z - f(f(ent.maxs.z - ent.mins.z) - lip)),
+  };
+
+  ent.use = (self, other) => usePlat(self, other ?? null, sys);
+
+  platSpawnInsideTrigger(ent, lip, sys); // the "start moving" trigger
+
+  if (ent.targetname) {
+    mi.state = STATE_UP;
+  } else {
+    ent.origin = { ...ent.pos2 };
+    sys.linkentity(ent);
+    mi.state = STATE_BOTTOM;
+  }
+
+  mi.speed = ent.speed;
+  mi.accel = ent.accel;
+  mi.decel = ent.decel;
+  mi.wait = ent.wait;
+  mi.start_origin = { ...ent.pos1 };
+  mi.start_angles = { ...ent.angles };
+  mi.end_origin = { ...ent.pos2 };
+  mi.end_angles = { ...ent.angles };
+
+  setMoveinfoSounds(ent, sys, keys, 'plats/pt1_strt.wav', 'plats/pt1_mid.wav', 'plats/pt1_end.wav');
+};
+
 export function registerDoorSpawns(registry: SpawnRegistry): void {
   registry.register('func_door', SP_func_door);
   registry.register('func_button', SP_func_button);
+  registry.register('func_door_rotating', SP_func_door_rotating);
+  registry.register('func_water', SP_func_water);
+  registry.register('func_plat', SP_func_plat);
 }

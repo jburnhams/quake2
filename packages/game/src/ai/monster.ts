@@ -94,7 +94,9 @@ export function M_MoveFrame(self: Entity, context: EntitySystem): void {
   if (!frame) return;
   if (frame.ai) {
     if (!(mi.aiflags & AIFlags.HoldFrame)) {
-      const dist = (frame.dist * (mi.scale || 1)) / (1 / (frameTime * 10));
+      // float dist = frame.dist * scale; dist /= gi.tick_rate / 10 (whole numbers: 40 / 10 = 4)
+      const ticksPerMonsterFrame = Math.trunc(Math.round(1 / frameTime) / 10);
+      const dist = Math.fround(Math.fround(Math.fround(frame.dist) * Math.fround(mi.scale || 1)) / ticksPerMonsterFrame);
       frame.ai(self, dist, context);
     } else {
       frame.ai(self, 0, context);

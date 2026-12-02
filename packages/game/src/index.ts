@@ -1,3 +1,4 @@
+import { G_TouchProjectiles } from './physics/toss.js';
 import type {
   GameFrameResult,
   GameSimulation,
@@ -531,6 +532,8 @@ export function createGame(
 
     P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities);
 
+    // [Paril-KEX] save old position for G_TouchProjectiles
+    const oldOrigin = { ...player.origin };
     player.origin = next.origin;
     player.velocity = next.velocity;
 
@@ -565,12 +568,15 @@ export function createGame(
     // PGM trigger_gravity support
     player.gravity = 1;
 
-    if (player.movetype !== MoveType.Noclip) entities.touchTriggers(player);
+    if (player.movetype !== MoveType.Noclip) {
+      entities.touchTriggers(player);
+      G_TouchProjectiles(player, oldOrigin, entities);
+    }
 
     // touch other objects
     for (const tr of next.touch ?? []) {
       const other = tr.ent as Entity | undefined;
-      if (other && other.touch) other.touch(other, player, null, null);
+      if (other && other.touch) other.touch(other, player, null, null, true);
     }
 
     // fire weapon from final position if needed

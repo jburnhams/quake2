@@ -460,7 +460,6 @@ export class EntitySystem {
     if (!ent) return this.spawn();
     this.spawnCount++;
     ent.spawn_count = this.spawnCount;
-    ent.timestamp = this.currentTimeSeconds;
     this.scriptHooks?.onEntitySpawn?.(ent);
     return ent;
   }
@@ -469,7 +468,6 @@ export class EntitySystem {
     const ent = this.pool.spawn();
     this.spawnCount++;
     ent.spawn_count = this.spawnCount;
-    ent.timestamp = this.currentTimeSeconds;
     this.scriptHooks?.onEntitySpawn?.(ent);
     return ent;
   }
@@ -558,6 +556,11 @@ export class EntitySystem {
   }
 
   /** gi.frame_time_s: the length of a frame, 1/40 s before the first frame has run (spawn time). */
+  /** level.gravity: the strength of the world's pull (sv_gravity). */
+  get levelGravity(): number {
+    return -this.gravity.z;
+  }
+
   get frameTimeSeconds(): number {
     return this.currentDeltaSeconds || 0.025;
   }
@@ -603,7 +606,7 @@ export class EntitySystem {
         ent.absmin.z > hit.absmax.z || ent.absmax.z < hit.absmin.z
       )
         continue;
-      hit.touch(hit, ent);
+      hit.touch(hit, ent, null, null, true);
     }
   }
 
@@ -704,7 +707,8 @@ export class EntitySystem {
     if (!targetname) {
       return null;
     }
-    const matches = this.findByTargetName(targetname);
+    // G_PickTarget keeps the first MAXCHOICES (8) matches.
+    const matches = this.findByTargetName(targetname).slice(0, 8);
     if (matches.length === 0) {
       return null;
     }
@@ -810,6 +814,10 @@ export class EntitySystem {
 
   /** G_RunEntity: one entity's physics for this frame, by its movetype. */
   private runEntity(ent: Entity): void {
+    // PGM: a stepping monster's origin before it moves, put back below if the move left it in a solid
+    const previousOrigin = ent.movetype === MoveType.Step ? { ...ent.origin } : null;
+
+    ent.prethink?.(ent, this);
 
     const frametime = this.currentDeltaSeconds;
     // MOVETYPE_STEP finds its own water level (M_CatagorizePosition in SV_Physics_Step), and
@@ -845,7 +853,6 @@ export class EntitySystem {
       case MoveType.Step:
       case MoveType.Walk:
         // SV_Physics_Step: moves, then thinks.
-        ent.timestamp = this.currentTimeSeconds;
         physicsStep(ent, this, -this.gravity.z);
         break;
       case MoveType.Toss:
@@ -861,6 +868,15 @@ export class EntitySystem {
       default:
         this.runThink(ent);
         break;
+    }
+
+    // PGM: if we moved, check and fix origin if needed
+    if (previousOrigin && ent.movetype === MoveType.Step) {
+      const o = ent.origin;
+      if (o.x !== previousOrigin.x || o.y !== previousOrigin.y || o.z !== previousOrigin.z) {
+        const trace = this.trace(o, ent.mins, ent.maxs, previousOrigin, ent, getClipMask(ent));
+        if (trace.allsolid || trace.startsolid) ent.origin = previousOrigin;
+      }
     }
 
     ent.postthink?.(ent, this);

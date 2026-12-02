@@ -367,6 +367,7 @@ function GunnerCmdrGrenade(self: Entity, context: EntitySystem): void {
             self,
             target,
             start,
+            normalizeVec3(subtractVec3(target, start)),
             speed,
             2.5,
             isMortar
@@ -509,12 +510,12 @@ function guncmdr_attack(self: Entity, context: EntitySystem): void {
     // Check clear shot for mortar
     let mortarAim: Vec3 = { x: 0, y: 0, z: 0 };
     const mortarStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_MORTAR_1], forward, right);
-    const mortarResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, mortarStart, MORTAR_SPEED, 2.5, true);
+    const mortarResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, mortarStart, normalizeVec3(subtractVec3(self.enemy!.origin, mortarStart)), MORTAR_SPEED, 2.5, true);
 
     // Check clear shot for grenade
     let grenadeAim: Vec3 = { x: 0, y: 0, z: 0 };
     const grenadeStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_FRONT_1], forward, right);
-    const grenadeResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, grenadeStart, GRENADE_SPEED, 2.5, false);
+    const grenadeResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, grenadeStart, normalizeVec3(subtractVec3(self.enemy!.origin, grenadeStart)), GRENADE_SPEED, 2.5, false);
 
 
     if (d < RANGE_MELEE && (self.monsterinfo.melee_debounce_time === undefined || self.monsterinfo.melee_debounce_time < context.timeSeconds)) {

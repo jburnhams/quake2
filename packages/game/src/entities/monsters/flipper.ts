@@ -169,7 +169,7 @@ function flipper_pain(self: Entity, other: Entity | null, kick: number, damage: 
     self.skin = 1;
   }
 
-  if (self.timestamp < (self.pain_debounce_time || 0)) {
+  if (context.timeSeconds < (self.pain_debounce_time || 0)) {
     return;
   }
 

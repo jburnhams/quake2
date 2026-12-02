@@ -27,7 +27,7 @@ describe('touchTriggers', () => {
 
     touchTriggers(ent, system);
 
-    expect(trigger.touch).toHaveBeenCalledWith(trigger, ent);
+    expect(trigger.touch).toHaveBeenCalledWith(trigger, ent, null, null, true);
     expect(noTouch.touch).not.toHaveBeenCalled();
   });
 

@@ -21,6 +21,7 @@ export {
   M_MoveToGoal,
 } from './m_move.js';
 import { vectoyaw as vectorToYaw } from './m_move.js';
+import { SV_alternate_flystep } from './flystep.js';
 
 export type MutableVec3 = { x: number; y: number; z: number };
 
@@ -285,8 +286,7 @@ export function G_IdealHoverPosition(ent: Entity, context: EntitySystem): Vec3 {
 
 export function SV_flystep(ent: Entity, move: Vec3, relink: boolean, context: EntitySystem): boolean {
   if (ent.monsterinfo.aiflags & AIFlags.AlternateFly) {
-    // TODO: Implement SV_alternate_flystep
-    // if (SV_alternate_flystep(ent, move, relink, context)) return true;
+    if (SV_alternate_flystep(ent, context)) return true;
   }
 
   const oldOrg = { ...ent.origin };

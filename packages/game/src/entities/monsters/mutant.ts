@@ -210,7 +210,7 @@ function mutant_pain_func(self: Entity, other: Entity | null, kick: number, dama
         self.skin = 1;
     }
 
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
     self.pain_finished_time = self.timestamp + 3;
 
     if (context.rng.frandom() < 0.5) {

@@ -6,6 +6,7 @@
  */
 import {
   CONTENTS_LAVA,
+  CONTENTS_PROJECTILE,
   CONTENTS_SLIME,
   MASK_WATER,
   clipVelocityVec3,
@@ -20,6 +21,21 @@ import type { GameTraceResult } from '../imports.js';
 import { M_CatagorizePosition, M_WorldEffects } from '../ai/monsterStart.js';
 import { addGravity, checkVelocity } from './step.js';
 import { getClipMask } from './pusher.js';
+import { fClipVelocity, fadd, flength, fscale } from '../fvec.js';
+
+const f = Math.fround;
+
+/** The rerelease's SlideClipVelocity, in float. */
+function fSlideClipVelocity(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
+  const backoff = f(f(f(f(v.x * normal.x) + f(v.y * normal.y)) + f(v.z * normal.z)) * overbounce);
+  const e = f(0.1);
+  const clip = (x: number) => (x > -e && x < e ? 0 : x);
+  return {
+    x: clip(f(v.x - f(normal.x * backoff))),
+    y: clip(f(v.y - f(normal.y * backoff))),
+    z: clip(f(v.z - f(normal.z * backoff))),
+  };
+}
 
 const WATER_NONE = 0;
 const WATER_FEET = 1;
@@ -28,18 +44,18 @@ const WATER_FEET = 1;
 export function G_Impact(e1: Entity, trace: GameTraceResult, sys: EntitySystem): void {
   const e2 = (trace.ent as Entity | null) ?? sys.world;
   const surf = trace.surfaceFlags ? { name: '', flags: trace.surfaceFlags, value: 0 } : null;
-  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, trace.plane, surf);
-  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, trace.plane, surf);
+  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, trace.plane, surf, false);
+  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, trace.plane, surf, true);
 }
 
 /** SV_PushEntity: move the entity by push, clipped, touching what it hits and the triggers it ends in. */
 export function SV_PushEntity(ent: Entity, push: Vec3, sys: EntitySystem): GameTraceResult {
   for (;;) {
     const start = { ...ent.origin };
-    const end = { x: start.x + push.x, y: start.y + push.y, z: start.z + push.z };
+    const end = fadd(start, push);
     const trace = sys.trace(start, ent.mins, ent.maxs, end, ent, getClipMask(ent));
     const n = trace.plane?.normal ?? { x: 0, y: 0, z: 0 };
-    ent.origin = { x: trace.endpos.x + n.x * 0.5, y: trace.endpos.y + n.y * 0.5, z: trace.endpos.z + n.z * 0.5 };
+    ent.origin = fadd(trace.endpos, fscale(n, 0.5));
     sys.linkentity(ent);
 
     if (trace.fraction !== 1 || trace.startsolid) {
@@ -79,23 +95,20 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
   const oldOrigin = { ...ent.origin };
   checkVelocity(ent);
 
-  const frametime = sys.frameTimeSeconds;
+  // gi.frame_time_s, a float; the whole move is float, as the C
+  const frametime = f(sys.frameTimeSeconds);
   if (ent.movetype !== MoveType.Fly && ent.movetype !== MoveType.FlyMissile && ent.movetype !== MoveType.WallBounce) {
     addGravity(ent, levelGravity, frametime);
   }
 
-  ent.angles = {
-    x: ent.angles.x + ent.avelocity.x * frametime,
-    y: ent.angles.y + ent.avelocity.y * frametime,
-    z: ent.angles.z + ent.avelocity.z * frametime,
-  };
+  ent.angles = fadd(ent.angles, fscale(ent.avelocity, frametime));
 
   let tries = 5;
   let timeLeft = frametime;
   while (timeLeft) {
     if (tries === 0) break;
     tries--;
-    const move = { x: ent.velocity.x * timeLeft, y: ent.velocity.y * timeLeft, z: ent.velocity.z * timeLeft };
+    const move = fscale(ent.velocity, timeLeft);
     const trace = SV_PushEntity(ent, move, sys);
     if (!ent.inUse) return;
     if (trace.fraction === 1) break;
@@ -109,11 +122,11 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
       break;
     }
 
-    timeLeft -= timeLeft * trace.fraction;
+    timeLeft = f(timeLeft - f(timeLeft * trace.fraction));
     const normal = trace.plane?.normal ?? { x: 0, y: 0, z: 0 };
 
-    if (ent.movetype === MoveType.Toss) ent.velocity = slideClipVelocityVec3(ent.velocity, normal, 0.5);
-    else ent.velocity = clipVelocityVec3(ent.velocity, normal, ent.movetype === MoveType.WallBounce ? 2 : 1.6);
+    if (ent.movetype === MoveType.Toss) ent.velocity = fSlideClipVelocity(ent.velocity, normal, 0.5);
+    else ent.velocity = fClipVelocity(ent.velocity, normal, ent.movetype === MoveType.WallBounce ? 2 : f(1.6));
 
     if (ent.movetype === MoveType.WallBounce) {
       ent.angles = vectorToAngles(ent.velocity);
@@ -121,8 +134,8 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
       // Stop if on ground.
       const v = ent.velocity;
       const along = ent.movetype === MoveType.Toss
-        ? Math.hypot(v.x, v.y, v.z)
-        : Math.hypot(v.x * normal.x, v.y * normal.y, v.z * normal.z);
+        ? flength(v)
+        : flength({ x: f(v.x * normal.x), y: f(v.y * normal.y), z: f(v.z * normal.z) });
       if (along < 60) {
         if (!(ent.flags & EntityFlags.NoStanding) || hit.solid === Solid.Bsp) {
           ent.groundentity = hit;
@@ -134,8 +147,8 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
       }
       // Friction for tossed things (gibs and the like).
       if (ent.movetype === MoveType.Toss) {
-        ent.velocity = { x: ent.velocity.x * 0.75, y: ent.velocity.y * 0.75, z: ent.velocity.z * 0.75 };
-        ent.avelocity = { x: ent.avelocity.x * 0.75, y: ent.avelocity.y * 0.75, z: ent.avelocity.z * 0.75 };
+        ent.velocity = fscale(ent.velocity, 0.75);
+        ent.avelocity = fscale(ent.avelocity, 0.75);
       }
     }
 
@@ -166,5 +179,33 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
   for (let slave = ent.teamchain; slave; slave = slave.teamchain) {
     slave.origin = { ...ent.origin };
     sys.linkentity(slave);
+  }
+}
+
+/**
+ * G_TouchProjectiles (rerelease g_utils.cpp): a player's move passes through projectiles, so
+ * after it the game sweeps the player's box from where it was and touches each one it meets.
+ */
+export function G_TouchProjectiles(ent: Entity, previousOrigin: Vec3, sys: EntitySystem): void {
+  const skipped: { projectile: Entity; spawnCount: number }[] = [];
+  for (;;) {
+    const tr = sys.trace(previousOrigin, ent.mins, ent.maxs, ent.origin, ent, (ent.clipmask | CONTENTS_PROJECTILE) | 0);
+    if (tr.fraction === 1) break;
+    const hit = tr.ent as Entity | null;
+    if (!hit || !(hit.svflags & ServerFlags.Projectile)) break;
+
+    // always skip this projectile since certain conditions may cause the projectile
+    // to not disappear immediately
+    hit.svflags &= ~ServerFlags.Projectile;
+    skipped.push({ projectile: hit, spawnCount: hit.spawn_count });
+
+    // if we're both players and it's coop, allow the projectile to "pass" through
+    if (ent.client && hit.owner?.client && sys.coop) continue;
+
+    G_Impact(ent, tr, sys);
+  }
+
+  for (const skip of skipped) {
+    if (skip.projectile.inUse && skip.projectile.spawn_count === skip.spawnCount) skip.projectile.svflags |= ServerFlags.Projectile;
   }
 }

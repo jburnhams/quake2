@@ -5,7 +5,7 @@
 #
 # The flags are the game's own (game.vcxproj): C++17, the fmt library, KEX_Q2_GAME and the
 # dynamic-library defines; __declspec is MSVC's, so it is defined away. prelude.h supplies
-# MSVC's global isnan and isinf.
+# MSVC's global isnan and isinf; libm_shim.c makes sinf, cosf and atan2f the same on every machine.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/../build"
@@ -23,7 +23,8 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$CXXFLAGS" ]; then rm -f "$obj"/
   xargs -P "$(nproc)" -I{} sh -c 'o="$obj/$(echo {} | tr / _).o"; [ "$o" -nt "$rr/{}" ] || c++ $CXXFLAGS -c "$rr/{}" -o "$o"'
 CFLAGS="-I$src -std=gnu99 -O2 -w -fno-strict-aliasing -ffp-contract=off"
 cc $CFLAGS -I"$here/.." -c -o "$obj/world_shim.o" "$here/world_shim.c"
+cc $CFLAGS -fno-builtin -c -o "$obj/libm_shim.o" "$here/libm_shim.c"
 c++ $CXXFLAGS -I"$src" -I"$here/.." -c -o "$obj/host.o" "$here/host.cpp"
 c++ $CXXFLAGS -I"$src" -c -o "$obj/game_fields.o" "$here/game_fields.cpp"
-c++ -o "$out/q2rgame" "$obj/host.o" "$obj/game_fields.o" "$obj/world_shim.o" "$obj"/*.cpp.o "$out/cm_stubs.o" "$out/cmodel.o" "$out/q_shared.o" -ljsoncpp -lm
+c++ -o "$out/q2rgame" "$obj/host.o" "$obj/game_fields.o" "$obj/world_shim.o" "$obj/libm_shim.o" "$obj"/*.cpp.o "$out/cm_stubs.o" "$out/cmodel.o" "$out/q_shared.o" -ljsoncpp -lm
 echo "$out/q2rgame"

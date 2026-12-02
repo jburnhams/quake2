@@ -116,7 +116,10 @@ describe('target_laser', () => {
             1, // kick
             DamageFlags.ENERGY,
             DamageMod.TARGET_LASER,
-            expect.any(Number) // time
+            expect.any(Number), // time
+            expect.any(Function), // multicast
+            undefined,
+            expect.anything(), // the entity system
         );
     });
 

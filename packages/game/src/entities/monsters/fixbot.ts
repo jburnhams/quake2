@@ -236,7 +236,7 @@ function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
 }
 
 function fixbot_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (self.timestamp < (self.pain_debounce_time || 0)) return;
+    if (context.timeSeconds < (self.pain_debounce_time || 0)) return;
 
     self.pain_debounce_time = self.timestamp + 3;
     context.engine.sound?.(self, 0, 'flyer/flypain1.wav', 1, 1, 0);

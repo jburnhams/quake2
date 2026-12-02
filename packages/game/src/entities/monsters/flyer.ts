@@ -1,261 +1,412 @@
+/**
+ * The flyer, ported whole from the rerelease m_flyer.cpp: an AI_ALTERNATE_FLY buzzard that hovers
+ * around its enemy (ai/flystep.ts), strafes it with its two blasters, slices it in fly-by melee
+ * with its thrusters engaged, and bursts into gibs when it dies. The kamikaze variant (EF_ROCKET,
+ * mass 100) flies straight at its enemy and explodes. Every move, frame function and random
+ * draw is the C's, in the C's order.
+ */
+import { ServerCommand, TempEntity, angleVectors, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
+import { AIFlags, AttackState, RANGE_MELEE } from '../../ai/constants.js';
 import { flymonster_start } from '../../ai/monsterStart.js';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import { M_ShouldReactToPain } from './common.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-  EntityFlags
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { monster_fire_blaster } from './attack.js';
-import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
-import { DamageMod } from '../../combat/damageMods.js';
-import { rangeTo, infront } from '../../ai/perception.js';
-import { T_Damage } from '../../combat/damage.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
-import { EntitySystem } from '../system.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { MulticastType } from '../../imports.js';
+import { Entity, EntityEffects, EntityFlags, MoveType, Solid, type CollisionSurface, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  M_AllowSpawn,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  MELEE_DISTANCE,
+  ThrowGibs,
+  fire_hit,
+  monster_fire_blaster,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+/** m_flyer.h: the frames this file names. */
+const FRAME = {
+  stand01: 13, stand45: 57, attak101: 58, attak106: 63, attak107: 64, attak118: 75, attak119: 76, attak121: 78, attak201: 79, attak217: 95,
+  rollr02: 120, rollr06: 124, pain101: 134, pain109: 142, pain201: 143, pain204: 146, pain301: 147, pain304: 150,
+} as const;
 
-// Wrappers
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const MODEL_SCALE = 1;
+
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+const SPLASH_SPARKS = 1;
+
+/** The sounds, in SP_monster_flyer's order. */
+const sound = {
+  sight: 'flyer/flysght1.wav',
+  idle: 'flyer/flysrch1.wav',
+  pain1: 'flyer/flypain1.wav',
+  pain2: 'flyer/flypain2.wav',
+  slash: 'flyer/flyatck2.wav',
+  sproing: 'flyer/flyatck1.wav',
+  die: 'flyer/flydeth1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null });
+const all = (ai: Ai, n: number, dist = 0, think?: Think) => Array.from({ length: n }, () => fr(ai, dist, think));
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, f: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (f.length !== lastframe - firstframe + 1) throw new Error(`flyer move ${firstframe}-${lastframe} has ${f.length} frames`);
+  return { firstframe, lastframe, frames: f, endfunc };
+};
+
+function flyer_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+function flyer_idle(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.idle, 1, ATTN_IDLE, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+function flyer_pop_blades(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sproing, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
+const runEnd: Think = (s, sys) => flyer_run(s, sys);
+
+const flyer_move_stand = move(FRAME.stand01, FRAME.stand45, all(ai_stand, 45), null);
+const flyer_move_walk = move(FRAME.stand01, FRAME.stand45, all(ai_walk, 45, 5), null);
+const flyer_move_run = move(FRAME.stand01, FRAME.stand45, all(ai_run, 45, 10), null);
+const flyer_move_kamikaze = move(FRAME.rollr02, FRAME.rollr06, all(ai_charge, 5, 40, (s, sys) => flyer_kamikaze_check(s, sys)), (s, sys) => flyer_kamikaze(s, sys));
+
+function flyer_run(self: Entity, sys: EntitySystem): void {
+  if (self.mass > 50) M_SetAnimation(self, flyer_move_kamikaze, sys);
+  else if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, flyer_move_stand, sys);
+  else M_SetAnimation(self, flyer_move_run, sys);
 }
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
+function flyer_walk(self: Entity, sys: EntitySystem): void {
+  if (self.mass > 50) flyer_run(self, sys);
+  else M_SetAnimation(self, flyer_move_walk, sys);
 }
 
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_move: MonsterMove;
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-
-function flyer_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
+function flyer_stand(self: Entity, sys: EntitySystem): void {
+  if (self.mass > 50) flyer_run(self, sys);
+  else M_SetAnimation(self, flyer_move_stand, sys);
 }
 
-function flyer_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+// ROGUE - kamikaze stuff
+function flyer_kamikaze_explode(self: Entity, sys: EntitySystem): void {
+  const commander = self.monsterinfo.commander;
+  if (commander && commander.inUse && commander.classname === 'monster_carrier') {
+    commander.monsterinfo.monster_slots = (commander.monsterinfo.monster_slots ?? 0) + 1;
+  }
+  let dir: Vec3 = { x: 0, y: 0, z: 0 };
+  if (self.enemy) {
+    dir = fsub(self.enemy.origin, self.origin);
+    T_Damage(self.enemy as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, self.origin, { x: 0, y: 0, z: 0 },
+      50, 50, DamageFlags.RADIUS, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+  }
+  flyer_die(self, null, null, 0, dir, DamageMod.EXPLOSIVE, sys);
 }
 
-function flyer_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
+function flyer_kamikaze(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flyer_move_kamikaze, sys);
+}
+
+function flyer_kamikaze_check(self: Entity, sys: EntitySystem): void {
+  // PMM - this needed because we could have gone away before we get here (blocked code)
+  if (!self.inUse) return;
+  if (!self.enemy || !self.enemy.inUse) {
+    flyer_kamikaze_explode(self, sys);
+    return;
+  }
+  self.angles = { ...self.angles, x: fvectoangles(fsub(self.enemy.origin, self.origin)).x };
+  self.goalentity = self.enemy;
+  const dist = flength(fsub(self.origin, self.enemy.origin));
+  if (dist < 90) flyer_kamikaze_explode(self, sys);
+}
+
+const flyer_move_pain3 = move(FRAME.pain301, FRAME.pain304, all(ai_move, 4), runEnd);
+const flyer_move_pain2 = move(FRAME.pain201, FRAME.pain204, all(ai_move, 4), runEnd);
+const flyer_move_pain1 = move(FRAME.pain101, FRAME.pain109, all(ai_move, 9), runEnd);
+
+function flyer_fire(self: Entity, flash_number: number, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+  const { forward, right } = angleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const end = { ...enemy.origin, z: Math.fround(enemy.origin.z + enemy.viewheight) };
+  const dir = fnormalized(fsub(end, start));
+  monster_fire_blaster(self, start, dir, 1, 1000, flash_number, self.frame % 4 ? 0 : EntityEffects.HyperBlaster, sys);
+}
+
+const flyer_fireleft: Think = (s, sys) => flyer_fire(s, MZ2.FLYER_BLASTER_1, sys);
+const flyer_fireright: Think = (s, sys) => flyer_fire(s, MZ2.FLYER_BLASTER_2, sys);
+
+const guns = { 3: flyer_fireleft, 4: flyer_fireright, 5: flyer_fireleft, 6: flyer_fireright, 7: flyer_fireleft, 8: flyer_fireright, 9: flyer_fireleft, 10: flyer_fireright };
+const flyer_move_attack2 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charge, [0, 0, 0, -10, -10, -10, -10, -10, -10, -10, -10, 0, 0, 0, 0, 0, 0], guns), runEnd);
+// PMM circle strafe frames
+const flyer_move_attack3 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charge, new Array<number>(17).fill(10), guns), runEnd);
+void flyer_move_attack3;
+
+function flyer_slash_left(self: Entity, sys: EntitySystem): void {
+  const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: 0 };
+  if (!fire_hit(self, aim, 5, 0, sys)) self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
+  sys.sound(self, CHAN_WEAPON, sound.slash, 1, ATTN_NORM, 0);
+}
+
+function flyer_slash_right(self: Entity, sys: EntitySystem): void {
+  const aim = { x: MELEE_DISTANCE, y: self.maxs.x, z: 0 };
+  if (!fire_hit(self, aim, 5, 0, sys)) self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
+  sys.sound(self, CHAN_WEAPON, sound.slash, 1, ATTN_NORM, 0);
+}
+
+const flyer_move_start_melee = move(FRAME.attak101, FRAME.attak106, ofDists(ai_charge, zeros(6), { 0: flyer_pop_blades }), (s, sys) => flyer_loop_melee(s, sys));
+const flyer_move_end_melee = move(FRAME.attak119, FRAME.attak121, all(ai_charge, 3), runEnd);
+const flyer_move_loop_melee = move(FRAME.attak107, FRAME.attak118, ofDists(ai_charge, zeros(12), { 2: flyer_slash_left, 7: flyer_slash_right }), (s, sys) => flyer_check_melee(s, sys));
+
+function flyer_loop_melee(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flyer_move_loop_melee, sys);
+}
+
+function flyer_set_fly_parameters(self: Entity, melee: boolean): void {
+  const mi = self.monsterinfo;
+  if (melee) {
+    // engage thrusters for a slice
+    mi.fly_pinned = false;
+    mi.fly_thrusters = true;
+    mi.fly_position_time = 0;
+    mi.fly_acceleration = 20;
+    mi.fly_speed = 210;
+    mi.fly_min_distance = 0;
+    mi.fly_max_distance = 10;
   } else {
-    self.monsterinfo.current_move = stand_move;
+    mi.fly_thrusters = false;
+    mi.fly_acceleration = 15;
+    mi.fly_speed = 165;
+    mi.fly_min_distance = 45;
+    mi.fly_max_distance = 200;
   }
 }
 
-function flyer_attack(self: Entity): void {
-  self.monsterinfo.current_move = attack_move;
+function flyer_attack(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  if (self.mass > 50) {
+    flyer_run(self, sys);
+    return;
+  }
+
+  const mi = self.monsterinfo;
+  const range = range_to(self, self.enemy!);
+  if (self.enemy && visible(self, self.enemy, sys) && range <= 225 && sys.rng.frandom() > f(f(range / 225) * f(0.35))) {
+    // fly-by slicing!
+    mi.attack_state = AttackState.Straight;
+    M_SetAnimation(self, flyer_move_start_melee, sys);
+    flyer_set_fly_parameters(self, true);
+  } else {
+    mi.attack_state = AttackState.Straight;
+    M_SetAnimation(self, flyer_move_attack2, sys);
+  }
+
+  // [Paril-KEX] for alternate fly mode, sometimes we'll pin us down, kind of like a pseudo-stand ground
+  if (!mi.fly_pinned && brandom(sys) && self.enemy && visible(self, self.enemy, sys)) {
+    mi.fly_pinned = true;
+    const t = mi.fly_position_time ?? 0;
+    mi.fly_position_time = Math.max(t, Math.round((t + 1.7) * 1000) / 1000); // make sure there's enough time for attack2/3
+    if (brandom(sys)) mi.fly_ideal_position = fadd(self.origin, fscale(self.velocity, sys.rng.frandom())); // pin to our current position
+    else mi.fly_ideal_position = fadd(mi.fly_ideal_position ?? { x: 0, y: 0, z: 0 }, self.enemy.origin); // make un-relative
+  }
+  // if we're currently pinned, fly_position_time will unpin us eventually
 }
 
-function flyer_fire(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    // Fire blaster
-    // Offset for firing position
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight,
-    };
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, DamageMod.BLASTER);
+function brandom(sys: EntitySystem): boolean {
+  return sys.rng.irandom(2) === 0;
 }
 
-function flyer_slash(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
+function flyer_melee(self: Entity, sys: EntitySystem): void {
+  if (self.mass > 50) flyer_run(self, sys);
+  else {
+    M_SetAnimation(self, flyer_move_start_melee, sys);
+    flyer_set_fly_parameters(self, true);
+  }
+}
 
-    const damage = 5 + context.rng.frandomMax(5);
-    const dist = rangeTo(self, self.enemy);
-    if (dist <= 80 && infront(self, self.enemy)) {
-        T_Damage(self.enemy as any, self as any, self as any,
-             normalizeVec3(subtractVec3(self.enemy.origin, self.origin)),
-             self.enemy.origin, ZERO_VEC3, damage, 5, DamageFlags.NO_ARMOR, DamageMod.UNKNOWN, context.timeSeconds, undefined, undefined, context);
+function flyer_check_melee(self: Entity, sys: EntitySystem): void {
+  if (range_to(self, self.enemy!) <= RANGE_MELEE) {
+    if ((self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds) {
+      M_SetAnimation(self, flyer_move_loop_melee, sys);
+      return;
     }
+  }
+  M_SetAnimation(self, flyer_move_end_melee, sys);
+  flyer_set_fly_parameters(self, false);
 }
 
-function flyer_pain(self: Entity): void {
-  self.monsterinfo.current_move = pain_move;
+function flyer_pain(self: Entity, _other: Entity | null, _kick: number, _damage: number, mod: DamageMod, sys: EntitySystem): void {
+  // pmm - kamikaze's don't feel pain
+  if (self.mass !== 50) return;
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  const n = sys.rng.irandom(3);
+  if (n === 0) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+  else if (n === 1) sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  flyer_set_fly_parameters(self, false);
+
+  if (n === 0) M_SetAnimation(self, flyer_move_pain1, sys);
+  else if (n === 1) M_SetAnimation(self, flyer_move_pain2, sys);
+  else M_SetAnimation(self, flyer_move_pain3, sys);
 }
 
-function flyer_die(self: Entity): void {
-  self.monsterinfo.current_move = death_move;
+function flyer_setskin(self: Entity): void {
+  self.skin = self.health < self.max_health / 2 ? 1 : 0;
 }
 
-function flyer_dead(self: Entity): void {
-  self.monsterinfo.nextframe = death_move.lastframe;
-  self.nextthink = -1;
+function flyer_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, _damage: number, _point: Vec3, _mod: DamageMod, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+  self.skin = Math.trunc(self.skin / 2);
+  ThrowGibs(self, 55, [
+    { count: 2, name: 'models/objects/gibs/sm_metal/tris.md2' },
+    { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+    { name: 'models/monsters/flyer/gibs/base.md2', type: GIB_SKINNED },
+    { count: 2, name: 'models/monsters/flyer/gibs/gun.md2', type: GIB_SKINNED },
+    { count: 2, name: 'models/monsters/flyer/gibs/wing.md2', type: GIB_SKINNED },
+    { name: 'models/monsters/flyer/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+  ], sys);
+  self.touch = undefined;
 }
 
-// Frames
-// Stand: 0-45
-const stand_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0,
-}));
-
-stand_move = {
-  firstframe: 0,
-  lastframe: 45,
-  frames: stand_frames,
-  endfunc: flyer_stand,
-};
-
-// Walk: 0-45
-const walk_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
-  ai: monster_ai_walk,
-  dist: 5,
-}));
-
-walk_move = {
-  firstframe: 0,
-  lastframe: 45,
-  frames: walk_frames,
-  endfunc: flyer_walk,
-};
-
-// Run: 0-45
-const run_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
-  ai: monster_ai_run,
-  dist: 10,
-}));
-
-run_move = {
-  firstframe: 0,
-  lastframe: 45,
-  frames: run_frames,
-  endfunc: flyer_run,
-};
-
-// Attack: 46-65
-const attack_frames: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 10) ? flyer_fire : (i === 12 ? flyer_slash : null) // Mix attacks for now
-}));
-
-attack_move = {
-    firstframe: 46,
-    lastframe: 65,
-    frames: attack_frames,
-    endfunc: flyer_run
-};
-
-// Pain: 66-71
-const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-    ai: monster_ai_move,
-    dist: 0
-}));
-
-pain_move = {
-    firstframe: 66,
-    lastframe: 71,
-    frames: pain_frames,
-    endfunc: flyer_run
+// PMM - kamikaze code .. blow up if blocked
+function flyer_blocked(self: Entity, _dist: number, sys: EntitySystem): boolean {
+  // kamikaze = 100, normal = 50
+  if (self.mass === 100) {
+    flyer_kamikaze_check(self, sys);
+    // if the above didn't blow us up (i.e. I got blocked by the player)
+    if (self.inUse) {
+      T_Damage(self as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, { x: 0, y: 0, z: 0 }, self.origin,
+        { x: 0, y: 0, z: 0 }, 9999, 100, DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+    }
+    return true;
+  }
+  return false;
 }
 
-// Death: 84-93
-const death_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
-    ai: monster_ai_move,
-    dist: 0
-}));
-
-death_move = {
-    firstframe: 84,
-    lastframe: 93,
-    frames: death_frames,
-    endfunc: flyer_dead
+function kamikaze_touch(ent: Entity, sys: EntitySystem): void {
+  const dir = fnormalized(ent.velocity);
+  T_Damage(ent as unknown as Damageable, ent as unknown as Damageable, ent as unknown as Damageable, dir, ent.origin, dir, 9999, 100,
+    DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
 }
 
+function flyer_touch(ent: Entity, other: Entity | null, endpos: Vec3, sys: EntitySystem): void {
+  if (!other) return;
+  const mi = ent.monsterinfo;
+  if (other.monsterinfo.aiflags & AIFlags.AlternateFly && other.flags & EntityFlags.Fly && (mi.duck_wait_time ?? 0) < sys.timeSeconds) {
+    mi.duck_wait_time = timeAfter(sys, 1000);
+    mi.fly_thrusters = false;
+    const dir = fnormalized(fsub(ent.origin, other.origin));
+    ent.velocity = fscale(dir, 500);
+    sys.multicast(endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 32, endpos, dir, SPLASH_SPARKS);
+  }
+}
+
+/** QUAKED monster_flyer (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight */
 export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_flyer';
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
+  for (const name of Object.values(sound)) sys.soundIndex(name);
+  sys.soundIndex('flyer/flyatck3.wav');
+
   self.model = 'models/monsters/flyer/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+
+  sys.modelIndex('models/monsters/flyer/gibs/base.md2');
+  sys.modelIndex('models/monsters/flyer/gibs/wing.md2');
+  sys.modelIndex('models/monsters/flyer/gibs/gun.md2');
+  sys.modelIndex('models/monsters/flyer/gibs/head.md2');
+
   self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 24 };
+  // PMM - shortened to 16 from 32
+  self.maxs = { x: 16, y: 16, z: 16 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
+
+  self.viewheight = 12;
+
+  const mi = self.monsterinfo;
+  mi.engine_sound = sys.soundIndex('flyer/flyidle1.wav');
+
   self.health = 50 * context.health_multiplier;
-  self.max_health = self.health;
   self.mass = 50;
-  self.takedamage = true;
-  self.flags |= EntityFlags.Fly;
-  self.viewheight = 18;
 
-  self.pain = (self, other, kick, damage) => {
-    if (!M_ShouldReactToPain(self, context.entities)) {
-        return;
-    }
+  self.pain = (s, other, kick, damage, mod) => flyer_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => flyer_die(s, inflictor, attacker, damage, point, mod, sys);
 
-    if (self.health < (self.max_health / 2)) {
-      self.monsterinfo.current_move = pain_move;
-    }
-  };
+  mi.stand = (s) => flyer_stand(s, sys);
+  mi.walk = (s) => flyer_walk(s, sys);
+  mi.run = (s) => flyer_run(s, sys);
+  mi.attack = (s) => flyer_attack(s, sys);
+  mi.melee = (s) => flyer_melee(s, sys);
+  mi.sight = (s, other) => flyer_sight(s, other, sys);
+  mi.idle = (s) => flyer_idle(s, sys);
+  mi.blocked = (s, dist) => flyer_blocked(s, dist, sys);
+  mi.setskin = flyer_setskin;
 
-  self.die = (self, inflictor, attacker, damage, point) => {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
+  sys.linkentity(self);
 
-    if (self.health < -40) {
-        throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-        context.entities.free(self);
-        return;
-    }
+  M_SetAnimation(self, flyer_move_stand, sys);
+  mi.scale = MODEL_SCALE;
 
-    flyer_die(self);
-  };
+  if (self.effects & EntityEffects.Rocket) {
+    // PMM - normal flyer has mass of 50
+    self.mass = 100;
+    self.yaw_speed = 5;
+    self.touch = (s) => kamikaze_touch(s, sys);
+  } else {
+    mi.aiflags |= AIFlags.AlternateFly;
+    mi.fly_buzzard = true;
+    flyer_set_fly_parameters(self, false);
+    self.touch = (s, other, _plane?: CollisionPlane | null, _surf?: CollisionSurface | null) => flyer_touch(s, other, s.origin, sys);
+  }
 
-  self.monsterinfo.stand = flyer_stand;
-  self.monsterinfo.walk = flyer_walk;
-  self.monsterinfo.run = flyer_run;
-  self.monsterinfo.attack = flyer_attack;
-
-  flymonster_start(self, context.entities);
-
-  flyer_stand(self);
+  flymonster_start(self, sys);
 }
 
+/** PMM - suicide fliers */
+export function SP_monster_kamikaze(self: Entity, context: SpawnContext): void {
+  if (!M_AllowSpawn(self, context.entities)) {
+    context.entities.free(self);
+    return;
+  }
+  self.effects |= EntityEffects.Rocket;
+  SP_monster_flyer(self, context);
+}
+
+/** A flyer for the carrier to launch (its spawn without the map's keys). */
 export function createFlyer(self: Entity, context: EntitySystem): void {
-    const spawnContext: SpawnContext = {
-        entities: context,
-        keyValues: { classname: 'monster_flyer' },
-        health_multiplier: 1.0,
-        warn: () => {},
-        free: (e) => context.free(e)
-    };
-    SP_monster_flyer(self, spawnContext);
+  SP_monster_flyer(self, { entities: context, keyValues: { classname: 'monster_flyer' }, health_multiplier: 1, warn: () => {}, free: (e) => context.free(e) });
 }
 
 export function registerFlyerSpawns(registry: SpawnRegistry): void {
   registry.register('monster_flyer', SP_monster_flyer);
+  registry.register('monster_kamikaze', SP_monster_kamikaze);
 }

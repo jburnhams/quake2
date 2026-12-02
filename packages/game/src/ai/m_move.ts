@@ -29,15 +29,18 @@ import { getClipMask } from '../physics/pusher.js';
 import { AIFlags, AttackState } from './constants.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
 import { SV_flystep } from './movement.js';
+import { G_TouchProjectiles } from '../physics/toss.js';
+import { fadd, flength, fscale, fsub } from '../fvec.js';
 
 export const STEPSIZE = 18;
 const WATER_WAIST = 2;
 const DI_NODIR = -1;
 
-const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
-const length = (a: Vec3) => Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+// float, as the C
+const add = fadd;
+const sub = fsub;
+const scale = fscale;
+const length = flength;
 
 /**
  * vectoyaw, as the rerelease computes it: the angle is the double atan2 times the float 180/PIf,
@@ -61,8 +64,8 @@ const tickScale = (sys: EntitySystem) => 1 / ((sys.frameTimeSeconds || 0.025) * 
 function impact(e1: Entity, tr: GameTraceResult): void {
   const e2 = tr.ent;
   if (!e2) return;
-  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, tr.plane, null);
-  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, tr.plane, null);
+  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, tr.plane, null, false);
+  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, tr.plane, null, true);
 }
 
 /** M_CheckBottom_Fast_Generic: every corner under the box is solid world. */
@@ -198,7 +201,7 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
   }
 
   // [Paril-KEX] if we didn't move at all (or barely moved), don't count it.
-  if (length(sub(trace.endpos, oldorg)) < length(move) * 0.05) {
+  if (length(sub(trace.endpos, oldorg)) < Math.fround(length(move) * Math.fround(0.05))) {
     ent.monsterinfo.bad_move_time = Math.round((sys.timeSeconds + 1) * 1000) / 1000;
     if ((ent.monsterinfo.bump_time ?? 0) < sys.timeSeconds && chosen.fraction < 1 && chosen.plane) {
       // Adjust ideal_yaw to move against the object we hit and try again.
@@ -297,7 +300,7 @@ export function anglemodf(a: number): number {
 
 /** FacingIdeal */
 export function FacingIdeal(self: Entity): boolean {
-  const delta = angleMod(self.angles.y - self.ideal_yaw);
+  const delta = anglemodf(Math.fround(self.angles.y - self.ideal_yaw));
   if (self.monsterinfo.aiflags & AIFlags.Pathing) return !(delta > 5 && delta < 355);
   return !(delta > 45 && delta < 315);
 }
@@ -312,8 +315,10 @@ export function SV_StepDirection(ent: Entity, yaw: number, dist: number, allowNo
   ent.ideal_yaw = yaw;
   M_ChangeYaw(ent, sys);
 
-  const rad = (yaw * Math.PI * 2) / 360;
-  const move = { x: Math.cos(rad) * dist, y: Math.sin(rad) * dist, z: 0 };
+  // float: yaw * PIf * 2 / 360, then cosf(yaw) * dist
+  const f = Math.fround;
+  const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
+  const move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
 
   const oldorigin = { ...ent.origin };
   if (SV_movestep(ent, move, false, sys)) {
@@ -329,6 +334,7 @@ export function SV_StepDirection(ent: Entity, yaw: number, dist: number, allowNo
     }
     sys.linkentity(ent);
     sys.touchTriggers(ent);
+    G_TouchProjectiles(ent, oldorigin, sys);
     return true;
   }
   sys.linkentity(ent);
@@ -345,8 +351,8 @@ function SV_FixCheckBottom(ent: Entity): void {
 
 /** SV_NewChaseDir: picks a new direction toward pos when the straight one is blocked. */
 export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: EntitySystem): boolean {
-  const olddir = angleMod(Math.trunc(actor.ideal_yaw / 45) * 45);
-  const turnaround = angleMod(olddir - 180);
+  const olddir = anglemodf(Math.trunc(actor.ideal_yaw / 45) * 45);
+  const turnaround = anglemodf(Math.fround(olddir - 180));
 
   const deltax = pos.x - actor.origin.x;
   const deltay = pos.y - actor.origin.y;
@@ -359,7 +365,7 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
   }
 
   // Try other directions.
-  if (sys.rng.frandom() < 0.5 || Math.abs(deltay) > Math.abs(deltax)) {
+  if (sys.rng.irandom(2) === 0 /* brandom */ || Math.abs(deltay) > Math.abs(deltax)) {
     const t = d[1];
     d[1] = d[2];
     d[2] = t;
@@ -495,8 +501,10 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
 export function M_walkmove(ent: Entity, yaw: number, dist: number, sys: EntitySystem): boolean {
   if (sys.aiMovementDisabled) return false;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return false;
-  const rad = (yaw * Math.PI * 2) / 360;
-  const move = { x: Math.cos(rad) * dist, y: Math.sin(rad) * dist, z: 0 };
+  // float: yaw * PIf * 2 / 360, then cosf(yaw) * dist
+  const f = Math.fround;
+  const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
+  const move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
   const retval = SV_movestep(ent, move, true, sys);
   ent.monsterinfo.aiflags &= ~AIFlags.Blocked;
   return retval;
@@ -507,8 +515,9 @@ export { AttackState };
 /** ai_check_move: could the monster step dist forward? Puts it back either way. */
 export function ai_check_move(self: Entity, dist: number, sys: EntitySystem): boolean {
   if (sys.aiMovementDisabled) return false;
-  const yaw = Math.fround((self.angles.y * Math.PI * 2) / 360);
-  const move = { x: Math.fround(Math.cos(yaw) * dist), y: Math.fround(Math.sin(yaw) * dist), z: 0 };
+  const f = Math.fround;
+  const yaw = f(f(f(f(self.angles.y) * f(Math.PI)) * 2) / 360);
+  const move = { x: f(f(Math.cos(yaw)) * dist), y: f(f(Math.sin(yaw)) * dist), z: 0 };
   const oldOrigin = { ...self.origin };
   if (!SV_movestep(self, move, false, sys)) return false;
   self.origin = oldOrigin;

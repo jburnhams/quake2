@@ -185,7 +185,7 @@ function jorg_pain(self: Entity, other: Entity | null, kick: number, damage: num
       self.skin = 1;
     }
 
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
 
     if (damage <= 40 && context.rng.frandom() <= JORG_PAIN_CHANCE_LOW) return;
 

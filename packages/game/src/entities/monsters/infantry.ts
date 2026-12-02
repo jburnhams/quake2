@@ -43,6 +43,7 @@ import {
   monster_fire_bullet,
   M_AllowSpawn,
   monster_footstep,
+  fire_hit,
   randomTime,
   timeAfter,
 } from './support.js';
@@ -458,73 +459,6 @@ function infantry_swing(self: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_WEAPON, sound.punch_swing, 1, ATTN_NORM, 0);
 }
 
-/** fire_hit (g_weapon.cpp): a melee blow at the enemy, if it is in reach. */
-function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number, sys: EntitySystem): boolean {
-  const enemy = self.enemy!;
-  const aim = { ...aimIn };
-  // see if enemy is in range
-  const range = distanceBetweenBoxes(enemy.absmin, enemy.absmax, self.absmin, self.absmax);
-  if (range > aim.x) return false;
-
-  if (!(aim.y > self.mins.x && aim.y < self.maxs.x)) {
-    // this is a side hit so adjust the "right" value out to the edge of their bbox
-    aim.y = aim.y < 0 ? enemy.mins.x : enemy.maxs.x;
-  }
-
-  let point = closestPointToBox(self.origin, enemy.absmin, enemy.absmax);
-
-  // check that we can hit the point on the bbox
-  let tr = sys.trace(self.origin, null, null, point, self, MASK_PROJECTILE);
-  let hitEnt = tr.ent ?? sys.world;
-  if (tr.fraction < 1) {
-    if (!hitEnt.takedamage) return false;
-    // if it will hit any client/monster then hit the one we wanted to hit
-    if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
-  }
-
-  // check that we can hit the player from the point
-  tr = sys.trace(point, null, null, enemy.origin, self, MASK_PROJECTILE);
-  hitEnt = tr.ent ?? sys.world;
-  if (tr.fraction < 1) {
-    if (!hitEnt.takedamage) return false;
-    if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
-  }
-
-  const { forward, right, up } = angleVectors(self.angles);
-  point = {
-    x: self.origin.x + forward.x * range + right.x * aim.y + up.x * aim.z,
-    y: self.origin.y + forward.y * range + right.y * aim.y + up.y * aim.z,
-    z: self.origin.z + forward.z * range + right.z * aim.y + up.z * aim.z,
-  };
-  const dir = { x: point.x - enemy.origin.x, y: point.y - enemy.origin.y, z: point.z - enemy.origin.z };
-
-  // do the damage
-  T_Damage(
-    hitEnt as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, point, { x: 0, y: 0, z: 0 }, damage,
-    Math.trunc(kick / 2), DamageFlags.NO_KNOCKBACK, DamageMod.HIT, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
-  );
-
-  if (!(hitEnt.svflags & ServerFlags.Monster) && !hitEnt.client) return false;
-
-  // do our special form of knockback here
-  const v = normalizeVec3({
-    x: (enemy.absmin.x + enemy.absmax.x) * 0.5 - point.x,
-    y: (enemy.absmin.y + enemy.absmax.y) * 0.5 - point.y,
-    z: (enemy.absmin.z + enemy.absmax.z) * 0.5 - point.z,
-  });
-  enemy.velocity = { x: enemy.velocity.x + v.x * kick, y: enemy.velocity.y + v.y * kick, z: enemy.velocity.z + v.z * kick };
-  if (enemy.velocity.z > 0) enemy.groundentity = null;
-  return true;
-}
-
-function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
-  let d = 0;
-  for (const k of ['x', 'y', 'z'] as const) {
-    if (amax[k] < bmin[k]) d += (bmin[k] - amax[k]) ** 2;
-    else if (amin[k] > bmax[k]) d += (amin[k] - bmax[k]) ** 2;
-  }
-  return Math.sqrt(d);
-}
 
 function infantry_smack(self: Entity, sys: EntitySystem): void {
   if (fire_hit(self, { x: MELEE_DISTANCE, y: 0, z: 0 }, sys.rng.irandomRange(5, 10), 50, sys)) sys.sound(self, CHAN_WEAPON, sound.punch_hit, 1, ATTN_NORM, 0);

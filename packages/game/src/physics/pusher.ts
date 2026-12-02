@@ -20,6 +20,7 @@ import {
 } from '@quake2ts/shared';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
+import { fAngleVectors, fadd, fdot, fscale, fsub } from '../fvec.js';
 
 /** G_GetClipMask: an entity's clipmask, or the default for its kind. */
 export function getClipMask(ent: Entity): number {
@@ -51,9 +52,10 @@ interface Pushed {
   yaw: number;
 }
 
-const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
+// float, as the C
+const add = fadd;
+const sub = fsub;
+const scale = fscale;
 const isZero = (a: Vec3) => !a.x && !a.y && !a.z;
 
 /**
@@ -66,7 +68,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
   const maxs = add(pusher.absmax, move);
 
   // For carrying things round with the pusher's turn.
-  const { forward, right, up } = angleVectors(scale(amove, -1));
+  const { forward, right, up } = fAngleVectors({ x: -amove.x, y: -amove.y, z: -amove.z });
 
   pushed.push({ ent: pusher, origin: { ...pusher.origin }, angles: { ...pusher.angles }, rotated: false, yaw: 0 });
 
@@ -114,11 +116,11 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
 
       const oldPosition = { ...check.origin };
       check.origin = add(check.origin, move);
-      if (!check.client) check.angles = { ...check.angles, y: check.angles.y + amove.y };
+      if (!check.client) check.angles = { ...check.angles, y: Math.fround(check.angles.y + amove.y) };
 
       // The pusher's turn moves the entity round its origin.
       const org = sub(check.origin, pusher.origin);
-      const org2 = { x: dotVec3(org, forward), y: -dotVec3(org, right), z: dotVec3(org, up) };
+      const org2 = { x: fdot(org, forward), y: -fdot(org, right), z: fdot(org, up) };
       check.origin = add(check.origin, sub(org2, org));
 
       // May have pushed them off an edge.
@@ -170,7 +172,7 @@ export function physicsPusher(ent: Entity, sys: EntitySystem): void {
   // Team slaves move with their captain.
   if (ent.flags & EntityFlags.TeamSlave) return;
 
-  const frametime = sys.frameTimeSeconds;
+  const frametime = Math.fround(sys.frameTimeSeconds);
   for (let attempts = 0; attempts < 32; attempts++) {
     const pushed: Pushed[] = [];
     let blockedPart: Entity | null = null;

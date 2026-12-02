@@ -143,6 +143,7 @@ describe('Rogue AI Extensions', () => {
       const target = { x: 100, y: 0, z: 0 };
       const start = { x: 0, y: 0, z: 0 };
       const speed = 500;
+      (context.entities as any).levelGravity = 800; // so the shot comes back down
 
       context.entities.trace = vi.fn().mockImplementation((s, mins, maxs, e) => {
         if (e.z <= 0) {
@@ -161,6 +162,7 @@ describe('Rogue AI Extensions', () => {
         self,
         target,
         start,
+        { x: 100, y: 0, z: 0 }, // aim: start to target
         speed,
         5.0,
         false,

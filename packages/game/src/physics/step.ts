@@ -5,12 +5,17 @@
  * movement is done in discrete steps by the AI (M_MoveStep), and this only applies friction,
  * keeps them on the ground and runs their think.
  */
-import { slideMove, type PmoveTraceResult, type Vec3 } from '@quake2ts/shared';
+import { type Vec3 } from '@quake2ts/shared';
+import type { GameTraceResult } from '../imports.js';
 import { Entity, EntityFlags, ServerFlags } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
 import { AIFlags } from '../ai/constants.js';
 import { M_CatagorizePosition, M_CheckGround, M_WorldEffects } from '../ai/monsterStart.js';
 import { getClipMask } from './pusher.js';
+import { G_Impact, G_TouchProjectiles } from './toss.js';
+
+/** EV_FOOTSTEP: a monster that falls and lands. */
+const EV_FOOTSTEP = 2;
 
 const SV_MAXVELOCITY = 2000;
 const SV_STOPSPEED = 100;
@@ -32,53 +37,115 @@ export function checkVelocity(ent: Entity): void {
   }
 }
 
-/** G_Impact: two entities have touched, so run their touch functions. */
-function impact(e1: Entity, e2: Entity, tr: PmoveTraceResult): void {
-  const plane = tr.planeNormal ? { normal: tr.planeNormal, dist: 0, type: 0, signbits: 0 } : null;
-  if (e1.touch && (e1.solid !== 0 || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, plane as any, null);
-  if (e2.touch && (e2.solid !== 0 || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, plane as any, null);
+const F = Math.fround;
+type V3 = { x: number; y: number; z: number };
+const fdot3 = (a: V3, b: V3) => F(F(F(a.x * b.x) + F(a.y * b.y)) + F(a.z * b.z));
+/** PM_ClipVelocity */
+function pmClipVelocity(v: V3, normal: V3, overbounce: number): V3 {
+  const backoff = F(fdot3(v, normal) * overbounce);
+  const c = (x: number) => (x > -0.1 && x < 0.1 ? 0 : x);
+  return { x: c(F(v.x - F(normal.x * backoff))), y: c(F(v.y - F(normal.y * backoff))), z: c(F(v.z - F(normal.z * backoff))) };
+}
+/** MAXTOUCH */
+const MAX_TOUCH = 32;
+const MAX_CLIP_PLANES = 5;
+
+/**
+ * PM_StepSlideMove_Generic (p_move.cpp) as SV_FlyMove calls it, in float as the C: up to four
+ * bumps, sliding along each plane hit and along the crease of two. The C's nudge for a plane it
+ * already has moves the last player move's origin (a global), not this one, so it does nothing
+ * here. Returns the traces that hit something, once per entity.
+ */
+function stepSlideMoveGeneric(ent: Entity, time: number, mask: number, sys: EntitySystem): GameTraceResult[] {
+  const touch: GameTraceResult[] = [];
+  const record = (tr: GameTraceResult) => {
+    if (touch.length === MAX_TOUCH) return;
+    const e = tr.ent ?? sys.world;
+    for (const t of touch) if ((t.ent ?? sys.world) === e) return;
+    touch.push(tr);
+  };
+  let origin: V3 = { ...ent.origin };
+  let vel: V3 = { ...ent.velocity };
+  const primal: V3 = { ...vel };
+  const planes: V3[] = [];
+  let timeLeft = F(time);
+
+  for (let bump = 0; bump < 4; bump++) {
+    const end = { x: F(origin.x + F(timeLeft * vel.x)), y: F(origin.y + F(timeLeft * vel.y)), z: F(origin.z + F(timeLeft * vel.z)) };
+    const tr = sys.trace(origin, ent.mins, ent.maxs, end, ent, mask);
+
+    if (tr.allsolid) {
+      vel = { ...vel, z: 0 }; // don't build up falling damage
+      record(tr);
+      break;
+    }
+
+    if (tr.fraction > 0) {
+      origin = { ...tr.endpos };
+      planes.length = 0;
+    }
+
+    if (tr.fraction === 1) break;
+
+    record(tr);
+    timeLeft = F(timeLeft - F(timeLeft * tr.fraction));
+
+    if (planes.length >= MAX_CLIP_PLANES) {
+      vel = { x: 0, y: 0, z: 0 };
+      break;
+    }
+
+    const normal = tr.plane?.normal ?? { x: 0, y: 0, z: 0 };
+    let i: number;
+    for (i = 0; i < planes.length; i++) if (fdot3(normal, planes[i]!) > 0.99) break;
+    if (i < planes.length) continue;
+
+    planes.push({ ...normal });
+
+    let j = 0;
+    for (i = 0; i < planes.length; i++) {
+      vel = pmClipVelocity(vel, planes[i]!, 1.01);
+      for (j = 0; j < planes.length; j++) if (j !== i && fdot3(vel, planes[j]!) < 0) break;
+      if (j === planes.length) break;
+    }
+
+    if (i === planes.length) {
+      // go along the crease
+      if (planes.length !== 2) {
+        vel = { x: 0, y: 0, z: 0 };
+        break;
+      }
+      const a = planes[0]!;
+      const b = planes[1]!;
+      const dir = { x: F(F(a.y * b.z) - F(a.z * b.y)), y: F(F(a.z * b.x) - F(a.x * b.z)), z: F(F(a.x * b.y) - F(a.y * b.x)) };
+      const d = fdot3(dir, vel);
+      vel = { x: F(dir.x * d), y: F(dir.y * d), z: F(dir.z * d) };
+    }
+
+    if (fdot3(vel, primal) <= 0) {
+      vel = { x: 0, y: 0, z: 0 };
+      break;
+    }
+  }
+
+  ent.origin = origin;
+  ent.velocity = vel;
+  return touch;
 }
 
 /** SV_FlyMove: the basic solid body movement clip that slides along multiple planes. */
 export function flyMove(ent: Entity, time: number, mask: number, sys: EntitySystem): void {
   ent.groundentity = null;
 
-  // PM_StepSlideMove_Generic, recording every trace that hit something (PM_RecordTrace).
-  const touches: PmoveTraceResult[] = [];
-  const result = slideMove({
-    origin: ent.origin,
-    velocity: ent.velocity,
-    frametime: time,
-    overbounce: STOP_EPSILON_OVERCLIP,
-    mins: ent.mins,
-    maxs: ent.maxs,
-    trace: (start, end, mins, maxs) => {
-      const tr = sys.trace(start, mins ?? ent.mins, maxs ?? ent.maxs, end, ent, mask);
-      const out: PmoveTraceResult = {
-        fraction: tr.fraction,
-        endpos: tr.endpos,
-        allsolid: tr.allsolid,
-        startsolid: tr.startsolid,
-        planeNormal: tr.plane?.normal,
-        contents: tr.contents,
-        surfaceFlags: tr.surfaceFlags,
-        ent: tr.ent ?? undefined,
-      };
-      if ((tr.allsolid || tr.fraction < 1) && tr.ent && !touches.some((t) => t.ent === tr.ent)) touches.push(out);
-      return out;
-    },
-  });
-  ent.origin = result.origin;
-  ent.velocity = result.velocity;
-
-  for (const tr of touches) {
-    const other = tr.ent as Entity;
-    if (tr.planeNormal && tr.planeNormal.z > 0.7) {
+  for (const tr of stepSlideMoveGeneric(ent, time, mask, sys)) {
+    const other = (tr.ent as Entity | null) ?? sys.world;
+    if ((tr.plane?.normal.z ?? 0) > F(0.7)) {
       ent.groundentity = other;
       ent.groundentity_linkcount = other.linkcount;
     }
-    impact(ent, other, tr);
-    // The impact function asked for the velocity to be killed.
+    // run the impact function
+    G_Impact(ent, tr, sys);
+    // impact func requested velocity kill
     if (ent.flags & EntityFlags.KillVelocity) {
       ent.flags &= ~EntityFlags.KillVelocity;
       ent.velocity = { x: 0, y: 0, z: 0 };
@@ -88,31 +155,35 @@ export function flyMove(ent: Entity, time: number, mask: number, sys: EntitySyst
 
 /** SV_AddGravity */
 export function addGravity(ent: Entity, levelGravity: number, frametime: number): void {
-  const s = ent.gravity * levelGravity * frametime;
+  // float, as the C: velocity += gravityVector * (gravity * level.gravity * frame_time_s)
+  const f = Math.fround;
+  const s = f(f(f(ent.gravity) * f(levelGravity)) * f(frametime));
   ent.velocity = {
-    x: ent.velocity.x + ent.gravityVector.x * s,
-    y: ent.velocity.y + ent.gravityVector.y * s,
-    z: ent.velocity.z + ent.gravityVector.z * s,
+    x: f(ent.velocity.x + f(ent.gravityVector.x * s)),
+    y: f(ent.velocity.y + f(ent.gravityVector.y * s)),
+    z: f(ent.velocity.z + f(ent.gravityVector.z * s)),
   };
 }
 
 /** SV_AddRotationalFriction */
 function addRotationalFriction(ent: Entity, frametime: number): void {
+  const ft = F(frametime);
   ent.angles = {
-    x: ent.angles.x + ent.avelocity.x * frametime,
-    y: ent.angles.y + ent.avelocity.y * frametime,
-    z: ent.angles.z + ent.avelocity.z * frametime,
+    x: F(ent.angles.x + F(ent.avelocity.x * ft)),
+    y: F(ent.angles.y + F(ent.avelocity.y * ft)),
+    z: F(ent.angles.z + F(ent.avelocity.z * ft)),
   };
-  const adjustment = frametime * SV_STOPSPEED * SV_FRICTION;
-  const damp = (v: number) => (v > 0 ? Math.max(0, v - adjustment) : Math.min(0, v + adjustment));
+  const adjustment = F(F(ft * SV_STOPSPEED) * SV_FRICTION);
+  const damp = (v: number) => (v > 0 ? Math.max(0, F(v - adjustment)) : Math.min(0, F(v + adjustment)));
   ent.avelocity = { x: damp(ent.avelocity.x), y: damp(ent.avelocity.y), z: damp(ent.avelocity.z) };
 }
 
 /** Scales one axis of speed down by friction, as SV_Physics_Step does for each case. */
 function damped(speed: number, frametime: number, friction: number): number {
+  // float, as the C: speed - frame_time_s * control * friction, over speed
   const control = speed < SV_STOPSPEED ? SV_STOPSPEED : speed;
-  const newspeed = Math.max(0, speed - frametime * control * friction);
-  return newspeed / speed;
+  const newspeed = Math.max(0, F(speed - F(F(F(frametime) * control) * friction)));
+  return F(newspeed / speed);
 }
 
 /** SV_Physics_Step */
@@ -133,7 +204,9 @@ export function physicsStep(ent: Entity, sys: EntitySystem, levelGravity: number
     ent.velocity = { x: 0, y: 0, z: 0 };
 
   // Add gravity except for flying monsters and swimming monsters who are in the water.
+  let hitsound = false;
   if (!wasonground && !(ent.flags & EntityFlags.Fly) && !(ent.flags & EntityFlags.Swim && ent.waterlevel > WATER_WAIST)) {
+    if (ent.velocity.z < Math.fround(levelGravity * Math.fround(-0.1))) hitsound = true;
     if (ent.waterlevel !== WATER_UNDER) addGravity(ent, levelGravity, frametime);
   }
 
@@ -141,30 +214,31 @@ export function physicsStep(ent: Entity, sys: EntitySystem, levelGravity: number
 
   // Friction for flying monsters that have been given vertical velocity.
   if (ent.flags & EntityFlags.Fly && ent.velocity.z !== 0 && !alternateFly) {
-    ent.velocity = { ...ent.velocity, z: ent.velocity.z * damped(Math.abs(ent.velocity.z), frametime, SV_FRICTION / 3) };
+    ent.velocity = { ...ent.velocity, z: F(ent.velocity.z * damped(Math.abs(ent.velocity.z), frametime, SV_FRICTION / 3)) };
   }
 
   // Friction for swimming monsters that have been given vertical velocity.
   if (ent.flags & EntityFlags.Swim && ent.velocity.z !== 0 && !alternateFly) {
     const f = SV_WATERFRICTION * ent.waterlevel;
-    ent.velocity = { ...ent.velocity, z: ent.velocity.z * damped(Math.abs(ent.velocity.z), frametime, f) };
+    ent.velocity = { ...ent.velocity, z: F(ent.velocity.z * damped(Math.abs(ent.velocity.z), frametime, f)) };
   }
 
   if (!isZero(ent.velocity)) {
     // Apply friction.
     if ((wasonground || ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) && !alternateFly) {
       const v = ent.velocity;
-      const speed = Math.sqrt(v.x * v.x + v.y * v.y);
+      const speed = F(Math.sqrt(F(F(v.x * v.x) + F(v.y * v.y))));
       if (speed) {
         // Paril: lower friction for dead monsters
         const friction = ent.deadflag ? SV_FRICTION * 0.5 : SV_FRICTION;
         const s = damped(speed, frametime, friction);
-        ent.velocity = { x: v.x * s, y: v.y * s, z: v.z };
+        ent.velocity = { x: F(v.x * s), y: F(v.y * s), z: v.z };
       }
     }
 
-    flyMove(ent, frametime, mask, sys);
-    // G_TouchProjectiles is not ported yet (projectiles are not solid to monsters' moves).
+    const oldOrigin = { ...ent.origin };
+    flyMove(ent, F(frametime), mask, sys);
+    G_TouchProjectiles(ent, oldOrigin, sys);
     M_CheckGround(ent, mask, sys);
     sys.linkentity(ent);
 
@@ -173,6 +247,8 @@ export function physicsStep(ent: Entity, sys: EntitySystem, levelGravity: number
 
     sys.touchTriggers(ent);
     if (!ent.inUse) return;
+
+    if (ent.groundentity && !wasonground && hitsound) ent.event = EV_FOOTSTEP;
   }
 
   if (!ent.inUse) return;

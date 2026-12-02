@@ -11,6 +11,8 @@ import type { Vec3 } from '@quake2ts/shared';
 export const ORACLE_DIR = resolve(__dirname, '..');
 export const BUILD_DIR = join(ORACLE_DIR, 'build');
 export const PAK_PATH = resolve(ORACLE_DIR, '../pak.pak');
+/** The whole demo pak0.pak (scripts/fetch-paks.sh), with demo2 and demo3: only demo1 is in pak.pak. */
+export const FULL_PAK_PATH = resolve(ORACLE_DIR, '../.paks/baseq2/pak0.pak');
 
 export interface OracleTrace {
   fraction: number;
@@ -40,8 +42,8 @@ export function buildOracle(): string {
 }
 
 /** Extracts a map from the repo's demo pak to a file the oracle can read. */
-export function extractMap(mapPath: string): { file: string; data: ArrayBuffer } {
-  const buf = readFileSync(PAK_PATH);
+export function extractMap(mapPath: string, pakPath = PAK_PATH): { file: string; data: ArrayBuffer } {
+  const buf = readFileSync(pakPath);
   const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
   const bytes = pak.readFile(mapPath);
   mkdirSync(BUILD_DIR, { recursive: true });

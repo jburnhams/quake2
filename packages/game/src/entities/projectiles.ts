@@ -8,8 +8,11 @@ import { EntitySystem } from './system.js';
 import { T_Damage, T_RadiusDamage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, vectorToAngles, angleVectors } from '@quake2ts/shared';
+import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
+import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
+import { fadd, flength, fscale, fsub } from '../fvec.js';
+import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
 
 const BFG_LASER_RADIUS = 256;
 const BFG_LASER_RANGE = 2048;
@@ -298,7 +301,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
         // a start inside a solid has no plane (C's trace_t holds a zero normal there)
         const n = tr.plane?.normal ?? ZERO_VEC3;
         bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
-        bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null);
+        bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null, false);
     }
     return bolt;
 }
@@ -930,3 +933,172 @@ export function createFlechette(sys: EntitySystem, owner: Entity, start: Vec3, d
 
 export * from './projectiles/prox.js';
 export * from './projectiles/trap.js';
+
+/** EF_GRENADE_LIGHT, bit 37 of the rerelease's 64-bit effects_t: added, as 32-bit `|` cannot reach it. */
+export const EF_GRENADE_LIGHT = 2 ** 37;
+
+const SPAWNFLAG_GRENADE_HAND = 1;
+const SPAWNFLAG_GRENADE_HELD = 2;
+
+/** Grenade_Explode (g_weapon.cpp): the full damage to what it touched, the splash, the explosion and the edict freed. */
+export function Grenade_Explode(ent: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  if (ent.owner?.client) PlayerNoise(ent.owner, ent.origin, PNOISE_IMPACT, sys);
+
+  if (ent.enemy) {
+    const e = ent.enemy;
+    const v = fsub(ent.origin, fadd(e.origin, fscale(fadd(e.mins, e.maxs), 0.5)));
+    const points = f(ent.dmg - f(0.5 * flength(v)));
+    const dir = fsub(e.origin, ent.origin);
+    const mod = ent.spawnflags & SPAWNFLAG_GRENADE_HAND ? DamageMod.HANDGRENADE : DamageMod.GRENADE;
+    const p = Math.trunc(points);
+    T_Damage(e as any, ent as any, ent.owner as any, dir, ent.origin, ZERO_VEC3, p, p, DamageFlags.RADIUS, mod, sys.timeSeconds,
+      sys.multicast.bind(sys), undefined, sys);
+  }
+
+  const mod = ent.spawnflags & SPAWNFLAG_GRENADE_HELD ? DamageMod.HELD_GRENADE
+    : ent.spawnflags & SPAWNFLAG_GRENADE_HAND ? DamageMod.HG_SPLASH : DamageMod.G_SPLASH;
+  radiusDamage(ent, ent.owner, ent.dmg, ent.enemy, ent.dmg_radius, DamageFlags.NONE, mod, sys);
+
+  const origin = fadd(ent.origin, fscale(ent.velocity, -0.02));
+  const te = ent.waterlevel
+    ? (ent.groundentity ? TempEntity.GRENADE_EXPLOSION_WATER : TempEntity.ROCKET_EXPLOSION_WATER)
+    : (ent.groundentity ? TempEntity.GRENADE_EXPLOSION : TempEntity.ROCKET_EXPLOSION);
+  sys.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity, te, origin);
+  sys.free(ent);
+}
+
+/** Grenade_Touch: bounce off what cannot be hurt (with its sound), explode on what can. */
+function Grenade_Touch(ent: Entity, other: Entity | null, _plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
+  const sys = touchSystem(ent);
+  if (other === ent.owner) return;
+  if (surf && surf.flags & SURF_SKY) {
+    sys.free(ent);
+    return;
+  }
+  if (!other?.takedamage) {
+    if (ent.spawnflags & SPAWNFLAG_GRENADE_HAND) {
+      sys.sound(ent, 2, sys.rng.frandom() > 0.5 ? 'weapons/hgrenb1a.wav' : 'weapons/hgrenb2a.wav', 1, 1, 0);
+    } else {
+      sys.sound(ent, 2, 'weapons/grenlb1b.wav', 1, 1, 0);
+    }
+    return;
+  }
+  ent.enemy = other;
+  Grenade_Explode(ent, sys);
+}
+
+/** The system a touch runs in: projectiles keep it, as the C's globals do. */
+const systems = new WeakMap<Entity, EntitySystem>();
+const touchSystem = (ent: Entity): EntitySystem => systems.get(ent)!;
+
+/**
+ * fire_grenade (g_weapon.cpp): a bouncing grenade thrown along aimdir, nudged right and up; a
+ * monster's spins and explodes after `timer`, a player's (grenade4) turns to face its flight.
+ */
+export function fire_grenade(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, timer: number, damage_radius: number, right_adjust: number,
+  up_adjust: number, monster: boolean, sys: EntitySystem,
+): Entity {
+  const f = Math.fround;
+  const { right, up } = angleVectors(vectorToAngles(aimdir));
+  const grenade = sys.spawn();
+  systems.set(grenade, sys);
+  grenade.origin = { ...start };
+  grenade.velocity = fscale(aimdir, speed);
+  if (up_adjust) {
+    const gravityAdjustment = f(sys.levelGravity / 800);
+    grenade.velocity = fadd(grenade.velocity, fscale(fscale(up, up_adjust), gravityAdjustment));
+  }
+  if (right_adjust) grenade.velocity = fadd(grenade.velocity, fscale(right, right_adjust));
+  grenade.movetype = MoveType.Bounce;
+  grenade.clipmask = MASK_PROJECTILE;
+  grenade.solid = Solid.BoundingBox;
+  grenade.svflags |= ServerFlags.Projectile;
+  grenade.flags |= EntityFlags.Dodge; // FL_TRAP is bit 32, past the port's 32-bit flags; nothing in the demo maps reads it
+  grenade.effects |= EntityEffects.Grenade;
+  grenade.speed = speed;
+  if (monster) {
+    grenade.avelocity = { x: f(sys.rng.crandom() * 360), y: f(sys.rng.crandom() * 360), z: f(sys.rng.crandom() * 360) };
+    grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
+    grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+    sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
+    grenade.effects += EF_GRENADE_LIGHT;
+  } else {
+    grenade.modelindex = sys.modelIndex('models/objects/grenade4/tris.md2');
+    grenade.angles = vectorToAngles(grenade.velocity);
+    grenade.timestamp = Math.round((sys.timeSeconds + timer) * 1000) / 1000;
+    grenade.think = (e: Entity) => {
+      if (sys.timeSeconds >= e.timestamp) {
+        Grenade_Explode(e, sys);
+        return;
+      }
+      sys.scheduleThink(e, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
+    };
+    sys.scheduleThink(grenade, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
+    grenade.renderfx |= 1; // RF_MINLIGHT
+  }
+  grenade.owner = self;
+  grenade.touch = Grenade_Touch;
+  grenade.dmg = damage;
+  grenade.dmg_radius = damage_radius;
+  grenade.classname = 'grenade';
+  sys.linkentity(grenade);
+  return grenade;
+}
+
+/** rocket_touch: the hit, or (out of net games) debris off the wall, then the splash and the explosion. */
+function rocket_touch(ent: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
+  const sys = touchSystem(ent);
+  if (other === ent.owner) return;
+  if (surf && surf.flags & SURF_SKY) {
+    sys.free(ent);
+    return;
+  }
+  if (ent.owner?.client) PlayerNoise(ent.owner, ent.origin, PNOISE_IMPACT, sys);
+  const normal = plane?.normal ?? ZERO_VEC3;
+  const origin = fadd(ent.origin, normal);
+  if (other?.takedamage) {
+    T_Damage(other as any, ent as any, ent.owner as any, ent.velocity, ent.origin, normal, ent.dmg, 0, DamageFlags.NONE, DamageMod.ROCKET,
+      sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+  } else if (!sys.deathmatch && !sys.coop) {
+    // the host's trace always has a surface: a hit with no flags is one too
+    if (!((surf?.flags ?? 0) & (SURF_WARP | SURF_TRANS33 | SURF_TRANS66 | SURF_FLOWING))) {
+      ThrowGibs(ent, 2, [{ count: sys.rng.irandom(5), name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+    }
+  }
+  radiusDamage(ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius, DamageFlags.NONE, DamageMod.R_SPLASH, sys);
+  sys.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity,
+    ent.waterlevel ? TempEntity.ROCKET_EXPLOSION_WATER : TempEntity.ROCKET_EXPLOSION, origin);
+  sys.free(ent);
+}
+
+/** fire_rocket (g_weapon.cpp): a rocket flying straight at speed, freed if it flies 8000 units without a hit. */
+export function fire_rocket(
+  self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damage_radius: number, radius_damage: number, sys: EntitySystem,
+): Entity {
+  const rocket = sys.spawn();
+  systems.set(rocket, sys);
+  rocket.origin = { ...start };
+  rocket.angles = vectorToAngles(dir);
+  rocket.velocity = fscale(dir, speed);
+  rocket.movetype = MoveType.FlyMissile;
+  rocket.svflags |= ServerFlags.Projectile;
+  rocket.flags |= EntityFlags.Dodge;
+  rocket.clipmask = MASK_PROJECTILE;
+  rocket.solid = Solid.BoundingBox;
+  rocket.effects |= EntityEffects.Rocket;
+  rocket.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
+  rocket.owner = self;
+  rocket.touch = rocket_touch;
+  // gtime_t::from_sec(8000.f / speed): whole milliseconds
+  sys.scheduleThink(rocket, Math.round((sys.timeSeconds + Math.trunc(Math.fround(Math.fround(8000 / speed) * 1000)) / 1000) * 1000) / 1000);
+  rocket.think = (e: Entity) => sys.free(e);
+  rocket.dmg = damage;
+  rocket.radius_dmg = radius_damage;
+  rocket.dmg_radius = damage_radius;
+  rocket.sound = sys.soundIndex('weapons/rockfly.wav');
+  rocket.classname = 'rocket';
+  sys.linkentity(rocket);
+  return rocket;
+}
