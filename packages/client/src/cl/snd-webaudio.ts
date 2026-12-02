@@ -11,6 +11,8 @@
 // page stops drawing (a hidden tab) the clock runs on without it; the device lets its position move
 // at most a quarter of the ring between calls, and slides its start time forward by what it skipped,
 // so GetSoundtime never misses a wrap and the next spans are scheduled from now, not in the past.
+// When GetSoundtime chops its count (after 2^30 pairs, about six hours at 48 kHz) this count is
+// moved back by the same whole rings.
 import type { SoundDevice } from './snd.js';
 
 /** The parts of an AudioContext the device uses (so a test can give it a fake). */
@@ -63,8 +65,14 @@ export function webAudioDevice(out: AudioOut, samples = 1 << 17, gain?: AudioNod
       return (played * 2) % samples;
     },
     submit(from, to) {
-      // ClientSound's count starts again (S_Update_ chops it at 2^30) or the mixer jumped back: begin again
-      if (from < queued - pairs) queued = from;
+      // ClientSound's count started again (GetSoundtime chops it after 2^30 pairs, keeping only the
+      // position in the ring): move this count back by the same whole rings, so the two agree again
+      if (from < queued - pairs) {
+        const shift = played - (played & mask);
+        base += shift / speed;
+        played -= shift;
+        queued = Math.max(0, queued - shift);
+      }
       let start = Math.max(from, queued);
       // whatever is already due has missed its time
       const due = Math.ceil((out.currentTime - base) * speed);

@@ -3,7 +3,8 @@
 // player's health, which is the one figure a person checks while playing. What is not drawn yet
 // is said beside the game, so a missing weapon or effect is not taken for a bug. The game's sound
 // starts with the click that captures the mouse (a browser lets a page play sound only after a
-// press), and a Mute toggle sits with the readouts for whoever is playing somewhere quiet.
+// press), and a Mute toggle sits with the readouts, above the "Click to play" layer so it can be
+// pressed there; while the mouse is captured, M mutes.
 //
 // Movement keys are held, not pressed, so they are read from keydown/keyup on the canvas rather
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
@@ -22,6 +23,7 @@ const CONTROLS: [string, string][] = [
   ['Click', 'Fire'],
   ['Space', 'Jump'],
   ['C', 'Crouch'],
+  ['M', 'Mute or unmute'],
   ['Esc', 'Let go of the mouse'],
 ];
 
@@ -85,7 +87,10 @@ function Game() {
     fit(el);
     GameSession.start({ canvas: el, files: library.vfs, onStatus: setStatus })
       .then((session) => {
-        if (cancelled) return;
+        if (cancelled) {
+          session.dispose();
+          return;
+        }
         stop = session.run();
         // The dev server (and the end-to-end test that runs it) can drive and inspect the game.
         if (import.meta.env.DEV) (window as unknown as { q2play?: GameSession }).q2play = session;
@@ -117,6 +122,8 @@ function Game() {
     const onKey = (e: KeyboardEvent) => {
       if (document.pointerLockElement !== el) return;
       e.preventDefault();
+      // the Mute toggle cannot be clicked while the mouse is captured, so M does it
+      if (e.code === 'KeyM' && e.type === 'keydown' && !e.repeat) setMuted((m) => !m);
       session.key(e.code, e.type === 'keydown');
     };
     const onButton = (e: MouseEvent) => document.pointerLockElement === el && e.button === 0 && session.fire(e.type === 'mousedown');
@@ -156,7 +163,7 @@ function Game() {
         role="img"
         onClick={capture}
       />
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3">
         {status ? (
           <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
             {status.dead ? 'Dead' : `Health ${status.health}`}

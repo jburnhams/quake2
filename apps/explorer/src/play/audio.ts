@@ -11,7 +11,7 @@ import type { FileSource } from '@quake2ts/engine';
 import { Solid } from '@quake2ts/game';
 import type { LocalHost } from '@quake2ts/server';
 import { ConfigStringIndex, inPHS, MAX_SOUNDS } from '@quake2ts/shared';
-import { PageMixer, v3, type V3 } from '../audio/mixer';
+import { PageMixer, v3, type StartSound, type V3 } from '../audio/mixer';
 
 /** What the client's effect system calls to play a sound (EngineImports.audio, as ClientEffectSystem uses it). */
 export interface EffectAudio {
@@ -25,6 +25,8 @@ export class GameAudio {
   private named = 0;
   /** The effects' own sound list (soundindex), separate from the game's. */
   private readonly effectNames: string[] = [''];
+  /** The last sounds started, by name, for a test to read (`takeStarted`). */
+  private started: string[] = [];
 
   private constructor(
     private readonly mixer: PageMixer,
@@ -59,6 +61,19 @@ export class GameAudio {
     this.mixer.close();
   }
 
+  /** The sounds started since the last call, by name, oldest first (at most the last 64). */
+  takeStarted(): string[] {
+    const taken = this.started;
+    this.started = [];
+    return taken;
+  }
+
+  private start(sound: StartSound): void {
+    if (!this.mixer.running) return;
+    this.started = [...this.started.slice(-63), sound.name];
+    this.mixer.start(sound);
+  }
+
   /** S_StopAllSounds, as a new map does. */
   stopAll(): void {
     this.mixer.stopAll();
@@ -77,10 +92,10 @@ export class GameAudio {
     },
     // CL_ParseTEnt: S_StartSound (pos, 0, 0, ...), a sound at a point that belongs to no entity
     positioned_sound: (origin, index, volume, attenuation) =>
-      this.mixer.start({ name: this.effectNames[index] ?? '', origin: v3(origin), entity: 0, channel: 0, volume, attenuation, timeofs: 0 }),
+      this.start({ name: this.effectNames[index] ?? '', origin: v3(origin), entity: 0, channel: 0, volume, attenuation, timeofs: 0 }),
     // CL_ParseMuzzleFlash: S_StartSound (NULL, i, CHAN_WEAPON, ...), following the entity that fired
     sound: (entity, channel, index, volume, attenuation, timeofs) =>
-      this.mixer.start({ name: this.effectNames[index] ?? '', origin: null, entity, channel, volume, attenuation, timeofs }),
+      this.start({ name: this.effectNames[index] ?? '', origin: null, entity, channel, volume, attenuation, timeofs }),
   };
 
   /** One client frame: plays what the game started since the last, then S_Update from the view. */
@@ -90,7 +105,7 @@ export class GameAudio {
       if (name === undefined) break;
       this.mixer.preload(name);
     }
-    for (const s of this.host.takeSounds()) this.mixer.start({ ...s, origin: v3(s.origin) });
+    for (const s of this.host.takeSounds()) this.start({ ...s, origin: v3(s.origin) });
     this.mixer.update(origin, angles);
   }
 }

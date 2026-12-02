@@ -41,6 +41,7 @@ type Inspection = {
   viewProjection: number[];
   drawnModels: string[];
   impacts: { type: number; pos: { x: number; y: number; z: number } }[];
+  sounds: string[];
   pitch: number;
   yaw: number;
 };
@@ -126,24 +127,30 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
   });
 
   it('plays the game\'s sound: a jump and a shot are heard', async () => {
-    const loudest = async () => {
+    // The loudest sample scheduled over a while, and the sounds the game started in it by name: the
+    // start's radio chatter loops underneath, so each action is checked by its own sound too.
+    const listen = async () => {
       await page.waitForTimeout(600);
       return page.evaluate(() => {
-        const w = window as unknown as { q2heard: number[] };
+        const w = window as unknown as { q2heard: number[]; q2play: { inspect(): { sounds: string[] } } };
         const peak = Math.max(0, ...w.q2heard);
         w.q2heard.length = 0;
-        return peak;
+        return { peak, sounds: w.q2play.inspect().sounds };
       });
     };
-    await loudest();
+    await listen();
     await page.keyboard.down('Space');
     await page.waitForTimeout(100);
     await page.keyboard.up('Space');
-    expect(await loudest()).toBeGreaterThan(0.05);
+    const jump = await listen();
+    expect(jump.sounds).toContain('*jump1.wav');
+    expect(jump.peak).toBeGreaterThan(0.05);
     await page.mouse.down();
     await page.waitForTimeout(100);
     await page.mouse.up();
-    expect(await loudest()).toBeGreaterThan(0.05);
+    const shot = await listen();
+    expect(shot.sounds).toContain('weapons/blastf1a.wav');
+    expect(shot.peak).toBeGreaterThan(0.05);
     expect(errors).toEqual([]);
   });
 

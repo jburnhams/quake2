@@ -82,6 +82,8 @@ export type FrameInspection = {
   drawnModels: string[];
   /** Impacts and explosions the game sent since the last inspection, where they happened. */
   impacts: { type: number; pos: { x: number; y: number; z: number } }[];
+  /** The sounds started since the last inspection, by name, oldest first. */
+  sounds: string[];
   pitch: number;
   yaw: number;
 };
@@ -182,6 +184,7 @@ export class GameSession {
       viewProjection: Array.from(this.camera.viewProjectionMatrix),
       drawnModels: this.lastDrawn.map((e) => names.get(e.model) ?? '?'),
       impacts,
+      sounds: this.audio?.takeStarted() ?? [],
       pitch: this.pitch,
       yaw: this.yaw,
     };
@@ -190,6 +193,11 @@ export class GameSession {
   /** Lets the game make sound; a browser allows it only from a click or key press. */
   enableSound(): void {
     this.audio?.resume();
+  }
+
+  /** Lets go of what the session holds outside the page (its AudioContext); `run`'s stop does this too. */
+  dispose(): void {
+    this.audio?.close();
   }
 
   /** Silences the game, or lets it be heard again. */
@@ -216,7 +224,7 @@ export class GameSession {
     this.raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(this.raf);
-      this.audio?.close();
+      this.dispose();
     };
   }
 
