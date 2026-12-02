@@ -3,7 +3,7 @@ import { StrataToastRegion } from 'strata-react';
 import { LibraryProvider } from './library/context';
 import { ExplorerScreen } from './screens/ExplorerScreen';
 import { IntroScreen } from './screens/IntroScreen';
-import { PlayScreen } from './screens/PlayScreen';
+import { EMBED_PATH, PlayScreen } from './screens/PlayScreen';
 import { LAB_PATH, MovementLab } from './labs/movement/MovementLab';
 import { TRACES_PATH, TracesLab } from './labs/traces/TracesLab';
 import { LAG_PATH, NetLab } from './labs/net/NetLab';
@@ -15,7 +15,7 @@ import { SOUND_PATH, SoundLab } from './labs/sound/SoundLab';
 import { WATCH_PATH, WatchScreen } from './labs/demo/WatchScreen';
 import { MONSTERS_PATH, MonstersLab } from './labs/monsters/MonstersLab';
 
-/** The site's route tree: the intro at /, the explorer at /explore, the game at /play, the demo's recording at /watch, the movement lab at /labs/movement. The library sits above them all, so the demo downloads once. Shared by main.tsx and the tests (renderRoutes). */
+/** The site's route tree: the intro at /, the explorer at /explore, the game at /play (and, for another site's iframe, at /embed/play), the demo's recording at /watch, the movement lab at /labs/movement. The library sits above them all, so the demo downloads once. Shared by main.tsx and the tests (renderRoutes). */
 export const routes: RouteObject[] = [
   {
     element: (
@@ -28,6 +28,7 @@ export const routes: RouteObject[] = [
       { path: '/', element: <IntroScreen /> },
       { path: '/explore', element: <ExplorerScreen /> },
       { path: '/play', element: <PlayScreen /> },
+      { path: EMBED_PATH, element: <PlayScreen embed /> },
       { path: WATCH_PATH, element: <WatchScreen /> },
       { path: LAB_PATH, element: <MovementLab /> },
       { path: TRACES_PATH, element: <TracesLab /> },

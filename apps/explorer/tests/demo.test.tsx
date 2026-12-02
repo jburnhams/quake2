@@ -115,4 +115,11 @@ describe('play', () => {
     renderRoutes(routes, { route: '/play', toasts: false });
     expect(await screen.findByRole('alert')).toHaveTextContent(/This browser has no WebGL 2/);
   });
+
+  it('serves the same game for an iframe at /embed/play, without the page strip', async () => {
+    renderRoutes(routes, { route: '/embed/play', toasts: false });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/This browser has no WebGL 2/);
+    expect(screen.queryByRole('heading', { name: 'Play demo1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Explorer' })).not.toBeInTheDocument();
+  });
 });
