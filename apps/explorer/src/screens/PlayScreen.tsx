@@ -1,14 +1,16 @@
 // One question: "Can I walk demo1?" The game fills the screen; a strip above it says how to start
 // (a click captures the mouse, as a browser requires for mouse look), the controls, and the
 // player's health, which is the one figure a person checks while playing. What is not drawn yet
-// is said beside the game, so a missing weapon or effect is not taken for a bug.
+// is said beside the game, so a missing weapon or effect is not taken for a bug. The game's sound
+// starts with the click that captures the mouse (a browser lets a page play sound only after a
+// press), and a Mute toggle sits with the readouts for whoever is playing somewhere quiet.
 //
 // Movement keys are held, not pressed, so they are read from keydown/keyup on the canvas rather
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
-import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, format } from 'strata-react';
-import { RotateCcw } from 'lucide-react';
+import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, Toggle, format } from 'strata-react';
+import { RotateCcw, VolumeX } from 'lucide-react';
 import { useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type PlayerStatus } from '../play/session';
@@ -31,7 +33,7 @@ export function PlayScreen() {
       <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
         <h1 className="type-label">Play demo1</h1>
         <p className="type-body-sm text-muted-foreground">
-          The world, doors, lifts, monsters, items, muzzle flashes and impacts are drawn. Not yet: sound.
+          The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
         <div className="ms-auto flex items-center gap-2">
           <ButtonLink to="/explore" size="sm" variant="ghost">
@@ -74,6 +76,7 @@ function Game() {
   const [state, setState] = React.useState<GameState>({ phase: 'loading' });
   const [status, setStatus] = React.useState<PlayerStatus | null>(null);
   const [captured, setCaptured] = React.useState(false);
+  const [muted, setMuted] = React.useState(false);
 
   React.useEffect(() => {
     const el = canvas.current!;
@@ -138,8 +141,11 @@ function Game() {
   }, [session]);
 
   const capture = () => {
+    session?.enableSound();
     if (session && document.pointerLockElement !== canvas.current) void canvas.current?.requestPointerLock();
   };
+
+  React.useEffect(() => session?.setMuted(muted), [session, muted]);
 
   return (
     <div className="absolute inset-0">
@@ -157,6 +163,9 @@ function Game() {
           </Status>
         ) : null}
         {session ? <StatsReadout session={session} canvas={canvas} /> : null}
+        {session ? (
+          <Toggle className="pointer-events-auto ms-auto" size="sm" label="Mute" icon={VolumeX} iconOnly pressed={muted} onChange={setMuted} />
+        ) : null}
       </div>
       {state.phase === 'failed' ? (
         <div className="absolute inset-0 grid place-items-center p-4">

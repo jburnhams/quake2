@@ -6,6 +6,8 @@
  * It checks what a player sees: the monsters are drawn, and a shot lands under the crosshair
  * whether the player looks up or down. Both were broken while every unit test passed: monsters
  * spawned with modelindex 0 (so the renderer skipped them), and blaster bolts were invisible.
+ * And it hears the game: what the mixer schedules on the page's AudioContext is listened to, and
+ * a jump and a shot make sound, where until December 2026 the page made none.
  *
  * Needs .paks/baseq2/pak0.pak (scripts/fetch-paks.sh; CI's demo-paks action); without
  * it the suite is skipped, saying so.
@@ -79,6 +81,19 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     });
     page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
     page.on('pageerror', (e) => errors.push(e.message));
+    // Every span the mixer schedules, as its loudest sample, so the test can tell sound from silence.
+    await page.addInitScript(() => {
+      const heard: number[] = [];
+      (window as unknown as { q2heard: number[] }).q2heard = heard;
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: Parameters<typeof start>) {
+        let peak = 0;
+        const data = this.buffer?.getChannelData(0) ?? new Float32Array(0);
+        for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]!));
+        heard.push(peak);
+        return start.apply(this, args);
+      };
+    });
     await page.goto(`http://localhost:${port}/play`);
     await page.waitForFunction(() => (window as unknown as { q2play?: unknown }).q2play, null, { timeout: 110_000 });
 
@@ -86,6 +101,8 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     // from the corner. Then capture it as a click does: headless Chromium grants no pointer lock,
     // so the page is told the canvas has it (the page reads document.pointerLockElement).
     await page.mouse.move(512, 320);
+    // the click that captures the mouse is the press that lets the page make sound
+    await page.evaluate(() => (window as unknown as { q2play: { enableSound(): void } }).q2play.enableSound());
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
       Object.defineProperty(document, 'pointerLockElement', { get: () => canvas, configurable: true });
@@ -105,6 +122,28 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
       .not.toHaveLength(0);
     const drawn = (await inspect()).drawnModels;
     expect(drawn).toContain('models/monsters/soldier/tris.md2');
+    expect(errors).toEqual([]);
+  });
+
+  it('plays the game\'s sound: a jump and a shot are heard', async () => {
+    const loudest = async () => {
+      await page.waitForTimeout(600);
+      return page.evaluate(() => {
+        const w = window as unknown as { q2heard: number[] };
+        const peak = Math.max(0, ...w.q2heard);
+        w.q2heard.length = 0;
+        return peak;
+      });
+    };
+    await loudest();
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(100);
+    await page.keyboard.up('Space');
+    expect(await loudest()).toBeGreaterThan(0.05);
+    await page.mouse.down();
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+    expect(await loudest()).toBeGreaterThan(0.05);
     expect(errors).toEqual([]);
   });
 
