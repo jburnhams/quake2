@@ -232,15 +232,12 @@ export class LocalHost {
       // ricochet are not seen or heard through the walls between).
       multicast: (origin, type, event, ...args) => {
         if (!this.multicastReaches(type, origin)) return;
-        if (event === ServerCommand.muzzleflash) {
-          this.effects.push({ kind: 'muzzleflash', entity: args[0] as number, weapon: args[1] as number });
-        } else if (event === ServerCommand.muzzleflash2 || event === ServerCommand.muzzleflash3) {
-          this.effects.push({ kind: 'muzzleflash2', entity: args[0] as number, flash: args[1] as number });
-        } else if (event === ServerCommand.temp_entity) {
-          const type = args[0] as TempEntity;
-          const fields = tempEntityFields(type, args.slice(1));
-          if (fields) this.effects.push({ kind: 'tempEntity', type, ...fields });
-        }
+        this.received(event, args);
+      },
+      // gi.unicast: what is sent to one client (a railgun's trail, which fire_rail sends each player
+      // that can see some of it); the player's own arrive as a multicast's do
+      unicast: (ent, _reliable, event, ...args) => {
+        if (ent === this.player) this.received(event, args);
       },
     };
 
@@ -307,6 +304,19 @@ export class LocalHost {
     return taken;
   }
 
+
+  /** A multicast or unicast the local player gets: the effects /play draws (flashes, temp entities). */
+  private received(event: ServerCommand, args: readonly unknown[]): void {
+    if (event === ServerCommand.muzzleflash) {
+      this.effects.push({ kind: 'muzzleflash', entity: args[0] as number, weapon: args[1] as number });
+    } else if (event === ServerCommand.muzzleflash2 || event === ServerCommand.muzzleflash3) {
+      this.effects.push({ kind: 'muzzleflash2', entity: args[0] as number, flash: args[1] as number });
+    } else if (event === ServerCommand.temp_entity) {
+      const type = args[0] as TempEntity;
+      const fields = tempEntityFields(type, args.slice(1) as Parameters<typeof tempEntityFields>[1]);
+      if (fields) this.effects.push({ kind: 'tempEntity', type, ...fields });
+    }
+  }
   /**
    * Whether a multicast from `origin` reaches the player, as SV_Multicast decides: MULTICAST_PVS
    * when the player's cluster is in the potentially visible set of the origin's, MULTICAST_PHS in

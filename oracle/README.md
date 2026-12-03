@@ -123,8 +123,10 @@ entity list (87,816 entities), dynamic lights (1,547) and particles (1,126,589, 
 The effects (`packages/client/src/cl/fx.ts`, a port of cl_fx.c and cl_tent.c) draw their random
 numbers from `Rand` in `cl/qmath.ts`, the MSVC runtime's rand() the original Windows builds used;
 `demo/build.sh` compiles `client/cl_*.c` and `qcommon/common.c` with `-Drand=q2_client_rand`, the
-same generator in `demo_harness.c`, so the server's draws do not move the client's. The Rogue mission
-pack's effects (cl_newfx.c) are not ported and throw.
+same generator in `demo_harness.c`, so the server's draws do not move the client's. Of the Rogue
+mission pack's effects (cl_newfx.c) only the disruptor's, the second blaster's trail and the tag
+trail are ported (the rerelease's base game has the disruptor); no demo here draws them, so they are
+held to the C by reading alone. The rest throw.
 
 Sound is gated too, and exact: the 610 sounds the client starts (server sound packets, effects,
 footsteps), the mixer's channels on every frame (10,608 channel-frames: volumes, positions, ends),
@@ -338,9 +340,18 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   MZ_HYPERBLASTER 14, not 11 and 13; MZ_SILENCED). Repro: `fuzz-cases/weapons.txt`. Baseline 787 rows to 350;
   the new keys are downstream of corpus cases that already part early (monster AI at tick 1), plus
   the BFG sprites /play does not draw yet.
-- Open (each a key in the baseline): the disruptor is not a weapon in the port
-  (`g.inv.weapon_disintegrator`); svc_damage indicators (`event.missing.uc svc25`); HUD stats
-  (`ps.stats[50]` hit marker); gib velocities; monster sight and turning drift on demo3 from a moved
-  start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0). In
-  /play: the machinegun flash's random sound, the hyperblaster bolt's light, the railgun's flash
-  sound, the BFG sprites, and temp entity 57 (TE_BFG_ZAP), which id's 3.21 client cannot read.
+- Disruptor and /play's weapon effects (2026-12-03). The weapons case fires the disruptor too:
+  `entities/tracker.ts` ports fire_tracker, tracker_touch, the pain daemon and tracker_fly, and
+  `p_weapon.ts` weapon_tracker_fire and Weapon_Disintegrator; the client ports CL_TrackerTrail,
+  CL_Tracker_Shell, TE_TRACKER_EXPLOSION, CL_BlasterTrail2 and CL_TagTrail. /play never got what the
+  game unicasts, so the railgun's trail (fire_rail sends it to each player who can see it) was not
+  drawn or heard: LocalHost now hands over its player's unicast temp entities and flashes. The scene
+  check matched two lights in one place by distance alone and the machinegun's flash sound by name,
+  which each client picks with its own rand(); both now match as id's are meant. Baseline 309 rows
+  to 307.
+- Open (each a key in the baseline): HUD stats; monster sight and turning drift on demo3 from a
+  moved start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
+  In /play: the BFG sprites (/play draws no sprite models yet), and temp entity 57 (TE_BFG_ZAP),
+  which id's 3.21 client cannot read. A blaster bolt that lives between two 10 Hz server frames
+  leaves a trail in /play (40 Hz) that id's client never sees (`scene.particles.count` once in the
+  weapons case): a difference of frame rate, not of the port.

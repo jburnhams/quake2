@@ -123,6 +123,24 @@ describe('LocalHost: map demo1', () => {
     expect(host.takeEffects()).toEqual([]);
   });
 
+  it("hands a client the railgun's trail, which fire_rail unicasts to each player who can see it", () => {
+    host.run(1, {});
+    host.command('give railgun');
+    host.command('give slugs');
+    host.command('use railgun');
+    host.run(1, {});
+    host.takeEffects();
+    host.run(0.1, { buttons: 1 });
+    host.run(0.5, {});
+    const trail = host.takeEffects().find((e) => e.kind === 'tempEntity' && e.type === TempEntity.RAILTRAIL);
+    expect(trail).toMatchObject({ kind: 'tempEntity', type: TempEntity.RAILTRAIL });
+    if (trail?.kind === 'tempEntity') {
+      // from the muzzle to where the slug stopped
+      expect(Math.hypot(trail.pos.x - host.player!.origin.x, trail.pos.y - host.player!.origin.y)).toBeLessThan(32);
+      expect(trail.pos2).toBeDefined();
+    }
+  });
+
   it('hands a client the sounds the game starts, with their channel and where they are (svc_sound)', () => {
     host.run(1, {});
     host.takeSounds();
