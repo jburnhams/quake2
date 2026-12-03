@@ -60,7 +60,7 @@ export function G_AddBlend(r: number, g: number, b: number, a: number, v: Blend)
 
 /**
  * The one screen blend 3.21's SV_CalcBlend sends in ps.blend: the rerelease's screen blend
- * (powerups, water, pickups) with its damage blend mixed over it.
+ * (powerups, nuke, IR goggles; the rerelease leaves the pickup flash out) with its damage blend mixed over it.
  */
 export function viewBlend(ps: { screen_blend?: readonly number[]; damage_blend?: readonly number[] } | undefined): Blend {
   const s = ps?.screen_blend;

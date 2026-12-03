@@ -1,3 +1,4 @@
+import type { Beam } from './beam.js';
 import type { ParticleSystem } from './particleSystem.js';
 import type { BspMap } from '../assets/bsp.js';
 import { applySurfaceState, BspSurfacePipeline } from './bspPipeline.js';
@@ -96,6 +97,8 @@ interface FrameRenderOptions {
   readonly bloom?: boolean; // Enable bloom
   readonly bloomIntensity?: number; // Bloom intensity (default 0.5)
   readonly portalState?: ReadonlyArray<boolean>; // Portal visibility state
+  /** Lasers and other RF_BEAM entities (R_DrawBeam), drawn with the translucent entities. */
+  readonly beams?: readonly Beam[];
   /** Doors, lifts and other brush-model entities, each drawn at its entity's position. */
   readonly brushModels?: readonly BrushModelInstance[];
 

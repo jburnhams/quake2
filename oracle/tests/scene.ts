@@ -508,10 +508,20 @@ export class SceneCheck {
       if (this.sent.has(ent.index) && ent.modelindex) sentBrush.add(this.game.host.modelName(ent.modelindex) ?? '');
     });
     const isWeapon = (e: RefEntity) => (e.flags & d.RF_WEAPONMODEL) !== 0;
+    const beams = play.beams.map((b) => ({ b, used: false }));
     for (const e of rd.entities) {
       const model = e.model ?? '';
       if (!model) {
-        if (e.flags & d.RF_BEAM) add('scene.beam', `id draws a beam (a laser) from ${fmt(e.origin)} to ${fmt(e.oldorigin)}; /play draws none`);
+        if (e.flags & d.RF_BEAM) {
+          // the colour is one of four by each client's own rand(), so only where and how wide
+          const b = beams.find((x) => !x.used && dist(x.b.start, e.origin) < 2 && dist(x.b.end, e.oldorigin) < 2);
+          if (!b) add('scene.beam.missing', `id draws a beam (a laser) from ${fmt(e.origin)} to ${fmt(e.oldorigin)}; /play does not`);
+          else {
+            b.used = true;
+            if (b.b.diameter !== e.frame) add('scene.beam.diameter', `beam from ${fmt(e.origin)}: id ${e.frame} wide, /play ${b.b.diameter}`);
+            if (Math.abs(b.b.alpha - e.alpha) > 0.05) add('scene.beam.alpha', `beam from ${fmt(e.origin)}: id alpha ${e.alpha}, /play ${b.b.alpha}`);
+          }
+        }
         continue;
       }
       if (model.startsWith('*')) {
@@ -561,6 +571,7 @@ export class SceneCheck {
       const alpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
       if (Math.abs(alpha - (p.e.alpha ?? 1)) > 0.05) add(`${key}.alpha`, `${model}: id alpha ${alpha.toFixed(2)}, /play ${p.e.alpha ?? 1}`);
     }
+    for (const b of beams) if (!b.used) add('scene.beam.extra', `/play draws a beam from ${fmt(b.b.start)} to ${fmt(b.b.end)}; id does not`);
     for (const p of playModels) if (!p.used) add(`scene.${p.e.isViewModel ? 'weapon' : 'model'}.extra.${p.name}`, `/play draws ${p.name} (frame ${p.e.blend.frame1}) at ${fmt((originOf(p.e)))}; id does not`);
     for (const b of play.brushModels) if (sentBrush.has(`*${b.model}`) && !rd.entities.some((e) => e.model === `*${b.model}`)) add('scene.brush.extra', `/play draws brush model *${b.model}; id does not`);
 

@@ -281,8 +281,15 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   more, and a 10 Hz client's frame is 100 ms) is not looked for in /play, and a frame zeroed for an
   old frame only one side had is not a difference. Every `scene.view.*`, `scene.weapon.*`,
   `scene.dlight.*` and `scene.model.*.frame` key is gone.
-- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): lasers and beams
-  are not drawn; colour shells are not drawn. `scene.particles.count` and `.colour` are mostly the
+- Beams: /play drew no lasers. Fixed 2026-12-03: PlayScene gives the renderer each RF_BEAM
+  entity (target_laser: origin to old origin, its frame wide, one of its skinnum's four palette
+  colours by rand(), alpha 0.3) and each beam the effects add (CL_AddLasers), and the WebGL
+  renderer draws them as R_DrawBeam does (`packages/engine/src/render/beam.ts`; the WebGPU backend
+  does not draw beams yet). The check matches each id beam by its ends (`scene.beam.missing`,
+  `.extra`, `.diameter`, `.alpha`); `fuzz-cases/laser-beams.txt` stands by demo3's two red lasers.
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): colour shells
+  (quad, pent, power screen) are not drawn, nor modelindex2-4 linked models; in the demo's single
+  player neither shows (the player's own model is not drawn and no demo monster has them). `scene.particles.count` and `.colour` are mostly the
   rates: /play runs a trail every 25 ms game frame from when the entity appears, a 10 Hz client
   from the server frame it is first sent in.
 - Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);

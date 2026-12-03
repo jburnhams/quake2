@@ -47,6 +47,16 @@ export interface SceneParticle {
   readonly alpha: number;
 }
 
+/** A beam as CL_AddPacketEntities and CL_AddLasers give it to the renderer. */
+export interface SceneBeam {
+  readonly start: V3;
+  readonly end: V3;
+  readonly diameter: number;
+  /** A palette index. */
+  readonly color: number;
+  readonly alpha: number;
+}
+
 /** One frame of /play, as the renderer gets it. */
 export interface SceneFrame {
   /** The eye and view angles, the field of view, and the screen blend (none: /play draws no blend). */
@@ -57,6 +67,8 @@ export interface SceneFrame {
   readonly dlights: DLight[];
   /** The effects' particles (palette indices: pics/colormap.pcx turns them into colours). */
   readonly particles: SceneParticle[];
+  /** Lasers (R_DrawBeam): from origin to oldorigin, `diameter` across, a palette colour at an alpha. */
+  readonly beams: SceneBeam[];
   /** Each light style's pattern (CS_LIGHTS), null where the game set none. */
   readonly lightStyles: readonly (string | null)[];
   /** The clock the renderer animates with (light styles, spinning items), in seconds. */
@@ -107,6 +119,8 @@ export class PlayScene {
   readonly fx: ClientEffects;
   /** The models the effects draw (CL_RegisterTEntModels), for `newModels`. */
   private readonly fxModels: string[] = [];
+  /** The rand() that picks each laser's colour in a frame (the client's own, apart from the effects'). */
+  private readonly beamRand = new Rand(2);
   /** centity_t for each entity: its trail state and where its trail last reached. */
   private readonly centities = new Map<number, FxEntity & { seen: number }>();
   private builds = 0;
@@ -283,6 +297,7 @@ export class PlayScene {
     const entities: SceneEntitySource[] = [];
     let viewer: SceneEntitySource | undefined;
     const withEffects: number[] = [];
+    const beams: SceneBeam[] = [];
     host.map.game.entities.forEachEntity((entity) => {
       const source: SceneEntitySource = {
         modelindex: entity.modelindex,
@@ -299,6 +314,17 @@ export class PlayScene {
       if (entity === player) viewer = source;
       entities.push(source);
       if (entity.inUse && entity.effects && !((entity.svflags ?? 0) & SVF_NOCLIENT) && (entity === player || pvs.touches(entity))) withEffects.push(entity.index);
+      // CL_AddPacketEntities: a laser's four colours are the four bytes of its skinnum, one picked
+      // by rand() each frame; it is drawn from its origin to its old origin, its frame wide
+      if (entity.inUse && (entity.renderfx ?? 0) & RF_BEAM && !((entity.svflags ?? 0) & SVF_NOCLIENT) && pvs.touches(entity)) {
+        beams.push({
+          start: v3(entity.origin),
+          end: v3(entity.old_origin ?? entity.origin),
+          diameter: entity.frame ?? 0,
+          color: ((entity.skin ?? 0) >>> ((this.beamRand.rand() % 4) * 8)) & 0xff,
+          alpha: 0.3,
+        });
+      }
     });
     const modelName = (i: number) => host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
@@ -324,6 +350,8 @@ export class PlayScene {
     attempt(() => fx.addParticles());
     attempt(() => fx.addDlights());
     for (const e of this.added.models) {
+      // CL_AddLasers, the parasite's and medic's cables: R_DrawBeam from origin to oldorigin
+      if (e.flags & RF_BEAM) beams.push({ start: [...e.origin], end: [...e.oldorigin], diameter: e.frame, color: e.skinnum & 0xff, alpha: e.alpha });
       const m = this.effectModel(e);
       if (m) drawn.push(m);
     }
@@ -346,6 +374,7 @@ export class PlayScene {
       brushModels: brushModelsFromEntities(entities, modelName, timeSeconds),
       dlights: this.added.lights,
       particles: this.added.particles,
+      beams,
       lightStyles,
       timeSeconds,
       impacts,
@@ -357,7 +386,7 @@ export class PlayScene {
 
   /** An explosion, smoke puff or flash the effects add, as the renderer draws an alias model. */
   private effectModel(e: RefEntity): RenderableMd2 | undefined {
-    if (!e.model || e.flags & RF_BEAM) return undefined; // lasers and beams: not drawn yet
+    if (!e.model || e.flags & RF_BEAM) return undefined; // beams are drawn as beams
     const model = this.models.get(e.model);
     if (!model) return undefined;
     return {
