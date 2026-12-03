@@ -291,7 +291,7 @@ function writeValue(a: unknown): string | number | number[] | null {
 /** The TS inventory as host.cpp's rg_fields lists the rerelease's: item classname to count. */
 export function inventoryByClassname(client: { inventory?: unknown }): { weapon: string; inv: Record<string, number> } {
   const inv = client.inventory as { currentWeapon?: string };
-  const weaponClass = (w: string) => (w === 'grenades' ? 'ammo_grenades' : w === 'bfg10k' ? 'weapon_bfg' : `weapon_${w}`);
+  const weaponClass = (w: string) => (w === 'grenades' ? 'ammo_grenades' : w === 'bfg10k' ? 'weapon_bfg' : w === 'disruptor' ? 'weapon_disintegrator' : `weapon_${w}`);
   // pers.inventory, as the TS game reads it (itemCount)
   const out: Record<string, number> = {};
   const ent = { client } as unknown as Parameters<typeof itemCount>[0];

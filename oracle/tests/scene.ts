@@ -592,7 +592,9 @@ export class SceneCheck {
     // dynamic lights, each id light matched to /play's nearest
     const lights = play.dlights.map((l) => ({ origin: vec(l.origin), colour: [l.color.x, l.color.y, l.color.z], radius: l.intensity, used: false }));
     for (const l of rd.dlights) {
-      const m = lights.filter((x) => !x.used).sort((a, b) => dist(a.origin, l.origin) - dist(b.origin, l.origin))[0];
+      // the nearest, and of two in one place (a muzzle flash and an explosion's light) the one nearer its radius
+      const score = (x: (typeof lights)[number]) => dist(x.origin, l.origin) + Math.abs(x.radius - l.intensity) / 100;
+      const m = lights.filter((x) => !x.used).sort((a, b) => score(a) - score(b))[0];
       if (!m || dist(m.origin, l.origin) > 16) {
         if (this.overtime.some((o) => dist(o, l.origin) < 1)) continue;
         add(`scene.dlight.missing.${hex(l.color)}`, `id lights ${hex(l.color)} radius ${Math.round(l.intensity)} at ${fmt(l.origin)}; /play has no light there`);
@@ -643,7 +645,10 @@ export class SceneCheck {
       .map((s) => ({ name: s.name ?? '', entity: s.ent, channel: s.channel, volume: s.volume, attenuation: s.attenuation, origin: s.origin ? [...s.origin] as V3 : null }));
     const unused = [...sounds];
     for (const s of ids) {
-      const j = unused.findIndex((x) => sameSound(x.name, s.name));
+      // of two by one name (the railgun's flash on the player, its trail's at the end) the one started the same way
+      const same = (x: Started) => sameSound(x.name, s.name);
+      let j = unused.findIndex((x) => same(x) && (x.origin === null) === (s.origin === null));
+      if (j < 0) j = unused.findIndex(same);
       if (j < 0) {
         add(`scene.sound.missing.${s.name}`, `id's client starts ${s.name} (entity ${s.entity}, channel ${s.channel}); /play does not`);
         continue;
@@ -661,7 +666,8 @@ export class SceneCheck {
 }
 
 /** The same sound, or one of a set each client picks from with its own rand(): a footstep, a spark. */
-const sameSound = (a: string, b: string) => a === b || ['player/step', 'world/spark'].some((p) => a.startsWith(p) && b.startsWith(p));
+// each picked by the client's own rand(): a footstep, a spark, the machinegun's flash (machgf1b..5b)
+const sameSound = (a: string, b: string) => a === b || ['player/step', 'world/spark', 'weapons/machgf'].some((p) => a.startsWith(p) && b.startsWith(p));
 
 function originOf(e: RenderableMd2): V3 {
   return [e.transform[12]!, e.transform[13]!, e.transform[14]!];

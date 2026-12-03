@@ -9,14 +9,16 @@
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
 import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_MACHINEGUN, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
-  MZ_SSHOTGUN, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
+  MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
-import { EntityEffects } from '../../entities/enums.js';
+import { EntityEffects, EntityFlags } from '../../entities/enums.js';
+import { ServerFlags } from '../../entities/entity.js';
 import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak1, FRAME_crattak3, FRAME_crattak9, FRAME_wave01,
   FRAME_wave08 } from '../../entities/player_anim.js';
 import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
 import { fire_bfg } from '../../entities/bfg.js';
+import { fire_tracker } from '../../entities/tracker.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
 import { MulticastType } from '../../imports.js';
@@ -645,6 +647,45 @@ export function weapon_railgun_fire(ent: Entity, sys: EntitySystem): void {
 
 export function Weapon_Railgun(ent: Entity, sys: EntitySystem): void {
   Weapon_Generic(ent, 3, 18, 56, 61, [56], [4], (e) => weapon_railgun_fire(e, sys), sys);
+}
+
+// ======================================================================
+// DISRUPTOR (rogue p_rogue_weapon.cpp)
+
+export function weapon_tracker_fire(self: Entity, sys: EntitySystem): void {
+  // PMM - felt a little high at 25
+  let damage = sys.deathmatch ? 45 : 135;
+  if (fireState.is_quad) damage *= fireState.damage_multiplier; // pgm
+
+  const mins = { x: -16, y: -16, z: -16 };
+  const maxs = { x: 16, y: 16, z: 16 };
+  const { start, dir } = projectSource(self, self.client!.v_angle ?? self.angles, { x: 24, y: 8, z: -8 }, sys);
+  const end = { x: f(start.x + f(dir.x * 8192)), y: f(start.y + f(dir.y * 8192)), z: f(start.z + f(dir.z * 8192)) };
+  let enemy: Entity | null = null;
+  // PMM - doing two traces .. one point and one box
+  let mask = MASK_PROJECTILE;
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (sys.coop) mask &= ~CONTENTS_PLAYER;
+  const target = (tr: { ent?: Entity | null }) => {
+    const e = tr.ent;
+    if (e && (e.svflags & ServerFlags.Monster || e.client || e.flags & EntityFlags.Damageable) && e.health > 0) enemy = e;
+  };
+  let tr = sys.trace(start, null, null, end, self, mask);
+  if (tr.ent && tr.ent !== sys.world) target(tr);
+  else {
+    tr = sys.trace(start, mins, maxs, end, self, mask);
+    if (tr.ent && tr.ent !== sys.world) target(tr);
+  }
+
+  P_AddWeaponKick(self, scaled(vForward(self), -2), { x: -1, y: 0, z: 0 }, sys);
+  fire_tracker(self, start, dir, damage, 1000, enemy, sys);
+  muzzleflash(self, MZ_TRACKER, sys);
+  PlayerNoise(self, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(self, sys);
+}
+
+export function Weapon_Disintegrator(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 4, 9, 29, 34, [14, 19, 23], [5], (e) => weapon_tracker_fire(e, sys), sys);
 }
 
 // ======================================================================

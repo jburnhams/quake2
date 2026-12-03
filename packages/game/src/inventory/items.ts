@@ -8,7 +8,7 @@ import { Entity } from '../entities/entity.js';
 import { EntitySystem } from '../entities/system.js';
 import {
     Weapon_BFG, Weapon_Blaster, Weapon_Chaingun, Weapon_Grenade, Weapon_GrenadeLauncher, Weapon_HyperBlaster, Weapon_Machinegun,
-    Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun,
+    Weapon_Disintegrator, Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun,
 } from '../combat/weapons/p_weapon.js';
 import { Weapon_ChainFist } from '../combat/weapons/chainfist.js';
 import { Trap_Think } from '../combat/weapons/trap.js';
@@ -234,6 +234,17 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 50,
         pickupAmmo: 50,
         fireRate: 0.1,
+    },
+    'weapon_disintegrator': {
+        type: 'weapon',
+        id: 'weapon_disintegrator',
+        name: 'Disruptor',
+        weaponId: WeaponId.Disruptor,
+        ammoType: AmmoType.Disruptor,
+        initialAmmo: 15,
+        pickupAmmo: 15,
+        fireRate: 1,
+        think: Weapon_Disintegrator,
     },
     'weapon_proxlauncher': {
         type: 'weapon',

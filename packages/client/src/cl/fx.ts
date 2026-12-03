@@ -11,9 +11,11 @@
  * The particle list is the C's: new particles go on the head of the active list and CL_AddParticles
  * walks it from the head, so the refdef lists them in the order the C does.
  *
- * Not ported: the Rogue mission pack's effects in cl_newfx.c (tracker, heat beam, steam, widow and
- * nuke effects, the second blaster's particles, lightning) and its sustained effects. They throw, so
- * a demo that needs them fails loudly instead of drawing nothing.
+ * Of the Rogue mission pack's effects in cl_newfx.c, the disruptor's (CL_TrackerTrail,
+ * CL_Tracker_Shell, TE_TRACKER_EXPLOSION's CL_ColorFlash and CL_ColorExplosionParticles), the second
+ * blaster's trail and the tag token's are ported, since the rerelease's base game has the disruptor.
+ * The rest (heat beam, steam, widow and nuke effects, lightning, flechettes) and its sustained
+ * effects are not. They throw, so a demo that needs them fails loudly instead of drawing nothing.
  */
 import { ANORMS } from '@quake2ts/shared';
 import * as d from './defs.js';
@@ -25,6 +27,25 @@ import {
 import type { EntityState, RefEntity } from './client.js';
 
 export const PARTICLE_GRAVITY = 40;
+
+/** cl_newfx.c's vectoangles2: vectoangles with the pitch of a level vector fixed (in floats). */
+function vectoangles2(v: Vec3): Vec3 {
+  let yaw: number;
+  let pitch: number;
+  if (v[1] === 0 && v[0] === 0) {
+    yaw = 0;
+    pitch = v[2] > 0 ? 90 : 270;
+  } else {
+    if (v[0]) yaw = f((Math.atan2(v[1], v[0]) * 180) / Math.PI);
+    else if (v[1] > 0) yaw = 90;
+    else yaw = 270;
+    if (yaw < 0) yaw = f(yaw + 360);
+    const forward = f(Math.sqrt(f(f(v[0] * v[0]) + f(v[1] * v[1]))));
+    pitch = f((Math.atan2(v[2], forward) * 180) / Math.PI);
+    if (pitch < 0) pitch = f(pitch + 360);
+  }
+  return [-pitch, yaw, 0];
+}
 export const INSTANT_PARTICLE = -10000.0;
 const MAX_EXPLOSIONS = 32;
 const MAX_BEAMS = 32;
@@ -622,6 +643,114 @@ export class ClientEffects {
     }
   }
 
+  // ------------------------------------------------------------------ the Rogue mission pack's (cl_newfx.c)
+
+  /** CL_TrackerTrail: the disruptor ball's corkscrew, a ring of black specks that rise as they fade. */
+  trackerTrail(start: Vec3, end: Vec3, particleColor: number): void {
+    const vec = vectorSubtract(end, start);
+    let len = vectorNormalize(vec);
+    const { forward, up } = angleVectors(vectoangles2(vec));
+    const move: Vec3 = [...start];
+    const step = vectorScale(vec, 3);
+    while (len > 0) {
+      len = f(len - 3);
+      const p = this.alloc();
+      if (!p) return;
+      p.alpha = 1.0;
+      p.alphavel = -2.0;
+      p.color = particleColor;
+      const dist = dot(move, forward);
+      p.org = vectorMA(move, f(8 * Math.cos(dist)), up);
+      p.vel = [0, 0, 5];
+      p.accel = [0, 0, 0];
+      this.step(move, step);
+    }
+  }
+
+  /** CL_BlasterTrail2: the Rogue blaster's green trail. */
+  blasterTrail2(start: Vec3, end: Vec3): void {
+    const { r } = this;
+    const { move, vec } = this.trail(start, end, 5);
+    let { len } = this.trail(start, end, 5);
+    while (len > 0) {
+      len = f(len - 5);
+      const p = this.alloc();
+      if (!p) return;
+      p.alpha = 1.0;
+      p.alphavel = f(-1.0 / (0.3 + r.frand() * 0.2));
+      p.color = 0xd0;
+      for (let j = 0; j < 3; j++) {
+        p.org[j] = f(move[j] + r.crand());
+        p.vel[j] = f(r.crand() * 5);
+        p.accel[j] = 0;
+      }
+      this.step(move, vec);
+    }
+  }
+
+  /** CL_TagTrail: the tag token's trail (while len >= 0, one more than the others). */
+  tagTrail(start: Vec3, end: Vec3, color: number): void {
+    const { r } = this;
+    const { move, vec } = this.trail(start, end, 5);
+    let { len } = this.trail(start, end, 5);
+    while (len >= 0) {
+      len = f(len - 5);
+      const p = this.alloc();
+      if (!p) return;
+      p.alpha = 1.0;
+      p.alphavel = f(-1.0 / (0.8 + r.frand() * 0.2));
+      p.color = f(color);
+      for (let j = 0; j < 3; j++) {
+        p.org[j] = f(move[j] + f(r.crand() * 16));
+        p.vel[j] = f(r.crand() * 5);
+        p.accel[j] = 0;
+      }
+      this.step(move, vec);
+    }
+  }
+
+  /** CL_Tracker_Shell: 300 specks on a sphere of 40 around something the tracker is eating, for one frame. */
+  trackerShell(origin: Vec3): void {
+    const { r } = this;
+    for (let i = 0; i < 300; i++) {
+      const p = this.alloc();
+      if (!p) return;
+      p.alpha = 1.0;
+      p.alphavel = INSTANT_PARTICLE;
+      p.color = 0;
+      const dir: Vec3 = [f(r.crand()), f(r.crand()), f(r.crand())];
+      vectorNormalize(dir);
+      p.org = vectorMA(origin, 40, dir);
+    }
+  }
+
+  /** CL_ColorFlash, as ref_gl sees it (the software renderer's negation does not apply). */
+  colorFlash(pos: Vec3, ent: number, intensity: number, red: number, green: number, blue: number): void {
+    const dl = this.allocDlight(ent);
+    dl.origin = [...pos];
+    dl.radius = intensity;
+    dl.minlight = 250;
+    dl.die = f(this.host.time + 100);
+    this.setColor(dl, red, green, blue);
+  }
+
+  /** CL_ColorExplosionParticles: 128 particles of color + rand() % run, thrown out and falling. */
+  colorExplosionParticles(org: Vec3, color: number, run: number): void {
+    const { r } = this;
+    for (let i = 0; i < 128; i++) {
+      const p = this.alloc();
+      if (!p) return;
+      p.color = color + (r.rand() % run);
+      for (let j = 0; j < 3; j++) {
+        p.org[j] = f(org[j] + ((r.rand() % 32) - 16));
+        p.vel[j] = (r.rand() % 256) - 128;
+      }
+      p.accel = [0, 0, -PARTICLE_GRAVITY];
+      p.alpha = 1.0;
+      p.alphavel = f(-0.4 / (0.6 + r.frand() * 0.2));
+    }
+  }
+
   /** CL_FlagTrail: a carried CTF flag. */
   flagTrail(start: Vec3, end: Vec3, color: number): void {
     const { r } = this;
@@ -1035,9 +1164,13 @@ export class ClientEffects {
       light(200, 1, 1, 0);
     } else if (effects & d.EF_BLASTER) {
       // EF_BLASTER | EF_TRACKER is the Rogue blaster's
-      if (effects & d.EF_TRACKER) rogue('CL_BlasterTrail2');
-      this.blasterTrail(cent.lerp_origin, ent.origin);
-      light(200, 1, 1, 0);
+      if (effects & d.EF_TRACKER) {
+        this.blasterTrail2(cent.lerp_origin, ent.origin);
+        light(200, 0, 1, 0);
+      } else {
+        this.blasterTrail(cent.lerp_origin, ent.origin);
+        light(200, 1, 1, 0);
+      }
     } else if (effects & d.EF_HYPERBLASTER) {
       if (effects & d.EF_TRACKER) light(200, 0, 1, 0);
       else light(200, 1, 1, 0);
@@ -1068,17 +1201,20 @@ export class ClientEffects {
       this.flagTrail(cent.lerp_origin, ent.origin, 115);
       light(225, 0.1, 0.1, 1);
     } else if (effects & d.EF_TAGTRAIL) {
-      rogue('CL_TagTrail');
+      this.tagTrail(cent.lerp_origin, ent.origin, 220);
+      light(225, 1.0, 1.0, 0.0);
     } else if (effects & d.EF_TRACKERTRAIL) {
       if (effects & d.EF_TRACKER) {
         // 50 + (500 * (sin(cl.time/500.0) + 1.0)), in doubles, into a float
         const intensity = f(50 + 500 * (Math.sin(host.time / 500.0) + 1.0));
         light(intensity, -1.0, -1.0, -1.0);
       } else {
-        rogue('CL_Tracker_Shell');
+        this.trackerShell(cent.lerp_origin);
+        light(155, -1.0, -1.0, -1.0);
       }
     } else if (effects & d.EF_TRACKER) {
-      rogue('CL_TrackerTrail');
+      this.trackerTrail(cent.lerp_origin, ent.origin, 0);
+      light(200, -1, -1, -1);
     } else if (effects & d.EF_GREENGIB) {
       this.diminishingTrail(cent.lerp_origin, ent.origin, cent, effects);
     } else if (effects & d.EF_IONRIPPER) {
@@ -1371,7 +1507,13 @@ export class ClientEffects {
       case t.TE_BLASTER2: case t.TE_FLECHETTE: case t.TE_LIGHTNING: case t.TE_DEBUGTRAIL: case t.TE_FLASHLIGHT:
       case t.TE_FORCEWALL: case t.TE_HEATBEAM: case t.TE_MONSTER_HEATBEAM: case t.TE_HEATBEAM_SPARKS:
       case t.TE_HEATBEAM_STEAM: case t.TE_STEAM: case t.TE_BUBBLETRAIL2: case t.TE_CHAINFIST_SMOKE:
-      case t.TE_TRACKER_EXPLOSION: case t.TE_WIDOWBEAMOUT: case t.TE_NUKEBLAST: case t.TE_WIDOWSPLASH:
+      case t.TE_TRACKER_EXPLOSION:
+        this.colorFlash(pos, 0, 150, -1, -1, -1);
+        this.colorExplosionParticles(pos, 0, 1);
+        sound(pos, 'weapons/disrupthit.wav');
+        break;
+
+      case t.TE_WIDOWBEAMOUT: case t.TE_NUKEBLAST: case t.TE_WIDOWSPLASH:
         rogue(`temp entity ${type}`);
         break;
 
