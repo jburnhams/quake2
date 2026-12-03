@@ -238,7 +238,7 @@ function useTargetGravity(self: Entity, other: Entity | null, activator: Entity 
 
 // target_soundfx implementation
 function updateTargetSoundfx(self: Entity, context: any) {
-    context.entities.imports.positioned_sound(self.origin, self, 2, self.noise_index, self.volume, self.attenuation, 0);
+    context.entities.imports.positioned_sound?.(self.origin, self, 2, self.noise_index, self.volume, self.attenuation, 0);
 }
 
 function useTargetSoundfx(self: Entity, other: Entity | null, activator: Entity | null, context: any) {

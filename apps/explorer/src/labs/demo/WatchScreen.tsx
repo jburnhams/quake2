@@ -7,8 +7,10 @@
 // player (LabPlayer). The camera rides the player's eyes or circles them from behind; either way a
 // drag looks round on top of where the recording looks, and 0 gives the view back. The camera, the
 // file and the moment (`t`, in tenths, written when playback stops) are in the URL, so a link opens
-// on the same shot. Not drawn yet: muzzle flashes, explosions and other temporary effects, and the
-// player's own model (the demo keeps players/ outside its PAK), which is a box here.
+// on the same shot. The recording's sound plays with it (sound.ts), from where the recorded player
+// stood, once a press on the page has let it make sound; Mute is beside the camera. Not drawn yet:
+// muzzle flashes, explosions and other temporary effects, and the player's own model (the demo keeps
+// players/ outside its PAK), which is a box here.
 import * as React from 'react';
 import {
   ChoiceGroup,
@@ -24,6 +26,7 @@ import {
   Skeleton,
   Split,
   TextLink,
+  Toggle,
   Workspace,
   format,
   useLoad,
@@ -32,11 +35,13 @@ import {
   type Load,
 } from 'strata-react';
 import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
+import { VolumeX } from 'lucide-react';
 import { useDemoPak, useLibrary } from '../../library/context';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
 import { worldFromMap, type LabWorld } from '../world';
+import { DemoAudio } from './sound';
 import { FRAME_SECONDS, readDemo, viewAt, type DemoTimeline } from './timeline';
 
 export const WATCH_PATH = '/watch';
@@ -96,6 +101,7 @@ export function WatchScreen() {
   const [path, setPath] = useSearchParam<string>('demo', { default: DEFAULT_DEMO });
   const [camera, setCamera] = useSearchParam<WatchCamera>('camera', { default: 'eyes', parse: parseCamera });
   const watched = useWatched(path);
+  const [muted, setMuted] = React.useState(false);
   const choices = files.includes(path) ? files : [path, ...files];
 
   return (
@@ -122,6 +128,7 @@ export function WatchScreen() {
                 </NativeSelect>
               </Field>
               <ChoiceGroup legend="Camera" name="camera" value={camera} onChange={(v) => setCamera(v as WatchCamera)} choices={CAMERAS} />
+              <Toggle className="justify-self-start" label="Mute" icon={VolumeX} pressed={muted} onChange={setMuted} />
               {watched.status === 'ready' && watched.data ? <Facts demo={watched.data.demo} /> : null}
             </div>
           </Pane>
@@ -139,7 +146,7 @@ export function WatchScreen() {
                 </EmptyState>
               }
             >
-              {(w) => <Player key={path} watched={w!} camera={camera} />}
+              {(w) => <Player key={path} watched={w!} camera={camera} muted={muted} />}
             </DataView>
           </Pane>
         </Split>
@@ -164,8 +171,16 @@ function Facts({ demo }: { demo: DemoTimeline }) {
 
 const parseTenths = (raw: string) => (/^\d+$/.test(raw) ? raw : undefined);
 
-function Player({ watched, camera }: { watched: Watched; camera: WatchCamera }) {
+function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCamera; muted: boolean }) {
   const { demo, map, world } = watched;
+  const { library } = useLibrary();
+  const [audio, setAudio] = React.useState<DemoAudio | null>(null);
+  React.useEffect(() => {
+    const made = DemoAudio.create(library.vfs, demo);
+    setAudio(made);
+    return () => made?.close();
+  }, [library, demo]);
+  React.useEffect(() => audio?.setMuted(muted), [audio, muted]);
   const [moment, setMoment] = useSearchParam<string>('t', { default: '0', parse: parseTenths });
   const clock = useLabClock({
     duration: demo.duration,
@@ -173,6 +188,7 @@ function Player({ watched, camera }: { watched: Watched; camera: WatchCamera }) 
     held: { time: Number(moment) / 10, set: (t) => setMoment(String(Math.round(t * 10))) },
   });
   const view = React.useMemo(() => viewAt(demo, clock.time), [demo, clock.time]);
+  React.useEffect(() => audio?.at(clock.time, clock.playing, view), [audio, clock.time, clock.playing, view]);
   const eyes = camera === 'eyes';
 
   const entities = React.useMemo<LabEntities>(
@@ -204,7 +220,8 @@ function Player({ watched, camera }: { watched: Watched; camera: WatchCamera }) 
   const units = (n: number, unit: string) => `${format.integer.format(Math.round(n))} ${unit}`;
 
   return (
-    <div className="grid gap-4 p-4">
+    // a browser lets the page make sound only after a press on it: the first one (play, most often) does
+    <div className="grid gap-4 p-4" onPointerDownCapture={() => audio?.resume()} onKeyDownCapture={() => audio?.resume()}>
       <LabScene
         label="The recording in 3D"
         shows={eyes ? `${demo.mapName} through the recorded player's eyes.` : `${demo.mapName} from behind the recorded player, whose box is amber.`}

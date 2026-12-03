@@ -36,6 +36,26 @@ describe.skipIf(!existsSync(FULL_PAK))('q2demo1.dm2', () => {
     expect(demo.lightStyles.find(([s]) => s === 0)?.[1]).toBe('m');
   });
 
+  it('keeps what the recording heard, by name, at the time of its frame', () => {
+    const { sounds } = demo;
+    expect(sounds.length).toBeGreaterThan(50);
+    for (let i = 1; i < sounds.length; i++) expect(sounds[i]!.time).toBeGreaterThanOrEqual(sounds[i - 1]!.time);
+    for (const s of sounds) {
+      expect(s.name).toMatch(/^\*?[\w/]+\.wav$/);
+      expect(s.time).toBeLessThanOrEqual(demo.duration);
+    }
+    // the recorded player's own shots, which the client plays for each muzzle flash, follow them
+    const own = sounds.filter((s) => s.entity === demo.viewer && s.name.startsWith('weapons/'));
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((s) => s.origin === null)).toBe(true);
+    expect(own.some((s) => s.name === 'weapons/shotgf1b.wav' && s.channel === 1)).toBe(true); // CHAN_WEAPON
+    // and what the server sent comes with where it was
+    expect(sounds.some((s) => s.origin !== null && !s.name.startsWith('weapons/'))).toBe(true);
+    // a loop sound's index names a sound
+    const looping = demo.frames.flatMap((f) => [...f.entities.values()]).find((e) => e.sound);
+    expect(looping && demo.soundName(looping.sound)).toMatch(/\.wav$/);
+  });
+
   it('does not lerp the view across a jump of more than 256 units', () => {
     const i = demo.frames.findIndex((f, n) => n > 0 && Math.abs(f.player.origin.x - demo.frames[n - 1]!.player.origin.x) > 256);
     if (i < 0) return; // this recording has no teleport; the rule is CL_CalcViewValues'

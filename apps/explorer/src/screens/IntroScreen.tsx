@@ -47,7 +47,7 @@ export function IntroScreen() {
             </li>
             <li>Collision is ported line for line and checked against the original C code's own traces.</li>
             <li>The renderer draws demo1 textured and lit in both WebGL and WebGPU, and the two agree to within a fraction of a percent.</li>
-            <li>Not there yet: drawing doors, lifts, monsters, items and your weapon as you play, sound, the status bar, sky, and the levels after the first.</li>
+            <li>Not there yet: the status bar, sky, and the levels after the first.</li>
           </ul>
         </section>
 
