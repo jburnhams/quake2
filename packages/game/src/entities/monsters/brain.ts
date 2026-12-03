@@ -307,7 +307,7 @@ function brain_duck_up(self: Entity): void {
 function brain_dodge(self: Entity, attacker: Entity, eta: number, context: EntitySystem): void {
   if (context.rng.frandom() > 0.25) return;
   if (!self.enemy) self.enemy = attacker;
-  self.monsterinfo.pausetime = self.timestamp + eta + 0.5;
+  self.monsterinfo.pausetime = context.timeSeconds + eta + 0.5;
   self.monsterinfo.current_move = duck_move;
 }
 
@@ -590,7 +590,7 @@ function brain_pain(self: Entity, other: Entity | null, kick: number, damage: nu
     return;
   }
 
-  self.pain_debounce_time = self.timestamp + 3;
+  self.pain_debounce_time = context.timeSeconds + 3;
 
   const r = context.rng.frandom();
   if (r < 0.33) {

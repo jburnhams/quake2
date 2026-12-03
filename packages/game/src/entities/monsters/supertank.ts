@@ -328,7 +328,7 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
     }
 
     if (context.entities.timeSeconds < (self.pain_finished_time || 0)) return;
-    self.pain_finished_time = self.timestamp + 3.0;
+    self.pain_finished_time = context.entities.timeSeconds + 3.0;
 
     // Don't pain if firing rockets (Attak2 frames 1-14? approx)
     // Check frame number vs absolute, assuming current_move

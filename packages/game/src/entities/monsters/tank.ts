@@ -557,7 +557,9 @@ function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | n
   if (!self.style) {
     self.style = 1;
     const { right: rgt, up } = fAngleVectors(self.angles);
-    const arm_gib = ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys)!;
+    const arm_gib = ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys);
+    // ThrowGib gives up inside solid; the C dereferences it anyway and would crash
+    if (arm_gib) {
     arm_gib.origin = fadd(fadd(self.origin, fscale(rgt, -16)), fscale(up, 23));
     arm_gib.old_origin = { ...arm_gib.origin };
     const ax = f(sys.rng.crandom() * 15);
@@ -567,6 +569,7 @@ function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | n
     arm_gib.angles = { ...self.angles, z: -90 };
     arm_gib.skin = Math.trunc(arm_gib.skin / 2);
     sys.linkentity(arm_gib);
+    }
   }
 
   // regular death

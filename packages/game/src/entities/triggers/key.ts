@@ -17,7 +17,8 @@ function triggerKeyUse(self: Entity, activator: Entity | null, sys: EntitySystem
   if (!activator?.client) return;
 
   const keys = activator.client.inventory.keys as Set<KeyId>;
-  const key = self.item as KeyId;
+  // the port stores the coloured keys as key_blue..key_yellow, where the game's classnames are key_blue_key
+  const key = self.item.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1') as KeyId;
   if (!keys.has(key)) {
     if (sys.timeSeconds < self.touch_debounce_time) return;
     self.touch_debounce_time = sys.timeSeconds + 5;

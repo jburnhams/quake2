@@ -212,7 +212,7 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     self.think = monsterThinkFor(context.entities);
 
     turret_stand(self);
-    self.nextthink = self.timestamp + MONSTER_TICK;
+    self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 }
 
 export function registerTurretSpawns(registry: SpawnRegistry): void {

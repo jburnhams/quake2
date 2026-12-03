@@ -116,8 +116,12 @@ describe.each(cases)('$classname', (c) => {
     const { entities, spawned, run } = floorWorld(lump());
     const m = spawned[0]!;
     run(0.1);
+    const before = entities.findByClassname('gib').length;
     hurt(m, c.health - c.gibHealth + 10, entities);
     run(0.025);
-    expect(m.deadflag).toBe(DeadFlag.Dead);
+    // ThrowGibs: the pieces fly off, and the monster itself becomes its head (GIB_HEAD)
+    expect(entities.findByClassname('gib').length).toBeGreaterThan(before + 1);
+    expect(m.classname).toBe('gib');
+    expect(m.model).toMatch(/head|gibs/);
   });
 });

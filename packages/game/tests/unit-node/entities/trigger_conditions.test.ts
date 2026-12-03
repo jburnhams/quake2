@@ -139,6 +139,27 @@ describe('Trigger Conditions', () => {
       expect(keys.has('key_pass')).toBe(false);
     });
 
+    it('takes a coloured key, which the inventory stores without its _key suffix', () => {
+      const spawnFn = registry.get('trigger_key')!;
+      const trigger = sys.spawn();
+      trigger.classname = 'trigger_key';
+      trigger.target = 'blue_door';
+      spawnFn(trigger, { entities: sys, keyValues: { item: 'key_blue_key' }, warn: warnSpy, free: vi.fn(), health_multiplier: 1 });
+      const target = sys.spawn();
+      target.targetname = 'blue_door';
+      target.use = vi.fn();
+      sys.finalizeSpawn(target);
+      const player = sys.spawn();
+      Object.assign(player, createPlayerEntityFactory());
+      const keys = new Set<string>(['key_blue']);
+      player.client = { inventory: { keys } } as any;
+
+      trigger.use!(trigger, player, player);
+
+      expect(target.use).toHaveBeenCalled();
+      expect(keys.has('key_blue')).toBe(false);
+    });
+
     it('should warn if spawned without item key', () => {
       const spawnFn = registry.get('trigger_key')!;
       const trigger = sys.spawn();

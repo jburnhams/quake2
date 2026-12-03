@@ -173,7 +173,7 @@ function flipper_pain(self: Entity, other: Entity | null, kick: number, damage: 
     return;
   }
 
-  self.pain_debounce_time = self.timestamp + 3;
+  self.pain_debounce_time = context.timeSeconds + 3;
 
   if (context.rng.frandom() < 0.5) {
     context.engine.sound?.(self, 0, 'flipper/flppain1.wav', 1, 1, 0);
@@ -301,7 +301,7 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
   context.entities.linkentity(self);
 
   flipper_stand(self);
-  self.nextthink = self.timestamp + MONSTER_TICK;
+  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 }
 
 export function registerFlipperSpawns(registry: SpawnRegistry): void {
