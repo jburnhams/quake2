@@ -73,7 +73,8 @@ export function tempEntityMessage(effect: { type: number; pos: Vec; pos2?: Vec; 
   return {
     type: effect.type,
     pos: v3(effect.pos),
-    pos2: v3(effect.pos2 ?? zero),
+    // TE_BLUEHYPERBLASTER's second vector is a point for CL_ParseTEnt (protocol 32 on), a direction for LocalHost
+    pos2: v3(effect.pos2 ?? (effect.type === BLUEHYPERBLASTER ? effect.dir : undefined) ?? zero),
     dir: v3(effect.dir ?? zero),
     cnt: effect.cnt,
     color: effect.color,
@@ -87,6 +88,7 @@ const RF_TRANSLUCENT = 32;
 const RF_BEAM = 128;
 const EV_OTHER_TELEPORT = 7;
 const MAX_PARTICLES = 4096;
+const BLUEHYPERBLASTER = 27;
 
 export class PlayScene {
   /** MD2s loaded so far by name, and every model name already asked for. */
@@ -136,6 +138,17 @@ export class PlayScene {
       this.fxModels.push(name);
       return name;
     });
+  }
+
+  /**
+   * A new map (`map`, a restart): game time starts again, so what the effects hold (particles,
+   * explosions, lights, trails) and what the old map left queued are cleared, as CL_ClearState does.
+   */
+  reset(): void {
+    this.fx.clear();
+    this.centities.clear();
+    this.host.takeEffects();
+    this.host.takeEntityEvents();
   }
 
   /** The MD2 names the game (CS_MODELS grows as it precaches) and the effects have named since the last call, for the caller to load into `models`. */

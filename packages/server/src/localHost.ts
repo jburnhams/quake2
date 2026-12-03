@@ -180,6 +180,7 @@ export class LocalHost {
     this.serverCommands.length = 0;
     this.effects = [];
     this.soundEvents = [];
+    this.entityEvents = [];
     this.frameNumber = 0;
     this.timeMs = 0;
     this.sentFrame = false;

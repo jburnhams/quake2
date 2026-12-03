@@ -219,6 +219,7 @@ export class GameSession {
   restart(): void {
     this.audio?.stopAll();
     this.host.command(`map ${this.options.map ?? 'demo1'}`);
+    this.scene.reset();
     this.yaw = this.host.player?.angles.y ?? 0;
     this.pitch = 0;
   }

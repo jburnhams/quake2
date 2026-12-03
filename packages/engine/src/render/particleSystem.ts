@@ -165,6 +165,7 @@ export class ParticleSystem {
 
   killAll(): void {
     this.alive.fill(0);
+    this.searchFrom = 0;
   }
 
   aliveCount(): number {
@@ -293,9 +294,18 @@ export class ParticleSystem {
     return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), batches };
   }
 
+  /**
+   * Where the search for a free slot starts: after the last slot taken, so refilling the system
+   * (killAll, then a spawn for each particle a client drew) is linear, not quadratic.
+   */
+  private searchFrom = 0;
+
   private findFreeSlot(): number {
-    for (let i = 0; i < this.maxParticles; i += 1) {
+    const n = this.maxParticles;
+    for (let k = 0; k < n; k += 1) {
+      const i = (this.searchFrom + k) % n;
       if (!this.alive[i]) {
+        this.searchFrom = (i + 1) % n;
         return i;
       }
     }
