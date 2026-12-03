@@ -14,6 +14,7 @@ import {
     MZ_IONRIPPER, MZ_PHALANX, MZ_PHALANX2
 } from '@quake2ts/shared';
 import { T_Damage, T_RadiusDamage } from '../damage.js';
+import { fireState } from './runThink.js';
 import { DamageFlags } from '../damageFlags.js';
 import { DamageMod } from '../damageMods.js';
 import { MulticastType } from '../../imports.js';
@@ -44,7 +45,7 @@ export function firePlasmaBeam(game: GameExports, player: Entity, inventory: Pla
 
     inventory.ammo.counts[AmmoType.Cells]--;
 
-    const damage = 15; // Base damage
+    const damage = 15 * fireState.damage_multiplier; // Base damage, times the quad (P_DamageModifier)
     const kick = 2; // Kickback
 
     const end = addVec3(start, scaleVec3(forward, 8192));
@@ -91,7 +92,7 @@ export function fireIonRipper(game: GameExports, player: Entity, inventory: Play
         return;
     }
 
-    const damage = game.deathmatch ? 30 : 50;
+    const damage = fireState.damage_multiplier * (game.deathmatch ? 30 : 50);
 
     // Spread: tempang[YAW] += crandom();
     // We need to calculate start and forward here.
@@ -131,7 +132,7 @@ export function firePhalanx(game: GameExports, player: Entity, inventory: Player
 
     inventory.ammo.counts[AmmoType.MagSlugs]--;
 
-    const damage = game.random.irandomRange(70, 80);
+    const damage = fireState.damage_multiplier * (game.random.irandomRange(70, 80));
     const speed = 725; // 700 in my previous reading? C++ says 725.
 
     let yawOffset = 0;
@@ -146,7 +147,8 @@ export function firePhalanx(game: GameExports, player: Entity, inventory: Player
         flash = MZ_PHALANX2;
     } else {
         yawOffset = 1.5;
-        frameRadiusDamage = 120;
+        // the quad multiplies the splash too, on this frame only (frame 8 resets it to 30)
+        frameRadiusDamage = 120 * fireState.damage_multiplier;
         flash = MZ_PHALANX;
     }
 
@@ -179,7 +181,7 @@ export function fireEtfRifle(game: GameExports, player: Entity, inventory: Playe
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, MZ_MACHINEGUN); // Placeholder
     applyKick(player, -1, 0, 0, game.entities.timeSeconds);
 
-    const damage = 10;
+    const damage = fireState.damage_multiplier * (10);
     const speed = 900;
 
     createFlechette(game.entities, player, start, forward, damage, speed);

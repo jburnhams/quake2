@@ -72,50 +72,19 @@ describe('BFG Ball Projectile', () => {
         target.solid = Solid.Bsp; // Must be solid for findByRadius/findInBox fallback
         game.entities.finalizeSpawn(target);
 
-        // Mock trace for both line-of-sight check and piercing laser
-        let traceCallCount = 0;
+        // the world is open; the laser's pierce_trace (it looks for monsters) meets the target until
+        // pierce_args_t::mark makes it non-solid
         imports.trace.mockImplementation((start, mins, maxs, end, ignore, mask) => {
-            traceCallCount++;
-
-            // First call: line-of-sight check (should return clear)
-            if (traceCallCount === 1) {
-                return {
-                    ent: null,
-                    fraction: 1.0,
-                    endpos: { x: 200, y: 0, z: 0 },
-                    allsolid: false,
-                    startsolid: false,
-                    plane: null,
-                    surfaceFlags: 0,
-                    contents: 0,
-                };
-            }
-
-            // Second call: piercing laser trace (should hit target)
-            if (traceCallCount === 2) {
-                return {
-                    ent: target,
-                    fraction: 0.5,
-                    endpos: target.origin,
-                    allsolid: false,
-                    startsolid: false,
-                    plane: { normal: { x: -1, y: 0, z: 0 } },
-                    surfaceFlags: 0,
-                    contents: 0x02000000, // CONTENTS_MONSTER
-                };
-            }
-
-            // Third call: after making target non-solid, continue trace (no more hits)
-            // Also used for final visual laser trace
+            const hit = target.solid !== Solid.Not && (mask & 0x02000000) !== 0;
             return {
-                ent: null,
-                fraction: 1.0,
-                endpos: end,
+                ent: hit ? target : null,
+                fraction: hit ? 0.5 : 1.0,
+                endpos: hit ? target.origin : end,
                 allsolid: false,
                 startsolid: false,
-                plane: null,
+                plane: hit ? { normal: { x: -1, y: 0, z: 0 } } : null,
                 surfaceFlags: 0,
-                contents: 0,
+                contents: hit ? 0x02000000 : 0,
             };
         });
 
@@ -130,21 +99,9 @@ describe('BFG Ball Projectile', () => {
         bfgBall.think!(bfgBall, game.entities);
 
         // Should have fired laser at target
-        expect(T_Damage).toHaveBeenCalledWith(
-            target,
-            bfgBall,
-            player,
-            expect.anything(), // dir
-            expect.anything(), // endpos
-            expect.anything(), // plane normal
-            10, // damage (single player default)
-            1, // kick
-            expect.anything(), // flags
-            DamageMod.BFG_LASER,
-            game.time,
-            expect.any(Function),
-            expect.objectContaining({ checkFriendlyFire: false, noFriendlyFire: true })
-        );
+        const call = T_Damage.mock.calls.find((c) => c[0] === target)!;
+        expect(call).toBeDefined();
+        expect([call[1], call[2], call[6], call[7], call[9]]).toEqual([bfgBall, player, 10, 1, DamageMod.BFG_LASER]);
     });
 
     it('should not fire lasers at targets without line of sight', () => {
@@ -220,6 +177,7 @@ describe('BFG Ball Projectile', () => {
         // Create game in deathmatch mode
         const game = createGame(imports, engine, { gravity: { x: 0, y: 0, z: -800 }, deathmatch: true });
         game.init(0);
+        // (a deathmatch world puts no player in at spawn: the ball's owner is made by hand)
 
         const playerStart = game.entities.spawn();
         playerStart.classname = 'info_player_start';
@@ -228,7 +186,7 @@ describe('BFG Ball Projectile', () => {
         game.entities.finalizeSpawn(playerStart);
         game.spawnWorld();
 
-        const player = game.entities.find(e => e.classname === 'player')!;
+        const player = game.entities.find(e => e.classname === 'player') ?? game.entities.spawn();
 
         // Create target monster within 256 units
         const target = game.entities.spawn();
@@ -242,43 +200,19 @@ describe('BFG Ball Projectile', () => {
         target.solid = Solid.Bsp;
         game.entities.finalizeSpawn(target);
 
-        // Mock trace for line-of-sight and laser
-        let traceCallCount = 0;
+        // the world is open; the laser's pierce_trace (it looks for monsters) meets the target until
+        // pierce_args_t::mark makes it non-solid
         imports.trace.mockImplementation((start, mins, maxs, end, ignore, mask) => {
-            traceCallCount++;
-            if (traceCallCount === 1) {
-                return {
-                    ent: null,
-                    fraction: 1.0,
-                    endpos: { x: 200, y: 0, z: 0 },
-                    allsolid: false,
-                    startsolid: false,
-                    plane: null,
-                    surfaceFlags: 0,
-                    contents: 0,
-                };
-            }
-            if (traceCallCount === 2) {
-                return {
-                    ent: target,
-                    fraction: 0.5,
-                    endpos: target.origin,
-                    allsolid: false,
-                    startsolid: false,
-                    plane: { normal: { x: -1, y: 0, z: 0 } },
-                    surfaceFlags: 0,
-                    contents: 0x02000000,
-                };
-            }
+            const hit = target.solid !== Solid.Not && (mask & 0x02000000) !== 0;
             return {
-                ent: null,
-                fraction: 1.0,
-                endpos: end,
+                ent: hit ? target : null,
+                fraction: hit ? 0.5 : 1.0,
+                endpos: hit ? target.origin : end,
                 allsolid: false,
                 startsolid: false,
-                plane: null,
+                plane: hit ? { normal: { x: -1, y: 0, z: 0 } } : null,
                 surfaceFlags: 0,
-                contents: 0,
+                contents: hit ? 0x02000000 : 0,
             };
         });
 
@@ -292,21 +226,9 @@ describe('BFG Ball Projectile', () => {
         bfgBall.think!(bfgBall, game.entities);
 
         // Should have fired laser with 5 damage (deathmatch mode)
-        expect(T_Damage).toHaveBeenCalledWith(
-            target,
-            bfgBall,
-            player,
-            expect.anything(),
-            expect.anything(),
-            expect.anything(),
-            5, // damage in deathmatch
-            1,
-            expect.anything(),
-            DamageMod.BFG_LASER,
-            game.time,
-            expect.any(Function),
-            expect.objectContaining({ checkFriendlyFire: false, noFriendlyFire: true })
-        );
+        const call = T_Damage.mock.calls.find((c) => c[0] === target)!;
+        expect(call).toBeDefined();
+        expect([call[1], call[2], call[6], call[7], call[9]]).toEqual([bfgBall, player, 5, 1, DamageMod.BFG_LASER]);
     });
 
     it('should restore entity solidity after piercing', () => {

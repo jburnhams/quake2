@@ -9,116 +9,53 @@ import { WeaponStateEnum } from './state.js';
 import { Weapon_AnimationTime } from './common.js';
 import { WEAPON_ITEMS } from '../../inventory/items.js';
 import { P_ChangeWeaponAnimation, P_AssignClientSkinnum, MODELINDEX_PLAYER } from '../../player/view.js';
-import {
-    FRAME_GRENADE_IDLE_LAST,
-    FRAME_SHOTGUN_IDLE_LAST,
-    FRAME_SSHOTGUN_IDLE_LAST,
-    FRAME_MACHINEGUN_IDLE_LAST,
-    FRAME_CHAINGUN_IDLE_LAST,
-    FRAME_RAILGUN_IDLE_LAST,
-    FRAME_ROCKET_IDLE_LAST,
-    FRAME_HYPERBLASTER_IDLE_LAST,
-    FRAME_BFG_IDLE_LAST,
-    FRAME_GRENADELAUNCHER_IDLE_LAST,
-    FRAME_BLASTER_IDLE_LAST
-} from './frames.js';
-
-// TODO: This should be a cvar or config option
-let instantSwitch = false;
-
-export function setInstantSwitch(enabled: boolean) {
-    instantSwitch = enabled;
-}
+import type { EntitySystem } from '../../entities/system.js';
+import { PlayerButton } from '@quake2ts/shared';
+import { Weapon_RunThink } from './runThink.js';
+import { ITEMLIST } from '../../items/itemlist.js';
+import { itemOfWeapon } from '../../player/hud.js';
 
 /**
- * Helper to get the IDLE_LAST frame for the current weapon.
- * This is needed to start the deactivate sequence (usually IDLE_LAST + 1).
+ * ChangeWeapon. With a weapon, it is only asked for (newWeapon, as Use_Weapon does): the old weapon
+ * is put down by its think, which then calls ChangeWeapon to raise the new one.
  */
-function getWeaponIdleLastFrame(weaponId: WeaponId): number {
-    switch (weaponId) {
-        case WeaponId.HandGrenade: return FRAME_GRENADE_IDLE_LAST;
-        case WeaponId.Shotgun: return FRAME_SHOTGUN_IDLE_LAST;
-        case WeaponId.SuperShotgun: return FRAME_SSHOTGUN_IDLE_LAST;
-        case WeaponId.Machinegun: return FRAME_MACHINEGUN_IDLE_LAST;
-        case WeaponId.Chaingun: return FRAME_CHAINGUN_IDLE_LAST;
-        case WeaponId.Railgun: return FRAME_RAILGUN_IDLE_LAST;
-        case WeaponId.RocketLauncher: return FRAME_ROCKET_IDLE_LAST;
-        case WeaponId.HyperBlaster: return FRAME_HYPERBLASTER_IDLE_LAST;
-        case WeaponId.BFG10K: return FRAME_BFG_IDLE_LAST;
-        case WeaponId.GrenadeLauncher: return FRAME_GRENADELAUNCHER_IDLE_LAST;
-        case WeaponId.Blaster: return FRAME_BLASTER_IDLE_LAST;
-        default: return 0; // Should not happen for standard weapons, or fallback
-    }
-}
-
-/**
- * ChangeWeapon
- * Source: p_weapon.cpp:761-809
- */
-export function ChangeWeapon(ent: Entity, weaponId?: WeaponId, sys?: ChangeWeaponSystem) {
+export function ChangeWeapon(ent: Entity, weaponId?: WeaponId, sys?: EntitySystem) {
     if (!ent.client) return;
-
-    const client = ent.client;
-
     if (weaponId) {
-        // Queue the weapon switch
-        if (client.weaponstate === WeaponStateEnum.WEAPON_DROPPING) {
-            client.newWeapon = weaponId;
-            return;
-        }
-
-        if (client.weaponstate === WeaponStateEnum.WEAPON_READY || client.weaponstate === WeaponStateEnum.WEAPON_FIRING) {
-            client.newWeapon = weaponId;
-            client.weaponstate = WeaponStateEnum.WEAPON_DROPPING;
-
-            // Start deactivate sequence
-            // Usually starts after IDLE_LAST
-            if (client.inventory.currentWeapon) {
-                client.gun_frame = getWeaponIdleLastFrame(client.inventory.currentWeapon) + 1;
-            } else {
-                 client.gun_frame = 0;
-            }
-
-            if (instantSwitch) {
-                selectWeapon(client.inventory, weaponId);
-                client.weaponstate = WeaponStateEnum.WEAPON_READY;
-                client.weapon_think_time = 0;
-                client.newWeapon = undefined;
-            }
-            return;
-        }
-
-        // If activating, we could override? For now, ignore or queue.
-        // Original Q2 sometimes ignores if activating.
-        client.newWeapon = weaponId;
+        ent.client.newWeapon = weaponId;
         return;
     }
-
-    // No weaponId means finalize the switch (called from animation end)
-    if (client.newWeapon) finishChangeWeapon(ent, sys);
-}
-
-/** What ChangeWeapon needs of the game: model indexes and sounds. */
-export interface ChangeWeaponSystem {
-    modelIndex(model: string): number;
-    sound(e: Entity, ch: number, s: string, v: number, a: number, t: number): void;
+    finishChangeWeapon(ent, sys);
 }
 
 /**
  * ChangeWeapon (rerelease p_weapon.cpp): the old weapon is all the way down (or the player has
- * just been put in the server), so make newWeapon current: the view model, the raise from frame 0
- * and the body's pain3 animation. The weapon's think times carry on as they were.
+ * just been put in the server, or died), so make newWeapon current: the view model, the raise from
+ * frame 0 and the body's pain3 animation; with none (dead), no gun. A grenade held in the hand is
+ * dropped first. The weapon's think times carry on as they were.
  */
-export function finishChangeWeapon(ent: Entity, sys?: ChangeWeaponSystem) {
+export function finishChangeWeapon(ent: Entity, sys?: EntitySystem) {
     const client = ent.client;
     if (!client) return;
-    const current = client.inventory.currentWeapon;
-    if (current && client.newWeapon && client.newWeapon !== current) {
-        sys?.sound(ent, 1, 'weapons/change.wav', 1, 1, 0);
+
+    // [Paril-KEX]
+    if (ent.health > 0 && ((client.latched_buttons ?? 0) | client.buttons) & PlayerButton.Holster) return;
+
+    if (client.grenade_time) {
+        // force a weapon think to drop the held grenade
+        client.weapon_sound = 0;
+        if (sys) Weapon_RunThink(ent, sys);
+        client.grenade_time = 0;
     }
-    // pers.lastweapon = pers.weapon, for weaplast
-    if (client.pers) (client.pers as { lastweapon?: WeaponId }).lastweapon = current;
+
+    const current = client.inventory.currentWeapon;
+    if (current) {
+        if (client.pers) (client.pers as { lastweapon?: WeaponId }).lastweapon = current;
+        if (client.newWeapon && client.newWeapon !== current) sys?.sound(ent, 1, 'weapons/change.wav', 1, 1, 0);
+    }
+
     if (client.newWeapon) selectWeapon(client.inventory, client.newWeapon);
+    else client.inventory.currentWeapon = undefined;
     client.newWeapon = undefined;
     client.machinegun_shots = 0;
 
@@ -134,8 +71,8 @@ export function finishChangeWeapon(ent: Entity, sys?: ChangeWeaponSystem) {
     }
     client.weaponstate = WeaponStateEnum.WEAPON_ACTIVATING;
     client.gun_frame = 0;
-    const item = Object.values(WEAPON_ITEMS).find((w) => w.weaponId === weaponId);
-    client.gunindex = item?.viewModel && sys ? sys.modelIndex(item.viewModel) : 0;
+    const viewModel = ITEMLIST[itemOfWeapon(weaponId)]?.view_model;
+    client.gunindex = viewModel && sys ? sys.modelIndex(viewModel) : 0;
     client.gunskin = 0;
     client.weapon_sound = 0;
     P_ChangeWeaponAnimation(ent);

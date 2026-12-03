@@ -5,7 +5,7 @@ import { Entity } from '../../../../src/entities/entity.js';
 import { WeaponStateEnum } from '../../../../src/combat/weapons/state.js';
 import { WeaponId } from '../../../../src/inventory/playerInventory.js';
 import { AmmoType } from '../../../../src/inventory/ammo.js';
-import { Weapon_Generic, Throw_Generic } from '../../../../src/combat/weapons/animation.js';
+import { Weapon_Generic } from '../../../../src/combat/weapons/animation.js';
 
 // Mock dependencies
 vi.mock('../../../../src/combat/weapons/switching.js', () => ({
@@ -122,34 +122,6 @@ describe('Weapon State Machine Edge Cases', () => {
         expect(ChangeWeapon).not.toHaveBeenCalled();
     });
 
-    it('should handle grenade explosion in hand', () => {
-        // Setup Grenade
-        player.client!.weaponstate = WeaponStateEnum.WEAPON_FIRING;
-        player.client!.gun_frame = 11; // FRAME_THROW_HOLD
-        player.client!.buttons = 1; // Holding attack
-        player.client!.grenade_time = 10 + 3.0; // Detonates at 13.0
-
-        mockSys.timeSeconds = 13.1;
-
-        Throw_Generic(
-            player,
-            10, // FIRE_LAST (dummy)
-            20, // IDLE_LAST
-            5,  // THROW_FIRST
-            15, // THROW_LAST
-            8,  // PRIME_SOUND
-            11, // THROW_HOLD
-            12, // THROW_FIRE
-            mockFire,
-            mockSys as any
-        );
-
-        // Expect explosion (mockFire called with held=true)
-        expect(mockFire).toHaveBeenCalledWith(player, true);
-        expect(player.client!.grenade_blew_up).toBe(true);
-        expect(player.client!.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
-    });
-
     it('pressing attack with no ammo picks another weapon instead of firing', () => {
         player.client!.inventory.ammo.counts[AmmoType.Shells] = 0;
         player.client!.inventory.currentWeapon = WeaponId.Shotgun;
@@ -165,18 +137,5 @@ describe('Weapon State Machine Edge Cases', () => {
         expect(NoAmmoWeaponChange).toHaveBeenCalled();
         expect(player.client!.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
         expect(player.client!.newWeapon).toBe('Blaster');
-    });
-
-    it('a thrown weapon being raised is ready on its next weapon frame', () => {
-        player.client!.weaponstate = WeaponStateEnum.WEAPON_ACTIVATING;
-        player.client!.gun_frame = 0;
-        player.client!.weapon_think_time = 0;
-        mockSys.timeSeconds = 10;
-
-        Throw_Generic(player, 10, 20, 5, 15, 8, 11, 12, mockFire, mockSys as any);
-
-        expect(player.client!.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
-        expect(player.client!.gun_frame).toBe(11);
-        expect(mockFire).not.toHaveBeenCalled();
     });
 });

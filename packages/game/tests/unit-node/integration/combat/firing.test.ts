@@ -49,7 +49,8 @@ describe('Weapon Firing Integration Test', () => {
         // Simple AABB trace mock
         imports.trace = (start, mins, maxs, end, passEntity, contentMask) => {
             // If target is undefined or we are ignoring it, return empty trace
-            if (!target || passEntity === target) {
+            // a pierced target is made non-solid (pierce_args_t::mark), and traces pass it
+            if (!target || passEntity === target || target.solid === Solid.Not) {
                 return {
                     fraction: 1.0,
                     endpos: end,
@@ -144,7 +145,8 @@ describe('Weapon Firing Integration Test', () => {
     });
 
     it('should damage the target with the railgun in deathmatch mode', () => {
-        game.deathmatch = true;
+        // the weapons read the entity system's deathmatch, fixed when the game is made
+        (game.entities as { deathmatch: boolean }).deathmatch = true;
         fire(game, player, WeaponId.Railgun);
         expect(target.health).toBe(100 - 100);
     });

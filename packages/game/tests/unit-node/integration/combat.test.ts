@@ -37,6 +37,7 @@ describe('Combat and Items', () => {
        player.client!.inventory.ownedWeapons.add(WeaponId.Machinegun);
        player.client!.inventory.ammo.counts[0] = 100; // Bullets are index 0
        player.client!.inventory.currentWeapon = WeaponId.Machinegun;
+       player.client!.buttons = 1; // Machinegun_Fire fires only while attack is held
 
        // Fire
        fire(game, player, WeaponId.Machinegun);

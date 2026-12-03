@@ -1,6 +1,6 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createTestContext, spawnEntity, createEntityFactory, createPlayerEntityFactory } from '@quake2ts/test-utils';
-import { CONTENTS_WATER, SoundChannel } from '@quake2ts/shared';
+import { CONTENTS_WATER, ServerCommand, SoundChannel } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../../src/combat/damage.js';
 import { EntityDamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
@@ -119,6 +119,14 @@ describe('the damage a player takes in a frame (T_Damage, P_DamageFeedback, SV_C
     feedback();
     const [indicator] = player.client!.damage_indicators!;
     expect(indicator!.direction.x).toBeCloseTo(1, 5);
+  });
+
+  it('sends svc_damage: the count, then each hit as damage / 3 with its type bits and the way it came', () => {
+    const unicast = vi.spyOn(sys(), 'unicast');
+    hit(30);
+    feedback();
+    // 30 health: 10 in the low five bits, 0x20 for health; the direction points from the source
+    expect(unicast).toHaveBeenCalledWith(player, false, ServerCommand.damage, 1, 10 | 0x20, expect.objectContaining({ x: -1 }));
   });
 
   it('draws the damage blend and fades it by 0.6 a second', () => {

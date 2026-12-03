@@ -6,36 +6,33 @@
  */
 import type { Entity } from '../../entities/entity.js';
 import type { EntitySystem } from '../../entities/system.js';
-import { WEAPON_ITEMS } from '../../inventory/items.js';
 import { WeaponStateEnum } from './state.js';
 import { PlayerTrail_Add } from '../../player/trail.js';
-import { P_AssignClientSkinnum } from '../../player/view.js';
+import { Weapon_RunThink } from './runThink.js';
+import { finishChangeWeapon } from './switching.js';
 
 import { PlayerButton } from '@quake2ts/shared';
 
-const FIRE_BUTTONS = PlayerButton.Attack | PlayerButton.Attack2;
+const FIRE_BUTTONS = PlayerButton.Attack;
 
-/** Think_Weapon: run the held weapon's think (Weapon_Generic and friends). */
+/**
+ * Think_Weapon: run the held weapon's think (Weapon_RunThink). A player who has just died puts the
+ * weapon away (dropping a primed grenade). The haste catch-up loop is for servers slower than 30 Hz.
+ */
 export function Think_Weapon(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
   if (!client || client.pers?.spectator) return;
-  // if just died, put the weapon away: ChangeWeapon with no new weapon
+  // if just died, put the weapon away
   if (ent.health < 1) {
     client.newWeapon = undefined;
-    if (client.inventory.currentWeapon) (client.pers as { lastweapon?: unknown } | undefined ?? {}).lastweapon = client.inventory.currentWeapon;
-    client.inventory.currentWeapon = undefined;
-    client.machinegun_shots = 0;
-    // set visible model
-    P_AssignClientSkinnum(ent);
-    // dead
-    client.gunindex = 0;
-    client.gunskin = 0;
+    finishChangeWeapon(ent, sys);
+  }
+  if (!client.inventory.currentWeapon) {
+    if (client.newWeapon) finishChangeWeapon(ent, sys);
     return;
   }
-  const weaponId = client.inventory.currentWeapon;
-  if (!weaponId) return;
-  const item = Object.values(WEAPON_ITEMS).find((w) => w.weaponId === weaponId);
-  item?.think?.(ent, sys);
+  // call active weapon think routine
+  Weapon_RunThink(ent, sys);
 }
 
 /** ClientThink's button latching, before the move. */

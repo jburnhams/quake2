@@ -29,6 +29,8 @@ import { Entity, ServerFlags, Solid } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
 import type { GameTraceResult } from '../imports.js';
 import { MulticastType } from '../imports.js';
+import { EntityFlags } from '../entities/enums.js';
+import { PlayerNoise, PNOISE_IMPACT } from '../ai/noise.js';
 
 /** MAX_PIERCE */
 const MAX_PIERCE = 16;
@@ -160,6 +162,7 @@ class FireLeadPierce extends PierceArgs {
     } else if (this.teImpact !== -1 && !(tr.surfaceFlags & SURF_SKY)) {
       // send gun puff / flash; don't mark the sky
       sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, this.teImpact, tr.endpos, tr.plane?.normal);
+      if (this.self.client) PlayerNoise(this.self, tr.endpos, PNOISE_IMPACT, sys);
     }
 
     // hit a solid, so we're stopping here
@@ -241,4 +244,93 @@ export function fire_shotgun(
   sys: EntitySystem,
 ): void {
   for (let i = 0; i < count; i++) fire_lead(self, start, aimdir, damage, kick, TempEntity.SHOTGUN, hspread, vspread, mod, sys);
+}
+
+/** fire_rail_pierce_t: the slug hurts what it meets and goes on through monsters, players and bboxes. */
+class FireRailPierce extends PierceArgs {
+  water = false;
+
+  constructor(sys: EntitySystem, readonly self: Entity, readonly aimdir: Vec3, readonly damage: number, readonly kick: number) {
+    super(sys);
+  }
+
+  hit(state: { mask: number; end: Vec3 }): boolean {
+    const { tr, sys, self } = this;
+    if (tr.contents & (CONTENTS_SLIME | CONTENTS_LAVA)) {
+      state.mask &= ~(CONTENTS_SLIME | CONTENTS_LAVA);
+      this.water = true;
+      return true;
+    }
+    const ent = tr.ent!;
+    // try to kill it first
+    if (ent !== self && ent.takedamage) {
+      T_Damage(
+        ent as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, this.aimdir, tr.endpos,
+        tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, this.damage, this.kick, DamageFlags.NONE, DamageMod.RAILGUN, sys.timeSeconds,
+        sys.multicast.bind(sys), undefined, sys,
+      );
+    }
+    // dead, so we don't need to care about checking pierce
+    if (!ent.inUse || ent.solid === Solid.Not || ent.solid === Solid.Trigger) return true;
+    // ZOID--added so rail goes through SOLID_BBOX entities (gibs, etc)
+    if (ent.svflags & ServerFlags.Monster || ent.client || ent.flags & EntityFlags.Damageable || ent.solid === Solid.BoundingBox) {
+      return this.mark(ent);
+    }
+    return false;
+  }
+}
+
+/**
+ * fire_rail (g_weapon.cpp): a slug 8192 units along aimdir through everything that is not a wall,
+ * then the trail sent to each player who can hear some point of it (start, end, or a binary split
+ * of the line three deep), and the impact noise for monsters.
+ */
+export function fire_rail(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {
+  const args = new FireRailPierce(sys, self, aimdir, damage, kick);
+  let mask = MASK_PROJECTILE | CONTENTS_SLIME | CONTENTS_LAVA;
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (self.client && sys.coop) mask &= ~CONTENTS_PLAYER;
+  const end = { x: f(start.x + f(aimdir.x * 8192)), y: f(start.y + f(aimdir.y * 8192)), z: f(start.z + f(aimdir.z * 8192)) };
+  try {
+    pierce_trace(start, end, self, args, mask, sys);
+  } finally {
+    args.restore();
+  }
+
+  const trEnd = args.tr.endpos;
+  for (let i = 1; i <= sys.maxClients; i++) {
+    const player = sys.entities[i];
+    if (!player?.inUse || !player.client) continue;
+    const vo = (player.client as { ps?: { viewoffset?: Vec3 } }).ps?.viewoffset ?? { x: 0, y: 0, z: 0 };
+    const org = {
+      x: f(player.origin.x + vo.x),
+      y: f(player.origin.y + vo.y),
+      z: f(f(player.origin.z + vo.z) + (player.viewheight ?? 0)),
+    };
+    if (binary_positional_search(org, start, trEnd, (a, b) => sys.inPHS(a, b), 3)) {
+      sys.unicast(player, false, ServerCommand.temp_entity, TempEntity.RAILTRAIL, start, trEnd);
+    }
+  }
+
+  if (self.client) PlayerNoise(self, trEnd, PNOISE_IMPACT, sys);
+}
+
+type SearchCallback = (viewer: Vec3, point: Vec3) => boolean;
+
+const midpoint = (a: Vec3, b: Vec3): Vec3 => ({ x: f(f(a.x + b.x) * 0.5), y: f(f(a.y + b.y) * 0.5), z: f(f(a.z + b.z) * 0.5) });
+
+function binary_positional_search_r(viewer: Vec3, start: Vec3, end: Vec3, cb: SearchCallback, split: number): boolean {
+  // check half-way point
+  const mid = midpoint(start, end);
+  if (cb(viewer, mid)) return true;
+  // no more splits
+  if (!split) return false;
+  // recursively check both sides
+  return binary_positional_search_r(viewer, start, mid, cb, split - 1) || binary_positional_search_r(viewer, mid, end, cb, split - 1);
+}
+
+/** binary_positional_search: whether any point along the line (start, end, then binary splits) passes the callback. */
+export function binary_positional_search(viewer: Vec3, start: Vec3, end: Vec3, cb: SearchCallback, splits: number): boolean {
+  if (cb(viewer, start) || cb(viewer, end)) return true;
+  return binary_positional_search_r(viewer, start, end, cb, splits);
 }

@@ -1,3 +1,4 @@
+import { playerStats, STAT_HIT_MARKER } from '../player/hud.js';
 import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, type Vec3 } from '@quake2ts/shared';
 import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
@@ -76,30 +77,6 @@ export interface RadiusDamageHit {
 
 export interface RadiusDamageOptions extends DamageOptions {
   readonly canDamage?: (ent: Damageable, inflictor: DamageSource) => boolean;
-}
-
-function getDamageModifier(attacker: Damageable | null, time: number): number {
-  // Based on rerelease/p_weapon.cpp:35-57 P_DamageModifier
-  if (!attacker) {
-    return 1;
-  }
-
-  const client = (attacker as Entity).client;
-  if (!client) {
-    return 1;
-  }
-
-  let modifier = 1;
-
-  if (client.quad_time && client.quad_time > time) {
-    modifier *= 4;
-  }
-
-  if (client.double_time && client.double_time > time) {
-    modifier *= 2;
-  }
-
-  return modifier;
 }
 
 function applyKnockback(
@@ -206,8 +183,9 @@ export function T_Damage(
 ): DamageApplicationResult | null {
   const sys = sysArg ?? options?.sys;
   // Trigger hook if present
-  if (options?.hooks) {
-     const hookRegistry = options.hooks;
+  // the game's script hooks, when a caller passes none (the C has no options: every hit is seen)
+  const hookRegistry = options?.hooks ?? sys?.scriptHooks;
+  if (hookRegistry) {
      // We cast targ, inflictor, attacker to Entity because ScriptHooks expects Entity.
      // T_Damage uses Damageable which is a subset/interface of Entity.
      // In practice they are Entities.
@@ -221,9 +199,14 @@ export function T_Damage(
   // Friendly fire check
   let currentMod = mod;
   let currentDamage = damage;
-  if (options?.checkFriendlyFire && attacker && targ !== attacker && (targ as any).client && (attacker as any).client) {
+  // friendly fire avoidance: in coop every player is on one team, and with g_friendly_fire off a
+  // teammate's hit does no damage. Like the C it needs no option from the caller (the game's own
+  // coop and friendly fire settings); an option still overrides them.
+  const checkFriendlyFire = options?.checkFriendlyFire ?? !!sys?.coop;
+  const noFriendlyFire = options?.noFriendlyFire ?? !sys?.friendlyFire;
+  if (checkFriendlyFire && attacker && targ !== attacker && (targ as any).client && (attacker as any).client) {
     if (onSameTeam(targ as Entity, attacker as Entity)) {
-      if (options.noFriendlyFire) {
+      if (noFriendlyFire) {
         currentDamage = 0;
       } else {
         currentMod = DamageMod.FRIENDLY_FIRE;
@@ -253,9 +236,9 @@ export function T_Damage(
       }
   }
 
-  const modifier = getDamageModifier(attacker, time);
-  const modifiedDamage = currentDamage * modifier;
-  const modifiedKnockback = knockback * modifier;
+  // the quad's multiplier is the weapon's, applied when the shot is made (P_DamageModifier)
+  const modifiedDamage = currentDamage;
+  const modifiedKnockback = knockback;
 
   // god mode, and the invulnerability powerup (a client's invincible_time; T_Damage's own sound for
   // it is not ported)
@@ -315,6 +298,17 @@ export function T_Damage(
   if (!protectedByGod && asave > 0) spawnDamage(teSparks);
 
   let actualTake = take;
+
+  // [Paril-KEX] player hit markers
+  {
+    const t = targ as Entity;
+    const a = attacker as Entity | null;
+    if (t !== a && a?.client && targ.health > 0 && !((t.svflags ?? 0) & ServerFlags.DeadMonster || ((targ.flags ?? 0) & EntityDamageFlags.NO_DAMAGE_EFFECTS))
+      && mod !== DamageMod.TARGET_LASER) {
+      const stats = playerStats(a);
+      stats[STAT_HIT_MARKER] = stats[STAT_HIT_MARKER]! + take + psave + asave;
+    }
+  }
 
   if (actualTake > 0) {
     targ.health -= actualTake;

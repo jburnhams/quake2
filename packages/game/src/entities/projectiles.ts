@@ -12,10 +12,9 @@ import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlan
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
 import { fadd, flength, fscale, fsub } from '../fvec.js';
+import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
 
-const BFG_LASER_RADIUS = 256;
-const BFG_LASER_RANGE = 2048;
 
 /**
  * Generic projectile creator.
@@ -390,311 +389,9 @@ export function createBlueBlaster(sys: EntitySystem, owner: Entity, start: Vec3,
     createBlasterBolt(sys, owner, start, dir, damage, speed, DamageMod.BLUEBLASTER);
 }
 
-/**
- * Helper function to fire a piercing BFG laser that can go through multiple entities.
- * Based on rerelease/g_weapon.cpp:1028-1068 (bfg_laser_pierce_t)
- *
- * @param sys Entity system
- * @param bfg The BFG projectile entity
- * @param target The target entity to fire at
- * @param damage Damage per hit (5 in deathmatch, 10 in single player)
- */
-function fireBfgPiercingLaser(sys: EntitySystem, bfg: Entity, target: Entity, damage: number): void {
-    const start = { ...bfg.origin };
-    const targetCenter: Vec3 = {
-        x: (target.absmin.x + target.absmax.x) * 0.5,
-        y: (target.absmin.y + target.absmax.y) * 0.5,
-        z: (target.absmin.z + target.absmax.z) * 0.5,
-    };
-
-    const dir = normalizeVec3(subtractVec3(targetCenter, start));
-    const end: Vec3 = {
-        x: start.x + dir.x * BFG_LASER_RANGE,
-        y: start.y + dir.y * BFG_LASER_RANGE,
-        z: start.z + dir.z * BFG_LASER_RANGE,
-    };
-
-    // Piercing laser - continues through multiple entities
-    // Based on pierce_trace in rerelease/g_weapon.cpp:88-111
-    const MAX_PIERCE = 16;
-    const pierced: Entity[] = [];
-    const piercedSolidities: Solid[] = [];
-    let currentStart = { ...start };
-
-    try {
-        for (let i = 0; i < MAX_PIERCE; i++) {
-            const tr = sys.trace(currentStart, null, null, end, bfg,
-                CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_DEADMONSTER
-            );
-
-            // Nothing hit, we're done
-            if (!tr.ent || tr.fraction >= 1.0) {
-                break;
-            }
-
-            // Damage the entity if it can take damage
-            // Based on rerelease/g_weapon.cpp:1046-1048
-            if (tr.ent.takedamage && tr.ent !== bfg.owner) {
-                T_Damage(
-                    tr.ent as any,
-                    bfg as any,
-                    bfg.owner as any,
-                    dir,
-                    tr.endpos,
-                    ZERO_VEC3,
-                    damage,
-                    1, // kick
-                    DamageFlags.ENERGY,
-                    DamageMod.BFG_LASER,
-                    sys.timeSeconds,
-                    sys.multicast.bind(sys),
-                    { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
-                );
-            }
-
-            // Stop if we hit something that's not a monster/player/client
-            // Based on rerelease/g_weapon.cpp:1050-1061
-            if (!(tr.ent.svflags & ServerFlags.Monster) &&
-                !(tr.ent.client) &&
-                tr.ent.classname !== 'misc_explobox') {
-                // Laser sparks effect for wall hits (would need TE_LASER_SPARKS if available)
-                break;
-            }
-
-            // Mark entity as pierced by temporarily making it non-solid
-            pierced.push(tr.ent);
-            piercedSolidities.push(tr.ent.solid);
-            tr.ent.solid = Solid.Not;
-
-            // Continue from hit point
-            currentStart = { ...tr.endpos };
-        }
-
-        // Visual laser effect
-        // Based on rerelease/g_weapon.cpp:1130-1134
-        const finalTrace = sys.trace(start, null, null, end, bfg, CONTENTS_SOLID);
-        sys.multicast(bfg.origin, MulticastType.Phs, ServerCommand.temp_entity,
-            TempEntity.BFG_LASER, start, finalTrace.endpos);
-    } finally {
-        // Always restore solidities, even if an error occurred
-        for (let i = 0; i < pierced.length; i++) {
-            pierced[i].solid = piercedSolidities[i];
-        }
-    }
-}
-
-/**
- * BFG think function - fires lasers during flight every 100ms
- * Based on rerelease/g_weapon.cpp:1070-1138 (bfg_think)
- */
-function bfgThink(self: Entity, sys: EntitySystem): void {
-    // Determine damage based on deathmatch mode
-    // In deathmatch: 5 damage, single player: 10 damage
-    // Based on rerelease/g_weapon.cpp:1080-1083
-    const dmg = sys.deathmatch ? 5 : 10;
-
-    // Find all entities within 256 units
-    // Based on rerelease/g_weapon.cpp:1088
-    const nearbyEntities = sys.findByRadius(self.origin, BFG_LASER_RADIUS);
-
-    for (const ent of nearbyEntities) {
-        // Skip self and owner
-        // Based on rerelease/g_weapon.cpp:1090-1094
-        if (ent === self || ent === self.owner) {
-            continue;
-        }
-
-        // Skip entities that can't take damage
-        // Based on rerelease/g_weapon.cpp:1096-1097
-        if (!ent.takedamage) {
-            continue;
-        }
-
-        // Only target monsters, players, exploboxes
-        // Based on rerelease/g_weapon.cpp:1099-1101
-        if (!(ent.svflags & ServerFlags.Monster) &&
-            !ent.client &&
-            ent.classname !== 'misc_explobox') {
-            continue;
-        }
-
-        // Calculate entity center point
-        // Based on rerelease/g_weapon.cpp:1108
-        const point: Vec3 = {
-            x: (ent.absmin.x + ent.absmax.x) * 0.5,
-            y: (ent.absmin.y + ent.absmax.y) * 0.5,
-            z: (ent.absmin.z + ent.absmax.z) * 0.5,
-        };
-
-        // Check line of sight from BFG to entity center
-        // Don't fire laser if blocked by world
-        // Based on rerelease/g_weapon.cpp:1116-1120
-        const sightTrace = sys.trace(self.origin, null, null, point, null, MASK_SOLID);
-        if (sightTrace.fraction < 1.0 && sightTrace.ent !== ent) {
-            continue; // Blocked by world
-        }
-
-        // Fire piercing laser at this entity
-        // Based on rerelease/g_weapon.cpp:1122-1128
-        fireBfgPiercingLaser(sys, self, ent, dmg);
-    }
-
-    // Reschedule think for 100ms later (10 Hz)
-    // Based on rerelease/g_weapon.cpp:1137
-    sys.scheduleThink(self, sys.timeSeconds + 0.1);
-}
-
-/**
- * BFG explosion think function - fires lasers over multiple frames
- * Based on rerelease/g_weapon.cpp:933-987 (bfg_explode)
- */
-function bfgExplode(self: Entity, sys: EntitySystem): void {
-    // Initialize frame counter if not set
-    if (self.frame === undefined || self.frame < 0) {
-        self.frame = 0;
-    }
-
-    // On first frame, do the BFG effect damage
-    // Based on rerelease/g_weapon.cpp:942-981
-    if (self.frame === 0) {
-        const entities = sys.findByRadius(self.origin, self.dmg_radius || 100);
-
-        for (const ent of entities) {
-            if (!ent.takedamage) continue;
-            if (ent === self.owner) continue;
-
-            // Check if we can damage this entity
-            // Based on rerelease/g_weapon.cpp:952-963
-            if (!(ent.svflags & ServerFlags.Monster) &&
-                !ent.client &&
-                ent.classname !== 'misc_explobox') {
-                continue;
-            }
-
-            const centroid: Vec3 = {
-                x: (ent.absmin.x + ent.absmax.x) * 0.5,
-                y: (ent.absmin.y + ent.absmax.y) * 0.5,
-                z: (ent.absmin.z + ent.absmax.z) * 0.5,
-            };
-
-            const delta = subtractVec3(self.origin, centroid);
-            const dist = lengthVec3(delta);
-            const dmgRadius = self.dmg_radius || 100;
-            const points = (self.radius_dmg || 200) * (1.0 - Math.sqrt(dist / dmgRadius));
-
-            if (points > 0) {
-                T_Damage(
-                    ent as any,
-                    self as any,
-                    self.owner as any,
-                    self.velocity,
-                    centroid,
-                    ZERO_VEC3,
-                    Math.floor(points),
-                    0,
-                    DamageFlags.ENERGY,
-                    DamageMod.BFG_EFFECT,
-                    sys.timeSeconds,
-                    sys.multicast.bind(sys),
-                    { hooks: sys.scriptHooks, sys }
-                );
-
-                // Visual BFG zap effect (would need TE_BFG_ZAP if available)
-            }
-        }
-    }
-
-    // Continue explosion over 5 frames
-    // Based on rerelease/g_weapon.cpp:983-986
-    self.frame++;
-    if (self.frame >= 5) {
-        sys.free(self);
-        return;
-    }
-
-    // Schedule next frame at 10 Hz (100ms)
-    sys.scheduleThink(self, sys.timeSeconds + 0.1);
-}
-
+/** fire_bfg's argument order, kept for the monsters. */
 export function createBfgBall(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damageRadius: number) {
-    const bfgBall = sys.spawn();
-    bfgBall.classname = 'bfg blast';
-    bfgBall.owner = owner;
-    bfgBall.origin = { ...start };
-    bfgBall.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
-    bfgBall.movetype = MoveType.FlyMissile;
-    bfgBall.clipmask = 0x10020002; // MASK_PROJECTILE
-    bfgBall.solid = Solid.BoundingBox;
-    bfgBall.modelindex = sys.modelIndex('sprites/s_bfg1.sp2');
-    bfgBall.svflags = ServerFlags.Projectile;
-
-    // Store damage values for explosion
-    bfgBall.radius_dmg = damage;
-    bfgBall.dmg_radius = damageRadius;
-
-    bfgBall.mins = { x: -10, y: -10, z: -10 };
-    bfgBall.maxs = { x: 10, y: 10, z: 10 };
-
-    // Touch handler for when BFG hits something
-    // Based on rerelease/g_weapon.cpp:989-1025 (bfg_touch)
-    bfgBall.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        // Core explosion - prevents firing into wall/floor
-        // Based on rerelease/g_weapon.cpp:1003-1006
-        if (other && other.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                200,
-                0,
-                DamageFlags.ENERGY,
-                DamageMod.BFG_BLAST,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { hooks: sys.scriptHooks, sys }
-            );
-        }
-
-        // Radius damage from initial impact
-        const entities = sys.findByRadius(self.origin, 100);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, 200, other as any, 100,
-            DamageFlags.ENERGY, DamageMod.BFG_BLAST, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
-
-        // Big explosion effect
-        // Based on rerelease/g_weapon.cpp:1021-1024
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity,
-            TempEntity.BFG_BIGEXPLOSION, self.origin);
-
-        // Change to explosion sprite and set up multi-frame explosion
-        // Based on rerelease/g_weapon.cpp:1009-1019
-        self.solid = Solid.Not;
-        self.touch = undefined;
-        self.velocity = ZERO_VEC3;
-        self.modelindex = sys.modelIndex('sprites/s_bfg3.sp2');
-        self.frame = 0;
-        self.enemy = other;
-
-        // Start multi-frame explosion with laser effects
-        self.think = (self: Entity, context: EntitySystem) => bfgExplode(self, context);
-        sys.scheduleThink(self, sys.timeSeconds + 0.1);
-    };
-
-    // Set up in-flight laser think function
-    // Based on rerelease/g_weapon.cpp:1166-1167
-    bfgBall.think = (self: Entity, context: EntitySystem) => bfgThink(self, context);
-
-    // Start thinking immediately (FRAME_TIME_S)
-    // Based on rerelease/g_weapon.cpp:1167
-    sys.scheduleThink(bfgBall, sys.timeSeconds + 0.016); // ~1 frame
-
-    sys.finalizeSpawn(bfgBall);
+    return fire_bfg(owner, start, dir, damage, speed, damageRadius, sys);
 }
 
 export function createPhalanxBall(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, radiusDamage: number, speed: number) {
@@ -988,6 +685,33 @@ function Grenade_Touch(ent: Entity, other: Entity | null, _plane?: CollisionPlan
   Grenade_Explode(ent, sys);
 }
 
+/** LerpAngle: the shorter way round from a2 to a1, in floats. */
+function lerpAngle(a2: number, a1: number, frac: number): number {
+  const f = Math.fround;
+  if (f(a1 - a2) > 180) a1 = f(a1 - 360);
+  if (f(a1 - a2) < -180) a1 = f(a1 + 360);
+  return f(a2 + f(frac * f(a1 - a2)));
+}
+
+/** Grenade4_Think: a player's grenade turns to face its flight, pitching less as it slows and rolling as it goes. */
+function Grenade4_Think(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  if (sys.timeSeconds >= self.timestamp) {
+    Grenade_Explode(self, sys);
+    return;
+  }
+  const v = self.velocity;
+  if (v.x || v.y || v.z) {
+    const p = self.angles.x;
+    const z = self.angles.z;
+    const lengthSquared = f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z));
+    const speedFrac = Math.min(Math.max(f(lengthSquared / f(self.speed * self.speed)), 0), 1);
+    const a = vectorToAngles(v);
+    self.angles = { x: lerpAngle(p, a.x, speedFrac), y: a.y, z: f(z + f(f(f(sys.frameTimeSeconds) * 360) * speedFrac)) };
+  }
+  sys.scheduleThink(self, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
+}
+
 /** The system a touch runs in: projectiles keep it, as the C's globals do. */
 const systems = new WeakMap<Entity, EntitySystem>();
 const touchSystem = (ent: Entity): EntitySystem => systems.get(ent)!;
@@ -1028,13 +752,7 @@ export function fire_grenade(
     grenade.modelindex = sys.modelIndex('models/objects/grenade4/tris.md2');
     grenade.angles = vectorToAngles(grenade.velocity);
     grenade.timestamp = Math.round((sys.timeSeconds + timer) * 1000) / 1000;
-    grenade.think = (e: Entity) => {
-      if (sys.timeSeconds >= e.timestamp) {
-        Grenade_Explode(e, sys);
-        return;
-      }
-      sys.scheduleThink(e, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
-    };
+    grenade.think = (e: Entity) => Grenade4_Think(e, sys);
     sys.scheduleThink(grenade, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
     grenade.renderfx |= 1; // RF_MINLIGHT
   }
@@ -1044,6 +762,51 @@ export function fire_grenade(
   grenade.dmg_radius = damage_radius;
   grenade.classname = 'grenade';
   sys.linkentity(grenade);
+  return grenade;
+}
+
+/**
+ * fire_grenade2 (g_weapon.cpp): a hand grenade, lobbed up a little and spinning, exploding after
+ * `timer` (straight away when the timer has run out in the hand, `held`).
+ */
+export function fire_grenade2(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, timer: number, damage_radius: number, held: boolean, sys: EntitySystem,
+): Entity {
+  const f = Math.fround;
+  const { right, up } = angleVectors(vectorToAngles(aimdir));
+  const grenade = sys.spawn();
+  systems.set(grenade, sys);
+  grenade.origin = { ...start };
+  grenade.velocity = fscale(aimdir, speed);
+  const gravityAdjustment = f(sys.levelGravity / 800);
+  grenade.velocity = fadd(grenade.velocity, fscale(fscale(up, f(200 + f(sys.rng.crandom() * 10))), gravityAdjustment));
+  grenade.velocity = fadd(grenade.velocity, fscale(right, f(sys.rng.crandom() * 10)));
+  grenade.avelocity = { x: f(sys.rng.crandom() * 360), y: f(sys.rng.crandom() * 360), z: f(sys.rng.crandom() * 360) };
+  grenade.movetype = MoveType.Bounce;
+  grenade.clipmask = MASK_PROJECTILE;
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (self.client && sys.coop) grenade.clipmask &= ~CONTENTS_PLAYER;
+  grenade.solid = Solid.BoundingBox;
+  grenade.svflags |= ServerFlags.Projectile;
+  grenade.flags |= EntityFlags.Dodge; // FL_TRAP is bit 32, past the port's 32-bit flags
+  grenade.effects |= EntityEffects.Grenade;
+  grenade.modelindex = sys.modelIndex('models/objects/grenade3/tris.md2');
+  grenade.owner = self;
+  grenade.touch = Grenade_Touch;
+  grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+  sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
+  grenade.dmg = damage;
+  grenade.dmg_radius = damage_radius;
+  grenade.classname = 'hand_grenade';
+  grenade.spawnflags = SPAWNFLAG_GRENADE_HAND;
+  if (held) grenade.spawnflags |= SPAWNFLAG_GRENADE_HELD;
+  grenade.sound = sys.soundIndex('weapons/hgrenc1b.wav');
+
+  if (Math.round(timer * 1000) <= 0) Grenade_Explode(grenade, sys);
+  else {
+    sys.sound(self, 1, 'weapons/hgrent1a.wav', 1, 1, 0);
+    sys.linkentity(grenade);
+  }
   return grenade;
 }
 

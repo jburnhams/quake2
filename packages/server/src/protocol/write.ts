@@ -85,6 +85,17 @@ export function writeServerCommand(writer: BinaryWriter, event: ServerCommand, .
             break;
         }
 
+        case ServerCommand.damage: {
+            // [Paril-KEX] svc_damage: args [count, (encoded, dir) * count]
+            const count = args[0] as number;
+            writer.writeByte(count);
+            for (let i = 0; i < count; i++) {
+                writer.writeByte(args[1 + i * 2] as number);
+                writer.writeDir(args[2 + i * 2] as Vec3);
+            }
+            break;
+        }
+
         default:
             console.warn(`writeServerCommand: Unhandled command ${event}`);
             break;
@@ -130,6 +141,7 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.BUBBLETRAIL:
         case TempEntity.BUBBLETRAIL2:
         case TempEntity.BFG_LASER:
+        case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
         case TempEntity.LIGHTNING:
             // Format: [start, end]
@@ -219,6 +231,7 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.BUBBLETRAIL:
         case TempEntity.BUBBLETRAIL2:
         case TempEntity.BFG_LASER:
+        case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
         case TempEntity.LIGHTNING:
             return { pos: args[0] as Vec3, pos2: args[1] as Vec3 };
