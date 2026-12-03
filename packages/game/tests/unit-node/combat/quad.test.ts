@@ -1,6 +1,6 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Entity } from '../../../src/entities/entity.js';
+import { Entity, MoveType } from '../../../src/entities/entity.js';
 import { GameExports } from '../../../src/index.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageFlags } from '../../../src/combat/damageFlags.js';
@@ -45,6 +45,7 @@ describe('Quad Damage', () => {
             health: 100,
             origin: { x: 100, y: 0, z: 0 },
             velocity: { x: 0, y: 0, z: 0 },
+            movetype: MoveType.Step, // knockback moves only things that move (T_Damage skips NONE, BOUNCE, PUSH, STOP)
         }) as Entity;
 
         target.pain = vi.fn();

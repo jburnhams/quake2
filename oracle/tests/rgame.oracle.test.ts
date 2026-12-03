@@ -12,12 +12,15 @@
  *    choice after it out of step), the whole script: its weapon (switching, firing, the bolts it
  *    fires, the noises and trail it leaves), every edict's state and the random draws, tick by tick;
  *    then damage feedback, blends and the HUD; 3. items, doors and triggers; 4. monsters and combat:
- *    the script among demo1's monsters, and the route walked among them until they kill the player.
+ *    the script among demo1's monsters, and the route walked among them until they kill the player;
+ * 5. the rest of the monsters: the script on demo2 and demo3 (the full demo pak), and hunt mode, where
+ *    every monster is spawned already hunting a god-mode player (the `hackflags` key the C reads), so
+ *    each one in a map comes to the player and fights it, on all three maps.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUILD_DIR } from './oracle';
+import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 import { DEMO1_ROUTE } from './route';
 import { runRerelease, runTsGame, type Edict, type Run, type RunOptions } from './rgame';
 
@@ -121,9 +124,9 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
 const SCRIPT = 640;
 
 /** Every difference between the two games over the whole script, at most 30, each kind once. */
-function lockstepDifferences(opts: RunOptions, ticks = SCRIPT): string[] {
-  const c = runRerelease('demo1', ticks, opts);
-  const ts = runTsGame('demo1', ticks, opts);
+function lockstepDifferences(opts: RunOptions, ticks = SCRIPT, map = 'demo1'): string[] {
+  const c = runRerelease(map, ticks, opts);
+  const ts = runTsGame(map, ticks, opts);
   if (c.ticks.length !== ts.ticks.length) return [`ticks: C=${c.ticks.length} TS=${ts.ticks.length}`];
   const rows: string[] = [];
   const seen = new Set<string>();
@@ -190,4 +193,30 @@ describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game on dem
   it("walks the demo1 route among its monsters as the rerelease does, until they kill the player and on past its death (slice 4)", () => {
     expect(lockstepDifferences({ route: DEMO1_ROUTE }, 100_000)).toEqual([]);
   }, 300_000);
+});
+
+/** demo2 and demo3 are only in the full demo pak0.pak (scripts/fetch-paks.sh); the repo's pak has demo1. */
+const fullPak = existsSync(FULL_PAK_PATH);
+
+describe.skipIf(!existsSync(bin) || !fullPak)("the TS game matches the rerelease game on demo2 and demo3, among the rest of the demo's monsters", () => {
+  for (const map of ['demo2', 'demo3']) {
+    it(`sets the same configstrings on ${map} (slice 5)`, () => {
+      expect(configstringDifferences(runRerelease(map, 1), runTsGame(map, 1))).toEqual([]);
+    }, 120_000);
+
+    it(`runs the script among ${map}'s monsters as the rerelease does (slice 5)`, () => {
+      expect(lockstepDifferences({}, SCRIPT, map)).toEqual([]);
+    }, 300_000);
+  }
+});
+
+/** Long enough for every monster in a demo map to wake, come to the player and fight it. */
+const HUNT = 1600;
+
+describe.skipIf(!existsSync(bin))('the TS game matches the rerelease game with every monster hunting a god-mode player', () => {
+  for (const map of ['demo1', 'demo2', 'demo3']) {
+    it.skipIf(map !== 'demo1' && !fullPak)(`runs every monster in ${map} through sight, chase and attack as the rerelease does (slice 5: hunt)`, () => {
+      expect(lockstepDifferences({ hunt: true }, HUNT, map)).toEqual([]);
+    }, 600_000);
+  }
 });

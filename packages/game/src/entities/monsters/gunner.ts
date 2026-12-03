@@ -1,568 +1,569 @@
+/**
+ * The gunner, ported whole from the rerelease m_gunner.cpp: stand and fidget, walk and run, the
+ * chaingun (open, fire in bursts of eight, refire while it sees its enemy) and the two grenade
+ * volleys (which pitch their throw with M_CalculatePitchToFire and can be fired blind), pain, the
+ * duck that may lob a grenade, sidesteps, jumps and the death. Every move, frame function and
+ * random draw is the C's, in the C's order.
+ */
+import { angleVectors, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
+import { AIFlags, AttackState, RANGE_NEAR } from '../../ai/constants.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { angleVectors, normalizeVec3, subtractVec3, Vec3, vectorToAngles } from '@quake2ts/shared';
-import {
-    ai_charge,
-    ai_move,
-    ai_run,
-    ai_stand,
-    ai_walk,
-    monster_think,
-} from '../../ai/index.js';
-import { M_ShouldReactToPain } from './common.js';
-import { DamageMod } from '../../combat/damageMods.js';
-import {
-    DeadFlag,
-    Entity,
-    EntityFlags,
-    MonsterFrame,
-    MonsterMove,
-    MoveType,
-    Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { monster_fire_bullet } from './attack.js';
-import { createGrenade } from '../projectiles.js';
-import { GIB_METALLIC, throwGibs } from '../gibs.js';
+import { BlockedJumpResult, M_CalculatePitchToFire, PredictAim, blocked_checkjump, blocked_checkplat, monster_jump_finished } from '../../ai/rogue.js';
+import type { DamageMod } from '../../combat/damageMods.js';
+import { fadd, flength, fnormalized, fscale, fsub } from '../../fvec.js';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
-import { AIFlags } from '../../ai/constants.js';
-import { visible } from '../../ai/perception.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import {
+  DEFAULT_BULLET_HSPREAD,
+  DEFAULT_BULLET_VSPREAD,
+  GIB_HEAD,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckClearShot,
+  M_CheckGib,
+  M_MonsterDodge,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  brandom,
+  monster_dead,
+  monster_done_dodge,
+  monster_duck_down,
+  monster_duck_hold,
+  monster_duck_up,
+  monster_fire_bullet,
+  monster_fire_grenade,
+  monster_footstep,
+  randomTime,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+/** m_gunner.h: the frames this file names. */
+const FRAME = {
+  stand01: 0, stand30: 29, stand31: 30, stand70: 69, walk07: 76, walk19: 88, run01: 94, run08: 101, runs01: 102, runs06: 107,
+  attak101: 108, attak105: 112, attak108: 115, attak111: 118, attak114: 121, attak121: 128, attak209: 137, attak215: 143,
+  attak216: 144, attak223: 151, attak224: 152, attak230: 158, pain101: 159, pain118: 176, pain201: 177, pain208: 184,
+  pain301: 185, pain305: 189, death01: 190, death11: 200, duck01: 201, duck08: 208, jump01: 209, jump10: 218,
+  attak301: 225, attak305: 229, attak309: 233, attak312: 236, attak315: 239, attak324: 248,
+} as const;
 
-// Constants extracted from m_gunner.c
-const GUNNER_HEALTH = 175;
-const GUNNER_MASS = 200;
-const GUNNER_PAIN_DEBOUNCE = 3;
-const GUNNER_BULLET_DAMAGE = 3;
-const GUNNER_BULLET_KICK = 4;
-const GUNNER_BULLET_HSPREAD = 300;
-const GUNNER_BULLET_VSPREAD = 500;
-const GUNNER_GRENADE_DAMAGE = 50;
-const GUNNER_GRENADE_SPEED = 600;
-const GUNNER_JUMP_SPEED_FWD = 600;
-const GUNNER_JUMP_SPEED_UP = 270;
-const GUNNER_MIN_JUMP_DIST = 256;
-const GUNNER_ATTACK_FINISHED_DELAY = 3.0;
+const MODEL_SCALE = Math.fround(1.15);
 
-// Wrappers for AI functions to match AIAction signature (self, dist)
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-    ai_stand(self, dist, context);
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+const SPAWNFLAG_GUNNER_NOJUMPING = 8;
+
+/** The sounds, in SP_monster_gunner's order (the order their indexes are given). */
+const sound = {
+  death: 'gunner/death1.wav',
+  pain: 'gunner/gunpain2.wav',
+  pain2: 'gunner/gunpain1.wav',
+  idle: 'gunner/gunidle1.wav',
+  open: 'gunner/gunatck1.wav',
+  search: 'gunner/gunsrch1.wav',
+  sight: 'gunner/sight1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null });
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const move = (firstframe: number, lastframe: number, f: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (f.length !== lastframe - firstframe + 1) throw new Error(`gunner move ${firstframe}-${lastframe} has ${f.length} frames`);
+  return { firstframe, lastframe, frames: f, endfunc };
+};
+
+function gunner_idlesound(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.idle, 1, ATTN_IDLE, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-    ai_walk(self, dist, context);
+function gunner_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-    ai_run(self, dist, context);
+function gunner_search(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-    ai_charge(self, dist, context);
+const standEnd: Think = (s, sys) => gunner_stand(s, sys);
+const runEnd: Think = (s, sys) => gunner_run(s, sys);
+
+const gunner_move_fidget = move(FRAME.stand31, FRAME.stand70, ofDists(ai_stand, zeros(40), { 7: gunner_idlesound }), standEnd);
+
+function gunner_fidget(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) return;
+  else if (self.enemy) return;
+  if (sys.rng.frandom() <= Math.fround(0.05)) M_SetAnimation(self, gunner_move_fidget, sys);
 }
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-    ai_move(self, dist, context);
+const gunner_move_stand = move(FRAME.stand01, FRAME.stand30, ofDists(ai_stand, zeros(30), { 9: gunner_fidget, 19: gunner_fidget, 29: gunner_fidget }), null);
+
+function gunner_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, gunner_move_stand, sys);
 }
 
-// Forward declarations for moves
-let stand_move: MonsterMove;
-let fidget_move: MonsterMove; // Fidget
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let runandshoot_move: MonsterMove; // Run and Shoot
-let attack_chain_move: MonsterMove;
-let attack_grenade_move: MonsterMove;
-let fire_chain_move: MonsterMove;
-let endfire_chain_move: MonsterMove;
-let pain1_move: MonsterMove; // Pain 1
-let pain2_move: MonsterMove; // Pain 2
-let pain3_move: MonsterMove; // Pain 3
-let death_move: MonsterMove;
-let duck_move: MonsterMove; // Duck
-let jump_move: MonsterMove; // Jump
+const gunner_move_walk = move(FRAME.walk07, FRAME.walk19, ofDists(ai_walk, [0, 3, 4, 5, 7, 2, 6, 4, 2, 7, 5, 7, 4], { 5: monster_footstep, 12: monster_footstep }), null);
 
-// Gunner specific functions
-function gunner_idlesound(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'gunner/gunidle1.wav', 1, 1, 0);
+function gunner_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, gunner_move_walk, sys);
 }
 
-function gunner_stand(self: Entity): void {
-    self.monsterinfo.current_move = stand_move;
+const gunner_move_run = move(
+  FRAME.run01,
+  FRAME.run08,
+  ofDists(ai_run, [26, 9, 9, 9, 15, 10, 13, 6], { 1: monster_footstep, 3: (s) => monster_done_dodge(s), 5: monster_footstep }),
+  null,
+);
+
+function gunner_run(self: Entity, sys: EntitySystem): void {
+  monster_done_dodge(self);
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, gunner_move_stand, sys);
+  else M_SetAnimation(self, gunner_move_run, sys);
 }
 
-function gunner_fidget(self: Entity, context: EntitySystem): void {
-    if (self.monsterinfo.aiflags & AIFlags.StandGround) {
-        return;
-    }
-    if (context.rng.frandom() <= 0.05) {
-        self.monsterinfo.current_move = fidget_move;
-    }
+const gunner_move_pain3 = move(FRAME.pain301, FRAME.pain305, ofDists(ai_move, [-3, 1, 1, 0, 1]), runEnd);
+const gunner_move_pain2 = move(FRAME.pain201, FRAME.pain208, ofDists(ai_move, [-2, 11, 6, 2, -1, -7, -2, -7], { 2: monster_footstep, 7: monster_footstep }), runEnd);
+const gunner_move_pain1 = move(
+  FRAME.pain101,
+  FRAME.pain118,
+  ofDists(ai_move, [2, 0, -5, 3, -1, 0, 0, 0, 0, 1, 1, 2, 1, 0, -2, -2, 0, 0], { 4: monster_footstep, 12: monster_footstep, 17: monster_footstep }),
+  runEnd,
+);
+
+function gunner_pain(self: Entity, _other: Entity | null, _kick: number, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  monster_done_dodge(self);
+
+  const m = self.monsterinfo.current_move;
+  if (m === gunner_move_jump || m === gunner_move_jump2) return;
+
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  if (brandom(sys)) sys.sound(self, CHAN_VOICE, sound.pain, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  if (damage <= 10) M_SetAnimation(self, gunner_move_pain3, sys);
+  else if (damage <= 25) M_SetAnimation(self, gunner_move_pain2, sys);
+  else M_SetAnimation(self, gunner_move_pain1, sys);
+
+  self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+
+  // PMM - clear duck flag
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
 }
 
-function gunner_walk(self: Entity): void {
-    self.monsterinfo.current_move = walk_move;
+function gunner_setskin(self: Entity): void {
+  self.skin = self.health < self.max_health / 2 ? 1 : 0;
 }
 
-function gunner_run(self: Entity): void {
-    if (self.monsterinfo.aiflags & AIFlags.StandGround) {
-        self.monsterinfo.current_move = stand_move;
-    } else {
-        self.monsterinfo.current_move = run_move;
-    }
+function gunner_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  monster_dead(self, sys);
 }
 
-function gunner_runandshoot(self: Entity): void {
-    self.monsterinfo.current_move = runandshoot_move;
+function gunner_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: -4 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
 }
 
-function gunner_attack(self: Entity, context: EntitySystem): void {
-    if (context.rng.frandom() > 0.5) {
-        self.monsterinfo.current_move = attack_chain_move;
-    } else {
-        self.monsterinfo.current_move = attack_grenade_move;
-    }
-}
+const gunner_move_death = move(
+  FRAME.death01,
+  FRAME.death11,
+  ofDists(ai_move, [0, 0, 0, -7, -3, -5, 8, 6, 0, 0, 0], { 2: monster_footstep, 3: gunner_shrink, 8: monster_footstep }),
+  (s, sys) => gunner_dead(s, sys),
+);
 
-function gunner_opengun(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'gunner/gunatck1.wav', 1, 1, 0);
-}
-
-function gunner_fire_chain(self: Entity, context: any): void {
-    self.monsterinfo.current_move = fire_chain_move;
-}
-
-function gunner_refire_chain(self: Entity, context: any): void {
-    if (self.enemy && self.enemy.health > 0) {
-        // Correct behavior: don't keep firing if blocked
-        if (visible(self, self.enemy, context.trace)) {
-            if (context.rng.frandom() <= 0.5) {
-                self.monsterinfo.current_move = fire_chain_move;
-                return;
-            }
-        }
-    }
-    self.monsterinfo.current_move = endfire_chain_move;
-}
-
-function gunner_fire_bullet_logic(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight - 8,
-    };
-
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    context.engine.sound?.(self, 0, 'gunner/gunatck2.wav', 1, 1, 0);
-
-    monster_fire_bullet(self, start, forward, GUNNER_BULLET_DAMAGE, GUNNER_BULLET_KICK, GUNNER_BULLET_HSPREAD, GUNNER_BULLET_VSPREAD, 0, context, DamageMod.CHAINGUN);
-}
-
-function gunner_fire_grenade(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight,
-    };
-
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    context.engine.sound?.(self, 0, 'gunner/gunatck3.wav', 1, 1, 0);
-
-    createGrenade(context as EntitySystem, self, start, forward, GUNNER_GRENADE_DAMAGE, GUNNER_GRENADE_SPEED);
-}
-
-function gunner_pain(self: Entity, context: any): void {
-    if (self.health < (self.max_health / 2)) {
-         // self.s.skinnum = 1;
-    }
-
-    if (self.pain_debounce_time && context.timeSeconds < self.pain_debounce_time) return;
-    self.pain_debounce_time = context.timeSeconds + GUNNER_PAIN_DEBOUNCE;
-
-    if (!M_ShouldReactToPain(self, context)) {
-        return;
-    }
-
-    if (context.rng.frandom() < 0.5) {
-        context.engine.sound?.(self, 0, 'gunner/gunpain1.wav', 1, 1, 0);
-    } else {
-        context.engine.sound?.(self, 0, 'gunner/gunpain2.wav', 1, 1, 0);
-    }
-
-    const r = context.rng.frandom();
-    if (r < 0.33) {
-        self.monsterinfo.current_move = pain3_move;
-    } else if (r < 0.66) {
-        self.monsterinfo.current_move = pain2_move;
-    } else {
-        self.monsterinfo.current_move = pain1_move;
-    }
-}
-
-function gunner_die(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'gunner/death1.wav', 1, 1, 0);
-    self.monsterinfo.current_move = death_move;
-}
-
-function gunner_duck_down(self: Entity, context: any): void {
-    if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
-    self.monsterinfo.aiflags |= AIFlags.Ducked;
-
-    if (context.rng.frandom() > 0.5) {
-         gunner_fire_grenade(self, context);
-    }
-
-    self.maxs = { ...self.maxs, z: self.maxs.z - 32 };
-    self.takedamage = true;
-    self.monsterinfo.pausetime = context.timeSeconds + 1;
-}
-
-function gunner_duck_hold(self: Entity, context: any): void {
-    if (context.timeSeconds >= self.monsterinfo.pausetime) {
-        self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
-    } else {
-        self.monsterinfo.aiflags |= AIFlags.HoldFrame;
-    }
-}
-
-function gunner_duck_up(self: Entity, context: any): void {
-    self.monsterinfo.aiflags &= ~AIFlags.Ducked;
-    self.maxs = { ...self.maxs, z: self.maxs.z + 32 };
-    self.takedamage = true;
-}
-
-function gunner_dodge(self: Entity, attacker: Entity, eta: number, context: any): void {
-    if (context.rng.frandom() > 0.25) return;
-
-    if (!self.enemy) self.enemy = attacker;
-
-    self.monsterinfo.current_move = duck_move;
-}
-
-// Jump
-function gunner_jump_takeoff(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    const diff = subtractVec3(self.enemy.origin, self.origin);
-
-    const forward = normalizeVec3({x: diff.x, y: diff.y, z: 0});
-    const angles = vectorToAngles(forward);
-    self.angles = { x: self.angles.x, y: angles.y, z: self.angles.z };
-
-    const origin = { ...self.origin };
-    origin.z += 1;
-    self.origin = origin;
-
-    self.velocity = {
-      x: forward.x * GUNNER_JUMP_SPEED_FWD,
-      y: forward.y * GUNNER_JUMP_SPEED_FWD,
-      z: GUNNER_JUMP_SPEED_UP
-    };
-    self.groundentity = null;
-    self.monsterinfo.aiflags |= AIFlags.Ducked;
-    self.monsterinfo.attack_finished = context.timeSeconds + GUNNER_ATTACK_FINISHED_DELAY;
+function gunner_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+  // check for gib
+  if (M_CheckGib(self, mod)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = Math.trunc(self.skin / 2);
+    ThrowGibs(self, damage, [
+      { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+      { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+      { name: 'models/monsters/gunner/gibs/chest.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/gunner/gibs/garm.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { name: 'models/monsters/gunner/gibs/gun.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { name: 'models/monsters/gunner/gibs/foot.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/gunner/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+    ], sys);
+    self.deadflag = DeadFlag.Dead;
+    return;
   }
 
-  function gunner_check_landing(self: Entity, context: any): void {
-    if (self.groundentity) {
-      context.engine.sound?.(self, 0, 'mutant/thud1.wav', 1, 1, 0);
-      self.monsterinfo.attack_finished = 0;
-      self.monsterinfo.aiflags &= ~AIFlags.Ducked;
-      // Transitions to run via endfunc
-      return;
-    }
+  if (self.deadflag) return;
 
-    if (context.timeSeconds > (self.monsterinfo.attack_finished || 0)) {
-      self.monsterinfo.nextframe = 209 + 5;
-    } else {
-      self.monsterinfo.nextframe = 209 + 3;
-    }
-  }
-
-  function gunner_jump(self: Entity, context: any): void {
-     if (self.spawnflags & 16) return; // NO JUMPING
-     if (!self.enemy) return;
-     if (!self.groundentity) return;
-
-     const dist = Math.sqrt(
-         Math.pow(self.enemy.origin.x - self.origin.x, 2) +
-         Math.pow(self.enemy.origin.y - self.origin.y, 2)
-     );
-
-     // Jump if far away and random chance
-     // Match rerelease logic if possible, or reasonable approx
-     if (dist > GUNNER_MIN_JUMP_DIST && context.rng.frandom() < 0.02) {
-         context.engine.sound?.(self, 0, 'gunner/gunatck3.wav', 1, 1, 0);
-         self.monsterinfo.current_move = jump_move;
-     }
-  }
-
-// --- Frames ---
-
-// Stand
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, (_, i) => ({
-    ai: monster_ai_stand,
-    dist: 0,
-    think: i === 29 ? gunner_fidget : null,
-}));
-stand_move = {
-    firstframe: 0,
-    lastframe: 29,
-    frames: stand_frames,
-    endfunc: null,
-};
-
-// Fidget (30-69)
-const fidget_frames: MonsterFrame[] = Array.from({ length: 40 }, (_, i) => ({
-    ai: monster_ai_stand,
-    dist: 0,
-    think: i === 7 ? gunner_idlesound : null
-}));
-fidget_move = {
-    firstframe: 30,
-    lastframe: 69,
-    frames: fidget_frames,
-    endfunc: gunner_stand
-};
-
-// Walk (70-88) - corrected frame range from source
-const walk_dists = [0, 3, 4, 5, 7, 2, 6, 4, 2, 7, 5, 7, 4]; // 13 frames
-const walk_frames: MonsterFrame[] = walk_dists.map(d => ({
-    ai: monster_ai_walk,
-    dist: d,
-}));
-walk_move = {
-    firstframe: 76,
-    lastframe: 88,
-    frames: walk_frames,
-    endfunc: null,
-};
-
-
-// Run (94-101) - Source: FRAME_run01 to FRAME_run08
-// Inject gunner_jump check into run frames (e.g. every 4 frames or so)
-const run_dists = [26, 9, 9, 9, 15, 10, 13, 6];
-const run_frames: MonsterFrame[] = run_dists.map((d, i) => ({
-    ai: monster_ai_run,
-    dist: d,
-    think: (i % 4 === 0) ? gunner_jump : null // Check jump periodically
-}));
-run_move = {
-    firstframe: 94,
-    lastframe: 101,
-    frames: run_frames,
-    endfunc: null,
-};
-
-// Run and Shoot (102-107) - Source: FRAME_runs01 to FRAME_runs06
-const runshoot_dists = [32, 15, 10, 18, 8, 20];
-const runshoot_frames: MonsterFrame[] = runshoot_dists.map(d => ({
-    ai: monster_ai_run,
-    dist: d,
-}));
-runandshoot_move = {
-    firstframe: 102,
-    lastframe: 107,
-    frames: runshoot_frames,
-    endfunc: null,
-};
-
-// Attack Grenade (108-128) - Source: FRAME_attak101 to FRAME_attak121
-const attack_grenade_frames: MonsterFrame[] = Array.from({ length: 21 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: [4, 7, 10, 13].includes(i) ? gunner_fire_grenade : null,
-}));
-attack_grenade_move = {
-    firstframe: 108,
-    lastframe: 128,
-    frames: attack_grenade_frames,
-    endfunc: gunner_run,
-};
-
-// Attack Chain (137-143) - Source: FRAME_attak209 to FRAME_attak215
-const attack_chain_frames: MonsterFrame[] = Array.from({ length: 7 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: i === 0 ? gunner_opengun : null,
-}));
-attack_chain_move = {
-    firstframe: 137,
-    lastframe: 143,
-    frames: attack_chain_frames,
-    endfunc: gunner_fire_chain,
-};
-
-// Fire Chain (144-151) - Source: FRAME_attak216 to FRAME_attak223
-const fire_chain_frames: MonsterFrame[] = Array.from({ length: 8 }, () => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: gunner_fire_bullet_logic,
-}));
-fire_chain_move = {
-    firstframe: 144,
-    lastframe: 151,
-    frames: fire_chain_frames,
-    endfunc: gunner_refire_chain,
-};
-
-// End Fire Chain (152-158) - Source: FRAME_attak224 to FRAME_attak230
-const endfire_chain_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({
-    ai: monster_ai_charge,
-    dist: 0,
-}));
-endfire_chain_move = {
-    firstframe: 152,
-    lastframe: 158,
-    frames: endfire_chain_frames,
-    endfunc: gunner_run,
-};
-
-// Pain 1 (159-176) - Source: FRAME_pain101 to FRAME_pain118
-const pain1_dists = [2, 0, -5, 3, -1, 0, 0, 0, 0, 1, 1, 2, 1, 0, -2, -2, 0, 0];
-const pain1_frames: MonsterFrame[] = pain1_dists.map(d => ({
-    ai: monster_ai_move,
-    dist: d
-}));
-pain1_move = {
-    firstframe: 159,
-    lastframe: 176,
-    frames: pain1_frames,
-    endfunc: gunner_run,
-};
-
-// Pain 2 (177-184) - Source: FRAME_pain201 to FRAME_pain208
-const pain2_dists = [-2, 11, 6, 2, -1, -7, -2, -7];
-const pain2_frames: MonsterFrame[] = pain2_dists.map(d => ({
-    ai: monster_ai_move,
-    dist: d
-}));
-pain2_move = {
-    firstframe: 177,
-    lastframe: 184,
-    frames: pain2_frames,
-    endfunc: gunner_run,
-};
-
-// Pain 3 (185-189) - Source: FRAME_pain301 to FRAME_pain305
-const pain3_dists = [-3, 1, 1, 0, 1];
-const pain3_frames: MonsterFrame[] = pain3_dists.map(d => ({
-    ai: monster_ai_move,
-    dist: d
-}));
-pain3_move = {
-    firstframe: 185,
-    lastframe: 189,
-    frames: pain3_frames,
-    endfunc: gunner_run,
-};
-
-// Death (190-200) - Source: FRAME_death01 to FRAME_death11
-const death_dists = [0, 0, 0, -7, -3, -5, 8, 6, 0, 0, 0];
-const death_frames: MonsterFrame[] = death_dists.map(d => ({
-    ai: monster_ai_move,
-    dist: d,
-}));
-
-function gunner_dead(self: Entity): void {
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-    self.solid = Solid.Not;
+  // regular death
+  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+  M_SetAnimation(self, gunner_move_death, sys);
 }
 
-death_move = {
-    firstframe: 190,
-    lastframe: 200,
-    frames: death_frames,
-    endfunc: gunner_dead,
+// PMM - changed to duck code for new dodge
+const gunner_move_duck = move(
+  FRAME.duck01,
+  FRAME.duck08,
+  ofDists(ai_move, [1, 1, 1, 0, -1, -1, 0, -1], { 0: monster_duck_down, 2: monster_duck_hold, 6: monster_duck_up }),
+  runEnd,
+);
+
+function gunner_opengun(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.open, 1, ATTN_IDLE, 0);
+}
+
+function GunnerFire(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+
+  const flash_number = MZ2.GUNNER_MACHINEGUN_1 + (self.frame - FRAME.attak216);
+  const { forward, right } = angleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const aim = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
+  monster_fire_bullet(self, start, aim, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash_number, sys);
+}
+
+/** A blind-fire target that is set (the C's vec3_t is true when any part is not zero). */
+const blindTarget = (self: Entity): Vec3 | null => {
+  const t = self.monsterinfo.blind_fire_target;
+  return t && (t.x || t.y || t.z) ? t : null;
 };
 
-// Duck (201-208) - Source: FRAME_duck01 to FRAME_duck08
-const duck_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 1, think: gunner_duck_down },
-    { ai: monster_ai_move, dist: 1 },
-    { ai: monster_ai_move, dist: 1, think: gunner_duck_hold },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: -1 },
-    { ai: monster_ai_move, dist: -1 },
-    { ai: monster_ai_move, dist: 0, think: gunner_duck_up },
-    { ai: monster_ai_move, dist: -1 },
-];
-duck_move = {
-    firstframe: 201,
-    lastframe: 208,
-    frames: duck_frames,
-    endfunc: gunner_run,
-};
+function gunner_grenade_check(self: Entity, sys: EntitySystem): boolean {
+  if (!self.enemy) return false;
 
-// Jump (Assuming frames 209-216, 8 frames)
-const jump_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 0, think: gunner_jump_takeoff },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0, think: gunner_check_landing },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 }
-];
+  const out: { start?: Vec3 } = {};
+  if (!M_CheckClearShot(self, monster_flash_offset[MZ2.GUNNER_GRENADE_1]!, sys, out)) return false;
+  const start = out.start!;
 
-jump_move = {
-    firstframe: 209,
-    lastframe: 216,
-    frames: jump_frames,
-    endfunc: gunner_run
-};
+  // check for flag telling us that we're blindfiring
+  const target = self.monsterinfo.aiflags & AIFlags.ManualSteering
+    ? (self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 })
+    : self.enemy.origin;
 
+  // see if we're too close
+  const dir = fsub(target, start);
+  if (flength(dir) < 100) return false;
+
+  // check to see that we can trace to the player before we start tossing grenades around.
+  return M_CalculatePitchToFire(sys, self, target, start, fnormalized(dir), 600, 2.5, false) !== null;
+}
+
+function GunnerGrenade(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+
+  // pmm
+  const blindfire = !!(self.monsterinfo.aiflags & AIFlags.ManualSteering);
+
+  let spread: number;
+  let flash_number: number;
+  if (self.frame === FRAME.attak105 || self.frame === FRAME.attak309) {
+    spread = f(-0.1);
+    flash_number = MZ2.GUNNER_GRENADE_1;
+  } else if (self.frame === FRAME.attak108 || self.frame === FRAME.attak312) {
+    spread = f(-0.05);
+    flash_number = MZ2.GUNNER_GRENADE_2;
+  } else if (self.frame === FRAME.attak111 || self.frame === FRAME.attak315) {
+    spread = f(0.05);
+    flash_number = MZ2.GUNNER_GRENADE_3;
+  } else {
+    // (self->s.frame == FRAME_attak114)
+    self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+    spread = f(0.1);
+    flash_number = MZ2.GUNNER_GRENADE_4;
+  }
+
+  if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak324) flash_number = MZ2.GUNNER_GRENADE2_1 + (MZ2.GUNNER_GRENADE_4 - flash_number);
+
+  // pmm: if we're shooting blind and we still can't see our enemy
+  let target: Vec3;
+  if (blindfire && !visible(self, enemy, sys)) {
+    // and we have a valid blind_fire_target
+    const t = blindTarget(self);
+    if (!t) return;
+    target = t;
+  } else {
+    target = enemy.origin;
+  }
+
+  const { forward, right, up } = angleVectors(self.angles); // PGM
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+
+  // PGM
+  let pitch = 0;
+  {
+    let aim = fsub(target, self.origin);
+    const dist = flength(aim);
+    // aim up if they're on the same level as me and far away.
+    if (dist > 512 && aim.z < 64 && aim.z > -64) aim = { ...aim, z: f(aim.z + f(dist - 512)) };
+    aim = fnormalized(aim);
+    pitch = aim.z;
+    if (pitch > f(0.4)) pitch = f(0.4);
+    else if (pitch < f(-0.5)) pitch = f(-0.5);
+  }
+  // PGM
+
+  let aim = fadd(forward, fscale(right, spread));
+  aim = fadd(aim, fscale(up, pitch));
+
+  // try search for best pitch
+  const pitched = M_CalculatePitchToFire(sys, self, target, start, aim, 600, 2.5, false);
+  if (pitched) {
+    const right_adjust = f(sys.rng.crandomOpen() * 10);
+    monster_fire_grenade(self, start, pitched.aimDir, 50, 600, flash_number, right_adjust, f(sys.rng.frandom() * 10), sys);
+  } else {
+    // normal shot
+    const right_adjust = f(sys.rng.crandomOpen() * 10);
+    monster_fire_grenade(self, start, aim, 50, 600, flash_number, right_adjust, f(200 + f(sys.rng.crandomOpen() * 10)), sys);
+  }
+}
+
+const gunner_move_attack_chain = move(FRAME.attak209, FRAME.attak215, ofDists(ai_charge, zeros(7), { 0: gunner_opengun }), (s, sys) => gunner_fire_chain(s, sys));
+const gunner_move_fire_chain = move(
+  FRAME.attak216,
+  FRAME.attak223,
+  ofDists(ai_charge, zeros(8), Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i, GunnerFire]))),
+  (s, sys) => gunner_refire_chain(s, sys),
+);
+const gunner_move_endfire_chain = move(FRAME.attak224, FRAME.attak230, ofDists(ai_charge, zeros(7), { 6: monster_footstep }), runEnd);
+
+function gunner_blind_check(self: Entity): void {
+  if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
+    const aim = fsub(self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 }, self.origin);
+    self.ideal_yaw = vectoyaw(aim);
+  }
+}
+
+const grenadeThinks = { 0: (s: Entity) => gunner_blind_check(s), 4: GunnerGrenade, 7: GunnerGrenade, 10: GunnerGrenade, 13: GunnerGrenade };
+const gunner_move_attack_grenade = move(FRAME.attak101, FRAME.attak121, ofDists(ai_charge, zeros(21), grenadeThinks), runEnd);
+const gunner_move_attack_grenade2 = move(FRAME.attak305, FRAME.attak324, ofDists(ai_charge, zeros(20), grenadeThinks), runEnd);
+
+function gunner_attack(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  monster_done_dodge(self);
+
+  // PMM
+  if (mi.attack_state === AttackState.Blind) {
+    if (self.timestamp > sys.timeSeconds) return;
+
+    // setup shot probabilities
+    const delay = mi.blind_fire_delay ?? 0;
+    let chance: number;
+    if (delay < 1) chance = 1;
+    else if (delay < 7.5) chance = Math.fround(0.4);
+    else chance = Math.fround(0.1);
+
+    const r = sys.rng.frandom();
+
+    // minimum of 4.1 seconds, plus 0-3, after the shots are done
+    mi.blind_fire_delay = Math.round((delay + 4.1 + sys.rng.randomTime(3000) / 1000) * 1000) / 1000;
+
+    // don't shoot at the origin
+    if (!blindTarget(self)) return;
+
+    // don't shoot if the dice say not to
+    if (r > chance) return;
+
+    // turn on manual steering to signal both manual steering and blindfire
+    mi.aiflags |= AIFlags.ManualSteering;
+
+    if (gunner_grenade_check(self, sys)) {
+      // if the check passes, go for the attack
+      M_SetAnimation(self, brandom(sys) ? gunner_move_attack_grenade2 : gunner_move_attack_grenade, sys);
+      mi.attack_finished = Math.round((sys.timeSeconds + sys.rng.randomTime(2000) / 1000) * 1000) / 1000;
+    } else {
+      // turn off blindfire flag
+      mi.aiflags &= ~AIFlags.ManualSteering;
+    }
+
+    self.timestamp = Math.round((sys.timeSeconds + randomTime(sys, 2000, 3000)) * 1000) / 1000;
+    return;
+  }
+  // pmm
+
+  // PGM - gunner needs to use his chaingun if he's being attacked by a tesla.
+  if (
+    self.timestamp > sys.timeSeconds ||
+    (range_to(self, self.enemy!) <= Math.fround(RANGE_NEAR * Math.fround(0.35)) && M_CheckClearShot(self, monster_flash_offset[MZ2.GUNNER_MACHINEGUN_1]!, sys))
+  ) {
+    M_SetAnimation(self, gunner_move_attack_chain, sys);
+  } else if (self.timestamp <= sys.timeSeconds && sys.rng.frandom() <= 0.5 && gunner_grenade_check(self, sys)) {
+    M_SetAnimation(self, brandom(sys) ? gunner_move_attack_grenade2 : gunner_move_attack_grenade, sys);
+    self.timestamp = Math.round((sys.timeSeconds + randomTime(sys, 2000, 3000)) * 1000) / 1000;
+  } else if (M_CheckClearShot(self, monster_flash_offset[MZ2.GUNNER_MACHINEGUN_1]!, sys)) {
+    M_SetAnimation(self, gunner_move_attack_chain, sys);
+  }
+}
+
+function gunner_fire_chain(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, gunner_move_fire_chain, sys);
+}
+
+function gunner_refire_chain(self: Entity, sys: EntitySystem): void {
+  if (self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= 0.5) {
+    M_SetAnimation(self, gunner_move_fire_chain, sys, false);
+    return;
+  }
+  M_SetAnimation(self, gunner_move_endfire_chain, sys, false);
+}
+
+// PGM
+function gunner_jump_now(self: Entity): void {
+  const { forward, up } = angleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 100));
+  self.velocity = fadd(self.velocity, fscale(up, 300));
+}
+
+function gunner_jump2_now(self: Entity): void {
+  const { forward, up } = angleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 150));
+  self.velocity = fadd(self.velocity, fscale(up, 400));
+}
+
+function gunner_jump_wait_land(self: Entity, sys: EntitySystem): void {
+  if (self.groundentity === null) {
+    self.monsterinfo.nextframe = self.frame;
+    if (monster_jump_finished(sys, self)) self.monsterinfo.nextframe = self.frame + 1;
+  } else {
+    self.monsterinfo.nextframe = self.frame + 1;
+  }
+}
+
+const gunner_move_jump: MonsterMove = move(FRAME.jump01, FRAME.jump10, ofDists(ai_move, zeros(10), { 3: gunner_jump_now, 6: gunner_jump_wait_land }), runEnd);
+const gunner_move_jump2: MonsterMove = move(
+  FRAME.jump01,
+  FRAME.jump10,
+  ofDists(ai_move, [-8, -4, -4, 0, 0, 0, 0, 0, 0, 0], { 3: gunner_jump2_now, 6: gunner_jump_wait_land }),
+  runEnd,
+);
+
+function gunner_jump(self: Entity, result: BlockedJumpResult, sys: EntitySystem): void {
+  if (!self.enemy) return;
+  monster_done_dodge(self);
+  M_SetAnimation(self, result === BlockedJumpResult.JUMP_JUMP_UP ? gunner_move_jump2 : gunner_move_jump, sys);
+}
+
+function gunner_blocked(self: Entity, dist: number, sys: EntitySystem): boolean {
+  if (blocked_checkplat(sys, self, dist)) return true;
+  const result = blocked_checkjump(sys, self, dist);
+  if (result !== BlockedJumpResult.NO_JUMP) {
+    if (result !== BlockedJumpResult.JUMP_TURN) gunner_jump(self, result, sys);
+    return true;
+  }
+  return false;
+}
+
+// PMM - new duck code
+function gunner_duck(self: Entity, _eta: number, sys: EntitySystem): boolean {
+  const m = self.monsterinfo.current_move;
+  if (m === gunner_move_jump2 || m === gunner_move_jump) return false;
+
+  if (m === gunner_move_attack_chain || m === gunner_move_fire_chain || m === gunner_move_attack_grenade || m === gunner_move_attack_grenade2) {
+    // if we're shooting don't dodge
+    self.monsterinfo.unduck?.(self);
+    return false;
+  }
+
+  if (sys.rng.frandom() > 0.5) GunnerGrenade(self, sys);
+
+  M_SetAnimation(self, gunner_move_duck, sys);
+  return true;
+}
+
+function gunner_sidestep(self: Entity, sys: EntitySystem): boolean {
+  const m = self.monsterinfo.current_move;
+  if (m === gunner_move_jump2 || m === gunner_move_jump || m === gunner_move_pain1) return false;
+
+  if (m === gunner_move_attack_chain || m === gunner_move_fire_chain || m === gunner_move_attack_grenade || m === gunner_move_attack_grenade2) {
+    // if we're shooting, don't dodge
+    return false;
+  }
+
+  if (m !== gunner_move_run) M_SetAnimation(self, gunner_move_run, sys);
+  return true;
+}
+
+/** QUAKED monster_gunner (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight NoJumping */
 export function SP_monster_gunner(self: Entity, context: SpawnContext): void {
-    self.model = 'models/monsters/gunner/tris.md2';
-    self.mins = { x: -16, y: -16, z: -24 };
-    self.maxs = { x: 16, y: 16, z: 32 };
-    self.movetype = MoveType.Step;
-    self.solid = Solid.BoundingBox;
-    self.health = GUNNER_HEALTH * context.health_multiplier;
-    self.max_health = self.health;
-    self.mass = GUNNER_MASS;
-    self.takedamage = true;
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
 
-    self.pain = (self, other, kick, damage) => {
-        gunner_pain(self, context.entities);
-    };
+  for (const name of Object.values(sound)) sys.soundIndex(name);
+  sys.soundIndex('gunner/gunatck2.wav');
+  sys.soundIndex('gunner/gunatck3.wav');
 
-    self.die = (self, inflictor, attacker, damage, point) => {
-        self.deadflag = DeadFlag.Dead;
-        self.solid = Solid.Not;
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
+  self.model = 'models/monsters/gunner/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
 
-        if (self.health < -40) {
-            context.entities.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-            throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-            context.entities.free(self);
-            return;
-        }
+  sys.modelIndex('models/monsters/gunner/gibs/chest.md2');
+  sys.modelIndex('models/monsters/gunner/gibs/foot.md2');
+  sys.modelIndex('models/monsters/gunner/gibs/garm.md2');
+  sys.modelIndex('models/monsters/gunner/gibs/gun.md2');
+  sys.modelIndex('models/monsters/gunner/gibs/head.md2');
 
-        gunner_die(self, context.entities);
-    };
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: 36 };
 
-    self.monsterinfo.stand = gunner_stand;
-    self.monsterinfo.walk = gunner_walk;
-    self.monsterinfo.run = gunner_run;
-    self.monsterinfo.attack = (ent) => gunner_attack(ent, context.entities);
-    self.monsterinfo.dodge = (self, attacker, eta) => gunner_dodge(self, attacker, eta, context.entities);
-    self.monsterinfo.sight = (self, other) => {
-        context.entities.sound?.(self, 0, 'gunner/sight1.wav', 1, 1, 0);
-    };
+  self.health = 175 * context.health_multiplier;
+  self.gib_health = -70;
+  self.mass = 200;
 
-    walkmonster_start(self, context.entities);
+  self.pain = (s, other, kick, damage, mod) => gunner_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => gunner_die(s, inflictor, attacker, damage, point, mod, sys);
 
-    gunner_stand(self);
+  const mi = self.monsterinfo;
+  mi.stand = (s) => gunner_stand(s, sys);
+  mi.walk = (s) => gunner_walk(s, sys);
+  mi.run = (s) => gunner_run(s, sys);
+  // pmm
+  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+  mi.duck = (s, eta) => gunner_duck(s, eta, sys);
+  mi.unduck = (s) => monster_duck_up(s, sys);
+  mi.sidestep = (s) => gunner_sidestep(s, sys);
+  mi.blocked = (s, dist) => gunner_blocked(s, dist, sys); // PGM
+  // pmm
+  mi.attack = (s) => gunner_attack(s, sys);
+  mi.melee = undefined;
+  mi.sight = (s, other) => gunner_sight(s, other, sys);
+  mi.search = (s) => gunner_search(s, sys);
+  mi.setskin = gunner_setskin;
+
+  sys.linkentity(self);
+
+  M_SetAnimation(self, gunner_move_stand, sys);
+  mi.scale = MODEL_SCALE;
+
+  // PMM
+  mi.blindfire = true;
+  mi.can_jump = !(self.spawnflags & SPAWNFLAG_GUNNER_NOJUMPING);
+  mi.drop_height = 192;
+  mi.jump_height = 40;
+
+  walkmonster_start(self, sys);
 }
 
 export function registerGunnerSpawns(registry: SpawnRegistry): void {
-    registry.register('monster_gunner', SP_monster_gunner);
+  registry.register('monster_gunner', SP_monster_gunner);
 }

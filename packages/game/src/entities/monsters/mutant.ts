@@ -210,8 +210,8 @@ function mutant_pain_func(self: Entity, other: Entity | null, kick: number, dama
         self.skin = 1;
     }
 
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
-    self.pain_finished_time = self.timestamp + 3;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
+    self.pain_finished_time = context.timeSeconds + 3;
 
     if (context.rng.frandom() < 0.5) {
          context.engine.sound?.(self, 0, 'mutant/mutpain1.wav', 1, 1, 0);

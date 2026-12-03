@@ -43,7 +43,7 @@ const SPLASH_LAVA = 5;
 const f = Math.fround;
 
 /** pierce_args_t: what a piercing trace went through, put back solid when it is done. */
-abstract class PierceArgs {
+export abstract class PierceArgs {
   private readonly pierced: Entity[] = [];
   private readonly solidities: Solid[] = [];
   tr!: GameTraceResult;
@@ -75,7 +75,7 @@ abstract class PierceArgs {
 }
 
 /** pierce_trace. Like the C, every re-trace starts from the original start. */
-function pierce_trace(start: Vec3, end: Vec3, ignore: Entity, pierce: PierceArgs, mask: number, sys: EntitySystem): void {
+export function pierce_trace(start: Vec3, end: Vec3, ignore: Entity, pierce: PierceArgs, mask: number, sys: EntitySystem): void {
   let loopCount = MAX_EDICTS;
   const state = { mask, end: { ...end } };
   while (--loopCount) {

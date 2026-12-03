@@ -194,11 +194,11 @@ function makron_pain(self: Entity, other: Entity | null, kick: number, damage: n
       self.skin = 1;
     }
 
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
 
     if (damage <= 25 && context.rng.frandom() < 0.2) return;
 
-    self.pain_finished_time = self.timestamp + 3.0;
+    self.pain_finished_time = context.timeSeconds + 3.0;
 
     if (damage <= 40) {
         context.engine.sound?.(self, 0, 'makron/pain1.wav', 1, 1, 0);
@@ -403,7 +403,7 @@ export function SP_monster_makron(self: Entity, context: SpawnContext): void {
   // C code uses sight frame first?
   self.monsterinfo.current_move = sight_move;
 
-  self.nextthink = self.timestamp + MONSTER_TICK;
+  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 }
 
 export function registerMakronSpawns(registry: SpawnRegistry): void {

@@ -5,6 +5,7 @@
  * same for angles. Doors, plats, buttons and trains are built on these.
  */
 import type { Vec3 } from '@quake2ts/shared';
+import { fadd, flength, fnormalized, fscale, fsub } from '../fvec.js';
 import { Entity, EntityFlags, type MoveInfo } from './entity.js';
 import type { EntitySystem } from './system.js';
 
@@ -13,10 +14,12 @@ export const STATE_BOTTOM = 1;
 export const STATE_UP = 2;
 export const STATE_DOWN = 3;
 
-const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
-const length = (a: Vec3) => Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+// The C works in 32-bit floats, so this does too (a door 2.5 units a tick moves 2.49999976).
+const f = Math.fround;
+const add = fadd;
+const sub = fsub;
+const scale = fscale;
+const length = flength;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
 
 export function moveinfo(ent: Entity): MoveInfo {
@@ -24,7 +27,12 @@ export function moveinfo(ent: Entity): MoveInfo {
   return ent.moveinfo;
 }
 
-const frameTime = (sys: EntitySystem) => sys.frameTimeSeconds || 0.025;
+/** gi.frame_time_s, a float. */
+const frameTime = (sys: EntitySystem) => f(sys.frameTimeSeconds || 0.025);
+/** FRAME_TIME_S, for times (the game's clock is whole milliseconds). */
+const tickTime = (sys: EntitySystem) => sys.frameTimeSeconds || 0.025;
+/** level.time + FRAME_TIME_S * frames. */
+const afterFrames = (sys: EntitySystem, frames: number) => Math.round(sys.timeSeconds * 1000 + Math.round(tickTime(sys) * 1000) * frames) / 1000;
 
 function moveDone(ent: Entity): void {
   ent.velocity = { ...ZERO };
@@ -38,9 +46,9 @@ function moveFinal(ent: Entity, sys: EntitySystem): void {
     return;
   }
   // [Paril-KEX] use exact remaining distance
-  ent.velocity = scale(sub(mi.dest!, ent.origin), 1 / frameTime(sys));
+  ent.velocity = scale(sub(mi.dest!, ent.origin), f(1 / frameTime(sys)));
   ent.think = () => moveDone(ent);
-  ent.nextthink = sys.timeSeconds + frameTime(sys);
+  ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
 function moveBegin(ent: Entity, sys: EntitySystem): void {
@@ -48,14 +56,14 @@ function moveBegin(ent: Entity, sys: EntitySystem): void {
   const ft = frameTime(sys);
   const speed = mi.speed ?? 0;
   const remaining = mi.remaining_distance ?? 0;
-  if (speed * ft >= remaining) {
+  if (f(speed * ft) >= remaining) {
     moveFinal(ent, sys);
     return;
   }
   ent.velocity = scale(mi.dir!, speed);
-  const frames = Math.floor(remaining / speed / ft);
-  mi.remaining_distance = remaining - frames * speed * ft;
-  ent.nextthink = sys.timeSeconds + ft * frames;
+  const frames = Math.floor(f(f(remaining / speed) / ft));
+  mi.remaining_distance = f(remaining - f(f(frames * speed) * ft));
+  ent.nextthink = afterFrames(sys, frames);
   ent.think = () => moveFinal(ent, sys);
 }
 
@@ -65,7 +73,7 @@ function isCurrent(ent: Entity, sys: EntitySystem): boolean {
 }
 
 function accelerationDistance(target: number, rate: number): number {
-  return (target * (target / rate + 1)) / 2;
+  return f(f(target * f(f(target / rate) + 1)) / 2);
 }
 
 /** plat_CalcAcceleratedMove */
@@ -81,9 +89,9 @@ export function calcAcceleratedMove(mi: MoveInfo): void {
   }
   const accelDist = accelerationDistance(speed, accel);
   let decelDist = accelerationDistance(speed, decel);
-  if (remaining - accelDist - decelDist < 0) {
-    const f = (accel + decel) / (accel * decel);
-    mi.move_speed = mi.current_speed = (-2 + Math.sqrt(4 - 4 * f * (-2 * remaining))) / (2 * f);
+  if (f(f(remaining - accelDist) - decelDist) < 0) {
+    const k = f(f(accel + decel) / f(accel * decel));
+    mi.move_speed = mi.current_speed = f(f(-2 + f(Math.sqrt(f(4 - f(f(4 * k) * f(-2 * remaining)))))) / f(2 * k));
     decelDist = accelerationDistance(mi.move_speed, decel);
   } else {
     mi.move_speed = speed;
@@ -108,9 +116,9 @@ export function accelerate(mi: MoveInfo): void {
         return;
       }
       if (current > decel) {
-        current -= decel;
+        current = f(current - decel);
         // [Paril-KEX] fix platforms in xdm6, etc
-        if (Math.abs(current) < 0.01) current = remaining + 1;
+        if (Math.abs(current) < f(0.01)) current = f(remaining + 1);
         mi.current_speed = current;
       }
     }
@@ -118,12 +126,12 @@ export function accelerate(mi: MoveInfo): void {
   }
 
   // At full speed and due to start slowing during this move?
-  if (current === moveSpeed && remaining - current < decelDistance) {
-    const p1 = remaining - decelDistance;
-    const p2 = moveSpeed * (1 - p1 / moveSpeed);
-    const distance = p1 + p2;
+  if (current === moveSpeed && f(remaining - current) < decelDistance) {
+    const p1 = f(remaining - decelDistance);
+    const p2 = f(moveSpeed * f(1 - f(p1 / moveSpeed)));
+    const distance = f(p1 + p2);
     mi.current_speed = moveSpeed;
-    mi.next_speed = moveSpeed - decel * (p2 / distance);
+    mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));
     return;
   }
 
@@ -131,20 +139,20 @@ export function accelerate(mi: MoveInfo): void {
   const speed = mi.speed ?? 0;
   if (current < speed) {
     const oldSpeed = current;
-    current += mi.accel ?? 0;
+    current = f(current + (mi.accel ?? 0));
     if (current > speed) current = speed;
     mi.current_speed = current;
 
     // Accelerating through the whole move?
-    if (remaining - current >= decelDistance) return;
+    if (f(remaining - current) >= decelDistance) return;
 
     // This move speeds up to move_speed and crosses decel_distance: average the two parts.
-    const p1 = remaining - decelDistance;
-    const p1Speed = (oldSpeed + moveSpeed) / 2;
-    const p2 = moveSpeed * (1 - p1 / p1Speed);
-    const distance = p1 + p2;
-    mi.current_speed = p1Speed * (p1 / distance) + moveSpeed * (p2 / distance);
-    mi.next_speed = moveSpeed - decel * (p2 / distance);
+    const p1 = f(remaining - decelDistance);
+    const p1Speed = f(f(oldSpeed + moveSpeed) / 2);
+    const p2 = f(moveSpeed * f(1 - f(p1 / p1Speed)));
+    const distance = f(p1 + p2);
+    mi.current_speed = f(f(p1Speed * f(p1 / distance)) + f(moveSpeed * f(p2 / distance)));
+    mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));
   }
   // Otherwise at constant velocity.
 }
@@ -170,9 +178,10 @@ function accelMoveNew(ent: Entity, sys: EntitySystem): void {
         return;
       }
     }
-    const t = ((mi.subframe ?? 0) + 1) / (mi.num_subframes + 1);
+    const t = f(((mi.subframe ?? 0) + 1) / f(mi.num_subframes + 1));
     const frame = mi.curve_frame ?? 0;
-    targetDist = positions[frame - 1] + (positions[frame] - positions[frame - 1]) * t;
+    // lerp(a, b, t): a * (1 - t) + b * t
+    targetDist = f(f(positions[frame - 1] * f(1 - t)) + f(positions[frame] * t));
     mi.subframe = (mi.subframe ?? 0) + 1;
   } else {
     if (mi.curve_frame === positions.length) {
@@ -184,8 +193,8 @@ function accelMoveNew(ent: Entity, sys: EntitySystem): void {
   }
   mi.num_frames_done = (mi.num_frames_done ?? 0) + 1;
   const target = add(mi.curve_ref!, scale(mi.dir!, targetDist));
-  ent.velocity = scale(sub(target, ent.origin), 1 / frameTime(sys));
-  ent.nextthink = sys.timeSeconds + frameTime(sys);
+  ent.velocity = scale(sub(target, ent.origin), f(1 / frameTime(sys)));
+  ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
 /**
@@ -198,7 +207,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
   mi.dest = { ...dest };
   const dir = sub(dest, ent.origin);
   const len = length(dir);
-  mi.dir = len ? scale(dir, 1 / len) : { ...ZERO };
+  mi.dir = fnormalized(dir);
   mi.remaining_distance = len;
   mi.endfunc = endfunc;
 
@@ -207,7 +216,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
     if (isCurrent(ent, sys)) {
       moveBegin(ent, sys);
     } else {
-      ent.nextthink = sys.timeSeconds + frameTime(sys);
+      ent.nextthink = sys.timeSeconds + tickTime(sys);
       ent.think = () => moveBegin(ent, sys);
     }
     return;
@@ -215,7 +224,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
 
   // Accelerative: simulate the 10 Hz movement once, then follow it at the tick rate.
   mi.current_speed = 0;
-  mi.num_subframes = Math.round(0.1 / frameTime(sys)) - 1;
+  mi.num_subframes = Math.trunc(f(f(0.1) / frameTime(sys)) - 1);
   const total = len;
   const distances: number[] = [];
   if (mi.num_subframes) {
@@ -226,8 +235,8 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
   }
   while (mi.remaining_distance) {
     if (!accelMoveInfo(mi)) break;
-    mi.remaining_distance -= mi.current_speed ?? 0;
-    distances.push(total - mi.remaining_distance);
+    mi.remaining_distance = f(mi.remaining_distance - (mi.current_speed ?? 0));
+    distances.push(f(total - mi.remaining_distance));
   }
   if (mi.num_subframes) distances.push(total);
 
@@ -236,7 +245,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
   mi.curve_positions = distances;
   mi.num_frames_done = 0;
   ent.think = () => accelMoveNew(ent, sys);
-  ent.nextthink = sys.timeSeconds + frameTime(sys);
+  ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
 function angleMoveDone(ent: Entity): void {
@@ -256,9 +265,9 @@ function angleMoveFinal(ent: Entity, sys: EntitySystem): void {
     angleMoveDone(ent);
     return;
   }
-  ent.avelocity = scale(move, 1 / frameTime(sys));
+  ent.avelocity = scale(move, f(1 / frameTime(sys)));
   ent.think = () => angleMoveDone(ent);
-  ent.nextthink = sys.timeSeconds + frameTime(sys);
+  ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
 function angleMoveBegin(ent: Entity, sys: EntitySystem): void {
@@ -266,23 +275,23 @@ function angleMoveBegin(ent: Entity, sys: EntitySystem): void {
   const ft = frameTime(sys);
   // PGM: accelerate as needed
   if ((mi.speed ?? 0) < ent.speed) {
-    mi.speed = (mi.speed ?? 0) + ent.accel;
+    mi.speed = f((mi.speed ?? 0) + ent.accel);
     if (mi.speed > ent.speed) mi.speed = ent.speed;
   }
   const destdelta = sub(angleTarget(ent), ent.angles);
   const len = length(destdelta);
-  const traveltime = len / (mi.speed ?? 0);
+  const traveltime = f(len / (mi.speed ?? 0));
   if (traveltime < ft) {
     angleMoveFinal(ent, sys);
     return;
   }
-  const frames = Math.floor(traveltime / ft);
-  ent.avelocity = scale(destdelta, 1 / traveltime);
+  const frames = Math.floor(f(traveltime / ft));
+  ent.avelocity = scale(destdelta, f(1 / traveltime));
   if ((mi.speed ?? 0) >= ent.speed) {
-    ent.nextthink = sys.timeSeconds + ft * frames;
+    ent.nextthink = afterFrames(sys, frames);
     ent.think = () => angleMoveFinal(ent, sys);
   } else {
-    ent.nextthink = sys.timeSeconds + ft;
+    ent.nextthink = sys.timeSeconds + tickTime(sys);
     ent.think = () => angleMoveBegin(ent, sys);
   }
 }
@@ -297,7 +306,7 @@ export function angleMoveCalc(ent: Entity, endfunc: (ent: Entity) => void, sys: 
   if (isCurrent(ent, sys)) {
     angleMoveBegin(ent, sys);
   } else {
-    ent.nextthink = sys.timeSeconds + frameTime(sys);
+    ent.nextthink = sys.timeSeconds + tickTime(sys);
     ent.think = () => angleMoveBegin(ent, sys);
   }
 }

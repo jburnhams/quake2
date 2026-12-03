@@ -112,7 +112,8 @@ describe('Trigger Conditions', () => {
       // Setup player using factory
       const player = sys.spawn();
       Object.assign(player, createPlayerEntityFactory());
-      player.inventory = {};
+      const keys = new Set<string>();
+      player.client = { inventory: { keys } } as any;
 
       // Reset mocks
       (engine.centerprintf as any).mockClear();
@@ -122,10 +123,10 @@ describe('Trigger Conditions', () => {
 
       // Should not activate
       expect(target.use).not.toHaveBeenCalled();
-      expect(engine.centerprintf).toHaveBeenCalledWith(player, 'You need the key_pass');
+      expect(engine.centerprintf).toHaveBeenCalledWith(player, 'You need the Security Pass');
 
       // Give key
-      player.inventory['key_pass'] = 1;
+      keys.add('key_pass');
 
       // Attempt to use again
       (engine.centerprintf as any).mockClear();
@@ -135,7 +136,28 @@ describe('Trigger Conditions', () => {
       expect(target.use).toHaveBeenCalled();
 
       // Should consume key
-      expect(player.inventory['key_pass']).toBeUndefined();
+      expect(keys.has('key_pass')).toBe(false);
+    });
+
+    it('takes a coloured key, which the inventory stores without its _key suffix', () => {
+      const spawnFn = registry.get('trigger_key')!;
+      const trigger = sys.spawn();
+      trigger.classname = 'trigger_key';
+      trigger.target = 'blue_door';
+      spawnFn(trigger, { entities: sys, keyValues: { item: 'key_blue_key' }, warn: warnSpy, free: vi.fn(), health_multiplier: 1 });
+      const target = sys.spawn();
+      target.targetname = 'blue_door';
+      target.use = vi.fn();
+      sys.finalizeSpawn(target);
+      const player = sys.spawn();
+      Object.assign(player, createPlayerEntityFactory());
+      const keys = new Set<string>(['key_blue']);
+      player.client = { inventory: { keys } } as any;
+
+      trigger.use!(trigger, player, player);
+
+      expect(target.use).toHaveBeenCalled();
+      expect(keys.has('key_blue')).toBe(false);
     });
 
     it('should warn if spawned without item key', () => {
@@ -153,8 +175,9 @@ describe('Trigger Conditions', () => {
 
       spawnFn(trigger, context);
 
-      expect(warnSpy).toHaveBeenCalledWith('trigger_key requires an item');
-      expect(freeSpy).toHaveBeenCalledWith(trigger);
+      // SP_trigger_key only warns; the trigger stays, and does nothing
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/no key item/));
+      expect(trigger.use).toBeUndefined();
     });
   });
 });
