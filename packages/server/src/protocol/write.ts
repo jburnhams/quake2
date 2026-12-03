@@ -85,6 +85,17 @@ export function writeServerCommand(writer: BinaryWriter, event: ServerCommand, .
             break;
         }
 
+        case ServerCommand.damage: {
+            // [Paril-KEX] svc_damage: args [count, (encoded, dir) * count]
+            const count = args[0] as number;
+            writer.writeByte(count);
+            for (let i = 0; i < count; i++) {
+                writer.writeByte(args[1 + i * 2] as number);
+                writer.writeDir(args[2 + i * 2] as Vec3);
+            }
+            break;
+        }
+
         default:
             console.warn(`writeServerCommand: Unhandled command ${event}`);
             break;

@@ -1,3 +1,4 @@
+import { playerStats, STAT_HIT_MARKER } from '../player/hud.js';
 import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, type Vec3 } from '@quake2ts/shared';
 import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
@@ -291,6 +292,17 @@ export function T_Damage(
   if (!protectedByGod && asave > 0) spawnDamage(teSparks);
 
   let actualTake = take;
+
+  // [Paril-KEX] player hit markers
+  {
+    const t = targ as Entity;
+    const a = attacker as Entity | null;
+    if (t !== a && a?.client && targ.health > 0 && !((t.svflags ?? 0) & ServerFlags.DeadMonster || ((targ.flags ?? 0) & EntityDamageFlags.NO_DAMAGE_EFFECTS))
+      && mod !== DamageMod.TARGET_LASER) {
+      const stats = playerStats(a);
+      stats[STAT_HIT_MARKER] = stats[STAT_HIT_MARKER]! + take + psave + asave;
+    }
+  }
 
   if (actualTake > 0) {
     targ.health -= actualTake;

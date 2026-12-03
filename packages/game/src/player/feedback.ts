@@ -13,7 +13,7 @@
  * client.damage_indicators (a direction to the source and a strength).
  * Not ported: the nuke flash's source (nuke_time is never set yet).
  */
-import { ATTN_NORM, PmFlag, SoundChannel, type Vec3 } from '@quake2ts/shared';
+import { ATTN_NORM, PmFlag, ServerCommand, SoundChannel, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_SELF } from '../ai/noise.js';
 import { EntityDamageFlags } from '../combat/damageFlags.js';
 import type { Entity } from '../entities/entity.js';
@@ -205,11 +205,25 @@ export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys
     client.v_dmg_time = fromMs(nowMs + DAMAGE_TIME_MS);
   }
 
-  // [Paril-KEX] send view indicators (to the cgame, as a direction to each source)
-  for (const indicator of client.pending_damage_indicators ?? []) {
-    const total = Math.min(Math.max(Math.trunc((indicator.health + indicator.power + indicator.armor) / 3), 1), 0x1f);
-    const dir = normalizedF({ x: indicator.from.x - player.origin.x, y: indicator.from.y - player.origin.y, z: indicator.from.z - player.origin.z });
-    (client.damage_indicators ??= []).push({ direction: dir, strength: total / 0x1f });
+  // [Paril-KEX] send view indicators: svc_damage to the player, and to the port's cgame as a
+  // direction to each source
+  const pending = client.pending_damage_indicators ?? [];
+  if (pending.length) {
+    // as gi.WriteByte(count), then each indicator's byte and gi.WriteDir
+    const sent: (number | Vec3)[] = [pending.length];
+    for (const indicator of pending) {
+      // encode total damage into 5 bits, the types in the latter 3
+      const total = Math.min(Math.max(Math.trunc((indicator.health + indicator.power + indicator.armor) / 3), 1), 0x1f);
+      let encoded = total;
+      if (indicator.health) encoded |= 0x20;
+      if (indicator.armor) encoded |= 0x40;
+      if (indicator.power) encoded |= 0x80;
+      const from = indicator.from;
+      sent.push(encoded, normalizedF({ x: f(player.origin.x - from.x), y: f(player.origin.y - from.y), z: f(player.origin.z - from.z) }));
+      const toSource = normalizedF({ x: from.x - player.origin.x, y: from.y - player.origin.y, z: from.z - player.origin.z });
+      (client.damage_indicators ??= []).push({ direction: toSource, strength: total / 0x1f });
+    }
+    sys.unicast(player, false, ServerCommand.damage, ...sent);
   }
 
   // clear totals

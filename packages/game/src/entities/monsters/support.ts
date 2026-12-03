@@ -358,6 +358,7 @@ function ClipGibVelocity(ent: Entity): void {
 /** ThrowGib: a gib from the monster's box, or, for GIB_HEAD, the monster itself turned into its head. */
 export function ThrowGib(self: Entity, gibname: string, damage: number, type: number, scale: number, sys: EntitySystem): Entity | null {
   const f = Math.fround;
+  damage = Math.trunc(damage); // int in the C
   let gib: Entity;
   if (type & GIB_HEAD) {
     gib = self;
@@ -464,6 +465,8 @@ export interface GibDef {
 
 /** ThrowGibs: each gib in the list, count times, scaled with the monster. */
 export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: EntitySystem): void {
+  // damage is an int32_t in the C: a barrel's 1.5 * dmg / 200 throws its debris at 1, not 1.125
+  damage = Math.trunc(damage);
   for (const gib of gibs) {
     for (let i = 0; i < (gib.count ?? 1); i++) ThrowGib(self, gib.name, damage, gib.type ?? GIB_NONE, (gib.scale ?? 1) * (self.scale || 1), sys);
   }
