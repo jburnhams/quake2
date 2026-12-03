@@ -27,38 +27,23 @@ describe('trigger_multiple', () => {
     expect(entity.solid).toBe(Solid.Trigger);
   });
 
-  it('should play sounds', () => {
-      // Set sounds to 1 (secret)
+  it('takes its noise from "sounds", for its message (SP_trigger_multiple)', () => {
       entity.sounds = 1;
-      const spawnFn = registry.get('trigger_multiple');
-      spawnFn?.(entity, context);
-
-      // Trigger it
-      const activator = spawnEntity(context.entities, createPlayerEntityFactory({
-          number: 2
-      }));
-
-      // For use(), we don't check canActivate.
-      entity.use?.(entity, activator, activator);
-
-      // Check sound played
-      expect(context.entities.sound).toHaveBeenCalledWith(entity, 0, 'misc/secret.wav', 1, 1, 0);
+      registry.get('trigger_multiple')?.(entity, context);
+      expect(context.entities.soundIndex).toHaveBeenCalledWith('misc/secret.wav');
   });
 
-  it('should display message', () => {
-      entity.message = 'Test Message';
-      entity.sounds = 2; // talk sound
-      const spawnFn = registry.get('trigger_multiple');
-      spawnFn?.(entity, context);
-
-      const activator = spawnEntity(context.entities, createPlayerEntityFactory({
-           number: 2
-      }));
+  it('fires its targets for the activator, once until its wait passes (multi_trigger)', () => {
+      registry.get('trigger_multiple')?.(entity, context);
+      const activator = spawnEntity(context.entities, createPlayerEntityFactory({ number: 2 }));
 
       entity.use?.(entity, activator, activator);
+      entity.use?.(entity, activator, activator);
 
-      expect(context.entities.engine.centerprintf).toHaveBeenCalledWith(activator, 'Test Message');
-      expect(context.entities.sound).toHaveBeenCalledWith(activator, 0, 'misc/talk.wav', 1, 1, 0);
+      expect(context.entities.useTargets).toHaveBeenCalledTimes(1);
+      expect(context.entities.useTargets).toHaveBeenCalledWith(entity, activator);
+      // its noise and message are G_UseTargets', not the trigger's own
+      expect(context.entities.sound).not.toHaveBeenCalled();
   });
 
   it('should handle CLIP spawnflag', () => {

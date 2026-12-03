@@ -4,7 +4,8 @@ import { ConfigStringIndex } from '@quake2ts/shared';
 import type { Entity } from '../../../../src/entities/entity.js';
 import { Touch_Item, SPAWNFLAG_ITEM_TARGETS_USED } from '../../../../src/entities/items/touch.js';
 import { ITEMLIST, ItemId } from '../../../../src/items/itemlist.js';
-import { playerStats, STAT_PICKUP_STRING } from '../../../../src/player/hud.js';
+import { itemCount, playerStats, STAT_PICKUP_STRING } from '../../../../src/player/hud.js';
+import { WeaponId } from '../../../../src/inventory/playerInventory.js';
 import { createPlayerInventory } from '../../../../src/inventory/index.js';
 import { ArmorType } from '../../../../src/combat/armor.js';
 import { P_RunMegaHealth } from '../../../../src/player/view.js';
@@ -104,5 +105,36 @@ describe('Touch_Item', () => {
     const stimpack = item(ItemId.IT_HEALTH_SMALL);
     Touch_Item(stimpack, player, sys());
     expect(stimpack.inUse).toBe(true);
+  });
+
+  it('takes a new weapon with its ammo and switches to it from the blaster (Pickup_Weapon, G_CheckAutoSwitch)', () => {
+    player.client!.inventory.currentWeapon = WeaponId.Blaster;
+    Touch_Item(item(ItemId.IT_WEAPON_SHOTGUN), player, sys());
+    expect(itemCount(player, ItemId.IT_WEAPON_SHOTGUN)).toBe(1);
+    expect(itemCount(player, ItemId.IT_AMMO_SHELLS)).toBe(10);
+    expect(player.client!.newWeapon).toBe(WeaponId.Shotgun);
+    // its sound is the item's own, on CHAN_ITEM
+    expect(sys().sound).toHaveBeenCalledWith(player, 3, 'misc/w_pkup.wav', 1, 1, 0);
+  });
+
+  it('does not switch away from a weapon other than the blaster for one already had', () => {
+    player.client!.inventory.ownedWeapons.add(WeaponId.Shotgun);
+    player.client!.inventory.currentWeapon = WeaponId.Machinegun;
+    Touch_Item(item(ItemId.IT_WEAPON_SHOTGUN), player, sys());
+    expect(player.client!.newWeapon).toBeUndefined();
+  });
+
+  it('carries a powerup to be used later, up to the skill\'s limit (Pickup_Powerup)', () => {
+    Touch_Item(item(ItemId.IT_ITEM_QUAD), player, sys());
+    expect(itemCount(player, ItemId.IT_ITEM_QUAD)).toBe(1);
+    expect(player.client!.inventory.powerups.size).toBe(0);
+    expect(player.client!.quad_time ?? 0).toBe(0);
+  });
+
+  it('makes grenades a weapon to switch to (Pickup_Ammo of a weapon)', () => {
+    player.client!.inventory.currentWeapon = WeaponId.Blaster;
+    Touch_Item(item(ItemId.IT_AMMO_GRENADES), player, sys());
+    expect(itemCount(player, ItemId.IT_AMMO_GRENADES)).toBe(5);
+    expect(player.client!.newWeapon).toBe(WeaponId.HandGrenade);
   });
 });
