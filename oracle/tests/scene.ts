@@ -21,6 +21,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { aliasModelTransform, evaluateLightStyle, parseMd2, parsePcx, PakArchive, type Md2Model, type RenderableMd2 } from '@quake2ts/engine';
 import { BinaryWriter, ConfigStringIndex, ServerCommand, writeDeltaEntity, writePlayerState, type EntityState, type ProtocolPlayerState } from '@quake2ts/shared';
+import { viewBlend } from '@quake2ts/game';
 import { OriginalClient, type RefDef, type RefEntity } from '../../packages/client/src/cl/client';
 import * as d from '../../packages/client/src/cl/defs';
 import { monsterFlashOffset } from '../../packages/client/src/cl/tables';
@@ -114,6 +115,8 @@ export class SceneCheck {
   private playSounds: Started[] = [];
   /** The light styles /play gave the renderer one client frame before (id's lag one frame: CL_RunLightStyles runs after the view). */
   private lastStyles: { patterns: readonly (string | null)[]; time: number } | undefined;
+  /** id's lights past their die time, drawn one frame more (see tick). */
+  private overtime: V3[] = [];
   private stopped = false;
   private framesCompared = 0;
   /** Whether the game frame being drawn is one the server sends (every fourth). */
@@ -228,6 +231,11 @@ export class SceneCheck {
       const cmd = host.player?.client?.cmd_angles;
       if (cmd) this.client.viewangles = [cmd.x, cmd.y, cmd.z];
       refdef = this.client.runFrame({ msec, realtime: nowMs, messages, ack: 0, seq: 0 }).refdef;
+      // a light past its die time is drawn once more (CL_AddDLights runs before CL_RunDLights clears
+      // it), or more (CL_RunDLights stops at the first dead light, so the rest wait a frame): each
+      // frame of a 10 Hz client is 100 ms of light where /play, drawing every game frame, showed it
+      // 25 ms more. Such a light of id's is not looked for in /play.
+      this.overtime = this.client.fx.dlights.filter((dl) => dl.die < this.client.time).map((dl) => [...dl.origin] as V3);
     } catch (e) {
       this.add(t, 'scene.threw', `id's client threw reading the frame: ${(e as Error).message}; the frame's effects ${JSON.stringify(sentNow.events.map((x) => x[3]))}`);
       this.stopped = true;
@@ -343,10 +351,11 @@ export class SceneCheck {
 
     const player = host.player!;
     const c = player.client!;
-    const ps = c.ps as unknown as { viewoffset?: Vec; viewangles?: Vec; kick_angles?: Vec; gunoffset?: Vec; gunangles?: Vec; screen_blend?: number[]; stats?: number[] } | undefined;
+    const ps = c.ps as unknown as { viewoffset?: Vec; viewangles?: Vec; kick_angles?: Vec; gunoffset?: Vec; gunangles?: Vec; screen_blend?: number[]; damage_blend?: number[]; stats?: number[] } | undefined;
     const zero = { x: 0, y: 0, z: 0 };
     const vo = ps?.viewoffset ?? zero;
-    const blend = ps?.screen_blend ?? [0, 0, 0, 0];
+    // SV_CalcBlend: 3.21 sends one blend, the screen blend with the damage blend over it
+    const blend = viewBlend(ps);
     const pstate: ProtocolPlayerState = {
       pm_type: PM_TYPE_321[c.pm_type ?? 0] ?? 0,
       origin: player.origin,
@@ -478,7 +487,7 @@ export class SceneCheck {
     // the view
     const v = play.view;
     if (dist(rd.vieworg, vec(v.origin)) > 0.4) add('scene.view.origin', `the eye: id ${fmt(rd.vieworg)}, /play ${fmt(vec(v.origin))}`);
-    const angleDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+    const angleDiff = (a: number, b: number) => Math.abs((((a - b + 180) % 360) + 360) % 360 - 180);
     if ([0, 1, 2].some((i) => angleDiff(rd.viewangles[i]!, vec(v.angles)[i]!) > 0.25)) add('scene.view.angles', `view angles: id ${fmt(rd.viewangles)}, /play ${fmt(vec(v.angles))}`);
     if (Math.abs(rd.fov_x - v.fov) > 0.5) add('scene.view.fov', `field of view: id ${rd.fov_x}, /play ${v.fov}`);
     if (rd.blend[3] > 0.01 && Math.abs(rd.blend[3] - v.blend[3]) > 0.05) add('scene.view.blend', `screen blend: id ${hex(rd.blend)} at ${rd.blend[3].toFixed(2)}, /play ${hex([...v.blend])} at ${v.blend[3]}`);
@@ -526,11 +535,17 @@ export class SceneCheck {
       }
       p.used = true;
       const key = `scene.${kind}.${model}`;
-      // R_DrawAliasModel: a frame the model does not have is drawn as frame 0 ("no such frame")
-      const idFrame = e.frame >= p.e.model.frames.length || e.frame < 0 ? 0 : e.frame;
+      // R_DrawAliasModel: a frame or old frame the model does not have is drawn as frame 0 ("no such frame")
+      const lacks = (f: number) => f >= p.e.model.frames.length || f < 0;
+      const idFrame = lacks(e.frame) || lacks(e.oldframe) ? 0 : e.frame;
       // a rocket's explosion plays one of two runs of frames (baseframe 0 or 15), by each client's own rand()
       const run = (f: number) => (p.e.id === undefined && model.includes('/r_explode') && f >= 15 ? f - 15 : f);
-      if (run(p.e.blend.frame1) !== run(idFrame)) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
+      // /play blends from the game frame before (25 ms), id from the server frame before (100 ms):
+      // when one side's old frame is one the model lacks (a rerelease animation), that side draws
+      // frame 0 where the other draws the frame
+      const oldFrameOnly = !lacks(e.frame) && (lacks(e.oldframe) || (p.e.blend.frame0 === 0 && p.e.blend.frame1 === 0));
+      const same = run(p.e.blend.frame1) === run(idFrame) || (oldFrameOnly && (p.e.blend.frame1 === 0 || p.e.blend.frame1 === e.frame));
+      if (!same) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
       const skin = e.skin ?? p.e.model.skins[e.skinnum]?.name ?? p.e.model.skins[0]?.name;
       if (skin !== p.e.skin) add(`${key}.skin`, `${model}: id skin ${e.skin ?? `#${e.skinnum}`} (${skin}), /play ${p.e.skin}`);
       // an explosion's turn is the client's own rand(), so only an entity's is compared
@@ -554,6 +569,7 @@ export class SceneCheck {
     for (const l of rd.dlights) {
       const m = lights.filter((x) => !x.used).sort((a, b) => dist(a.origin, l.origin) - dist(b.origin, l.origin))[0];
       if (!m || dist(m.origin, l.origin) > 16) {
+        if (this.overtime.some((o) => dist(o, l.origin) < 1)) continue;
         add(`scene.dlight.missing.${hex(l.color)}`, `id lights ${hex(l.color)} radius ${Math.round(l.intensity)} at ${fmt(l.origin)}; /play has no light there`);
         continue;
       }

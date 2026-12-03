@@ -324,6 +324,8 @@ export class GameSession {
         deltaTime,
         dlights: frame.dlights,
         brushModels: frame.brushModels,
+        // V_RenderView's screen blend (R_PolyBlend): pickups, damage, powerups, water
+        ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
       },
       frame.entities,
     );

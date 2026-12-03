@@ -18,11 +18,7 @@
   "player.ps.stats[50]",
   "player.ps.stats[51]",
   "player.ps.stats[6]",
-  "scene.dlight.missing.#ffff00",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-2": [
@@ -44,11 +40,7 @@
   "player.ps.stats[32]",
   "player.ps.stats[34]",
   "player.ps.stats[50]",
-  "scene.dlight.missing.#ffff00",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-3": [
@@ -314,13 +306,7 @@
   "rocket.solid",
   "rocket.sound",
   "rocket.svflags",
-  "scene.dlight.missing.#ff8033",
-  "scene.dlight.missing.#ffff00",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
-  "scene.weapon.models/weapons/v_rocket/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-4": [
@@ -416,12 +402,7 @@
   "player_noise.old_origin",
   "player_noise.origin",
   "rng",
-  "scene.dlight.missing.#ffff00",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.blend",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-5": [
@@ -637,11 +618,6 @@
   "player_trail.origin",
   "player_trail.svflags",
   "rng",
-  "scene.dlight.missing.#ffff00",
-  "scene.model.models/monsters/soldier/tris.md2.frame",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-6": [
@@ -653,11 +629,7 @@
   "event.missing.psnd world/explod1.wav",
   "event.missing.uc svc25",
   "item_armor_shard.g.watertype",
-  "item_health.g.watertype",
-  "scene.dlight.missing.#ffff00",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin"
+  "item_health.g.watertype"
  ],
  "seed-7": [
   "event.extra.snd world/brkglas.wav",
@@ -674,13 +646,8 @@
   "gib.old_origin",
   "gib.origin",
   "player.ps.stats[50]",
-  "scene.dlight.missing.#ffff00",
-  "scene.model.models/monsters/soldier/tris.md2.frame",
   "scene.particles.colour",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-8": [
@@ -793,10 +760,6 @@
   "player_trail.origin",
   "player_trail.svflags",
   "rng",
-  "scene.dlight.missing.#ffff00",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "target_speaker.sound",
   "unsupported.ClientCommand"
  ],
@@ -814,11 +777,7 @@
   "gib.old_origin",
   "gib.origin",
   "player.ps.stats[50]",
-  "scene.dlight.missing.#ffff00",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-10": [
@@ -1020,13 +979,8 @@
   "player_noise.old_origin",
   "player_noise.origin",
   "rng",
-  "scene.dlight.missing.#ffff00",
-  "scene.model.models/monsters/infantry/tris.md2.frame",
   "scene.particles.colour",
   "scene.particles.count",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "unsupported.ClientCommand"
  ],
  "seed-11": [
@@ -1039,12 +993,7 @@
   "event.missing.psnd world/explod1.wav",
   "event.missing.uc svc25",
   "item_armor_shard.g.watertype",
-  "item_health.g.watertype",
-  "scene.dlight.missing.#ffff00",
-  "scene.model.models/monsters/soldier/tris.md2.frame",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin"
+  "item_health.g.watertype"
  ],
  "seed-12": [
   "bolt.angles",
@@ -1169,10 +1118,6 @@
   "player.ps.viewoffset",
   "player.skin",
   "rng",
-  "scene.dlight.missing.#ffff00",
-  "scene.view.angles",
-  "scene.view.origin",
-  "scene.weapon.models/weapons/v_blast/tris.md2.origin",
   "target_speaker.sound",
   "unsupported.ClientCommand"
  ]

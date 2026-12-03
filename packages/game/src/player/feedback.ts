@@ -58,6 +58,18 @@ export function G_AddBlend(r: number, g: number, b: number, a: number, v: Blend)
   v[3] = a2;
 }
 
+/**
+ * The one screen blend 3.21's SV_CalcBlend sends in ps.blend: the rerelease's screen blend
+ * (powerups, water, pickups) with its damage blend mixed over it.
+ */
+export function viewBlend(ps: { screen_blend?: readonly number[]; damage_blend?: readonly number[] } | undefined): Blend {
+  const s = ps?.screen_blend;
+  const blend: Blend = s ? [s[0] ?? 0, s[1] ?? 0, s[2] ?? 0, s[3] ?? 0] : [0, 0, 0, 0];
+  const d = ps?.damage_blend;
+  if (d) G_AddBlend(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0, d[3] ?? 0, blend);
+  return blend;
+}
+
 /** vec3_t::normalized(), in floats. */
 function normalizedF(v: Vec3): Vec3 {
   const len = f(Math.sqrt(f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z))));

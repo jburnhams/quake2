@@ -6,7 +6,7 @@ import { EntityDamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
 import type { Entity } from '../../../src/entities/entity.js';
 import { ANIM_PAIN, FRAME_pain101, FRAME_pain201, FRAME_pain301 } from '../../../src/entities/player_anim.js';
-import { G_AddBlend, P_DamageFeedback, SV_CalcBlend, type Blend } from '../../../src/player/feedback.js';
+import { G_AddBlend, P_DamageFeedback, SV_CalcBlend, viewBlend, type Blend } from '../../../src/player/feedback.js';
 import { STAT_FLASHES, playerStats } from '../../../src/player/hud.js';
 import { angleVectorsF } from '../../../src/player/view.js';
 import { P_WorldEffects } from '../../../src/player/worldEffects.js';
@@ -209,3 +209,14 @@ describe('P_WorldEffects', () => {
   });
 });
 
+
+describe('viewBlend', () => {
+  it('is the screen blend with the damage blend mixed over it, as 3.21 sends one ps.blend', () => {
+    expect(viewBlend(undefined)).toEqual([0, 0, 0, 0]);
+    expect(viewBlend({ screen_blend: [0, 0, 1, 0.3] })).toEqual([0, 0, 1, 0.3]);
+    const both = viewBlend({ screen_blend: [0, 0, 1, 0.5], damage_blend: [1, 0, 0, 0.5] });
+    expect(both[3]).toBeCloseTo(0.75);
+    expect(both[0]).toBeCloseTo(1 / 3);
+    expect(both[2]).toBeCloseTo(2 / 3);
+  });
+});

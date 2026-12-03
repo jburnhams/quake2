@@ -88,7 +88,8 @@ import { populatePlayerStats } from './entities/playerStats.js';
 import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
 import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
-import { G_AddBlend, type Blend } from './player/feedback.js';
+import { viewBlend, type Blend } from './player/feedback.js';
+export { viewBlend } from './player/feedback.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
@@ -326,11 +327,7 @@ export function createGame(
   // The one blend the port's renderer draws: SV_CalcBlend's screen blend (powerups) with its
   // damage blend (damage, drowning) mixed over it, as the client draws them.
   const calculateBlend = (player: Entity | undefined, _time: number): [number, number, number, number] => {
-      const ps = player?.client?.ps as { screen_blend?: Blend; damage_blend?: Blend } | undefined;
-      const blend: Blend = [...(ps?.screen_blend ?? [0, 0, 0, 0])];
-      const damage = ps?.damage_blend;
-      if (damage) G_AddBlend(damage[0], damage[1], damage[2], damage[3], blend);
-      return blend;
+      return viewBlend(player?.client?.ps as { screen_blend?: Blend; damage_blend?: Blend } | undefined);
   };
 
   const snapshot = (frame: number): GameFrameResult<GameStateSnapshot> => {

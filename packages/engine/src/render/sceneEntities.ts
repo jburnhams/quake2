@@ -143,14 +143,16 @@ const EF_ROTATE = 1;
 
 /**
  * The renderer's blend: frame0 is the old frame, frame1 the current one, lerp how far from the
- * old to the current (GL_DrawAliasFrameLerp's frontlerp). Frames out of range are clamped.
+ * old to the current (GL_DrawAliasFrameLerp's frontlerp). As R_DrawAliasModel draws them: a frame or old frame the model does not have ("no such frame", a
+ * rerelease animation on a 3.21 model) draws frames 0 and 0.
  */
-function frameBlend(model: Md2Model, frame: number, oldFrame: number | undefined, frameLerp: number | undefined) {
-  const last = model.frames.length - 1;
-  const clamp = (f: number) => Math.max(0, Math.min(last, f));
-  const current = clamp(frame);
-  if (oldFrame === undefined || frameLerp === undefined || frameLerp >= 1) return { frame0: current, frame1: current, lerp: 0 };
-  return { frame0: clamp(oldFrame), frame1: current, lerp: Math.max(0, frameLerp) };
+export function frameBlend(model: { readonly frames: { readonly length: number } }, frame: number, oldFrame?: number, frameLerp?: number) {
+  const count = model.frames.length;
+  const missing = (f: number) => f < 0 || f >= count;
+  const old = oldFrame === undefined || frameLerp === undefined || frameLerp >= 1 ? frame : oldFrame;
+  if (missing(frame) || missing(old)) return { frame0: 0, frame1: 0, lerp: 0 };
+  if (old === frame) return { frame0: frame, frame1: frame, lerp: 0 };
+  return { frame0: old, frame1: frame, lerp: Math.max(0, frameLerp!) };
 }
 
 /**
