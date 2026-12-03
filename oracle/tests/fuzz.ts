@@ -312,7 +312,11 @@ export function shrinkCase(fc: FuzzCase, key: string, budget = 60): FuzzCase {
   const cut = () => {
     const first = runCase(best, tag, SHRINK_COMPARE).differences.find((d) => d.key === key);
     runs++;
-    if (first && first.tick + 1 < best.lines.length) best = { ...best, lines: best.lines.slice(0, first.tick + 1) };
+    if (!first || first.tick + 1 >= best.lines.length) return;
+    // keep the cut only if it still shows the key (a crash reported at the wrong tick would lose it)
+    const cand = { ...best, lines: best.lines.slice(0, first.tick + 1) };
+    runs++;
+    if (shows(cand, key, tag)) best = cand;
   };
   cut();
   if (!best.nomonsters && !best.hunt) tryCase({ ...best, nomonsters: true });

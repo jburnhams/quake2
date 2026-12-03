@@ -73,7 +73,7 @@ function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 
     time: 1000, frametime: 0.025, servertime: 1000, lerpfrac: 0, playernum: 0, vieworg: [0, 0, 0], footsteps: false,
     entity: (n) => ({ current: { ...origin(n), number: n } as never, trailcount: 0, fly_stoptime: 0, lerp_origin: origin(n).origin }),
     addEntity: () => {},
-    addLight: () => {},
+    addLight: (org, intensity, r, g, b) => void lights.push({ colour: [r, g, b], radius: intensity }),
     addParticle: () => {},
     startSound: () => {},
   };
@@ -83,11 +83,15 @@ function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 
   try {
     if (w[0] === 3) fx.tempEntity(message(w[1] as number, w.slice(2)));
     else if (w[0] === 1) fx.muzzleFlash(w[1] as number, w[2] as number);
+    else if (w[0] === 2) fx.muzzleFlash2(w[1] as number, w[2] as number);
     else return undefined;
   } catch {
     return undefined; // an effect id's 3.21 client does not have (the rerelease's own): nothing to hold /play to
   }
-  for (const dl of fx.dlights) if (dl.radius > 0) lights.push({ colour: [...dl.color] as RGB, radius: dl.radius });
+  // what V_RenderView is handed: the dynamic lights (muzzle flashes, blaster impacts) and the
+  // explosions' own lights, which CL_AddTEnts adds each frame
+  fx.addDlights();
+  fx.addTEnts();
   return { particles: fx.active.length, colour: mean(fx.active.map((p) => paletteRgb(Math.trunc(p.color)))), lights };
 }
 
@@ -125,6 +129,9 @@ function playDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V
     system.onTempEntity(w[1] as number, fields.pos, 1, fields.dir, fields.pos2);
   } else if (w[0] === 1) {
     system.onMuzzleFlash(w[1] as number, w[2] as number, 1);
+  } else if (w[0] === 2) {
+    // a monster's flash (svc_muzzleflash2): /play's LocalHost hands over only svc_muzzleflash, so it draws nothing
+    return { particles: 0, colour: undefined, lights: [] };
   } else return undefined;
   return { particles: colours.length, colour: mean(colours), lights: added };
 }
@@ -147,7 +154,7 @@ export function displayDifferences(c: Run): Difference[] {
     for (const ev of tick.ev ?? []) {
       if (ev[0] !== 'mc' && ev[0] !== 'uc') continue;
       const w = ev[3] as unknown[];
-      const name = w[0] === 3 ? `te${w[1]}` : w[0] === 1 ? `mz${(w[2] as number) & 0x7f}` : undefined;
+      const name = w[0] === 3 ? `te${w[1]}` : w[0] === 1 ? `mz${(w[2] as number) & 0x7f}` : w[0] === 2 ? `mz2_${w[2]}` : undefined;
       if (!name || seen.has(name)) continue;
       seen.add(name);
       const id = idDraws(ev, origin);

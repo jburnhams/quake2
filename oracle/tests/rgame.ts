@@ -506,8 +506,14 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
   const route = opts.route ? readRoute(opts.route) : undefined;
   for (let t = 0; t < (route ? Math.min(ticks, route.length) : ticks); t++) {
     const hurts = opts.damage ? DAMAGE_SCRIPT.filter((d) => d.tick === t) : [];
-    game.tick(route ? routeCommand(route[t]!, t) : scriptCommand(t), route ? routeCommands(route[t]!) : [], hurts);
-    opts.observe?.(game, t);
+    try {
+      game.tick(route ? routeCommand(route[t]!, t) : scriptCommand(t), route ? routeCommands(route[t]!) : [], hurts);
+      opts.observe?.(game, t);
+    } catch (e) {
+      // the tick it threw on, for the fuzzer's difference and its shrinking
+      if (e && typeof e === 'object') (e as { tick?: number }).tick ??= t;
+      throw e;
+    }
     out.push(game.dump(t));
     if (game.exited) break;
   }
