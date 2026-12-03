@@ -93,6 +93,12 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
 
 export class GameSession {
   private readonly keys = new Set<string>();
+  /**
+   * Keys pressed since the last usercmd, held or not: as id's key states count a key that went down
+   * and up between two frames as down for part of the frame (CL_KeyState), a tap shorter than a
+   * frame (a slow machine's frames are long) still jumps.
+   */
+  private readonly pressed = new Set<string>();
   private attack = false;
   /**
    * Set by a press and cleared once a frame has sent it, so a click shorter than a frame still
@@ -225,8 +231,10 @@ export class GameSession {
   }
 
   key(code: string, down: boolean): void {
-    if (down) this.keys.add(code);
-    else this.keys.delete(code);
+    if (down) {
+      this.keys.add(code);
+      this.pressed.add(code);
+    } else this.keys.delete(code);
   }
 
   fire(down: boolean): void {
@@ -242,6 +250,7 @@ export class GameSession {
   /** Lets go of every key, as when the pointer is released or the window loses focus. */
   releaseAll(): void {
     this.keys.clear();
+    this.pressed.clear();
     this.attack = false;
     this.attackPressed = false;
   }
@@ -257,7 +266,9 @@ export class GameSession {
   private command() {
     const attack = this.attack || this.attackPressed;
     this.attackPressed = false;
-    return toUserCommand({ keys: this.keys, attack, pitch: this.pitch, yaw: this.yaw });
+    const keys = this.pressed.size ? new Set([...this.keys, ...this.pressed]) : this.keys;
+    this.pressed.clear();
+    return toUserCommand({ keys, attack, pitch: this.pitch, yaw: this.yaw });
   }
 
   /** Starts loading any model the game has named since the last frame (CS_MODELS grows as it precaches). */
