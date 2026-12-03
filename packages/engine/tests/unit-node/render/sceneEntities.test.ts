@@ -34,7 +34,7 @@ describe('modelEntitiesFromEntities', () => {
     expect(drawn.map((d) => d.transform[12])).toEqual([1, 2]);
     expect(drawn[0].blend).toEqual({ frame0: 2, frame1: 2, lerp: 0 });
     expect(drawn[0].skin).toBe('models/x/pain.pcx');
-    expect(drawn[1].blend).toEqual({ frame0: 0, frame1: 0, lerp: 0 });
+    expect(drawn[1].blend).toEqual({ frame0: 0, frame1: 0, lerp: 0, noSuchFrame: true });
     expect(drawn[1].skin).toBe('models/x/skin.pcx');
   });
 
@@ -50,7 +50,7 @@ describe('modelEntitiesFromEntities', () => {
     );
     expect(drawn.map((d) => d.blend)).toEqual([
       { frame0: 0, frame1: 1, lerp: 0.25 },
-      { frame0: 0, frame1: 0, lerp: 0 },
+      { frame0: 0, frame1: 0, lerp: 0, noSuchFrame: true },
       { frame0: 1, frame1: 1, lerp: 0 },
     ]);
   });

@@ -9,6 +9,7 @@
  */
 import type { Md2Model } from '../assets/md2.js';
 import type { RenderableMd2 } from './scene.js';
+import type { Md2FrameBlend } from './md2Pipeline.js';
 import { rotateForEntity, type BrushModelInstance } from './worldDrawList.js';
 
 type Vec = { readonly x: number; readonly y: number; readonly z: number };
@@ -146,11 +147,11 @@ const EF_ROTATE = 1;
  * old to the current (GL_DrawAliasFrameLerp's frontlerp). As R_DrawAliasModel draws them: a frame or old frame the model does not have ("no such frame", a
  * rerelease animation on a 3.21 model) draws frames 0 and 0.
  */
-export function frameBlend(model: { readonly frames: { readonly length: number } }, frame: number, oldFrame?: number, frameLerp?: number) {
+export function frameBlend(model: { readonly frames: { readonly length: number } }, frame: number, oldFrame?: number, frameLerp?: number): Md2FrameBlend {
   const count = model.frames.length;
   const missing = (f: number) => f < 0 || f >= count;
   const old = oldFrame === undefined || frameLerp === undefined || frameLerp >= 1 ? frame : oldFrame;
-  if (missing(frame) || missing(old)) return { frame0: 0, frame1: 0, lerp: 0 };
+  if (missing(frame) || missing(old)) return { frame0: 0, frame1: 0, lerp: 0, noSuchFrame: true };
   if (old === frame) return { frame0: frame, frame1: frame, lerp: 0 };
   return { frame0: old, frame1: frame, lerp: Math.max(0, frameLerp!) };
 }

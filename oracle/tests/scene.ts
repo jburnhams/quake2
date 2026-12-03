@@ -542,9 +542,9 @@ export class SceneCheck {
       const run = (f: number) => (p.e.id === undefined && model.includes('/r_explode') && f >= 15 ? f - 15 : f);
       // /play blends from the game frame before (25 ms), id from the server frame before (100 ms):
       // when one side's old frame is one the model lacks (a rerelease animation), that side draws
-      // frame 0 where the other draws the frame
-      const oldFrameOnly = !lacks(e.frame) && (lacks(e.oldframe) || (p.e.blend.frame0 === 0 && p.e.blend.frame1 === 0));
-      const same = run(p.e.blend.frame1) === run(idFrame) || (oldFrameOnly && (p.e.blend.frame1 === 0 || p.e.blend.frame1 === e.frame));
+      // frame 0 where the other draws the frame (/play marks its own as noSuchFrame)
+      const oldFrameOnly = !lacks(e.frame) && (lacks(e.oldframe) || !!p.e.blend.noSuchFrame);
+      const same = run(p.e.blend.frame1) === run(idFrame) || (oldFrameOnly && (p.e.blend.noSuchFrame || p.e.blend.frame1 === e.frame));
       if (!same) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
       const skin = e.skin ?? p.e.model.skins[e.skinnum]?.name ?? p.e.model.skins[0]?.name;
       if (skin !== p.e.skin) add(`${key}.skin`, `${model}: id skin ${e.skin ?? `#${e.skinnum}`} (${skin}), /play ${p.e.skin}`);
