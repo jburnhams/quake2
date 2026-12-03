@@ -4,7 +4,7 @@ import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entity.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import { EntitySystem } from './system.js';
 import { setMovedir } from './utils.js';
-import { registerDoorSpawns } from './doors.js';
+import { doorUseAreaportals, registerDoorSpawns } from './doors.js';
 import { SP_func_train } from './train.js';
 import { SP_func_rotating } from './rotating.js';
 import { T_RadiusDamage, Damageable } from '../combat/damage.js';
@@ -289,7 +289,7 @@ function door_secret_done(ent: Entity, context: EntitySystem) {
         ent.health = 0;
         ent.takedamage = true;
     }
-    // Real implementation would update PVS visibility here
+    doorUseAreaportals(ent, false, context);
 }
 
 function door_secret_blocked(self: Entity, other: Entity | null) {
@@ -333,7 +333,7 @@ export const func_door_secret: SpawnFunction = (entity, context) => {
         if (d > 0.1) return; // Already moving or open
 
         move_calc(self, self.pos1, context.entities, door_secret_move1);
-        // Real implementation would update PVS visibility here
+        doorUseAreaportals(self, true, context.entities);
     };
 
     if (!entity.targetname || (entity.spawnflags & SPAWNFLAG_SECRET_ALWAYS_SHOOT)) {

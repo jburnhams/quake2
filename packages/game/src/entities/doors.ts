@@ -104,6 +104,17 @@ function doorPlaySound(self: Entity, sound: string, sys: EntitySystem): void {
   sys.positionedSound(scale(p, 1 / c), self, MOVER_CHANNEL, sound, 1, ATTN_STATIC, 0);
 }
 
+/**
+ * door_use_areaportals: open or close the area portals the door targets. G_UseTargets leaves a
+ * door's area portals alone (it would toggle them), so the door sets them itself as it moves.
+ */
+export function doorUseAreaportals(self: Entity, open: boolean, sys: EntitySystem): void {
+  if (!self.target) return;
+  for (const t of sys.findByTargetName(self.target)) {
+    if (t.classname.toLowerCase() === 'func_areaportal') sys.engine.setAreaPortalState?.((t as { style?: number }).style ?? 0, open);
+  }
+}
+
 function doorHitTop(self: Entity, sys: EntitySystem): void {
   const mi = moveinfo(self);
   if (!(self.flags & EntityFlags.TeamSlave)) {
@@ -117,6 +128,7 @@ function doorHitTop(self: Entity, sys: EntitySystem): void {
     self.think = (e) => doorGoDown(e, sys);
     self.nextthink = sys.timeSeconds + (mi.wait ?? 0);
   }
+  if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, false, sys);
 }
 
 function doorHitBottom(self: Entity, sys: EntitySystem): void {
@@ -126,6 +138,7 @@ function doorHitBottom(self: Entity, sys: EntitySystem): void {
   }
   self.sound = 0;
   moveinfo(self).state = STATE_BOTTOM;
+  if (!(self.spawnflags & SPAWNFLAG_DOOR_START_OPEN)) doorUseAreaportals(self, false, sys);
 }
 
 export function doorGoDown(self: Entity, sys: EntitySystem): void {
@@ -145,6 +158,7 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
   } else if (self.classname === 'func_door_rotating') {
     angleMoveCalc(self, (e) => doorHitBottom(e, sys), sys);
   }
+  if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, true, sys);
 }
 
 export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySystem): void {
@@ -167,6 +181,7 @@ export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySyst
     angleMoveCalc(self, (e) => doorHitTop(e, sys), sys);
   }
   sys.useTargets(self, activator);
+  if (!(self.spawnflags & SPAWNFLAG_DOOR_START_OPEN)) doorUseAreaportals(self, true, sys);
 }
 
 /** smart_water_go_up (rogue): rises toward the lowest living player, faster the further away. */
@@ -215,6 +230,7 @@ function smartWaterGoUp(self: Entity, sys: EntitySystem): void {
   mi.remaining_distance = distance;
   if (mi.state !== STATE_UP) {
     sys.useTargets(self, lowestPlayer);
+    doorUseAreaportals(self, true, sys);
     mi.state = STATE_UP;
   }
   self.think = (e) => smartWaterGoUp(e, sys);
@@ -455,8 +471,12 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
 
   ent.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
   if (ent.spawnflags & SPAWNFLAG_DOOR_START_OPEN) {
-    // Think_DoorActivateAreaPortal: area portals are visibility only here.
-    ent.think = (self) => (self.health || self.targetname ? calcMoveSpeed(self) : spawnDoorTrigger(self, sys));
+    // Think_DoorActivateAreaPortal
+    ent.think = (self) => {
+      doorUseAreaportals(self, true, sys);
+      if (self.health || self.targetname) calcMoveSpeed(self);
+      else spawnDoorTrigger(self, sys);
+    };
   } else if (ent.health || ent.targetname) {
     ent.think = (self) => calcMoveSpeed(self);
   } else {

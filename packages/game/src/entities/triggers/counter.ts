@@ -17,14 +17,14 @@ function counterUse(self: Entity, _other: Entity | null, activator: Entity | nul
   if (self.count > 0) {
     if (!(self.spawnflags & COUNTER_SPAWNFLAGS.NoMessage) && activator && activator.client) {
         entities.engine.centerprintf?.(activator, `${self.count} more to go...`);
-        entities.sound(activator, 0, 'misc/talk1.wav', 1, 1, 0);
+        entities.sound(activator, 0, 'misc/talk1.wav', 1, 1, 0); // CHAN_AUTO
     }
     return;
   }
 
   if (!(self.spawnflags & COUNTER_SPAWNFLAGS.NoMessage) && activator && activator.client) {
       entities.engine.centerprintf?.(activator, 'Sequence completed!');
-      entities.sound(activator, 0, 'misc/talk1.wav', 1, 1, 0);
+      entities.sound(activator, 0, 'misc/talk1.wav', 1, 1, 0); // CHAN_AUTO
   }
 
   self.activator = activator;
@@ -38,9 +38,7 @@ export function registerTriggerCounter(registry: SpawnRegistry): void {
       entity.count = 2;
     }
 
+    // (no message of its own: multi_trigger's G_UseTargets prints only one the map gave it)
     entity.use = (self, other, activator) => counterUse(self, other, activator ?? other, context.entities);
-    if (!(entity.spawnflags & COUNTER_SPAWNFLAGS.NoMessage)) {
-      entity.message = entity.message ?? 'sequence complete';
-    }
   });
 }

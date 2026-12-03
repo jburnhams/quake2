@@ -646,6 +646,8 @@ export function pickupWeapon(inventory: PlayerInventory, weaponItem: WeaponItem,
   
 export interface SerializedPlayerInventory {
   readonly ammo: readonly number[];
+  /** pers.max_ammo, raised by the bandolier and pack. */
+  readonly ammoCaps?: readonly number[];
   readonly ownedWeapons: readonly WeaponId[];
   readonly currentWeapon?: WeaponId;
   readonly armor: RegularArmorState | null;
@@ -658,6 +660,7 @@ export interface SerializedPlayerInventory {
 export function serializePlayerInventory(inventory: PlayerInventory): SerializedPlayerInventory {
   return {
     ammo: inventory.ammo.counts,
+    ammoCaps: [...inventory.ammo.caps],
     ownedWeapons: [...inventory.ownedWeapons],
     currentWeapon: inventory.currentWeapon,
     armor: inventory.armor ? { ...inventory.armor } : null,
@@ -672,7 +675,7 @@ export function deserializePlayerInventory(
   serialized: SerializedPlayerInventory,
   options: PlayerInventoryOptions = {},
 ): PlayerInventory {
-  const ammo = createAmmoInventory(options.ammoCaps);
+  const ammo = createAmmoInventory(serialized.ammoCaps ? [...serialized.ammoCaps] : options.ammoCaps);
   const limit = Math.min(ammo.counts.length, serialized.ammo.length);
   for (let i = 0; i < limit; i++) {
     ammo.counts[i] = serialized.ammo[i];
