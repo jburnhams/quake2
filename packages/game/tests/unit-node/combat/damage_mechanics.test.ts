@@ -1,3 +1,4 @@
+import { EntityFlags } from '../../../src/entities/enums.js';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ArmorType, DamageFlags, DamageMod, EntityDamageFlags, T_Damage, T_RadiusDamage } from '../../../src/combat/index.js';
 import { createEntityFactory, createPlayerEntityFactory, createTestContext, spawnEntity } from '@quake2ts/test-utils';
@@ -23,6 +24,7 @@ describe('T_Damage', () => {
     // Setup Power Armor via inventory (required for Player entities)
     if (target.client) {
         target.client.inventory.items.add('item_power_shield');
+        target.flags |= EntityFlags.PowerArmor; // switched on, as Use_PowerArmor does
         target.client.inventory.ammo.counts[AmmoType.Cells] = 10;
         // Angles required for shield direction check
         target.client.v_angle = { x: 0, y: 0, z: 0 };

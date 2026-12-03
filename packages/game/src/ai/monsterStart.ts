@@ -13,6 +13,7 @@ import {
   CONTENTS_SLIME,
   CONTENTS_WATER,
   MASK_MONSTERSOLID,
+  SoundChannel,
   MASK_WATER,
   fixStuckObjectGeneric,
   type Vec3,
@@ -143,7 +144,7 @@ export function M_WorldEffects(ent: Entity, sys: EntitySystem): void {
 
   if (ent.waterlevel === WATER_NONE) {
     if (ent.flags & EntityFlags.InWater) {
-      sys.sound(ent, 2, 'player/watr_out.wav', 1, 1, 0);
+      sys.sound(ent, SoundChannel.Body, 'player/watr_out.wav', 1, 1, 0);
       ent.flags &= ~EntityFlags.InWater;
     }
     return;
@@ -161,10 +162,10 @@ export function M_WorldEffects(ent: Entity, sys: EntitySystem): void {
   if (!(ent.flags & EntityFlags.InWater)) {
     if (ent.watertype & CONTENTS_LAVA) {
       if (ent.svflags & ServerFlags.Monster && ent.health > 0)
-        sys.sound(ent, 2, sys.rng.frandom() <= 0.5 ? 'player/lava1.wav' : 'player/lava2.wav', 1, 1, 0);
-      else sys.sound(ent, 2, 'player/watr_in.wav', 1, 1, 0);
+        sys.sound(ent, SoundChannel.Body, sys.rng.frandom() <= 0.5 ? 'player/lava1.wav' : 'player/lava2.wav', 1, 1, 0);
+      else sys.sound(ent, SoundChannel.Body, 'player/watr_in.wav', 1, 1, 0);
     } else if (ent.watertype & (CONTENTS_SLIME | CONTENTS_WATER)) {
-      sys.sound(ent, 2, 'player/watr_in.wav', 1, 1, 0);
+      sys.sound(ent, SoundChannel.Body, 'player/watr_in.wav', 1, 1, 0);
     }
     ent.flags |= EntityFlags.InWater;
     ent.damage_debounce_time = 0;

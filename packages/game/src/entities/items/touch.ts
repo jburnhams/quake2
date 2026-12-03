@@ -6,16 +6,17 @@
  * screen flashes, the status bar shows the item's icon and name for three seconds, the item's sound
  * plays, its targets fire (once, taken or not) and, in single player, it is removed.
  *
- * Ported pickups: Pickup_Health, Pickup_Armor and Pickup_Ammo (ammo that is not also a weapon).
- * The other items keep the port's own touch (entities/items/*.ts) until they are ported.
- * The rest of the inventory is still the port's (client.inventory), read and written here as
- * pers.inventory would be.
+ * Ported pickups: every single-player one (health, armour, ammo, weapons, powerups, keys, power
+ * armour, the bandolier and pack, the ancient head). The deathmatch-only and CTF ones (spheres,
+ * doppelganger, nuke, tag token, techs, flags) keep the port's own touch (entities/items/*.ts).
+ * The inventory is still the port's (client.inventory), read and written here through itemCount
+ * and setItemCount as pers.inventory would be.
  */
-import { ATTN_NORM, ConfigStringIndex, SoundChannel } from '@quake2ts/shared';
+import { AMMO_TYPE_COUNT, AmmoType, ATTN_NORM, ConfigStringIndex, SoundChannel } from '@quake2ts/shared';
 import { ARMOR_INFO, ArmorType } from '../../combat/armor.js';
 import { addAmmo } from '../../inventory/ammo.js';
 import { ITEMLIST, ItemId, type ItemDef } from '../../items/itemlist.js';
-import { itemCount, playerStats, STAT_PICKUP_ICON, STAT_PICKUP_STRING, STAT_SELECTED_ITEM, STAT_SELECTED_ITEM_NAME } from '../../player/hud.js';
+import { itemCount, itemOfAmmo, setItemCount, weaponOfItem, playerStats, STAT_PICKUP_ICON, STAT_PICKUP_STRING, STAT_SELECTED_ITEM, STAT_SELECTED_ITEM_NAME } from '../../player/hud.js';
 import { ServerFlags, Solid, type Entity } from '../entity.js';
 import { EntityFlags } from '../enums.js';
 import type { EntitySystem } from '../system.js';
@@ -177,22 +178,214 @@ const Pickup_Armor: Pickup = (ent, other, sys) => {
   return true;
 };
 
-/** Pickup_Ammo, for ammo that is not also a weapon (G_CheckAutoSwitch is not ported). */
+/** G_CheckInfiniteAmmo: g_infinite_ammo and instagib are not ported, so never. */
+const checkInfiniteAmmo = (_item: ItemDef) => false;
+
+/**
+ * G_AddAmmoAndCap: add up to the cap, refused when already at it. (G_CheckPowerArmor after it only
+ * turns power armour on for a player with autoshield set, which no userinfo here sets.)
+ */
+function addAmmoAndCap(other: Entity, item: ItemDef, count: number): boolean {
+  const inv = other.client!.inventory;
+  if (!addAmmo(inv.ammo, item.tag, count).pickedUp) return false;
+  // ammo that is a weapon (grenades) is had while there is any; the port's weapon code wants it owned
+  if (item.flags & ItemFlag.Weapon) {
+    const weapon = weaponOfItem(item.id);
+    if (weapon !== undefined) inv.ownedWeapons.add(weapon);
+  }
+  return true;
+}
+
+/** Add_Ammo */
+function Add_Ammo(other: Entity, item: ItemDef, count: number): boolean {
+  if (!other.client || item.tag < 0 || item.tag >= AMMO_TYPE_COUNT) return false;
+  return addAmmoAndCap(other, item, count);
+}
+
+/** auto_switch_t: the port's userinfo has no "autoswitch", so every player is SMART. */
+const AUTO_SWITCH_SMART = 0;
+
+/** G_CheckAutoSwitch: we just got weapon `item`; switch to it if we should. */
+export function G_CheckAutoSwitch(ent: Entity, item: ItemDef, isNew: boolean, sys: EntitySystem): void {
+  const client = ent.client!;
+  const weapon = weaponOfItem(item.id);
+  if (weapon === undefined) return;
+  // already using or switching to
+  if (client.inventory.currentWeapon === weapon || client.newWeapon === weapon) return;
+  // need ammo
+  if (item.ammo) {
+    const required = item.flags & ItemFlag.Ammo ? 1 : item.quantity;
+    if (itemCount(ent, item.ammo) < required) return;
+  }
+  const autoswitch: number = AUTO_SWITCH_SMART;
+  if (autoswitch === AUTO_SWITCH_SMART) {
+    const usingBlaster = client.inventory.currentWeapon === weaponOfItem(ItemId.IT_WEAPON_BLASTER);
+    // smartness algorithm: in DM, always switch if we have the blaster out; otherwise leave our
+    // active weapon alone. In SP, only switch if it's a new weapon, or we have the blaster out.
+    if (sys.deathmatch && !usingBlaster) return;
+    if (!sys.deathmatch && !usingBlaster && !isNew) return;
+  }
+  // switch!
+  client.newWeapon = weapon;
+}
+
+/** Pickup_Ammo */
 const Pickup_Ammo: Pickup = (ent, other, sys) => {
   const item = ent.gitem!;
-  const count = ent.count ? ent.count : item.quantity;
-  // Add_Ammo: G_AddAmmoAndCap at pers.max_ammo[tag]
-  if (!addAmmo(other.client!.inventory.ammo, item.tag, count).pickedUp) return false;
+  const weapon = !!(item.flags & ItemFlag.Weapon);
+  let count: number;
+  if (weapon && checkInfiniteAmmo(item)) count = 1000;
+  else if (ent.count) count = ent.count;
+  else count = item.quantity;
+
+  const oldcount = itemCount(other, item.id);
+  if (!Add_Ammo(other, item, count)) return false;
+  if (weapon) G_CheckAutoSwitch(other, item, !oldcount, sys);
+
   if (!(ent.spawnflags & (SPAWNFLAG_ITEM_DROPPED | SPAWNFLAG_ITEM_DROPPED_PLAYER)) && sys.deathmatch) SetRespawn(ent, 30, sys);
   return true;
 };
 
-const PICKUPS: Record<string, Pickup> = { Pickup_Health, Pickup_Armor, Pickup_Ammo };
+/** G_WeaponShouldStay: g_dm_weapons_stay in deathmatch (not ported: off), and coop without instanced items. */
+function weaponShouldStay(sys: EntitySystem): boolean {
+  if (sys.deathmatch) return false;
+  return !!sys.coop;
+}
+
+/** Pickup_Weapon (p_weapon.cpp) */
+const Pickup_Weapon: Pickup = (ent, other, sys) => {
+  const item = ent.gitem!;
+  const index = item.id;
+
+  if (weaponShouldStay(sys) && itemCount(other, index)) {
+    if (!(ent.spawnflags & (SPAWNFLAG_ITEM_DROPPED | SPAWNFLAG_ITEM_DROPPED_PLAYER))) return false; // leave the weapon for others to pickup
+  }
+
+  const isNew = !itemCount(other, index);
+  setItemCount(other, index, itemCount(other, index) + 1);
+
+  if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED)) {
+    // give them some ammo with it
+    if (item.ammo) {
+      const ammo = ITEMLIST[item.ammo]!;
+      Add_Ammo(other, ammo, checkInfiniteAmmo(ammo) ? 1000 : ammo.quantity);
+    }
+    if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED_PLAYER)) {
+      if (sys.deathmatch) SetRespawn(ent, 30, sys, true); // g_weapon_respawn_time, weapons don't stay
+      if (sys.coop) ent.flags |= EntityFlags.Respawn;
+    }
+  }
+
+  G_CheckAutoSwitch(other, item, isNew, sys);
+  return true;
+};
+
+/** Pickup_Powerup: carried, to be used later (instant items are a worldspawn option no demo map sets). */
+const Pickup_Powerup: Pickup = (ent, other, sys) => {
+  const item = ent.gitem!;
+  const quantity = itemCount(other, item.id);
+  const skill = sys.skill;
+  if ((skill === 0 && quantity >= 3) || (skill === 1 && quantity >= 2) || (skill >= 2 && quantity >= 1)) return false;
+  if (sys.coop && item.flags & ItemFlag.StayCoop && quantity > 0) return false;
+
+  setItemCount(other, item.id, quantity + 1);
+
+  const droppedFromDeath = !!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED_PLAYER) && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED);
+  if (sys.deathmatch && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && !droppedFromDeath) SetRespawn(ent, item.quantity, sys);
+  return true;
+};
+
+/** Pickup_General */
+const Pickup_General: Pickup = (ent, other, sys) => {
+  const item = ent.gitem!;
+  if (itemCount(other, item.id)) return false;
+  setItemCount(other, item.id, itemCount(other, item.id) + 1);
+  if (sys.deathmatch && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED)) SetRespawn(ent, item.quantity, sys);
+  return true;
+};
+
+/** Pickup_LegacyHead */
+const Pickup_LegacyHead: Pickup = (ent, other, sys) => {
+  other.max_health += 5;
+  other.health += 5;
+  if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(ent, ent.gitem!.quantity, sys);
+  return true;
+};
+
+/** G_AdjustAmmoCap: raise pers.max_ammo[ammo] to at least newMax. */
+function adjustAmmoCap(other: Entity, ammo: AmmoType, newMax: number): void {
+  const caps = other.client!.inventory.ammo.caps as number[];
+  caps[ammo] = Math.max(caps[ammo] ?? 0, newMax);
+}
+
+/** G_AddAmmoAndCapQuantity: one of the ammo's own item quantity. */
+function addAmmoAndCapQuantity(other: Entity, ammo: AmmoType): void {
+  const item = itemOfAmmo(ammo);
+  if (item) addAmmoAndCap(other, item, item.quantity);
+}
+
+/** Pickup_Bandolier */
+const Pickup_Bandolier: Pickup = (ent, other, sys) => {
+  adjustAmmoCap(other, AmmoType.Bullets, 250);
+  adjustAmmoCap(other, AmmoType.Shells, 150);
+  adjustAmmoCap(other, AmmoType.Cells, 250);
+  adjustAmmoCap(other, AmmoType.Slugs, 75);
+  adjustAmmoCap(other, AmmoType.MagSlugs, 75);
+  adjustAmmoCap(other, AmmoType.Flechettes, 250);
+  adjustAmmoCap(other, AmmoType.Disruptor, 21);
+
+  addAmmoAndCapQuantity(other, AmmoType.Bullets);
+  addAmmoAndCapQuantity(other, AmmoType.Shells);
+
+  if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(ent, ent.gitem!.quantity, sys);
+  return true;
+};
+
+/** Pickup_Pack */
+const Pickup_Pack: Pickup = (ent, other, sys) => {
+  adjustAmmoCap(other, AmmoType.Bullets, 300);
+  adjustAmmoCap(other, AmmoType.Shells, 200);
+  adjustAmmoCap(other, AmmoType.Rockets, 100);
+  adjustAmmoCap(other, AmmoType.Grenades, 100);
+  adjustAmmoCap(other, AmmoType.Cells, 300);
+  adjustAmmoCap(other, AmmoType.Slugs, 100);
+  adjustAmmoCap(other, AmmoType.MagSlugs, 100);
+  adjustAmmoCap(other, AmmoType.Flechettes, 300);
+  adjustAmmoCap(other, AmmoType.Disruptor, 30);
+
+  for (const ammo of [AmmoType.Bullets, AmmoType.Shells, AmmoType.Cells, AmmoType.Grenades, AmmoType.Rockets, AmmoType.Slugs,
+    AmmoType.MagSlugs, AmmoType.Flechettes, AmmoType.Disruptor]) addAmmoAndCapQuantity(other, ammo);
+
+  if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(ent, ent.gitem!.quantity, sys);
+  return true;
+};
+
+/** Pickup_Key (coop's shared keys and power cubes are not ported) */
+const Pickup_Key: Pickup = (ent, other) => {
+  const id = ent.gitem!.id;
+  setItemCount(other, id, itemCount(other, id) + 1);
+  return true;
+};
+
+/**
+ * Pickup_PowerArmor. G_CheckPowerArmor after it turns the armour on only for a player with
+ * autoshield set, which no userinfo here sets: it is turned on by using it.
+ */
+const Pickup_PowerArmor: Pickup = (ent, other, sys) => {
+  const id = ent.gitem!.id;
+  setItemCount(other, id, itemCount(other, id) + 1);
+  if (sys.deathmatch && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED)) SetRespawn(ent, ent.gitem!.quantity, sys);
+  return true;
+};
+
+const PICKUPS: Record<string, Pickup> = {
+  Pickup_Health, Pickup_Armor, Pickup_Ammo, Pickup_Weapon, Pickup_Powerup, Pickup_General, Pickup_LegacyHead,
+  Pickup_Bandolier, Pickup_Pack, Pickup_Key, Pickup_PowerArmor,
+};
 
 /** The ported pickup for an item, if it has one. */
 export function portedPickup(def: ItemDef): Pickup | undefined {
   if (!def.pickup) return undefined;
-  if (def.pickup === 'Pickup_Ammo' && def.flags & ItemFlag.Weapon) return undefined;
   return PICKUPS[def.pickup];
 }
 

@@ -8,6 +8,7 @@ import { createBlasterBolt } from './projectiles.js';
 import { DamageMod } from '../combat/damageMods.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
+import { T_RadiusDamage } from '../combat/radius.js';
 import { EntitySystem } from './system.js';
 import { useTargetChangelevel } from '../player/intermission.js';
 import { registerTargetLaser } from './laser.js';
@@ -36,11 +37,11 @@ function targetSpeakerUse(self: Entity, _other: Entity | null, _activator: Entit
     self.sound = self.sound ? 0 : self.noise_index;
     return;
   }
-  // normal sound: CHAN_VOICE, | CHAN_RELIABLE for a reliable speaker. gi.positioned_sound at the
-  // speaker's origin: the port's engine has no positioned sound, so it plays on the speaker.
+  // normal sound: CHAN_VOICE, | CHAN_RELIABLE for a reliable speaker, positioned because the speaker
+  // itself is never sent to a client
   const chan = self.spawnflags & SPEAKER_SPAWNFLAGS.Reliable ? 2 | 16 : 2;
   const noise = speakerNoise.get(self);
-  if (noise) entities.sound(self, chan, noise, self.volume, self.attenuation, 0);
+  if (noise) entities.positionedSound(self.origin, self, chan, noise, self.volume, self.attenuation, 0);
 }
 
 function useTargetTempEntity(self: Entity, context: any) {
@@ -51,10 +52,12 @@ function useTargetTempEntity(self: Entity, context: any) {
   entities.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, type, self.origin);
 }
 
-function useTargetSplash(self: Entity, context: any) {
-  const entities = context.entities;
+/** use_target_splash */
+function useTargetSplash(self: Entity, context: any, activator: Entity | null) {
+  const entities = context.entities as EntitySystem;
   // TE_SPLASH: count, origin, movedir, color
   entities.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, self.count, self.origin, self.movedir, self.sounds);
+  if (self.dmg) T_RadiusDamage(self, activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.SPLASH, entities);
 }
 
 function useTargetSpawner(self: Entity, other: Entity | null, activator: Entity | null, context: any, registry: SpawnRegistry) {
@@ -133,8 +136,8 @@ const SPAWNFLAG_EARTHQUAKE_ONE_SHOT = 8;
 function target_earthquake_think(self: Entity, context: any) {
     if (!(self.spawnflags & SPAWNFLAG_EARTHQUAKE_SILENT)) {
         if (self.last_move_time < context.entities.timeSeconds) {
-            context.entities.sound(self, 2, 'world/quake.wav', 1.0, ATTN_NONE, 0);
-            self.last_move_time = context.entities.timeSeconds + 0.5;
+            context.entities.positionedSound(self.origin, self, 2, 'world/quake.wav', 1.0, ATTN_NONE, 0);
+            self.last_move_time = context.entities.timeSeconds + 6.5;
         }
     }
 
@@ -461,10 +464,11 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   registry.register('target_splash', (entity, context) => {
     entity.count = context.keyValues.count ? parseInt(context.keyValues.count) : 0;
     entity.sounds = context.keyValues.sounds ? parseInt(context.keyValues.sounds) : 0;
+    entity.use = (self, _other, activator) => useTargetSplash(self, context, activator ?? null);
     entity.movedir = setMovedir(entity.angles);
     entity.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
-    entity.use = (self) => useTargetSplash(self, context);
-    entity.svflags |= ServerFlags.NoClient;
+    if (!entity.count) entity.count = 32;
+    entity.svflags = ServerFlags.NoClient;
   });
 
   // SP_target_secret: counts a secret found; single use.

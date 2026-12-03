@@ -16,11 +16,11 @@ describe('itemCount (pers.inventory read out of the port inventory)', () => {
     expect(itemCount(p, ItemId.IT_KEY_RED_KEY)).toBe(0);
   });
 
-  it('counts double damage and invisibility while they last', () => {
+  it('counts powerups carried, not ones in use (using one takes it out of the inventory)', () => {
     const p = player();
-    p.client!.inventory.powerups.set(PowerupId.DoubleDamage, 30_000);
     p.client!.inventory.powerups.set(PowerupId.Invisibility, 30_000);
-    expect(itemCount(p, ItemId.IT_ITEM_DOUBLE)).toBe(1);
-    expect(itemCount(p, ItemId.IT_ITEM_INVISIBILITY)).toBe(1);
+    p.client!.inventory.held = new Map([[ItemId.IT_ITEM_DOUBLE, 2]]);
+    expect(itemCount(p, ItemId.IT_ITEM_DOUBLE)).toBe(2);
+    expect(itemCount(p, ItemId.IT_ITEM_INVISIBILITY)).toBe(0);
   });
 });

@@ -24,7 +24,7 @@ interface DeathTargets {
 }
 
 /** G_MonsterKilled */
-function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
+export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
   const level = sys.level as { killed_monsters?: number };
   level.killed_monsters = (level.killed_monsters ?? 0) + 1;
   if (sys.coop && self.enemy?.client) {

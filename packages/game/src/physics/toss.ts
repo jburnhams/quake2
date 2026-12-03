@@ -166,9 +166,8 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
     M_CatagorizePosition(ent, ent.origin, sys);
     M_WorldEffects(ent, sys);
   } else if (wasInWater !== isInWater) {
-    // gi.positioned_sound at the point it went in or came out; the port has no positioned sound.
-    void oldOrigin;
-    sys.sound(ent, 0, 'misc/h2ohit1.wav', 1, 1, 0);
+    // at the point it went in, or where it came out, on the world's channel
+    sys.positionedSound(isInWater ? oldOrigin : ent.origin, sys.world, 0, 'misc/h2ohit1.wav', 1, 1, 0);
   }
 
   // A key dropped into slime or lava is thrown back out, so the level can't be lost.
