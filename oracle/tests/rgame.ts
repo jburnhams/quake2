@@ -291,7 +291,7 @@ function writeValue(a: unknown): string | number | number[] | null {
 /** The TS inventory as host.cpp's rg_fields lists the rerelease's: item classname to count. */
 export function inventoryByClassname(client: { inventory?: unknown }): { weapon: string; inv: Record<string, number> } {
   const inv = client.inventory as { currentWeapon?: string };
-  const weaponClass = (w: string) => (w === 'grenades' ? 'ammo_grenades' : `weapon_${w}`);
+  const weaponClass = (w: string) => (w === 'grenades' ? 'ammo_grenades' : w === 'bfg10k' ? 'weapon_bfg' : `weapon_${w}`);
   // pers.inventory, as the TS game reads it (itemCount)
   const out: Record<string, number> = {};
   const ent = { client } as unknown as Parameters<typeof itemCount>[0];
@@ -347,6 +347,14 @@ export class TsGame {
       engine.sound = (ent, channel, name, volume, attenuation, timeofs) => {
         events().push(['snd', ent ? ent.index : -1, channel, name, volume, attenuation, timeofs]);
         snd?.(ent, channel, name, volume, attenuation, timeofs);
+      };
+      const lsnd = engine.localSound;
+      engine.localSound = (target, origin, ent, channel, name, volume, attenuation, timeofs) => {
+        const e: GameEvent = ['lsnd', ent ? ent.index : -1, channel, name, volume, attenuation, timeofs];
+        if (origin) e.push([origin.x, origin.y, origin.z]);
+        events().push(e);
+        if (lsnd) lsnd(target, origin, ent, channel, name, volume, attenuation, timeofs);
+        else snd?.(ent, channel, name, volume, attenuation, timeofs);
       };
       const psnd = (imports as { positioned_sound?: (...a: never[]) => void }).positioned_sound;
       (imports as Record<string, unknown>).positioned_sound = (origin: { x: number; y: number; z: number }, ent: { index: number } | null, channel: number, index: number, volume: number, attenuation: number, timeofs: number) => {

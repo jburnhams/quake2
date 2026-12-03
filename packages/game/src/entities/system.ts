@@ -509,6 +509,19 @@ export class EntitySystem {
     play({ ...origin }, entity, channel, this.soundIndex(sound), volume, attenuation, timeofs);
   }
 
+  /**
+   * gi.local_sound: a sound only `target` hears, on `entity` (or at `origin`). Played as an ordinary
+   * sound where the host has no local sound, which in single player is what the one client hears.
+   */
+  localSound(target: Entity, origin: Vec3 | null, entity: Entity, channel: number, sound: string, volume: number, attenuation: number, timeofs: number): void {
+    const play = this.engine.localSound;
+    if (!play) {
+      this.sound(entity, channel, sound, volume, attenuation, timeofs);
+      return;
+    }
+    play(target, origin ? { ...origin } : null, entity, channel, sound, volume, attenuation, timeofs);
+  }
+
   soundIndex(sound: string): number {
     const index = this.engine.soundIndex?.(sound) || 0;
     if (index) this.soundNames.set(index, sound);

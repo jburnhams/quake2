@@ -6,16 +6,10 @@ import { AmmoType } from './ammo.js';
 import { WeaponId } from './playerInventory.js';
 import { Entity } from '../entities/entity.js';
 import { EntitySystem } from '../entities/system.js';
-import { chaingunThink } from '../combat/weapons/chaingun.js';
-import { shotgunThink } from '../combat/weapons/shotgun.js';
-import { superShotgunThink } from '../combat/weapons/supershotgun.js';
-import { machinegunThink } from '../combat/weapons/machinegun.js';
-import { rocketLauncherThink } from '../combat/weapons/rocket.js';
-import { hyperBlasterThink } from '../combat/weapons/hyperblaster.js';
-import { railgunThink } from '../combat/weapons/railgun.js';
-import { bfgThink } from '../combat/weapons/bfg.js';
-import { grenadeLauncherThink } from '../combat/weapons/grenadelauncher.js';
-import { blasterThink } from '../combat/weapons/blaster.js';
+import {
+    Weapon_BFG, Weapon_Blaster, Weapon_Chaingun, Weapon_Grenade, Weapon_GrenadeLauncher, Weapon_HyperBlaster, Weapon_Machinegun,
+    Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun,
+} from '../combat/weapons/p_weapon.js';
 import { Weapon_ChainFist } from '../combat/weapons/chainfist.js';
 import { Trap_Think } from '../combat/weapons/trap.js';
 import { Grapple_Think } from '../modes/ctf/grapple.js';
@@ -35,7 +29,6 @@ export interface WeaponItem extends BaseItem {
     initialAmmo: number;
     pickupAmmo: number;
     fireRate: number;
-    viewModel?: string;
 }
 
 export interface HealthItem extends BaseItem {
@@ -78,8 +71,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 0,
         pickupAmmo: 0,
         fireRate: 0.5,
-        think: blasterThink,
-        viewModel: 'models/weapons/v_blast/tris.md2',
+        think: Weapon_Blaster,
     },
     'weapon_shotgun': {
         type: 'weapon',
@@ -90,8 +82,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 10,
         pickupAmmo: 10,
         fireRate: 1,
-        think: shotgunThink,
-        viewModel: 'models/weapons/v_shotg/tris.md2',
+        think: Weapon_Shotgun,
     },
     'weapon_supershotgun': {
         type: 'weapon',
@@ -102,8 +93,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 10,
         pickupAmmo: 10,
         fireRate: 1,
-        think: superShotgunThink,
-        viewModel: 'models/weapons/v_sShot/tris.md2',
+        think: Weapon_SuperShotgun,
     },
     'weapon_machinegun': {
         type: 'weapon',
@@ -114,8 +104,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 50,
         pickupAmmo: 50,
         fireRate: 0.1,
-        think: machinegunThink,
-        viewModel: 'models/weapons/v_machn/tris.md2',
+        think: Weapon_Machinegun,
     },
     'weapon_chaingun': {
         type: 'weapon',
@@ -126,8 +115,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 50,
         pickupAmmo: 50,
         fireRate: 0.1,
-        think: chaingunThink,
-        viewModel: 'models/weapons/v_chain/tris.md2',
+        think: Weapon_Chaingun,
     },
     'weapon_grenades': {
         type: 'weapon',
@@ -138,7 +126,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 5,
         pickupAmmo: 5,
         fireRate: 1.0,
-        viewModel: 'models/weapons/v_handgr/tris.md2',
+        think: Weapon_Grenade,
     },
     'weapon_grenadelauncher': {
         type: 'weapon',
@@ -149,8 +137,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 10,
         pickupAmmo: 10,
         fireRate: 1,
-        think: grenadeLauncherThink,
-        viewModel: 'models/weapons/v_launch/tris.md2',
+        think: Weapon_GrenadeLauncher,
     },
     'weapon_rocketlauncher': {
         type: 'weapon',
@@ -161,8 +148,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 5,
         pickupAmmo: 5,
         fireRate: 1,
-        think: rocketLauncherThink,
-        viewModel: 'models/weapons/v_rocket/tris.md2',
+        think: Weapon_RocketLauncher,
     },
     'weapon_hyperblaster': {
         type: 'weapon',
@@ -173,8 +159,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 50,
         pickupAmmo: 50,
         fireRate: 0.1,
-        think: hyperBlasterThink,
-        viewModel: 'models/weapons/v_hyperb/tris.md2',
+        think: Weapon_HyperBlaster,
     },
     'weapon_railgun': {
         type: 'weapon',
@@ -185,8 +170,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 10,
         pickupAmmo: 10,
         fireRate: 1.5,
-        think: railgunThink,
-        viewModel: 'models/weapons/v_rail/tris.md2',
+        think: Weapon_Railgun,
     },
     'weapon_bfg': {
         type: 'weapon',
@@ -197,8 +181,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 50,
         pickupAmmo: 50,
         fireRate: 1,
-        think: bfgThink,
-        viewModel: 'models/weapons/v_bfg/tris.md2',
+        think: Weapon_BFG,
     },
     // Rogue Weapons
     'weapon_chainfist': {

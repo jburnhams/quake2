@@ -130,6 +130,7 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.BUBBLETRAIL:
         case TempEntity.BUBBLETRAIL2:
         case TempEntity.BFG_LASER:
+        case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
         case TempEntity.LIGHTNING:
             // Format: [start, end]
@@ -219,6 +220,7 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.BUBBLETRAIL:
         case TempEntity.BUBBLETRAIL2:
         case TempEntity.BFG_LASER:
+        case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
         case TempEntity.LIGHTNING:
             return { pos: args[0] as Vec3, pos2: args[1] as Vec3 };

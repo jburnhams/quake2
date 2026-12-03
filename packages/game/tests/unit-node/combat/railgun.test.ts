@@ -7,6 +7,7 @@ import { fire } from '../../../src/combat/weapons/firing.js';
 import { createPlayerInventory, WeaponId, AmmoType } from '../../../src/inventory/index.js';
 import * as damage from '../../../src/combat/damage.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
+import { Solid } from '../../../src/entities/entity.js';
 import { ZERO_VEC3 } from '@quake2ts/shared';
 import { createPlayerWeaponStates } from '../../../src/combat/weapons/state.js';
 import { createTestGame, spawnEntity, createPlayerEntityFactory, createTraceMock } from '@quake2ts/test-utils';
@@ -26,7 +27,7 @@ describe('Railgun', () => {
                          endpos: { x: start.x + dir.x * dist, y: start.y, z: start.z },
                          allsolid: false,
                          startsolid: false,
-                         ent: { takedamage: true, origin: {x: 100, y: 0, z: 0} } as any // Mock entity
+                         ent: { takedamage: true, inUse: true, solid: Solid.Bsp, svflags: 0, flags: 0, origin: {x: 100, y: 0, z: 0} } as any // a damageable wall: the slug stops
                      });
                 }),
             }
@@ -58,21 +59,8 @@ describe('Railgun', () => {
 
         fire(game, player, WeaponId.Railgun);
 
-        expect(tDamageSpy).toHaveBeenCalledWith(
-            expect.anything(), // target
-            player,            // inflictor
-            player,            // attacker
-            expect.anything(), // dir
-            expect.anything(), // point
-            expect.anything(), // normal
-            100,               // damage (DM)
-            200,               // kick (DM)
-            expect.anything(), // damageFlags
-            DamageMod.RAILGUN,
-            expect.anything(),
-            expect.anything(),
-            expect.objectContaining({ hooks: expect.anything() })
-        );
+        const args = tDamageSpy.mock.calls[0]!;
+        expect([args[1], args[2], args[6], args[7], args[9]]).toEqual([player, player, 100, 200, DamageMod.RAILGUN]);
     });
 
     it('should deal correct damage and kick in Single Player', () => {
@@ -80,20 +68,7 @@ describe('Railgun', () => {
 
         fire(game, player, WeaponId.Railgun);
 
-        expect(tDamageSpy).toHaveBeenCalledWith(
-            expect.anything(), // target
-            player,            // inflictor
-            player,            // attacker
-            expect.anything(), // dir
-            expect.anything(), // point
-            expect.anything(), // normal
-            125,               // damage (SP)
-            225,               // kick (SP)
-            expect.anything(), // damageFlags
-            DamageMod.RAILGUN,
-            expect.anything(),
-            expect.anything(),
-            expect.objectContaining({ hooks: expect.anything() })
-        );
+        const args = tDamageSpy.mock.calls[0]!;
+        expect([args[1], args[2], args[6], args[7], args[9]]).toEqual([player, player, 125, 225, DamageMod.RAILGUN]);
     });
 });

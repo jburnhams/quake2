@@ -66,6 +66,8 @@ export interface GameEngine {
     trace(start: Vec3, end: Vec3): unknown;
     traceModel?(entity: Entity, start: Vec3, end: Vec3): unknown;
     sound?(entity: Entity, channel: number, sound: string, volume: number, attenuation: number, timeofs: number): void;
+    /** gi.local_sound: a sound only `target` hears. */
+    localSound?(target: Entity, origin: Vec3 | null, entity: Entity, channel: number, sound: string, volume: number, attenuation: number, timeofs: number): void;
     soundIndex?(sound: string): number;
     centerprintf?(entity: Entity, message: string): void;
     modelIndex?(model: string): number;

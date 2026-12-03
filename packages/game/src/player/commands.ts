@@ -248,7 +248,7 @@ function Use_PowerArmor(ent: Entity, sys: EntitySystem): void {
 }
 
 /** G_CheckPowerArmor: with a manual shield, only turned off when the cells run out. */
-function G_CheckPowerArmor(ent: Entity, sys: EntitySystem): void {
+export function G_CheckPowerArmor(ent: Entity, sys: EntitySystem): void {
   const hasEnoughCells = !!itemCount(ent, ItemId.IT_AMMO_CELLS);
   if (ent.flags & EntityFlags.PowerArmor) {
     if (!hasEnoughCells) {

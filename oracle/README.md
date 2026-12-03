@@ -322,11 +322,25 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   weapons, keys and power armour count past one (`give all`'s eight keys); a player think played
   `items/damage3.wav` every second under quad (and `misc/power1.wav` as powerups ran out), which id
   plays only on each shot. Repro: `fuzz-cases/client-commands.txt`. Baseline 921 rows to 787.
-- Open (each a key in the baseline): weapon frame tables (the super shotgun, rocket launcher,
-  grenade launcher, railgun, BFG, machinegun and chaingun use other frames than id's
-  Weapon_Generic/Weapon_Repeating calls, `player.ps.gunframe`), and the BFG fires as the port's own
-  (`weapons/bfg__f1y.wav`); the hand grenade weapon's frames and sounds; the disruptor is not a
-  weapon in the port (`g.inv.weapon_disintegrator`); svc_damage indicators
-  (`event.missing.uc svc25`); HUD stats (`ps.stats[50]` hit marker); gib velocities; monster sight
-  and turning drift on demo3 from a moved start; the player's KillBox at a start on a monster
-  (`event.missing.mc svc3 te1` at tick 0).
+- Weapons (2026-12-03). With `give` working, a case that fires every weapon showed the port's
+  weapons were its own: other frame tables, a Weapon_Repeating that looped frames itself, invented
+  alt-fires (blaster melee, guided rockets, a hyperblaster beam with heat, a precision super
+  shotgun, a chaingun wind-up, a charged grenade launcher), a BFG that played `bfg__f1y.wav` and
+  fired at once, a hand grenade with its own throw logic. `combat/weapons/p_weapon.ts` now ports
+  p_weapon.cpp's thinks and fire functions as id wrote them (Throw_Generic, G_RemoveAmmo with the
+  low ammo `local_sound`, Weapon_PowerupSound on quad_time and double_time), with g_weapon.cpp's
+  fire_rail (piercing, the trail unicast to whoever hears it), fire_grenade2 and the BFG ball
+  (`entities/bfg.ts`: bfg_think's lasers, bfg_touch, bfg_explode). The quad multiplies damage and
+  kick when the shot is made (Weapon_RunThink's P_DamageModifier), not in T_Damage, which had
+  multiplied any client attacker's damage, the chainfist's twice. Also: fire_lead's impact noise,
+  Grenade4_Think's turn and roll, the view model from the item list (not a per-frame lookup with
+  a wrong super shotgun model), and the shared muzzle flash numbers (MZ_SSHOTGUN 13 and
+  MZ_HYPERBLASTER 14, not 11 and 13; MZ_SILENCED). Repro: `fuzz-cases/weapons.txt`. Baseline 787 rows to 350;
+  the new keys are downstream of corpus cases that already part early (monster AI at tick 1), plus
+  the BFG sprites /play does not draw yet.
+- Open (each a key in the baseline): the disruptor is not a weapon in the port
+  (`g.inv.weapon_disintegrator`); svc_damage indicators (`event.missing.uc svc25`); HUD stats
+  (`ps.stats[50]` hit marker); gib velocities; monster sight and turning drift on demo3 from a moved
+  start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0). In
+  /play: the machinegun flash's random sound, the hyperblaster bolt's light, the railgun's flash
+  sound, the BFG sprites, and temp entity 57 (TE_BFG_ZAP), which id's 3.21 client cannot read.

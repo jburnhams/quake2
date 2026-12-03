@@ -1,0 +1,687 @@
+/**
+ * The view weapons, ported from the rerelease p_weapon.cpp: each weapon's think (its Weapon_Generic,
+ * Weapon_Repeating or Throw_Generic call with the frame tables) and its fire function, with
+ * G_RemoveAmmo and Weapon_PowerupSound. The quad multiplies damage (and kick) here, when the shot is
+ * made, from the state Weapon_RunThink set (fireState). Muzzle flashes carry MZ_SILENCED while the
+ * silencer has shots.
+ *
+ * Not ported: lag compensation (G_LagCompensate is for deathmatch), CTF's strength and haste techs,
+ * and the disruptor (Weapon_Beta_Disintegrator).
+ */
+import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_MACHINEGUN, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
+  MZ_SSHOTGUN, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
+import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
+import type { Entity } from '../../entities/entity.js';
+import { EntityEffects } from '../../entities/enums.js';
+import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak1, FRAME_crattak3, FRAME_crattak9, FRAME_wave01,
+  FRAME_wave08 } from '../../entities/player_anim.js';
+import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
+import { fire_bfg } from '../../entities/bfg.js';
+import type { EntitySystem } from '../../entities/system.js';
+import type { GameExports } from '../../index.js';
+import { MulticastType } from '../../imports.js';
+import { ITEMLIST, ItemId, type ItemDef } from '../../items/itemlist.js';
+import { G_CheckPowerArmor } from '../../player/commands.js';
+import { itemCount, itemOfWeapon, setItemCount } from '../../player/hud.js';
+import { angleVectorsF, MODELINDEX_PLAYER, P_AddWeaponKick } from '../../player/view.js';
+import { DamageMod } from '../damageMods.js';
+import { fire_bullet, fire_rail, fire_shotgun } from '../lead.js';
+import { Weapon_Generic, Weapon_PowerupSound, Weapon_Repeating, Weapon_SetFinished } from './animation.js';
+
+export { Weapon_PowerupSound };
+import { Weapon_AnimationTime } from './common.js';
+import { P_ProjectShot } from './projectSource.js';
+import { fireState } from './runThink.js';
+import { WeaponStateEnum } from './state.js';
+import { ChangeWeapon, NoAmmoWeaponChange } from './switching.js';
+
+const f = Math.fround;
+const PIf = f(Math.PI);
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const ATTN_IDLE = 2;
+const BUTTON_ATTACK = PlayerButton.Attack;
+/** COOP_DAMAGE_FIRING_TIME */
+const COOP_DAMAGE_FIRING_TIME = 2.5;
+
+// g_local.h
+export const DEFAULT_BULLET_HSPREAD = 300;
+export const DEFAULT_BULLET_VSPREAD = 500;
+export const DEFAULT_SHOTGUN_HSPREAD = 1000;
+export const DEFAULT_SHOTGUN_VSPREAD = 500;
+export const DEFAULT_DEATHMATCH_SHOTGUN_COUNT = 12;
+export const DEFAULT_SHOTGUN_COUNT = 12;
+export const DEFAULT_SSHOTGUN_COUNT = 20;
+/** GRENADE_TIMER, GRENADE_MINSPEED, GRENADE_MAXSPEED */
+const GRENADE_TIMER_MS = 3000;
+const GRENADE_MINSPEED = 400;
+const GRENADE_MAXSPEED = 800;
+
+/** Times are seconds on a millisecond clock (gtime_t). */
+const ms = (t: number | null | undefined) => Math.round((t ?? 0) * 1000);
+const at = (now: number, seconds: number) => Math.round((now + seconds) * 1000) / 1000;
+
+/** pers.weapon as the rerelease item (its ammo, quantity and quantity_warn). */
+function weaponItem(ent: Entity): ItemDef | undefined {
+  return ITEMLIST[itemOfWeapon(ent.client?.inventory.currentWeapon)] ?? undefined;
+}
+
+/** pers.inventory[pers.weapon->ammo] */
+function ammoCount(ent: Entity): number {
+  const item = weaponItem(ent);
+  return item?.ammo ? itemCount(ent, item.ammo) : 0;
+}
+
+/** client->v_forward: set from v_angle as the move ends (ClientThink). */
+const vForward = (ent: Entity) => angleVectorsF(ent.client!.v_angle ?? ent.angles).forward;
+const scaled = (v: Vec3, s: number): Vec3 => ({ x: f(v.x * s), y: f(v.y * s), z: f(v.z * s) });
+
+/** P_ProjectSource: the gun's spot and the direction to what the crosshair is on. */
+function projectSource(ent: Entity, angles: Vec3, offset: Vec3, sys: EntitySystem) {
+  return P_ProjectShot(sys as unknown as GameExports, ent, angles, offset);
+}
+
+/** svc_muzzleflash for the shooter, silenced while the silencer has shots. */
+function muzzleflash(ent: Entity, flash: number, sys: EntitySystem): void {
+  sys.multicast(ent.origin, MulticastType.Pvs, ServerCommand.muzzleflash, ent.index, flash | fireState.is_silenced);
+}
+
+/** The body's firing animation, with the machinegun's and hyperblaster's random first frame. */
+function attackAnimation(ent: Entity, back: number): void {
+  const client = ent.client!;
+  client.anim_priority = ANIM_ATTACK;
+  if (client.pm_flags & PmFlag.Ducked) {
+    ent.frame = FRAME_crattak1 - back;
+    client.anim_end = FRAME_crattak9;
+  } else {
+    ent.frame = FRAME_attack1 - back;
+    client.anim_end = FRAME_attack8;
+  }
+  client.anim_time = 0;
+}
+
+/** (int) (frandom() + 0.25f): one in four shots start a frame early. */
+const randomBack = (sys: EntitySystem) => Math.trunc(f(sys.rng.frandom() + 0.25));
+
+/** G_RemoveAmmo: the weapon's ammo down by `quantity` (its item's quantity), the low ammo warning, and the power armour's cells. */
+export function G_RemoveAmmo(ent: Entity, sys: EntitySystem, quantity?: number): void {
+  const item = weaponItem(ent);
+  if (!item?.ammo) return;
+  // G_CheckInfiniteAmmo: only with g_infinite_ammo or instagib
+  const count = itemCount(ent, item.ammo);
+  const preWarning = count <= item.quantity_warn;
+  setItemCount(ent, item.ammo, count - (quantity ?? item.quantity));
+  const postWarning = itemCount(ent, item.ammo) <= item.quantity_warn;
+  if (!preWarning && postWarning) sys.localSound(ent, null, ent, CHAN_AUTO, 'weapons/lowammo.wav', 1, ATTN_NORM, 0);
+  if (item.ammo === ItemId.IT_AMMO_CELLS) G_CheckPowerArmor(ent, sys);
+}
+
+// ======================================================================
+// GRENADE
+
+/** weapon_grenade_fire: thrown faster the longer it was held, up to 62.5 degrees up. */
+export function weapon_grenade_fire(ent: Entity, held: boolean, sys: EntitySystem): void {
+  const client = ent.client!;
+  let damage = 125;
+  const radius = f(damage + 40);
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't throw behind you
+  const v = client.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 2, y: 0, z: -14 }, sys);
+
+  const timerMs = ms(client.grenade_time) - ms(sys.timeSeconds);
+  const speed = Math.trunc(ent.health <= 0
+    ? GRENADE_MINSPEED
+    : Math.min(f(GRENADE_MINSPEED + f(f(f(GRENADE_TIMER_MS - timerMs) / 1000) * f((GRENADE_MAXSPEED - GRENADE_MINSPEED) / f(GRENADE_TIMER_MS / 1000)))),
+      GRENADE_MAXSPEED));
+
+  client.grenade_time = 0;
+
+  fire_grenade2(ent, start, dir, damage, speed, timerMs / 1000, radius, held, sys);
+
+  G_RemoveAmmo(ent, sys, 1);
+}
+
+/**
+ * Throw_Generic: a weapon thrown from the hand. Attack primes it (the prime sound, then the primed
+ * hiss held at FRAME_THROW_HOLD); letting go throws it, and holding it past the fuse (EXPLODE)
+ * blows it up in the hand. Dying drops what is held.
+ */
+export function Throw_Generic(
+  ent: Entity, FRAME_FIRE_LAST: number, FRAME_IDLE_LAST: number, FRAME_PRIME_SOUND: number, prime_sound: string | null,
+  FRAME_THROW_HOLD: number, FRAME_THROW_FIRE: number, pause_frames: readonly number[] | null, EXPLODE: boolean, primed_sound: string | null,
+  fire: (ent: Entity, held: boolean, sys: EntitySystem) => void, extra_idle_frame: boolean, sys: EntitySystem,
+): void {
+  const client = ent.client!;
+  const now = sys.timeSeconds;
+  const reached = (t: number | null | undefined) => ms(t) <= ms(now);
+
+  // when we die, just toss what we had in our hands.
+  if (ent.health <= 0) {
+    fire(ent, true, sys);
+    return;
+  }
+
+  const FRAME_IDLE_FIRST = FRAME_FIRE_LAST + 1;
+
+  if (client.newWeapon && client.weaponstate === WeaponStateEnum.WEAPON_READY) {
+    if (reached(client.weapon_think_time)) {
+      ChangeWeapon(ent, undefined, sys);
+      client.weapon_think_time = now + Weapon_AnimationTime(ent);
+    }
+    return;
+  }
+
+  if (client.weaponstate === WeaponStateEnum.WEAPON_ACTIVATING) {
+    if (reached(client.weapon_think_time)) {
+      client.weaponstate = WeaponStateEnum.WEAPON_READY;
+      client.gun_frame = extra_idle_frame ? FRAME_IDLE_LAST + 1 : FRAME_IDLE_FIRST;
+      client.weapon_think_time = now + Weapon_AnimationTime(ent);
+      Weapon_SetFinished(ent, now);
+    }
+    return;
+  }
+
+  if (client.weaponstate === WeaponStateEnum.WEAPON_READY) {
+    const requestFiring = client.weapon_fire_buffered || !!(((client.latched_buttons ?? 0) | client.buttons) & BUTTON_ATTACK);
+    if (requestFiring && reached(client.weapon_fire_finished)) {
+      client.latched_buttons = (client.latched_buttons ?? 0) & ~BUTTON_ATTACK;
+      if (ammoCount(ent)) {
+        client.gun_frame = 1;
+        client.weaponstate = WeaponStateEnum.WEAPON_FIRING;
+        client.grenade_time = 0;
+        client.weapon_think_time = now + Weapon_AnimationTime(ent);
+      } else {
+        NoAmmoWeaponChange(ent, sys);
+      }
+      return;
+    } else if (reached(client.weapon_think_time)) {
+      client.weapon_think_time = now + Weapon_AnimationTime(ent);
+      if (client.gun_frame >= FRAME_IDLE_LAST) {
+        client.gun_frame = FRAME_IDLE_FIRST;
+        return;
+      }
+      if (pause_frames) {
+        for (const frame of pause_frames) {
+          if (client.gun_frame === frame && sys.rng.irandom(16)) return;
+        }
+      }
+      client.gun_frame++;
+    }
+    return;
+  }
+
+  if (client.weaponstate === WeaponStateEnum.WEAPON_FIRING) {
+    client.last_firing_time = now + COOP_DAMAGE_FIRING_TIME;
+
+    if (reached(client.weapon_think_time)) {
+      if (prime_sound && client.gun_frame === FRAME_PRIME_SOUND) sys.sound(ent, CHAN_WEAPON, prime_sound, 1, ATTN_NORM, 0);
+
+      // [Paril-KEX] dualfire/time accel
+      let grenadeWait = 1;
+      if (fireState.is_quadfire) grenadeWait *= 0.5;
+
+      if (client.gun_frame === FRAME_THROW_HOLD) {
+        if (!client.grenade_time && !client.grenade_finished_time) client.grenade_time = at(now, GRENADE_TIMER_MS / 1000 + 0.2);
+
+        if (primed_sound && !client.grenade_blew_up) client.weapon_sound = sys.soundIndex(primed_sound);
+
+        // they waited too long, detonate it in their hand
+        if (EXPLODE && !client.grenade_blew_up && ms(now) >= ms(client.grenade_time)) {
+          Weapon_PowerupSound(ent, sys);
+          client.weapon_sound = 0;
+          fire(ent, true, sys);
+          client.grenade_blew_up = true;
+          client.grenade_finished_time = at(now, grenadeWait);
+        }
+
+        if (client.buttons & BUTTON_ATTACK) {
+          client.weapon_think_time = at(now, 0.001);
+          return;
+        }
+
+        if (client.grenade_blew_up) {
+          if (ms(now) >= ms(client.grenade_finished_time)) {
+            client.gun_frame = FRAME_FIRE_LAST;
+            client.grenade_blew_up = false;
+            client.weapon_think_time = now + Weapon_AnimationTime(ent);
+          } else {
+            return;
+          }
+        } else {
+          client.gun_frame++;
+
+          Weapon_PowerupSound(ent, sys);
+          client.weapon_sound = 0;
+          fire(ent, false, sys);
+
+          if (!EXPLODE || !client.grenade_blew_up) client.grenade_finished_time = at(now, grenadeWait);
+
+          // VWep animations screw up corpses
+          if (!ent.deadflag && ent.modelindex === MODELINDEX_PLAYER && ent.health > 0) {
+            if (client.pm_flags & PmFlag.Ducked) {
+              client.anim_priority = ANIM_ATTACK;
+              ent.frame = FRAME_crattak1 - 1;
+              client.anim_end = FRAME_crattak3;
+            } else {
+              client.anim_priority = ANIM_ATTACK | ANIM_REVERSED;
+              ent.frame = FRAME_wave08;
+              client.anim_end = FRAME_wave01;
+            }
+            client.anim_time = 0;
+          }
+        }
+      }
+
+      client.weapon_think_time = now + Weapon_AnimationTime(ent);
+
+      if (client.gun_frame === FRAME_FIRE_LAST && ms(now) < ms(client.grenade_finished_time)) return;
+
+      client.gun_frame++;
+
+      if (client.gun_frame === FRAME_IDLE_FIRST) {
+        client.grenade_finished_time = 0;
+        client.weaponstate = WeaponStateEnum.WEAPON_READY;
+        client.weapon_fire_buffered = false;
+        Weapon_SetFinished(ent, now);
+
+        if (extra_idle_frame) client.gun_frame = FRAME_IDLE_LAST + 1;
+
+        // Paril: if we ran out of the throwable, switch so we don't appear to be holding one that we can't throw
+        if (!ammoCount(ent)) {
+          NoAmmoWeaponChange(ent);
+          ChangeWeapon(ent, undefined, sys);
+        }
+      }
+    }
+  }
+}
+
+export function Weapon_Grenade(ent: Entity, sys: EntitySystem): void {
+  Throw_Generic(ent, 15, 48, 5, 'weapons/hgrena1b.wav', 11, 12, [29, 34, 39, 48], true, 'weapons/hgrenc1b.wav', weapon_grenade_fire, true, sys);
+  // [Paril-KEX] skip the duped frame
+  if (ent.client!.gun_frame === 1) ent.client!.gun_frame = 2;
+}
+
+// ======================================================================
+// GRENADE LAUNCHER
+
+export function weapon_grenadelauncher_fire(ent: Entity, sys: EntitySystem): void {
+  let damage = 120;
+  const radius = f(damage + 40);
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't fire it behind you
+  const v = ent.client!.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 8, y: 0, z: -8 }, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
+
+  // the C's arguments are evaluated right to left (gcc and MSVC): up_adjust's random first
+  const up_adjust = f(200 + f(sys.rng.crandomOpen() * 10));
+  const right_adjust = f(sys.rng.crandomOpen() * 10);
+  fire_grenade(ent, start, dir, damage, 600, 2.5, radius, right_adjust, up_adjust, false, sys);
+
+  muzzleflash(ent, MZ_GRENADE, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_GrenadeLauncher(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 5, 16, 59, 64, [34, 51, 59], [6], (e) => weapon_grenadelauncher_fire(e, sys), sys);
+}
+
+// ======================================================================
+// ROCKET
+
+export function Weapon_RocketLauncher_Fire(ent: Entity, sys: EntitySystem): void {
+  let damage = sys.rng.irandomRange(100, 120);
+  let radius_damage = 120;
+  const damage_radius = 120;
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    radius_damage *= fireState.damage_multiplier;
+  }
+
+  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 8, y: 8, z: -8 }, sys);
+  fire_rocket(ent, start, dir, damage, 650, damage_radius, radius_damage, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
+
+  muzzleflash(ent, MZ_ROCKET, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_RocketLauncher(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 4, 12, 50, 54, [25, 33, 42, 50], [5], (e) => Weapon_RocketLauncher_Fire(e, sys), sys);
+}
+
+// ======================================================================
+// BLASTER / HYPERBLASTER
+
+export function Blaster_Fire(ent: Entity, g_offset: Vec3, damage: number, hyper: boolean, effect: number, sys: EntitySystem): void {
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  const offset = { x: f(24 + g_offset.x), y: f(8 + g_offset.y), z: f(-8 + g_offset.z) };
+  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, offset, sys);
+
+  if (hyper) {
+    const angles = { x: f(sys.rng.crandom() * 0.7), y: f(sys.rng.crandom() * 0.7), z: f(sys.rng.crandom() * 0.7) };
+    P_AddWeaponKick(ent, scaled(vForward(ent), -2), angles, sys);
+  } else {
+    P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
+  }
+
+  // let the regular blaster projectiles travel a bit faster because it is a completely useless gun
+  const speed = hyper ? 1000 : 1500;
+
+  createBlasterBolt(sys, ent, start, dir, damage, speed, hyper ? DamageMod.HYPERBLASTER : DamageMod.BLASTER, effect);
+
+  muzzleflash(ent, hyper ? MZ_HYPERBLASTER : MZ_BLASTER, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+}
+
+export function Weapon_Blaster_Fire(ent: Entity, sys: EntitySystem): void {
+  // give the blaster 15 across the board instead of just in dm
+  Blaster_Fire(ent, { x: 0, y: 0, z: 0 }, 15, false, EntityEffects.Blaster, sys);
+}
+
+export function Weapon_Blaster(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 4, 8, 52, 55, [19, 32], [5], (e) => Weapon_Blaster_Fire(e, sys), sys);
+}
+
+export function Weapon_HyperBlaster_Fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+
+  // start on frame 6
+  if (client.gun_frame > 20) client.gun_frame = 6;
+  else client.gun_frame++;
+
+  // if we reached end of loop, have ammo & holding attack, reset loop; otherwise play wind down
+  if (client.gun_frame === 12) {
+    if (ammoCount(ent) && client.buttons & BUTTON_ATTACK) client.gun_frame = 6;
+    else sys.sound(ent, CHAN_AUTO, 'weapons/hyprbd1a.wav', 1, ATTN_NORM, 0);
+  }
+
+  // play weapon sound for firing loop
+  if (client.gun_frame >= 6 && client.gun_frame <= 11) client.weapon_sound = sys.soundIndex('weapons/hyprbl1a.wav');
+  else client.weapon_sound = 0;
+
+  // fire frames
+  const requestFiring = client.weapon_fire_buffered || !!(client.buttons & BUTTON_ATTACK);
+  if (requestFiring && client.gun_frame >= 6 && client.gun_frame <= 11) {
+    client.weapon_fire_buffered = false;
+
+    if (!ammoCount(ent)) {
+      NoAmmoWeaponChange(ent, sys);
+      return;
+    }
+
+    const rotation = f(f(f((client.gun_frame - 5) * 2) * PIf) / 6);
+    const offset = { x: f(-4 * f(Math.sin(rotation))), y: f(4 * f(Math.cos(rotation))), z: 0 };
+
+    const damage = sys.deathmatch ? 15 : 20;
+    Blaster_Fire(ent, offset, damage, true, client.gun_frame % 4 ? 0 : EntityEffects.HyperBlaster, sys);
+    Weapon_PowerupSound(ent, sys);
+
+    G_RemoveAmmo(ent, sys);
+
+    attackAnimation(ent, randomBack(sys));
+  }
+}
+
+export function Weapon_HyperBlaster(ent: Entity, sys: EntitySystem): void {
+  Weapon_Repeating(ent, 5, 20, 49, 53, null, (e) => Weapon_HyperBlaster_Fire(e, sys), sys);
+}
+
+// ======================================================================
+// MACHINEGUN / CHAINGUN
+
+export function Machinegun_Fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  let damage = 8;
+  let kick = 2;
+
+  if (!(client.buttons & BUTTON_ATTACK)) {
+    client.machinegun_shots = 0;
+    client.gun_frame = 6;
+    return;
+  }
+
+  client.gun_frame = client.gun_frame === 4 ? 5 : 4;
+
+  if (ammoCount(ent) < 1) {
+    client.gun_frame = 6;
+    NoAmmoWeaponChange(ent, sys);
+    return;
+  }
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const kickOrigin = { x: 0, y: 0, z: 0 };
+  const kickAngles = { x: 0, y: 0, z: 0 };
+  for (const axis of ['x', 'y', 'z'] as const) {
+    kickOrigin[axis] = f(sys.rng.crandom() * 0.35);
+    kickAngles[axis] = f(sys.rng.crandom() * 0.7);
+  }
+  P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
+
+  // Paril: kill sideways angle on hitscan
+  const { start, dir } = projectSource(ent, client.v_angle ?? ent.angles, { x: 0, y: 0, z: -8 }, sys);
+  fire_bullet(ent, start, dir, damage, kick, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, DamageMod.MACHINEGUN, sys);
+  Weapon_PowerupSound(ent, sys);
+
+  muzzleflash(ent, MZ_MACHINEGUN, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+
+  attackAnimation(ent, randomBack(sys));
+}
+
+export function Weapon_Machinegun(ent: Entity, sys: EntitySystem): void {
+  Weapon_Repeating(ent, 3, 5, 45, 49, [23, 45], (e) => Machinegun_Fire(e, sys), sys);
+}
+
+export function Chaingun_Fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  let damage = sys.deathmatch ? 6 : 8;
+  let kick = 2;
+
+  if (client.gun_frame > 31) {
+    client.gun_frame = 5;
+    sys.sound(ent, CHAN_AUTO, 'weapons/chngnu1a.wav', 1, ATTN_IDLE, 0);
+  } else if (client.gun_frame === 14 && !(client.buttons & BUTTON_ATTACK)) {
+    client.gun_frame = 32;
+    client.weapon_sound = 0;
+    return;
+  } else if (client.gun_frame === 21 && client.buttons & BUTTON_ATTACK && ammoCount(ent)) {
+    client.gun_frame = 15;
+  } else {
+    client.gun_frame++;
+  }
+
+  if (client.gun_frame === 22) {
+    client.weapon_sound = 0;
+    sys.sound(ent, CHAN_AUTO, 'weapons/chngnd1a.wav', 1, ATTN_IDLE, 0);
+  }
+
+  if (client.gun_frame < 5 || client.gun_frame > 21) return;
+
+  client.weapon_sound = sys.soundIndex('weapons/chngnl1a.wav');
+
+  attackAnimation(ent, client.gun_frame & 1);
+
+  let shots: number;
+  if (client.gun_frame <= 9) shots = 1;
+  else if (client.gun_frame <= 14) shots = client.buttons & BUTTON_ATTACK ? 2 : 1;
+  else shots = 3;
+
+  shots = Math.min(shots, ammoCount(ent));
+
+  if (!shots) {
+    NoAmmoWeaponChange(ent, sys);
+    return;
+  }
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const kickOrigin = { x: 0, y: 0, z: 0 };
+  const kickAngles = { x: 0, y: 0, z: 0 };
+  for (const axis of ['x', 'y', 'z'] as const) {
+    kickOrigin[axis] = f(sys.rng.crandom() * 0.35);
+    kickAngles[axis] = f(sys.rng.crandom() * f(0.5 + f(shots * 0.15)));
+  }
+  P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
+
+  const angles = client.v_angle ?? ent.angles;
+  let { start } = projectSource(ent, angles, { x: 0, y: 0, z: -8 }, sys);
+
+  for (let i = 0; i < shots; i++) {
+    // get start / end positions; Paril: kill sideways angle on hitscan
+    const r = f(sys.rng.crandom() * 4);
+    const u = f(sys.rng.crandom() * 4);
+    const shot = projectSource(ent, angles, { x: 0, y: r, z: f(u + -8) }, sys);
+    start = shot.start;
+    fire_bullet(ent, shot.start, shot.dir, damage, kick, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, DamageMod.CHAINGUN, sys);
+  }
+
+  Weapon_PowerupSound(ent, sys);
+
+  muzzleflash(ent, MZ_CHAINGUN1 + shots - 1, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys, shots);
+}
+
+export function Weapon_Chaingun(ent: Entity, sys: EntitySystem): void {
+  Weapon_Repeating(ent, 4, 31, 61, 64, [38, 43, 51, 61], (e) => Chaingun_Fire(e, sys), sys);
+}
+
+// ======================================================================
+// SHOTGUN / SUPERSHOTGUN
+
+export function weapon_shotgun_fire(ent: Entity, sys: EntitySystem): void {
+  let damage = 4;
+  let kick = 8;
+
+  // Paril: kill sideways angle on hitscan
+  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 0, y: 0, z: -8 }, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -2, y: 0, z: 0 }, sys);
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const count = sys.deathmatch ? DEFAULT_DEATHMATCH_SHOTGUN_COUNT : DEFAULT_SHOTGUN_COUNT;
+  fire_shotgun(ent, start, dir, damage, kick, 500, 500, count, DamageMod.SHOTGUN, sys);
+
+  muzzleflash(ent, MZ_SHOTGUN, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_Shotgun(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 7, 18, 36, 39, [22, 28, 34], [8], (e) => weapon_shotgun_fire(e, sys), sys);
+}
+
+export function weapon_supershotgun_fire(ent: Entity, sys: EntitySystem): void {
+  let damage = 6;
+  let kick = 12;
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const view = ent.client!.v_angle ?? ent.angles;
+  // Paril: kill sideways angle on hitscan
+  let shot = projectSource(ent, { x: view.x, y: f(view.y - 5), z: view.z }, { x: 0, y: 0, z: -8 }, sys);
+  fire_shotgun(ent, shot.start, shot.dir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, DamageMod.SSHOTGUN, sys);
+  shot = projectSource(ent, { x: view.x, y: f(view.y + 5), z: view.z }, { x: 0, y: 0, z: -8 }, sys);
+  fire_shotgun(ent, shot.start, shot.dir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, DamageMod.SSHOTGUN, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -2, y: 0, z: 0 }, sys);
+
+  muzzleflash(ent, MZ_SSHOTGUN, sys);
+  PlayerNoise(ent, shot.start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_SuperShotgun(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 6, 17, 57, 61, [29, 42, 57], [7], (e) => weapon_supershotgun_fire(e, sys), sys);
+}
+
+// ======================================================================
+// RAILGUN
+
+export function weapon_railgun_fire(ent: Entity, sys: EntitySystem): void {
+  // normal damage too extreme for DM
+  let damage = sys.deathmatch ? 100 : 125;
+  let kick = sys.deathmatch ? 200 : 225;
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 0, y: 7, z: -8 }, sys);
+  fire_rail(ent, start, dir, damage, kick, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -3), { x: -3, y: 0, z: 0 }, sys);
+
+  muzzleflash(ent, MZ_RAILGUN, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_Railgun(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 3, 18, 56, 61, [56], [4], (e) => weapon_railgun_fire(e, sys), sys);
+}
+
+// ======================================================================
+// BFG10K
+
+/** DAMAGE_TIME: 500 ms, plus the slack a 10 Hz server would have (100 ms less the frame). */
+const damageTime = (sys: EntitySystem) => Math.round((0.5 + (0.1 - sys.frameTimeSeconds)) * 1000) / 1000;
+
+export function weapon_bfg_fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  let damage = sys.deathmatch ? 200 : 500;
+  const damage_radius = 1000;
+
+  if (client.gun_frame === 9) {
+    // send muzzle flash
+    muzzleflash(ent, MZ_BFG, sys);
+    PlayerNoise(ent, ent.origin, PNOISE_WEAPON, sys);
+    return;
+  }
+
+  // cells can go down during windup (from power armor hits), so check again and abort firing if we don't have enough now
+  if (ammoCount(ent) < 50) return;
+
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  const { start, dir } = projectSource(ent, client.v_angle ?? ent.angles, { x: 8, y: 8, z: -8 }, sys);
+  fire_bfg(ent, start, dir, damage, 400, damage_radius, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -20, y: 0, z: f(sys.rng.crandom() * 8) }, sys);
+  client.kick!.total = damageTime(sys);
+  client.kick!.time = at(sys.timeSeconds, client.kick!.total);
+
+  muzzleflash(ent, MZ_BFG2, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_BFG(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 8, 32, 54, 58, [39, 45, 50, 55], [9, 17], (e) => weapon_bfg_fire(e, sys), sys);
+}

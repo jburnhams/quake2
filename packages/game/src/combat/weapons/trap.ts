@@ -4,9 +4,8 @@ import { EntitySystem } from '../../entities/system.js';
 import { GameExports } from '../../index.js';
 import { WeaponStateEnum } from './state.js';
 import { WeaponId } from '../../inventory/playerInventory.js';
-import { AmmoType } from '../../inventory/ammo.js';
 import { P_ProjectSource } from './projectSource.js';
-import { Throw_Generic } from './animation.js';
+import { G_RemoveAmmo, Throw_Generic } from './p_weapon.js';
 import { createTrap } from '../../entities/projectiles/trap.js';
 import { angleVectors } from '@quake2ts/shared';
 
@@ -18,20 +17,10 @@ const TRAP_TIMER = 5.0; // 5 seconds to max charge?
 export function Trap_Think(player: Entity, sys: EntitySystem) {
     const game = sys.engine as unknown as GameExports;
 
+    // Weapon_Trap (xatrix p_xatrix_weapon.cpp); weapon_trap_fire is not yet ported as id wrote it
     Throw_Generic(
-        player,
-        15, // FIRE_LAST
-        48, // IDLE_LAST
-        5,  // THROW_FIRST
-        15, // THROW_LAST (End of throw sequence)
-        5,  // PRIME_SOUND frame
-        11, // THROW_HOLD
-        12, // THROW_FIRE
-        (ent: Entity, held: boolean) => {
-             // Fire callback
-             if (ent.client) {
-                 ent.client.inventory.ammo.counts[AmmoType.Trap]--;
-             }
+        player, 15, 48, 5, 'weapons/trapcock.wav', 11, 12, [29, 34, 39, 48], false, 'weapons/traploop.wav',
+        (ent: Entity) => {
 
              // Calculate speed based on hold time
              let speed = TRAP_MINSPEED;
@@ -59,7 +48,9 @@ export function Trap_Think(player: Entity, sys: EntitySystem) {
 
              // Reset grenade time
              if (ent.client) ent.client.grenade_time = 0;
+             G_RemoveAmmo(ent, sys, 1);
         },
+        false,
         sys
     );
 }

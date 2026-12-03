@@ -18,9 +18,13 @@ export const MZ_ROCKET = 7;
 export const MZ_GRENADE = 8;
 export const MZ_LOGIN = 9;
 export const MZ_LOGOUT = 10;
-export const MZ_SSHOTGUN = 11;
+export const MZ_RESPAWN = 11;
 export const MZ_BFG = 12;
-export const MZ_HYPERBLASTER = 13;
+export const MZ_SSHOTGUN = 13;
+export const MZ_HYPERBLASTER = 14;
+export const MZ_ITEMRESPAWN = 15;
+/** Bit flag ORed with one of the numbers: the silencer's quiet flash. */
+export const MZ_SILENCED = 128;
 
 // Xatrix / Rogue Extensions
 export const MZ_IONRIPPER = 16;

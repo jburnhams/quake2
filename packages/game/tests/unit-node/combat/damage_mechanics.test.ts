@@ -208,24 +208,7 @@ describe('Damage Modifiers', () => {
         expect(result?.take).toBe(damage);
     });
 
-    it('applies quad damage modifier', () => {
-        (attacker as any).client.quad_time = time + 5;
-        const result = T_Damage(target, attacker, attacker, { x: 1, y: 0, z: 0 }, target.origin, { x: 0, y: 0, z: 1 }, damage, knockback, DamageFlags.NONE, MOD_UNKNOWN, time);
-        expect(result?.take).toBe(damage * 4);
-    });
-
-    it('applies double damage modifier', () => {
-        (attacker as any).client.double_time = time + 5;
-        const result = T_Damage(target, attacker, attacker, { x: 1, y: 0, z: 0 }, target.origin, { x: 0, y: 0, z: 1 }, damage, knockback, DamageFlags.NONE, MOD_UNKNOWN, time);
-        expect(result?.take).toBe(damage * 2);
-    });
-
-    it('applies both quad and double damage modifiers', () => {
-        (attacker as any).client.quad_time = time + 5;
-        (attacker as any).client.double_time = time + 5;
-        const result = T_Damage(target, attacker, attacker, { x: 1, y: 0, z: 0 }, target.origin, { x: 0, y: 0, z: 1 }, damage, knockback, DamageFlags.NONE, MOD_UNKNOWN, time);
-        expect(result?.take).toBe(damage * 8);
-    });
+    // (quad and double damage multiply the shot when it is fired, in P_DamageModifier: see weapons/p_weapon.test.ts)
 
     it('does not apply expired powerups', () => {
         (attacker as any).client.quad_time = time - 5;

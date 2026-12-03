@@ -78,30 +78,6 @@ export interface RadiusDamageOptions extends DamageOptions {
   readonly canDamage?: (ent: Damageable, inflictor: DamageSource) => boolean;
 }
 
-function getDamageModifier(attacker: Damageable | null, time: number): number {
-  // Based on rerelease/p_weapon.cpp:35-57 P_DamageModifier
-  if (!attacker) {
-    return 1;
-  }
-
-  const client = (attacker as Entity).client;
-  if (!client) {
-    return 1;
-  }
-
-  let modifier = 1;
-
-  if (client.quad_time && client.quad_time > time) {
-    modifier *= 4;
-  }
-
-  if (client.double_time && client.double_time > time) {
-    modifier *= 2;
-  }
-
-  return modifier;
-}
-
 function applyKnockback(
   targ: Damageable,
   attacker: Damageable | null,
@@ -253,9 +229,9 @@ export function T_Damage(
       }
   }
 
-  const modifier = getDamageModifier(attacker, time);
-  const modifiedDamage = currentDamage * modifier;
-  const modifiedKnockback = knockback * modifier;
+  // the quad's multiplier is the weapon's, applied when the shot is made (P_DamageModifier)
+  const modifiedDamage = currentDamage;
+  const modifiedKnockback = knockback;
 
   // god mode, and the invulnerability powerup (a client's invincible_time; T_Damage's own sound for
   // it is not ported)
