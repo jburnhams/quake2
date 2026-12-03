@@ -17,7 +17,7 @@ on:
         description: Ticks per case (40 a second)
         default: '1200'
       seed:
-        description: First seed (default: the date)
+        description: 'First seed (default: the date)'
         default: ''
       strict:
         description: Fail if any case differs

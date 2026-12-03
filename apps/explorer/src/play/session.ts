@@ -9,7 +9,8 @@
 // (doors and lifts where the game has moved them), every MD2 the game shows (monsters, items,
 // gibs) and the weapon in the player's hands, each blended between animation frames as the original
 // renderers do, and the effects the game multicast (muzzle flashes, impacts, explosions) as the
-// client's effect system turns them into particles and dynamic lights. Models are loaded the first time the game names them, in the background, so one
+// client's effect system turns them into particles and dynamic lights, and the sound the game and the
+// effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
 // that appears mid-game (a gib) shows a frame or two later.
 import {
   Camera,
@@ -36,6 +37,7 @@ import { ClientEffectSystem, processEntityEffects } from '@quake2ts/client';
 import { LocalHost } from '@quake2ts/server';
 import { ConfigStringIndex, MAX_LIGHTSTYLES } from '@quake2ts/shared';
 import { FrameStats, type FrameTimings } from './stats';
+import { GameAudio } from './audio';
 
 const FRAME_MS = 25;
 const MAX_CATCH_UP_FRAMES = 8;
@@ -80,6 +82,8 @@ export type FrameInspection = {
   drawnModels: string[];
   /** Impacts and explosions the game sent since the last inspection, where they happened. */
   impacts: { type: number; pos: { x: number; y: number; z: number } }[];
+  /** The sounds started since the last inspection, by name, oldest first. */
+  sounds: string[];
   pitch: number;
   yaw: number;
 };
@@ -126,6 +130,8 @@ export class GameSession {
   private impactsSinceInspect: FrameInspection['impacts'] = [];
   /** The pattern last given the renderer for each style (undefined: never given). */
   private readonly lightStyles: (string | null | undefined)[] = [];
+  /** The game's sound, or null where the browser has no Web Audio. */
+  private readonly audio: GameAudio | null;
 
   private constructor(
     private readonly options: SessionOptions,
@@ -136,9 +142,10 @@ export class GameSession {
   ) {
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
-    // The effects read the entity that fired (its origin and angles) and spawn into the
-    // renderer's particles; there is no sound yet, so no audio.
-    const engine = { renderer } as unknown as EngineImports;
+    this.audio = GameAudio.create(options.files, host);
+    // The effects read the entity that fired (its origin and angles), spawn into the renderer's
+    // particles and play their sounds (a weapon's report, a ricochet) through the game's mixer.
+    const engine = { renderer, audio: this.audio?.effects } as unknown as EngineImports;
     this.effects = new ClientEffectSystem(this.dlights, engine, {
       getEntity: (n) => host.map.game.entities.getByIndex(n) as unknown as EntityState | undefined,
       getPlayerNum: () => (host.player?.index ?? 1) - 1,
@@ -177,9 +184,30 @@ export class GameSession {
       viewProjection: Array.from(this.camera.viewProjectionMatrix),
       drawnModels: this.lastDrawn.map((e) => names.get(e.model) ?? '?'),
       impacts,
+      sounds: this.audio?.takeStarted() ?? [],
       pitch: this.pitch,
       yaw: this.yaw,
     };
+  }
+
+  /** Lets the game make sound; a browser allows it only from a click or key press. */
+  enableSound(): void {
+    this.audio?.resume();
+  }
+
+  /** The AudioContext's state ("running" once a press has let the page make sound), or "none" without Web Audio. */
+  audioState(): string {
+    return this.audio?.state ?? 'none';
+  }
+
+  /** Lets go of what the session holds outside the page (its AudioContext); `run`'s stop does this too. */
+  dispose(): void {
+    this.audio?.close();
+  }
+
+  /** Silences the game, or lets it be heard again. */
+  setMuted(muted: boolean): void {
+    this.audio?.setMuted(muted);
   }
 
   /** Starts the loop; returns a function that stops it. */
@@ -199,11 +227,15 @@ export class GameSession {
       this.timings.frame(now, performance.now() - cpuStart);
     };
     this.raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(this.raf);
+    return () => {
+      cancelAnimationFrame(this.raf);
+      this.dispose();
+    };
   }
 
   /** Starts demo1 again from the beginning, as `map demo1` does. */
   restart(): void {
+    this.audio?.stopAll();
     this.host.command(`map ${this.options.map ?? 'demo1'}`);
     this.yaw = this.host.player?.angles.y ?? 0;
     this.pitch = 0;
@@ -344,6 +376,9 @@ export class GameSession {
       },
       drawn,
     );
+    const eye = this.camera.position;
+    const look = this.camera.angles;
+    this.audio?.frame([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]]);
   }
 
   /**

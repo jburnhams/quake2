@@ -100,6 +100,20 @@ describe('LocalHost: map demo1', () => {
     expect(host.takeEffects()).toEqual([]);
   });
 
+  it('hands a client the sounds the game starts, with their channel and where they are (svc_sound)', () => {
+    host.run(1, {});
+    host.takeSounds();
+    const player = host.player!;
+    host.frame({ buttons: 1 << 3 }); // BUTTON_JUMP
+    host.run(0.1, {});
+    const jump = host.takeSounds().find((s) => s.name === '*jump1.wav');
+    expect(jump).toMatchObject({ entity: player.index, channel: 2, volume: 1, attenuation: 1, timeofs: 0 });
+    expect(Math.hypot(jump!.origin.x - player.origin.x, jump!.origin.y - player.origin.y)).toBeLessThan(40);
+    // the name is in CS_SOUNDS, so a client can precache it
+    expect(host.soundIndex('*jump1.wav')).toBeGreaterThan(0);
+    expect(host.takeSounds()).toEqual([]);
+  });
+
   it('every monster has the model it is drawn with (the renderer skips modelindex 0)', () => {
     const monsters: { classname?: string; modelindex: number }[] = [];
     host.map.game.entities.forEachEntity((e) => {

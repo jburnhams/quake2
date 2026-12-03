@@ -1,7 +1,10 @@
 // One question: "Can I walk demo1?" The game fills the screen; a strip above it says how to start
 // (a click captures the mouse, as a browser requires for mouse look), the controls, and the
 // player's health, which is the one figure a person checks while playing. What is not drawn yet
-// is said beside the game, so a missing weapon or effect is not taken for a bug.
+// is said beside the game, so a missing weapon or effect is not taken for a bug. The game's sound
+// starts with the click that captures the mouse (a browser lets a page play sound only after a
+// press), and a Mute toggle sits with the readouts, above the "Click to play" layer so it can be
+// pressed there; while the mouse is captured, M mutes.
 //
 // `embed` is the same game for another page's iframe (/embed/play, e.g. jonathanburnhams.com's Code
 // page): the frame is the whole viewport, so the strip and the stats readout go, and the card that
@@ -12,8 +15,8 @@
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
-import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, format } from 'strata-react';
-import { Maximize, RotateCcw } from 'lucide-react';
+import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, Toggle, format } from 'strata-react';
+import { Maximize, RotateCcw, VolumeX } from 'lucide-react';
 import { useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type PlayerStatus } from '../play/session';
@@ -25,6 +28,7 @@ const CONTROLS: [string, string][] = [
   ['Click', 'Fire'],
   ['Space', 'Jump'],
   ['C', 'Crouch'],
+  ['M', 'Mute or unmute'],
   ['Esc', 'Let go of the mouse'],
 ];
 
@@ -39,7 +43,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       {embed ? null : <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
         <h1 className="type-label">Play demo1</h1>
         <p className="type-body-sm text-muted-foreground">
-          The world, doors, lifts, monsters, items, muzzle flashes and impacts are drawn. Not yet: sound.
+          The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
         <div className="ms-auto flex items-center gap-2">
           <ButtonLink to="/explore" size="sm" variant="ghost">
@@ -82,6 +86,7 @@ function Game({ embed }: { embed: boolean }) {
   const [state, setState] = React.useState<GameState>({ phase: 'loading' });
   const [status, setStatus] = React.useState<PlayerStatus | null>(null);
   const [captured, setCaptured] = React.useState(false);
+  const [muted, setMuted] = React.useState(false);
 
   React.useEffect(() => {
     const el = canvas.current!;
@@ -90,7 +95,10 @@ function Game({ embed }: { embed: boolean }) {
     fit(el);
     GameSession.start({ canvas: el, files: library.vfs, onStatus: setStatus })
       .then((session) => {
-        if (cancelled) return;
+        if (cancelled) {
+          session.dispose();
+          return;
+        }
         stop = session.run();
         // The dev server (and the end-to-end test that runs it) can drive and inspect the game.
         if (import.meta.env.DEV) (window as unknown as { q2play?: GameSession }).q2play = session;
@@ -122,6 +130,8 @@ function Game({ embed }: { embed: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (document.pointerLockElement !== el) return;
       e.preventDefault();
+      // the Mute toggle cannot be clicked while the mouse is captured, so M does it
+      if (e.code === 'KeyM' && e.type === 'keydown' && !e.repeat) setMuted((m) => !m);
       session.key(e.code, e.type === 'keydown');
     };
     const onButton = (e: MouseEvent) => document.pointerLockElement === el && e.button === 0 && session.fire(e.type === 'mousedown');
@@ -146,8 +156,11 @@ function Game({ embed }: { embed: boolean }) {
   }, [session]);
 
   const capture = () => {
+    session?.enableSound();
     if (session && document.pointerLockElement !== canvas.current) void canvas.current?.requestPointerLock();
   };
+
+  React.useEffect(() => session?.setMuted(muted), [session, muted]);
 
   return (
     <div className="absolute inset-0">
@@ -158,13 +171,16 @@ function Game({ embed }: { embed: boolean }) {
         role="img"
         onClick={capture}
       />
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3">
         {status ? (
           <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
             {status.dead ? 'Dead' : `Health ${status.health}`}
           </Status>
         ) : null}
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
+        {session ? (
+          <Toggle className="pointer-events-auto ms-auto" size="sm" label="Mute" icon={VolumeX} iconOnly pressed={muted} onChange={setMuted} />
+        ) : null}
       </div>
       {state.phase === 'failed' ? (
         <div className="absolute inset-0 grid place-items-center p-4">

@@ -6,6 +6,8 @@
  * It checks what a player sees: the monsters are drawn, and a shot lands under the crosshair
  * whether the player looks up or down. Both were broken while every unit test passed: monsters
  * spawned with modelindex 0 (so the renderer skipped them), and blaster bolts were invisible.
+ * And it hears the game: what the mixer schedules on the page's AudioContext is listened to, and
+ * a jump and a shot make sound, where until December 2026 the page made none.
  *
  * Needs .paks/baseq2/pak0.pak (scripts/fetch-paks.sh; CI's demo-paks action); without
  * it the suite is skipped, saying so.
@@ -39,6 +41,7 @@ type Inspection = {
   viewProjection: number[];
   drawnModels: string[];
   impacts: { type: number; pos: { x: number; y: number; z: number } }[];
+  sounds: string[];
   pitch: number;
   yaw: number;
 };
@@ -79,6 +82,19 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     });
     page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
     page.on('pageerror', (e) => errors.push(e.message));
+    // Every span the mixer schedules, as its loudest sample, so the test can tell sound from silence.
+    await page.addInitScript(() => {
+      const heard: number[] = [];
+      (window as unknown as { q2heard: number[] }).q2heard = heard;
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: Parameters<typeof start>) {
+        let peak = 0;
+        const data = this.buffer?.getChannelData(0) ?? new Float32Array(0);
+        for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]!));
+        heard.push(peak);
+        return start.apply(this, args);
+      };
+    });
     await page.goto(`http://localhost:${port}/play`);
     await page.waitForFunction(() => (window as unknown as { q2play?: unknown }).q2play, null, { timeout: 110_000 });
 
@@ -86,7 +102,18 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     // from the corner. Then capture it as a click does: headless Chromium grants no pointer lock,
     // so the page is told the canvas has it (the page reads document.pointerLockElement).
     await page.mouse.move(512, 320);
+    // the click that captures the mouse is the press that lets the page make sound (a real click:
+    // a call from the test is no user gesture, and the browser would keep the AudioContext suspended)
+    await page.getByRole('button', { name: 'Click to play' }).click();
+    await page.waitForFunction(() => {
+      const ctx = (window as unknown as { q2play: { audioState(): string } }).q2play.audioState();
+      return ctx === 'running';
+    }, null, { timeout: 10_000 });
+    await page.mouse.move(512, 320);
     await page.evaluate(() => {
+      // where the browser did grant the click's lock, let it go: synthetic mouse moves under a real
+      // lock arrive with no movementX/Y, so the test drives the page's own (faked) capture instead
+      document.exitPointerLock();
       const canvas = document.querySelector('canvas');
       Object.defineProperty(document, 'pointerLockElement', { get: () => canvas, configurable: true });
       document.dispatchEvent(new Event('pointerlockchange'));
@@ -105,6 +132,34 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
       .not.toHaveLength(0);
     const drawn = (await inspect()).drawnModels;
     expect(drawn).toContain('models/monsters/soldier/tris.md2');
+    expect(errors).toEqual([]);
+  });
+
+  it('plays the game\'s sound: a jump and a shot are heard', async () => {
+    // The loudest sample scheduled over a while, and the sounds the game started in it by name: the
+    // start's radio chatter loops underneath, so each action is checked by its own sound too.
+    const listen = async () => {
+      await page.waitForTimeout(600);
+      return page.evaluate(() => {
+        const w = window as unknown as { q2heard: number[]; q2play: { inspect(): { sounds: string[] } } };
+        const peak = Math.max(0, ...w.q2heard);
+        w.q2heard.length = 0;
+        return { peak, sounds: w.q2play.inspect().sounds };
+      });
+    };
+    await listen();
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(100);
+    await page.keyboard.up('Space');
+    const jump = await listen();
+    expect(jump.sounds).toContain('*jump1.wav');
+    expect(jump.peak).toBeGreaterThan(0.05);
+    await page.mouse.down();
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+    const shot = await listen();
+    expect(shot.sounds).toContain('weapons/blastf1a.wav');
+    expect(shot.peak).toBeGreaterThan(0.05);
     expect(errors).toEqual([]);
   });
 

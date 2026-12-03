@@ -15,6 +15,7 @@ import {
   createLocalPlayerClient,
   spawnEntitiesFromText,
   spawnEntityFromDictionary,
+  Solid,
   type Entity,
   type GameEngine,
   type GameExports,
@@ -58,6 +59,27 @@ export type LocalEffectEvent =
   | { readonly kind: 'muzzleflash'; readonly entity: number; readonly weapon: number }
   | ({ readonly kind: 'tempEntity'; readonly type: TempEntity } & TempEntityFields);
 
+/**
+ * A sound the game started this frame (gi.sound, gi.positioned_sound), as SV_StartSound sends it
+ * in svc_sound: the entity it is on and its channel (channel & 7), the sound's name in CS_SOUNDS
+ * ("weapons/blastf1a.wav", or "*jump1.wav" for the player model's own), volume 0 to 1, attenuation
+ * (ATTN_*), the offset in seconds into the frame, and where it is. As 3.21's server does, the
+ * origin is always sent: the point it was given, else a brush model's centre, else the entity's
+ * origin; so a client plays it where it started.
+ */
+export interface LocalSoundEvent {
+  readonly entity: number;
+  readonly channel: number;
+  readonly name: string;
+  readonly volume: number;
+  readonly attenuation: number;
+  readonly timeofs: number;
+  readonly origin: Vec3;
+}
+
+/** More than a client could hear in a frame: an unread queue stops growing here. */
+const MAX_QUEUED_SOUNDS = 256;
+
 export interface LoadedMap {
   readonly name: string;
   readonly bsp: BspMap;
@@ -87,6 +109,8 @@ export class LocalHost {
   readonly serverCommands: string[] = [];
   /** Effects the game multicast since the last takeEffects(), oldest first. */
   private effects: LocalEffectEvent[] = [];
+  /** Sounds the game started since the last takeSounds(), oldest first. */
+  private soundEvents: LocalSoundEvent[] = [];
 
   constructor(private readonly options: LocalHostOptions) {}
 
@@ -138,6 +162,7 @@ export class LocalHost {
     this.images = [''];
     this.serverCommands.length = 0;
     this.effects = [];
+    this.soundEvents = [];
     this.frameNumber = 0;
     this.timeMs = 0;
     this.sentFrame = false;
@@ -173,6 +198,8 @@ export class LocalHost {
       areaEdicts: (mins, maxs) =>
         [...world.areaEdicts(mins, maxs, AreaType.Solid), ...world.areaEdicts(mins, maxs, AreaType.Triggers)].map((e) => e.index),
       configstring: (index, value) => this.configstrings.set(index, value),
+      positioned_sound: (origin, ent, channel, soundindex, volume, attenuation, timeofs) =>
+        this.startSound(ent, channel, this.sounds[soundindex] ?? '', volume, attenuation, timeofs, origin),
       serverCommand: (cmd) => {
         this.serverCommands.push(cmd.trim());
       },
@@ -192,6 +219,7 @@ export class LocalHost {
       trace: () => undefined,
       modelIndex: (n) => this.modelIndex(n),
       soundIndex: (n) => this.soundIndex(n),
+      sound: (ent, channel, name, volume, attenuation, timeofs) => this.startSound(ent, channel, name, volume, attenuation, timeofs),
       imageIndex: (n) => this.imageIndex(n),
       configstring: (index, value) => this.configstrings.set(index, value),
     };
@@ -248,6 +276,29 @@ export class LocalHost {
     const taken = this.effects;
     this.effects = [];
     return taken;
+  }
+
+  /** The sounds the game started since the last call, oldest first; the queue is emptied. */
+  takeSounds(): LocalSoundEvent[] {
+    const taken = this.soundEvents;
+    this.soundEvents = [];
+    return taken;
+  }
+
+  /** SV_StartSound: no client hears the settle frames, and a sound with no name is not sent. */
+  private startSound(ent: Entity, channel: number, name: string, volume: number, attenuation: number, timeofs: number, at?: Vec3): void {
+    if (this.settling || !name || this.soundEvents.length >= MAX_QUEUED_SOUNDS) return;
+    this.soundIndex(name);
+    let origin: Vec3;
+    if (at) origin = { ...at };
+    else if (ent.solid === Solid.Bsp) {
+      origin = {
+        x: ent.origin.x + 0.5 * (ent.mins.x + ent.maxs.x),
+        y: ent.origin.y + 0.5 * (ent.mins.y + ent.maxs.y),
+        z: ent.origin.z + 0.5 * (ent.mins.z + ent.maxs.z),
+      };
+    } else origin = { ...ent.origin };
+    this.soundEvents.push({ entity: ent.index, channel: channel & 7, name, volume, attenuation, timeofs, origin });
   }
 
   modelIndex(name: string): number {

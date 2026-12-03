@@ -56,6 +56,8 @@ export interface GameImports {
   unicast(ent: Entity, reliable: boolean, event: ServerCommand, ...args: any[]): void;
 
   configstring(index: number, value: string): void;
+  /** gi.positioned_sound: a sound (by its CS_SOUNDS index) at a fixed point, on `ent`'s channel. */
+  positioned_sound?(origin: Vec3, ent: Entity, channel: number, soundindex: number, volume: number, attenuation: number, timeofs: number): void;
   serverCommand(cmd: string): void;
   setLagCompensation(active: boolean, client?: Entity, lagMs?: number): void;
 }
