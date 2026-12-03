@@ -79,10 +79,19 @@ export function recordDemo1Route(): string[] {
   return lines;
 }
 
-/** A route line as the usercmd both games get (sequence and lightlevel as the script's). */
+/**
+ * A route line as the usercmd both games get (sequence and lightlevel as the script's). After the
+ * usercmd, " | "-separated commands may follow: client commands ("weapnext", "use Shotgun", "give
+ * all"), which both games run before the tick's usercmd, and the host's own ("!hurt ...", after
+ * ClientThink; routeCommands).
+ */
 export function routeCommand(line: string, t: number): UserCommand {
-  const [msec, buttons, pitch, yaw, roll, forwardmove, sidemove, upmove] = line.split(' ').map(Number) as number[];
+  const [msec, buttons, pitch, yaw, roll, forwardmove, sidemove, upmove] = line.split('|')[0]!.trim().split(/\s+/).map(Number) as number[];
   return { msec, buttons, angles: { x: pitch, y: yaw, z: roll }, forwardmove, sidemove, upmove, sequence: t, lightlevel: 0, impulse: 0 } as UserCommand;
 }
 
-export const readRoute = (file = DEMO1_ROUTE) => readFileSync(file, 'utf8').trim().split('\n');
+/** The commands after a route line's usercmd (routeCommand). */
+export const routeCommands = (line: string): string[] => line.split('|').slice(1).map((c) => c.trim()).filter(Boolean);
+
+/** A route file's lines, one a tick, less its # comments (a fuzz case's header). */
+export const readRoute = (file = DEMO1_ROUTE) => readFileSync(file, 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith('#'));

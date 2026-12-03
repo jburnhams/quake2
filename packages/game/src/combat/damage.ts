@@ -267,6 +267,11 @@ export function T_Damage(
 
   // god mode and invulnerability take nothing, and count it all as saved by armor
   let take: number, psave: number, asave: number, remainingCells: number | undefined, remainingArmor: number | undefined;
+  // SpawnDamage's temp entity for what struck something that does not bleed (and armor's saves)
+  const teSparks = hasAnyDamageFlag(dflags, DamageFlags.BULLET) ? TempEntity.BULLET_SPARKS : TempEntity.SPARKS;
+  const spawnDamage = (type: TempEntity) => multicast?.(point, MulticastType.Pvs, ServerCommand.temp_entity, type, point, normal);
+  const godMode = ((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 && !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION);
+  if (godMode) spawnDamage(teSparks); // T_Damage: god mode saves it all, and shows where it struck
   if (protectedByGod) {
     if (invincible && sys && (targ as Entity).pain_debounce_time < time) {
       sys.sound(targ as Entity, SoundChannel.Item, 'items/protect4.wav', 1, ATTN_NORM, 0);
@@ -306,20 +311,24 @@ export function T_Damage(
   if (targ.regularArmor) {
     (targ.regularArmor as RegularArmorState).armorCount = remainingArmor ?? targ.regularArmor.armorCount;
   }
+  // CheckArmor: what the armor saved shows as sparks where it struck
+  if (!protectedByGod && asave > 0) spawnDamage(teSparks);
 
   let actualTake = take;
 
   if (actualTake > 0) {
     targ.health -= actualTake;
 
-    // Spawn blood/sparks if multicast is available and we did damage
-    if (multicast && !hasAnyDamageFlag(dflags, DamageFlags.NO_DAMAGE_EFFECTS)) {
-        if ((targ as any).classname === 'player' || (targ as any).monsterinfo) {
-             // Bleed
-             multicast(point, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.BLOOD, point, normal);
-        } else {
-             // Sparks?
-        }
+    // T_Damage's effect for the damage taken: blood from monsters and players (a dead monster
+    // keeps SVF_MONSTER), sparks from everything else (a barrel, a corpse prop), unless the
+    // entity has FL_NO_DAMAGE_EFFECTS
+    if (!(((targ.flags ?? 0) & EntityDamageFlags.NO_DAMAGE_EFFECTS) !== 0 || hasAnyDamageFlag(dflags, DamageFlags.NO_DAMAGE_EFFECTS))) {
+      if (((targ.flags ?? 0) & EntityFlags.Mechanical) !== 0) spawnDamage(TempEntity.ELECTRIC_SPARKS);
+      else if ((((targ as Entity).svflags ?? 0) & ServerFlags.Monster) !== 0 || (targ as Entity).client) {
+        if ((targ as Entity).classname === 'monster_gekk') spawnDamage(TempEntity.GREENBLOOD);
+        else if (mod === DamageMod.CHAINFIST) spawnDamage(TempEntity.MOREBLOOD);
+        else spawnDamage(TempEntity.BLOOD);
+      } else spawnDamage(teSparks);
     }
   }
 
