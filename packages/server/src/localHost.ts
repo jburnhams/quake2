@@ -9,12 +9,13 @@
  */
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
 import type { CollisionModel, UserCommand, Vec3 } from '@quake2ts/shared';
-import { ConfigStringIndex, inPHS, ServerCommand, type TempEntity } from '@quake2ts/shared';
+import { ConfigStringIndex, inPHS, inPVS, ServerCommand, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
   createLocalPlayerClient,
   spawnEntitiesFromText,
   spawnEntityFromDictionary,
+  MulticastType,
   Solid,
   type Entity,
   type GameEngine,
@@ -57,7 +58,20 @@ export interface LocalHostOptions {
  */
 export type LocalEffectEvent =
   | { readonly kind: 'muzzleflash'; readonly entity: number; readonly weapon: number }
+  /** A monster's flash (svc_muzzleflash2; the rerelease's svc_muzzleflash3 past 255): the monster and its MZ2_ number. */
+  | { readonly kind: 'muzzleflash2'; readonly entity: number; readonly flash: number }
   | ({ readonly kind: 'tempEntity'; readonly type: TempEntity } & TempEntityFields);
+
+/**
+ * An entity's event in a frame (entity_state_t.event: EV_FOOTSTEP, EV_FALL, EV_ITEM_RESPAWN,
+ * EV_PLAYER_TELEPORT...), with where the entity was. The game clears it the next frame
+ * (G_PrepFrame), so a client sees each once, in the frame it was sent with (CL_FireEntityEvents).
+ */
+export interface LocalEntityEvent {
+  readonly entity: number;
+  readonly event: number;
+  readonly origin: Vec3;
+}
 
 /**
  * A sound the game started this frame (gi.sound, gi.positioned_sound), as SV_StartSound sends it
@@ -79,6 +93,7 @@ export interface LocalSoundEvent {
 
 /** More than a client could hear in a frame: an unread queue stops growing here. */
 const MAX_QUEUED_SOUNDS = 256;
+const MAX_QUEUED_EVENTS = 1024;
 
 export interface LoadedMap {
   readonly name: string;
@@ -111,6 +126,8 @@ export class LocalHost {
   private effects: LocalEffectEvent[] = [];
   /** Sounds the game started since the last takeSounds(), oldest first. */
   private soundEvents: LocalSoundEvent[] = [];
+  /** Entity events of the frames run since the last takeEntityEvents(), oldest first. */
+  private entityEvents: LocalEntityEvent[] = [];
 
   constructor(private readonly options: LocalHostOptions) {}
 
@@ -203,10 +220,14 @@ export class LocalHost {
       serverCommand: (cmd) => {
         this.serverCommands.push(cmd.trim());
       },
-      // One player in the same process sees every multicast; PVS and PHS filtering is moot.
-      multicast: (_origin, _type, event, ...args) => {
+      // SV_Multicast: the player gets what reaches where they stand (a far-off monster's shot and its
+      // ricochet are not seen or heard through the walls between).
+      multicast: (origin, type, event, ...args) => {
+        if (!this.multicastReaches(type, origin)) return;
         if (event === ServerCommand.muzzleflash) {
           this.effects.push({ kind: 'muzzleflash', entity: args[0] as number, weapon: args[1] as number });
+        } else if (event === ServerCommand.muzzleflash2 || event === ServerCommand.muzzleflash3) {
+          this.effects.push({ kind: 'muzzleflash2', entity: args[0] as number, flash: args[1] as number });
         } else if (event === ServerCommand.temp_entity) {
           const type = args[0] as TempEntity;
           const fields = tempEntityFields(type, args.slice(1));
@@ -275,6 +296,25 @@ export class LocalHost {
   takeEffects(): LocalEffectEvent[] {
     const taken = this.effects;
     this.effects = [];
+    return taken;
+  }
+
+  /**
+   * Whether a multicast from `origin` reaches the player, as SV_Multicast decides: MULTICAST_PVS
+   * when the player's cluster is in the potentially visible set of the origin's, MULTICAST_PHS in
+   * its potentially hearable set, MULTICAST_ALL always.
+   */
+  multicastReaches(type: MulticastType, origin: Vec3): boolean {
+    const player = this.player;
+    if (!player || !this.current || type === MulticastType.All) return true;
+    const { model } = this.current;
+    return type === MulticastType.Phs ? inPHS(origin, player.origin, model) : inPVS(origin, player.origin, model);
+  }
+
+  /** The entity events of the frames run since the last call, oldest first; the queue is emptied. */
+  takeEntityEvents(): LocalEntityEvent[] {
+    const taken = this.entityEvents;
+    this.entityEvents = [];
     return taken;
   }
 
@@ -371,6 +411,13 @@ export class LocalHost {
     beforeGameFrame?.();
     const result = game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
     this.sentFrame = !this.settling;
+    if (this.sentFrame) {
+      game.entities.forEachEntity((e) => {
+        if (e.inUse && e.event) this.entityEvents.push({ entity: e.index, event: e.event, origin: { ...e.origin } });
+      });
+      // a host nobody takes them from keeps the latest
+      if (this.entityEvents.length > MAX_QUEUED_EVENTS) this.entityEvents.splice(0, this.entityEvents.length - MAX_QUEUED_EVENTS);
+    }
     return result;
   }
 

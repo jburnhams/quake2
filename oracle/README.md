@@ -201,13 +201,16 @@ sends, against id's client.
   `event.missing.mc svc3 te9`, `display.te1`); `shrinkCase` cuts a case after a key first shows,
   drops the options it does not need, then quiets ever smaller runs of ticks while the key stays.
 - `tests/display.ts` sends each kind of temp entity and muzzle flash the rerelease multicast down
-  /play's path (LocalHost's `tempEntityFields`, `ClientEffectSystem`) and id's (`ClientEffects`, the
+  /play's path (LocalHost's `tempEntityFields`, then `ClientEffects` as PlayScene runs it) and id's
+  (the message the rerelease wrote, read as CL_ParseTEnt reads it, into `ClientEffects`, the
   cl_tent.c and cl_fx.c port the demo lockstep holds to id's client) and compares the particles
-  (count, mean colour through pics/colormap.pcx) and dynamic lights.
+  (count, mean colour through pics/colormap.pcx) and dynamic lights. Since /play runs id's effects,
+  what it still catches is LocalHost reading an event's points wrong.
 - `tests/scene.ts` (`SceneCheck`) checks the whole picture and the sound. As the TS game runs, it
   builds each frame the way /play does (`apps/explorer/src/play/scene.ts`, `PlayScene`: the frame
-  session.ts hands the renderer, built without the GPU, with a particle system of its own) and
-  records the sounds /play's mixer would start. Every fourth frame it sends the same game as a 3.21
+  session.ts hands the renderer, built without the GPU) and records the sounds /play's mixer would
+  start. /play is handed the game's multicasts and entity events with the server frame they go out
+  in, as a 3.21 client gets them, so both start each effect at the same time. Every fourth frame it sends the same game as a 3.21
   server would (protocol 34: serverdata, configstrings, "precache", then svc_frame, playerinfo and
   packetentities culled to the eye's fat PVS, svc_sound, temp entities and muzzle flashes), at 3.21's
   10 Hz, to `OriginalClient`, the port of id's client the demo lockstep holds to id's C float for
@@ -220,7 +223,10 @@ sends, against id's client.
   attenuation, where). Keys are `scene.*`. The wire numbers models and sounds itself (the
   rerelease's lists pass 3.x's 256), maps pmtype_t, moves the view height into the view offset, and
   leaves off the rerelease's own monster flashes; a temp entity the server's `writeTempEntity` has no
-  format for is `scene.wire.te<N>`.
+  format for is `scene.wire.te<N>`. What each client picks with its own rand() is not held to the
+  other: which footstep or spark sound, whether a ricochet plays, a rocket explosion's run of frames
+  and turn; and a muzzle flash on an entity outside the frame (id's client draws it where it last
+  saw the entity) is left out of both.
 - Gates (`tests/fuzz.oracle.test.ts`): every repro in `tests/fuzz-cases/` no longer shows the
   difference on its `# key` line; the twelve-case corpus in `tests/fuzz-corpus/` (made once, with
   `FUZZ_UPDATE=corpus`, from seeds 1 to 12) shows no difference `tests/fuzz-baseline.json` does not
@@ -246,21 +252,25 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   TE_MOREBLOOD, TE_BLASTER2 and the one-point effects (boss teleport, chainfist smoke, teleport,
   dball goal, nuke blast), and wrote TE_ELECTRIC_SPARKS as a laser's sparks, so a client read the
   rest of the packet wrong after any of them: fixed (found by the scene check's wire).
-- What /play draws and plays against id's client (`scene.*`, 2026-12-03, all open): items have no
-  glow (RF_GLOW) and the view weapon no minimum light (RF_MINLIGHT); explosions draw no models
-  (`objects/r_explode`, `objects/explode`, `objects/smoke`, which id's client adds for each blast);
-  buttons never show their lit texture (a brush model's frame); the eye has no view offset, bob or
-  kick and the weapon no bob; no screen blend (pickup and damage flashes); dynamic lights
-  missing (id's explosion and muzzle-flash lights), extra or the wrong size and colour (/play's
-  entity lights are its own table, not cl_fx.c's); particles too few and the wrong colour (no rocket, grenade or blaster
-  trails); sounds: footsteps and landing (entity events), monster gunfire (muzzleflash2), ricochets
-  and explosions missing, `weapons/lashit.wav` misspelt `lasthit.wav`, /play playing `world/spark1.wav`
-  and `weapons/tink1.wav` where id's client plays `world/ric1`-`3` and `world/spark5`-`7`, the
-  blaster on channel 0 where id's is CHAN_WEAPON.
+- /play's effects were its own (`ClientEffectSystem` and an invented entity-light table), not id's:
+  blood 24 dark red particles where id draws 60, sparks yellow, explosions without particles or
+  models, splash colours wrong, no trails, lights missing or the wrong size and colour, no
+  footsteps, landings or monster gunfire, `lasthit.wav` for `lashit.wav`, `spark1`/`tink1` for
+  `ric1`-`3`/`spark5`-`7`, the blaster on channel 0. Fixed 2026-12-03: PlayScene runs
+  `ClientEffects` itself on LocalHost's temp entities (now with a splash's count and colour and a
+  cable's entity), muzzle flashes, monster flashes (LocalHost hands over svc_muzzleflash2 now) and
+  entity events (`takeEntityEvents`), with trails and lights for the entities a server would send
+  (`apps/explorer/src/play/pvs.ts`, the eye's fat PVS), and LocalHost delivers a multicast only
+  where SV_Multicast would (`multicastReaches`: PVS or PHS from where it started). All `display.*`
+  and the effects' `scene.*` keys are gone from the baseline; explosions drawn without
+  RF_FULLBRIGHT are the renderer flags' item below.
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): items have no
+  glow (RF_GLOW), explosions are not fullbright (RF_FULLBRIGHT) and the view weapon has no minimum
+  light (RF_MINLIGHT); buttons never show their lit texture (a brush model's frame); the eye has no
+  view offset, bob or kick and the weapon no bob; no screen blend (pickup and damage flashes);
+  lasers and beams are not drawn.
 - Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
-  /play's effects are not id's (`display.*`: blood 24 dark red particles where id draws 60, sparks
-  yellow, explosions without particles, splash colours wrong; /watch's `ClientEffects` is the
-  port to use); svc_damage indicators (`event.missing.uc svc25`); sound channels and
+  svc_damage indicators (`event.missing.uc svc25`); sound channels and
   positioned_sound for speakers and doors; item water type; weapon pickup auto-switch; HUD stats
   (`ps.stats[6..12]`, `[50]` hit marker); gib velocities; monster sight and turning drift on
   demo3 from a moved start.

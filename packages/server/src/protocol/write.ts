@@ -201,6 +201,11 @@ export interface TempEntityFields {
     readonly pos: Vec3;
     readonly dir?: Vec3;
     readonly pos2?: Vec3;
+    /** A splash's or sparks' particle count and palette colour (CL_ParseTEnt's cnt and r). */
+    readonly cnt?: number;
+    readonly color?: number;
+    /** The entity a cable attack comes from. */
+    readonly ent?: number;
 }
 
 /**
@@ -226,10 +231,10 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.SPLASH:
         case TempEntity.POWER_SPLASH:
         case TempEntity.WIDOWSPLASH:
-            return { pos: args[1] as Vec3, dir: args[2] as Vec3 };
+            return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: args[0] as number, color: (args[3] as number) || 0 };
         case TempEntity.PARASITE_ATTACK:
         case TempEntity.MEDIC_CABLE_ATTACK:
-            return { pos: args[1] as Vec3, pos2: args[2] as Vec3 };
+            return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: (args[0] as Entity | undefined)?.index ?? 0 };
         default: {
             const pos = args[0] as Vec3 | undefined;
             if (!pos || typeof pos !== 'object') return undefined;
