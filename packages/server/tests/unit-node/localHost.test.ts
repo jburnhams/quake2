@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { MASK_PLAYERSOLID, CONTENTS_SOLID, MZ_BLASTER, TempEntity, angleVectors, type Vec3 } from '@quake2ts/shared';
-import { Solid } from '@quake2ts/game';
+import { MulticastType, Solid } from '@quake2ts/game';
 import { LocalHost } from '../../src/localHost.js';
 
 const buf = readFileSync(resolve(__dirname, '../../../../pak.pak'));
@@ -112,6 +112,31 @@ describe('LocalHost: map demo1', () => {
     // the name is in CS_SOUNDS, so a client can precache it
     expect(host.soundIndex('*jump1.wav')).toBeGreaterThan(0);
     expect(host.takeSounds()).toEqual([]);
+  });
+
+  it("hands a client the entities' events (a landing's footstep), each once", () => {
+    host.run(1, {});
+    host.takeEntityEvents();
+    const player = host.player!;
+    host.frame({ buttons: 1 << 3 }); // BUTTON_JUMP
+    host.run(1.5, {});
+    const steps = host.takeEntityEvents().filter((e) => e.entity === player.index && e.event === 2); // EV_FOOTSTEP
+    expect(steps).toHaveLength(1);
+    expect(Math.hypot(steps[0]!.origin.x - player.origin.x, steps[0]!.origin.y - player.origin.y)).toBeLessThan(1);
+    expect(host.takeEntityEvents()).toEqual([]);
+  });
+
+  it('a multicast reaches the player as SV_Multicast decides: ALL always, PVS and PHS by cluster', () => {
+    host.run(0.1, {});
+    const player = host.player!;
+    expect(host.multicastReaches(MulticastType.All, { x: 1e5, y: 1e5, z: 1e5 })).toBe(true);
+    expect(host.multicastReaches(MulticastType.Pvs, player.origin)).toBe(true);
+    // somewhere in demo1 is out of sight, and what is in sight is in earshot
+    const monsters = host.map.game.entities.findByClassname('monster_soldier_light').concat(host.map.game.entities.findByClassname('monster_soldier'));
+    const seen = monsters.map((m) => host.multicastReaches(MulticastType.Pvs, m.origin));
+    const heard = monsters.map((m) => host.multicastReaches(MulticastType.Phs, m.origin));
+    expect(seen.includes(false)).toBe(true);
+    seen.forEach((s, i) => s && expect(heard[i]).toBe(true));
   });
 
   it('every monster has the model it is drawn with (the renderer skips modelindex 0)', () => {

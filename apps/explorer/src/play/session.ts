@@ -8,13 +8,14 @@
 // so a tab that was hidden does not fast-forward). Each frame draws the world, the brush models
 // (doors and lifts where the game has moved them), every MD2 the game shows (monsters, items,
 // gibs) and the weapon in the player's hands, each blended between animation frames as the original
-// renderers do, and the effects the game multicast (muzzle flashes, impacts, explosions) as the
-// client's effect system turns them into particles and dynamic lights, and the sound the game and the
-// effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
+// renderers do, and the effects the game multicast (muzzle flashes, impacts, explosions, footsteps)
+// as id's client effects (cl_fx.c, cl_tent.c) turn them into particles, trails, explosion models and
+// dynamic lights (play/scene.ts), and the sound the game and the effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
 // that appears mid-game (a gib) shows a frame or two later.
 import {
   Camera,
   createRenderer,
+  loadPalette,
   parseBsp,
   prepareModels,
   prepareWorld,
@@ -92,6 +93,12 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
 
 export class GameSession {
   private readonly keys = new Set<string>();
+  /**
+   * Keys pressed since the last usercmd, held or not: as id's key states count a key that went down
+   * and up between two frames as down for part of the frame (CL_KeyState), a tap shorter than a
+   * frame (a slow machine's frames are long) still jumps.
+   */
+  private readonly pressed = new Set<string>();
   private attack = false;
   /**
    * Set by a press and cleared once a frame has sent it, so a click shorter than a frame still
@@ -123,11 +130,13 @@ export class GameSession {
     private readonly renderer: Renderer,
     private readonly world: WorldRenderState,
     private readonly host: LocalHost,
+    /** The game's palette (pics/colormap.pcx): the effects' particles are indices into it. */
+    private readonly palette: Uint8Array,
   ) {
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
     this.audio = GameAudio.create(options.files, host);
-    this.scene = new PlayScene(host, { particles: renderer.particleSystem as never, audio: this.audio?.effects });
+    this.scene = new PlayScene(host, { audio: this.audio?.effects });
     const start = host.player?.angles;
     this.yaw = start?.y ?? 0;
   }
@@ -140,11 +149,12 @@ export class GameSession {
     const bspBytes = await options.files.readFile(`maps/${map}.bsp`);
     const bsp = parseBsp(toArrayBuffer(bspBytes));
     const prepared = await prepareWorld(bsp, options.files);
+    const palette = await loadPalette(options.files);
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
     const host = new LocalHost({ readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined) });
     host.command(`map ${map}`);
-    return new GameSession(options, gl, renderer, world, host);
+    return new GameSession(options, gl, renderer, world, host, palette);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -215,13 +225,16 @@ export class GameSession {
   restart(): void {
     this.audio?.stopAll();
     this.host.command(`map ${this.options.map ?? 'demo1'}`);
+    this.scene.reset();
     this.yaw = this.host.player?.angles.y ?? 0;
     this.pitch = 0;
   }
 
   key(code: string, down: boolean): void {
-    if (down) this.keys.add(code);
-    else this.keys.delete(code);
+    if (down) {
+      this.keys.add(code);
+      this.pressed.add(code);
+    } else this.keys.delete(code);
   }
 
   fire(down: boolean): void {
@@ -237,6 +250,7 @@ export class GameSession {
   /** Lets go of every key, as when the pointer is released or the window loses focus. */
   releaseAll(): void {
     this.keys.clear();
+    this.pressed.clear();
     this.attack = false;
     this.attackPressed = false;
   }
@@ -252,7 +266,9 @@ export class GameSession {
   private command() {
     const attack = this.attack || this.attackPressed;
     this.attackPressed = false;
-    return toUserCommand({ keys: this.keys, attack, pitch: this.pitch, yaw: this.yaw });
+    const keys = this.pressed.size ? new Set([...this.keys, ...this.pressed]) : this.keys;
+    this.pressed.clear();
+    return toUserCommand({ keys, attack, pitch: this.pitch, yaw: this.yaw });
   }
 
   /** Starts loading any model the game has named since the last frame (CS_MODELS grows as it precaches). */
@@ -284,6 +300,21 @@ export class GameSession {
     this.syncLightStyles(frame.lightStyles);
     this.impactsSinceInspect = [...this.impactsSinceInspect, ...frame.impacts].slice(-32);
     this.lastDrawn = frame.entities;
+    // the effects' particles, each where CL_AddParticles put it this frame, in the game's palette
+    const particles = this.renderer.particleSystem;
+    particles.killAll();
+    for (const p of frame.particles) {
+      const i = (p.color & 255) * 3;
+      const pal = this.palette;
+      particles.spawn({
+        position: { x: p.origin[0], y: p.origin[1], z: p.origin[2] },
+        color: [pal[i]! / 255, pal[i + 1]! / 255, pal[i + 2]! / 255, p.alpha],
+        size: 2,
+        lifetime: 1,
+        gravity: 0,
+        fade: false,
+      });
+    }
     this.renderer.renderFrame(
       {
         camera: this.camera,

@@ -4,17 +4,19 @@
  *
  * The game half (compare.ts) holds the TS game to the rerelease's messages. This takes the
  * rerelease's own temp entities and muzzle flashes from a run and sends each one down both
- * client paths: /play's (LocalHost's tempEntityFields, then ClientEffectSystem into the engine's
- * particle system and dynamic lights, as apps/explorer/src/play/session.ts does) and id's
- * (`ClientEffects`, the port of cl_tent.c and cl_fx.c that the demo lockstep holds to id's
- * client particle for particle). It compares what each gives the renderer: how many particles
+ * client paths: /play's (LocalHost's tempEntityFields, the event as the game hands it over, then
+ * id's effects as apps/explorer/src/play/scene.ts runs them) and id's (the message the rerelease
+ * wrote, read as CL_ParseTEnt reads it, into `ClientEffects`, the port of cl_tent.c and cl_fx.c
+ * that the demo lockstep holds to id's client particle for particle). Since /play runs id's
+ * effects itself, what is left to differ is how each side reads the event's points. It compares what each gives the renderer: how many particles
  * and their colour (id's are palette indices, read through pics/colormap.pcx), and the dynamic
  * light's colour and radius. So a barrel shot with sparks that /play draws as blood, or a
  * splash drawn in the wrong colour, is a difference here even when the game sent the right event.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { ClientEffectSystem, ClientEffects, type FxHost, type TempEntityMessage } from '@quake2ts/client';
-import { DynamicLightManager, PakArchive, parsePcx, type EngineImports, type EntityState } from '@quake2ts/engine';
+import { ClientEffects, type FxHost, type TempEntityMessage } from '@quake2ts/client';
+import { PakArchive, parsePcx } from '@quake2ts/engine';
+import { tempEntityMessage } from '../../apps/explorer/src/play/scene';
 import { tempEntityFields } from '../../packages/server/src/protocol/write';
 import { Original, type TempEntity } from '@quake2ts/shared';
 import type { Difference } from './compare';
@@ -66,8 +68,8 @@ function message(type: number, w: unknown[]): TempEntityMessage {
   return m;
 }
 
-/** id's client (ClientEffects) drawing one temp entity or muzzle flash at time 1000 ms. */
-function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
+/** What ClientEffects hands the renderer for one effect fired at time 1000 ms, or undefined if id's 3.21 client has no such effect. */
+function draw(origin: (n: number) => { origin: V3; angles: V3 }, fire: (fx: ClientEffects) => void): Drawn | undefined {
   const lights: Drawn['lights'] = [];
   const host: FxHost = {
     time: 1000, frametime: 0.025, servertime: 1000, lerpfrac: 0, playernum: 0, vieworg: [0, 0, 0], footsteps: false,
@@ -79,12 +81,8 @@ function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 
   };
   const fx = new ClientEffects(host, new Original.Rand());
   fx.registerModels((name) => name);
-  const w = ev[3] as unknown[];
   try {
-    if (w[0] === 3) fx.tempEntity(message(w[1] as number, w.slice(2)));
-    else if (w[0] === 1) fx.muzzleFlash(w[1] as number, w[2] as number);
-    else if (w[0] === 2) fx.muzzleFlash2(w[1] as number, w[2] as number);
-    else return undefined;
+    fire(fx);
   } catch {
     return undefined; // an effect id's 3.21 client does not have (the rerelease's own): nothing to hold /play to
   }
@@ -95,45 +93,28 @@ function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 
   return { particles: fx.active.length, colour: mean(fx.active.map((p) => paletteRgb(Math.trunc(p.color)))), lights };
 }
 
-/** /play drawing the same event: LocalHost's fields, then ClientEffectSystem. */
-function playDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
-  const colours: RGB[] = [];
-  const particleSystem = {
-    rng: { frandom: () => 0.5, crandom: () => 0 },
-    spawn: (p: { color?: readonly number[] }) => {
-      const c = p.color ?? [1, 1, 1, 1];
-      colours.push([c[0]!, c[1]!, c[2]!]);
-    },
-  };
-  const dlights = new DynamicLightManager();
-  const added: Drawn['lights'] = [];
-  const addLight = dlights.addLight.bind(dlights);
-  dlights.addLight = (dl, time) => {
-    added.push({ colour: [dl.color.x, dl.color.y, dl.color.z], radius: dl.intensity });
-    addLight(dl, time);
-  };
-  const engine = { renderer: { particleSystem } } as unknown as EngineImports;
-  const toVec = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
-  const system = new ClientEffectSystem(dlights, engine, {
-    getEntity: (n) => {
-      const o = origin(n);
-      return { number: n, origin: toVec(o.origin), angles: toVec(o.angles) } as unknown as EntityState;
-    },
-    getPlayerNum: () => 0,
-  });
+/** id's client drawing one temp entity or muzzle flash, read from the message the rerelease wrote. */
+function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
   const w = ev[3] as unknown[];
-  if (w[0] === 3) {
-    const args = w.slice(2).map((x) => (Array.isArray(x) ? toVec(x as V3) : x));
-    const fields = tempEntityFields(w[1] as TempEntity, args);
-    if (!fields) return { particles: 0, colour: undefined, lights: [] };
-    system.onTempEntity(w[1] as number, fields.pos, 1, fields.dir, fields.pos2);
-  } else if (w[0] === 1) {
-    system.onMuzzleFlash(w[1] as number, w[2] as number, 1);
-  } else if (w[0] === 2) {
-    // a monster's flash (svc_muzzleflash2): /play's LocalHost hands over only svc_muzzleflash, so it draws nothing
-    return { particles: 0, colour: undefined, lights: [] };
-  } else return undefined;
-  return { particles: colours.length, colour: mean(colours), lights: added };
+  if (w[0] === 3) return draw(origin, (fx) => fx.tempEntity(message(w[1] as number, w.slice(2))));
+  if (w[0] === 1) return draw(origin, (fx) => fx.muzzleFlash(w[1] as number, w[2] as number));
+  if (w[0] === 2) return draw(origin, (fx) => fx.muzzleFlash2(w[1] as number, w[2] as number));
+  return undefined;
+}
+
+/**
+ * /play drawing the same event: LocalHost's reading of it (tempEntityFields, as the game hands it
+ * over without a message in between), then id's effects as PlayScene runs them. So a temp entity
+ * whose points LocalHost reads wrong draws wrong here.
+ */
+function playDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
+  const w = ev[3] as unknown[];
+  if (w[0] !== 3) return idDraws(ev, origin); // a muzzle flash goes over as it came: the entity and its number
+  const toVec = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
+  const args = w.slice(2).map((x) => (Array.isArray(x) ? toVec(x as V3) : x));
+  const fields = tempEntityFields(w[1] as TempEntity, args);
+  if (!fields) return { particles: 0, colour: undefined, lights: [] };
+  return draw(origin, (fx) => fx.tempEntity(tempEntityMessage({ type: w[1] as number, ...fields }))) ?? { particles: 0, colour: undefined, lights: [] };
 }
 
 const far = (a: RGB | undefined, b: RGB | undefined) => (!a || !b ? a !== b : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 0.2);

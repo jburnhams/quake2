@@ -2,8 +2,8 @@
 // the view as the listener, as CL_Frame runs S_Update. Three things make sound:
 // - what the game started (gi.sound and gi.positioned_sound, which LocalHost hands over as
 //   svc_sound would carry them),
-// - what the client's effects start for a muzzle flash or an impact (CL_ParseMuzzleFlash,
-//   CL_ParseTEnt), through the EngineImports.audio that ClientEffectSystem calls,
+// - what the client's effects start for a muzzle flash, an impact or a footstep (CL_ParseMuzzleFlash,
+//   CL_ParseTEnt, CL_EntityEvent), through the EffectAudio that PlayScene's ClientEffects calls,
 // - each entity's loop sound (s.sound: a lift's hum, a rocket's flight, a target_speaker).
 // Every name the game puts in CS_SOUNDS is read as soon as it is named; nearly all are named while
 // the map spawns (precache), long before they play.
@@ -13,7 +13,7 @@ import type { LocalHost } from '@quake2ts/server';
 import { ConfigStringIndex, inPHS, MAX_SOUNDS } from '@quake2ts/shared';
 import { PageMixer, v3, type StartSound, type V3 } from '../audio/mixer';
 
-/** What the client's effect system calls to play a sound (EngineImports.audio, as ClientEffectSystem uses it). */
+/** What the client's effects call to play a sound (PlayScene's ClientEffects, through FxHost.startSound). */
 export interface EffectAudio {
   soundindex(name: string): number;
   positioned_sound(origin: { x: number; y: number; z: number }, index: number, volume: number, attenuation: number): void;
@@ -83,7 +83,7 @@ export class GameAudio {
     this.mixer.stopAll();
   }
 
-  /** The bridge ClientEffectSystem plays muzzle-flash and impact sounds through. */
+  /** The bridge the client's effects play muzzle-flash, impact and footstep sounds through. */
   readonly effects: EffectAudio = {
     soundindex: (name) => {
       let i = this.effectNames.indexOf(name);

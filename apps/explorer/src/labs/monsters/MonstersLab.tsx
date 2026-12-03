@@ -591,7 +591,7 @@ function effectsAt(run: ArenaRun, time: number): { particles: SceneParticle[]; l
     if (!f) continue;
     const age = (now - n) * FRAME_SECONDS;
     for (const e of f.effects) {
-      if (e.kind === 'muzzleflash') {
+      if (e.kind === 'muzzleflash' || e.kind === 'muzzleflash2') {
         if (age > 0.1) continue;
         const shooter = f.entities.find((x) => x.index === e.entity);
         if (shooter) lights.push({ origin: { ...shooter.origin, z: shooter.origin.z + 16 }, colour: { x: 1, y: 0.9, z: 0.5 }, intensity: 200 });

@@ -5,8 +5,8 @@
  * The game half (compare.ts) holds the TS game to the rerelease; display.ts holds /play's drawing
  * of each effect to id's. This takes the TS game as it runs and draws each frame both ways:
  *
- * - /play: `PlayScene` (apps/explorer/src/play/scene.ts), the GPU-free frame the page draws, with a
- *   particle system of its own run as the renderer runs it, and the sounds GameAudio would start.
+ * - /play: `PlayScene` (apps/explorer/src/play/scene.ts), the GPU-free frame the page draws (its
+ *   particles are id's effects run on LocalHost's events), and the sounds GameAudio would start.
  * - id: the same game sent as a 3.21 server sends it (protocol 34: svc_frame, playerinfo,
  *   packetentities, svc_sound, svc_temp_entity, svc_muzzleflash), every fourth game frame as 3.21's
  *   10 Hz server does, read by `OriginalClient` (packages/client/src/cl/client.ts, the port of id's
@@ -19,14 +19,16 @@
  * and colour, and the sounds each starts.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { aliasModelTransform, evaluateLightStyle, parseMd2, parsePcx, ParticleSystem, PakArchive, type Md2Model, type RenderableMd2 } from '@quake2ts/engine';
-import { BinaryWriter, boxLeafnums, ConfigStringIndex, ServerCommand, writeDeltaEntity, writePlayerState, type EntityState, type ProtocolPlayerState } from '@quake2ts/shared';
+import { aliasModelTransform, evaluateLightStyle, parseMd2, parsePcx, PakArchive, type Md2Model, type RenderableMd2 } from '@quake2ts/engine';
+import { BinaryWriter, ConfigStringIndex, ServerCommand, writeDeltaEntity, writePlayerState, type EntityState, type ProtocolPlayerState } from '@quake2ts/shared';
 import { OriginalClient, type RefDef, type RefEntity } from '../../packages/client/src/cl/client';
 import * as d from '../../packages/client/src/cl/defs';
 import { monsterFlashOffset } from '../../packages/client/src/cl/tables';
 import { virtualDevice } from '../../packages/client/src/cl/snd';
 import { writeServerCommand } from '../../packages/server/src/protocol/write';
 import { PlayScene, type SceneFrame } from '../../apps/explorer/src/play/scene';
+import type { LocalEffectEvent } from '../../packages/server/src/localHost';
+import { FramePvs } from '../../apps/explorer/src/play/pvs';
 import type { EffectAudio } from '../../apps/explorer/src/play/audio';
 import type { Difference } from './compare';
 import { FULL_PAK_PATH, PAK_PATH } from './oracle';
@@ -102,14 +104,6 @@ const F = Math.fround;
 export class SceneCheck {
   private readonly client: OriginalClient;
   private readonly scene: PlayScene;
-  private readonly particles = new ParticleSystem(4096, {
-    // the renderer's own generator is seeded per run; any will do for counts and colours
-    frandom: (() => {
-      let s = 1;
-      return () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    })(),
-    crandom: () => 0,
-  } as never);
   private readonly out: Difference[] = [];
   private readonly seen = new Set<string>();
   private serverframe = 0;
@@ -122,6 +116,10 @@ export class SceneCheck {
   private lastStyles: { patterns: readonly (string | null)[]; time: number } | undefined;
   private stopped = false;
   private framesCompared = 0;
+  /** Whether the game frame being drawn is one the server sends (every fourth). */
+  private serverFrameNow = false;
+  /** Each entity's event in the game frames since the last server frame. */
+  private events = new Map<number, number>();
 
   constructor(
     private readonly game: TsGame,
@@ -139,7 +137,29 @@ export class SceneCheck {
       sound: (entity, channel, index, volume, attenuation) =>
         this.playSounds.push({ name: this.effectNames[index] ?? '', entity, channel, volume, attenuation, origin: null }),
     };
-    this.scene = new PlayScene(game.host, { particles: this.particles, audio });
+    // /play as a 3.21 client would run it: what the game multicast (temp entities, muzzle flashes)
+    // and its entities' events arrive with the server frame they are sent in, every fourth game
+    // frame, so both clients start each effect at the same cl.time
+    const host = game.host;
+    const held = { effects: [] as ReturnType<typeof host.takeEffects>, events: [] as ReturnType<typeof host.takeEntityEvents> };
+    const batched = new Proxy(host, {
+      get: (target, key) => {
+        if (key === 'takeEffects' || key === 'takeEntityEvents') {
+          return () => {
+            const list = key === 'takeEffects' ? 'effects' : 'events';
+            held[list].push(...(key === 'takeEffects' ? target.takeEffects() : target.takeEntityEvents()) as never[]);
+            if (!this.serverFrameNow) return [];
+            const taken = held[list];
+            held[list] = [];
+            // as the wire leaves out a flash on an entity not in the frame
+            return list === 'effects' ? (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity)) : taken;
+          };
+        }
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    this.scene = new PlayScene(batched, { audio });
     this.clock = (ms) => (clock = ms);
   }
 
@@ -165,26 +185,38 @@ export class SceneCheck {
       this.playSounds.push({ name: s.name, entity: s.entity, channel: s.channel, volume: s.volume, attenuation: s.attenuation, origin: vec(s.origin) });
       this.pending.sounds.push(s);
     }
-    this.pending.events.push(...events.filter((e) => (e[0] === 'mc' || e[0] === 'uc') && [1, 2, 3].includes((e[3] as unknown[])[0] as number)));
+    // SV_Multicast sends each only where it reaches the player (LocalHost's rule, which /play reads by)
+    const reaches = (e: GameEvent) => e[0] === 'uc' || host.multicastReaches(e[1] as number, vecOf(e[2]));
+    this.pending.events.push(...events.filter((e) => (e[0] === 'mc' || e[0] === 'uc') && [1, 2, 3].includes((e[3] as unknown[])[0] as number) && reaches(e)));
 
-    // /play's frame, as session.ts draws it: the models first loaded, then the frame, then the particles moved on
+    // a 3.21 game runs a frame a server frame, so each entity's event (a footstep, a landing) of the
+    // four game frames goes with the next one sent
+    this.game.host.map.game.entities.forEachEntity((ent) => {
+      if (ent.inUse && ent.event) this.events.set(ent.index, ent.event);
+    });
+
+    // a 3.21 server frame (every fourth): what the server sends, built first so /play can be given
+    // the same (see the flashes in frameMessage)
+    const nowMs = host.timeSeconds * 1000;
+    this.serverFrameNow = Math.round(nowMs) % 100 === 0;
+    const messages: { data: Uint8Array; ack: number }[] = [];
+    if (this.serverFrameNow) {
+      if (!this.connected) {
+        messages.push({ data: this.connectMessage(), ack: 0 });
+        this.connected = true;
+      }
+      this.serverframe = Math.round(nowMs / 100);
+      messages.push({ data: this.frameMessage(), ack: 0 });
+    }
+
+    // /play's frame, as session.ts draws it: the models first loaded, then the frame
     for (const name of this.scene.newModels()) {
       const bytes = readPak(name);
       if (bytes) this.scene.models.set(name, parseMd2(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer) as Md2Model);
     }
-    const nowMs = host.timeSeconds * 1000;
     const frame = this.scene.build(nowMs / 1000, 0.025, nowMs, { pitch: 0, yaw: 0 });
-    this.particles.update(0.025);
+    if (!this.serverFrameNow) return;
 
-    if (Math.round(nowMs) % 100 !== 0) return;
-    // a 3.21 server frame
-    const messages: { data: Uint8Array; ack: number }[] = [];
-    if (!this.connected) {
-      messages.push({ data: this.connectMessage(), ack: 0 });
-      this.connected = true;
-    }
-    this.serverframe = Math.round(nowMs / 100);
-    messages.push({ data: this.frameMessage(), ack: 0 });
     const sentNow = this.pending;
     this.pending = { sounds: [], events: [] };
     this.clock(nowMs);
@@ -239,33 +271,6 @@ export class SceneCheck {
   private wireGaps: number[] = [];
   /** The entities the last frame sent: /play draws every entity and leaves the rest to its renderer's culling. */
   private readonly sent = new Set<number>();
-
-  /** SV_FatPVS: the clusters seen from any leaf within 8 units of the eye, as a bit set. */
-  private fatPvs(eye: Vec): Uint8Array | null {
-    const model = this.game.host.map.model;
-    const vis = model.visibility;
-    if (!vis || !vis.numClusters) return null;
-    const out = new Uint8Array((vis.numClusters + 7) >> 3);
-    const leafs = boxLeafnums(model, { x: eye.x - 8, y: eye.y - 8, z: eye.z - 8 }, { x: eye.x + 8, y: eye.y + 8, z: eye.z + 8 });
-    for (const l of leafs) {
-      const c = model.leaves[l]?.cluster ?? -1;
-      if (c < 0) continue;
-      const pvs = vis.clusters[c]!.pvs;
-      for (let i = 0; i < out.length; i++) out[i]! |= pvs[i] ?? 0;
-    }
-    return out;
-  }
-
-  /** Whether an entity's box touches a cluster in `visible` (SV_LinkEdict's clusters, then the test SV_BuildClientFrame makes). */
-  private touches(visible: Uint8Array | null, ent: { absmin: Vec; absmax: Vec }): boolean {
-    if (!visible) return true;
-    const model = this.game.host.map.model;
-    for (const l of boxLeafnums(model, ent.absmin, ent.absmax)) {
-      const c = model.leaves[l]?.cluster ?? -1;
-      if (c >= 0 && visible[c >> 3]! & (1 << (c & 7))) return true;
-    }
-    return false;
-  }
 
   /**
    * The rerelease's model and sound lists run past 3.x's 256 (MAX_MODELS is 8192), so the wire
@@ -373,11 +378,11 @@ export class SceneCheck {
     w.writeByte(ServerCommand.packetentities);
     this.sent.clear();
     const eye = { x: player.origin.x, y: player.origin.y, z: player.origin.z + (player.viewheight ?? 0) };
-    const visible = this.fatPvs(eye);
+    const visible = new FramePvs(host.map.model, eye);
     host.map.game.entities.forEachEntity((ent) => {
       if (!ent.inUse || ent.index === 0 || (ent.svflags ?? 0) & 1) return;
-      if (!ent.modelindex && !ent.effects && !ent.sound && !ent.event) return;
-      if (ent !== player && !this.touches(visible, ent)) return;
+      if (!ent.modelindex && !ent.effects && !ent.sound && !this.events.has(ent.index)) return;
+      if (ent !== player && !visible.touches(ent)) return;
       this.sent.add(ent.index);
       const state: EntityState = {
         number: ent.index,
@@ -394,11 +399,12 @@ export class SceneCheck {
         renderfx: (ent.renderfx ?? 0) >>> 0,
         solid: 0,
         sound: this.wireIndex(this.wireSounds, ent.sound ?? 0),
-        event: ent.event ?? 0,
+        event: this.events.get(ent.index) ?? 0,
       };
       writeDeltaEntity({} as EntityState, state, w, true, true);
     });
     w.writeShort(0);
+    this.events.clear();
 
     // svc_sound, as SV_StartSound writes it
     for (const s of this.pending.sounds) {
@@ -427,6 +433,10 @@ export class SceneCheck {
       const svc = args[0] as number;
       // the rerelease's monster flashes past 3.21's monster_flash_offset (new monsters): no 3.x client has them
       if (svc === 2 && (args[2] as number) >= monsterFlashOffset.length) continue;
+      // a flash places itself on the entity that fired (cl_entities[ent].current), which a client
+      // that was not sent the entity does not have: id's draws it at a stale place, /play where the
+      // entity is; neither is held to the other (the PHS reaches further than the frame's PVS)
+      if ((svc === 1 || svc === 2) && !this.sent.has(args[1] as number)) continue;
       if (svc === 1 || svc === 2) {
         w.writeByte(svc);
         w.writeShort(args[1] as number);
@@ -481,7 +491,8 @@ export class SceneCheck {
     const order: number[] = [];
     this.game.host.map.game.entities.forEachEntity((ent) => void order.push(ent.index));
     const playModels = play.entities
-      .filter((e): e is RenderableMd2 => e.type === 'md2' && (!!e.isViewModel || this.sent.has(order[(e.id ?? 0) - 1] ?? -1)))
+      // the entities sent, the effects' models (no id: an explosion, smoke) and the view weapon
+      .filter((e): e is RenderableMd2 => e.type === 'md2' && (!!e.isViewModel || e.id === undefined || this.sent.has(order[e.id - 1] ?? -1)))
       .map((e) => ({ e, name: names.get(e.model) ?? '?', used: false }));
     const sentBrush = new Set<string>();
     this.game.host.map.game.entities.forEachEntity((ent) => {
@@ -505,7 +516,9 @@ export class SceneCheck {
         continue;
       }
       const candidates = playModels.filter((p) => !p.used && p.name === model && !!p.e.isViewModel === isWeapon(e));
-      const p = candidates.sort((a, b) => dist((originOf(a.e)), e.origin) - dist((originOf(b.e)), e.origin))[0];
+      // the nearest, and of two in one place (two puffs of smoke where shots landed) the one at the same frame
+      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5);
+      const p = candidates.sort((a, b) => score(a) - score(b))[0];
       const kind = isWeapon(e) ? 'weapon' : model.endsWith('.sp2') ? 'sprite' : 'model';
       if (!p || (!isWeapon(e) && dist((originOf(p.e)), e.origin) > 2)) {
         add(`scene.${kind}.missing.${model}`, `id draws ${model} (frame ${e.frame}) at ${fmt(e.origin)}; /play ${p ? `draws it at ${fmt((originOf(p.e)))}` : 'does not draw it'}`);
@@ -515,14 +528,17 @@ export class SceneCheck {
       const key = `scene.${kind}.${model}`;
       // R_DrawAliasModel: a frame the model does not have is drawn as frame 0 ("no such frame")
       const idFrame = e.frame >= p.e.model.frames.length || e.frame < 0 ? 0 : e.frame;
-      if (p.e.blend.frame1 !== idFrame) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
+      // a rocket's explosion plays one of two runs of frames (baseframe 0 or 15), by each client's own rand()
+      const run = (f: number) => (p.e.id === undefined && model.includes('/r_explode') && f >= 15 ? f - 15 : f);
+      if (run(p.e.blend.frame1) !== run(idFrame)) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
       const skin = e.skin ?? p.e.model.skins[e.skinnum]?.name ?? p.e.model.skins[0]?.name;
       if (skin !== p.e.skin) add(`${key}.skin`, `${model}: id skin ${e.skin ?? `#${e.skinnum}`} (${skin}), /play ${p.e.skin}`);
-      if (!isWeapon(e)) {
+      // an explosion's turn is the client's own rand(), so only an entity's is compared
+      if (!isWeapon(e) && p.e.id !== undefined) {
         const want = aliasModelTransform(vecOf(e.origin), vecOf(e.angles));
         // the wire carries angles in 256ths of a turn and origins in eighths, so a little apart is the same
         if (want.some((x, i) => i < 12 && Math.abs(x - p.e.transform[i]!) > 0.05)) add(`${key}.angles`, `${model}: id turned ${fmt(e.angles)}, /play's matrix differs`);
-      } else if (dist(e.origin, (originOf(p.e))) > 0.5) add(`${key}.origin`, `the view weapon: id at ${fmt(e.origin)} (the eye plus gun offset, bob), /play at ${fmt((originOf(p.e)))}`);
+      } else if (isWeapon(e) && dist(e.origin, (originOf(p.e))) > 0.5) add(`${key}.origin`, `the view weapon: id at ${fmt(e.origin)} (the eye plus gun offset, bob), /play at ${fmt((originOf(p.e)))}`);
       const flags = e.flags & (d.RF_GLOW | d.RF_FULLBRIGHT | d.RF_SHELL_RED | d.RF_SHELL_GREEN | d.RF_SHELL_BLUE | d.RF_SHELL_DOUBLE | d.RF_SHELL_HALF_DAM | d.RF_MINLIGHT);
       if (flags) add(`${key}.flags.${flags}`, `${model}: id draws it with renderer flags ${rfNames(flags)}; /play has none of them`);
       const alpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
@@ -560,32 +576,31 @@ export class SceneCheck {
 
     // particles: how many are alive and their colour (id's are palette indices)
     const idCount = rd.particles.length;
-    let n = 0;
-    const sum = [0, 0, 0];
-    for (let i = 0; i < this.particles.maxParticles; i++) {
-      const s = this.particles.getState(i);
-      if (!s.alive) continue;
-      n++;
-      for (let k = 0; k < 3; k++) sum[k] += s.color[k]!;
-    }
+    const n = play.particles.length;
     if (Math.abs(idCount - n) > Math.max(8, 0.3 * Math.max(idCount, n))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
     else if (idCount && n) {
-      const idSum = [0, 0, 0];
-      for (const p of rd.particles) paletteRgb(Math.trunc(p.color)).forEach((x, k) => (idSum[k] += x));
-      const a = idSum.map((x) => x / idCount);
-      const b = sum.map((x) => x / n);
+      const meanOf = (ps: readonly { color: number }[]) => {
+        const sum = [0, 0, 0];
+        for (const p of ps) paletteRgb(Math.trunc(p.color)).forEach((x, k) => (sum[k] += x));
+        return sum.map((x) => x / ps.length);
+      };
+      const a = meanOf(rd.particles);
+      const b = meanOf(play.particles);
       if (dist(a, b) > 0.2) add('scene.particles.colour', `particle colour: id ${hex(a)}, /play ${hex(b)}`);
     }
 
     // sounds started since the last frame, matched by name (not on the first frame: a 3.x client
     // drops the sounds that come with the frame its precache runs on)
     if (this.framesCompared++ === 0) return;
+    // a ricochet plays one time in five or so, by each client's own rand(): neither side's is compared
+    const chance = (s: { name: string }) => s.name.startsWith('world/ric');
+    sounds = sounds.filter((s) => !chance(s));
     const ids: Started[] = this.client.sounds
-      .filter((s) => !s.local)
+      .filter((s) => !s.local && !chance({ name: s.name ?? '' }))
       .map((s) => ({ name: s.name ?? '', entity: s.ent, channel: s.channel, volume: s.volume, attenuation: s.attenuation, origin: s.origin ? [...s.origin] as V3 : null }));
     const unused = [...sounds];
     for (const s of ids) {
-      const j = unused.findIndex((x) => x.name === s.name);
+      const j = unused.findIndex((x) => sameSound(x.name, s.name));
       if (j < 0) {
         add(`scene.sound.missing.${s.name}`, `id's client starts ${s.name} (entity ${s.entity}, channel ${s.channel}); /play does not`);
         continue;
@@ -601,6 +616,9 @@ export class SceneCheck {
     for (const p of unused) add(`scene.sound.extra.${p.name}`, `/play starts ${p.name}; id's client does not`);
   }
 }
+
+/** The same sound, or one of a set each client picks from with its own rand(): a footstep, a spark. */
+const sameSound = (a: string, b: string) => a === b || ['player/step', 'world/spark'].some((p) => a.startsWith(p) && b.startsWith(p));
 
 function originOf(e: RenderableMd2): V3 {
   return [e.transform[12]!, e.transform[13]!, e.transform[14]!];

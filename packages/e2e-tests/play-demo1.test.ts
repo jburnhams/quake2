@@ -136,32 +136,46 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
   });
 
   it('plays the game\'s sound: a jump and a shot are heard', async () => {
-    // The loudest sample scheduled over a while, and the sounds the game started in it by name: the
+    // The loudest sample scheduled and the sounds the game started since the last call, by name: the
     // start's radio chatter loops underneath, so each action is checked by its own sound too.
-    const listen = async () => {
-      await page.waitForTimeout(600);
-      return page.evaluate(() => {
+    const take = () =>
+      page.evaluate(() => {
         const w = window as unknown as { q2heard: number[]; q2play: { inspect(): { sounds: string[] } } };
         const peak = Math.max(0, ...w.q2heard);
         w.q2heard.length = 0;
         return { peak, sounds: w.q2play.inspect().sounds };
       });
+    // Waits until `name` has been started (a slow machine draws a few frames a second, so the game
+    // can run well behind the test's clock), with the loudest sample over that time.
+    const hear = async (name: string) => {
+      const heard = { peak: 0, sounds: [] as string[] };
+      await expect
+        .poll(async () => {
+          const t = await take();
+          heard.peak = Math.max(heard.peak, t.peak);
+          heard.sounds.push(...t.sounds);
+          return heard.sounds;
+        }, { timeout: 15_000, interval: 200 })
+        .toContain(name);
+      // the sound's own samples are scheduled with it, or a frame later
+      await page.waitForTimeout(300);
+      heard.peak = Math.max(heard.peak, (await take()).peak);
+      return heard;
     };
     // From a fresh start: by now the demo's monsters (which fight as the rerelease's do since the
     // lockstep's monster slices) may have the player in the air or dead, and a jump needs the ground.
     await page.evaluate(() => (window as unknown as { q2play: { restart(): void } }).q2play.restart());
-    await listen();
+    await page.waitForTimeout(600);
+    await take();
     await page.keyboard.down('Space');
     await page.waitForTimeout(100);
     await page.keyboard.up('Space');
-    const jump = await listen();
-    expect(jump.sounds).toContain('*jump1.wav');
+    const jump = await hear('*jump1.wav');
     expect(jump.peak).toBeGreaterThan(0.05);
     await page.mouse.down();
     await page.waitForTimeout(100);
     await page.mouse.up();
-    const shot = await listen();
-    expect(shot.sounds).toContain('weapons/blastf1a.wav');
+    const shot = await hear('weapons/blastf1a.wav');
     expect(shot.peak).toBeGreaterThan(0.05);
     expect(errors).toEqual([]);
   });
@@ -173,7 +187,9 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     // Each move is from where the last one left the mouse: 20 degrees down, then 40 back up.
     const from = (await inspect()).pitch;
     await page.mouse.move(512, 320 + (dy > 0 ? dy : 300 + dy), { steps: 10 });
-    await page.waitForTimeout(200);
+    // the page turns the view as it reads each move, which on a slow machine is a while after the
+    // test sends them: wait until all of it is in (m_pitch 0.022 at sensitivity 3 a pixel)
+    await expect.poll(async () => (await inspect()).pitch - from, { timeout: 10_000 }).toBeCloseTo(dy * 0.066, 0);
     const before = await inspect();
     expect(Math.sign(before.pitch - from)).toBe(Math.sign(dy)); // mouse down looks down (positive pitch)
     expect(Math.sign(before.pitch)).toBe(Math.sign(dy));

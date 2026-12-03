@@ -1,43 +1,55 @@
 // What /play hands the renderer each frame, with no GPU calls: the view, the models (monsters,
-// items, gibs, the weapon in the player's hands), the brush models (doors, lifts), the dynamic
-// lights, the light styles' patterns and the particles the effects spawned. session.ts draws it;
-// the game fuzzer (oracle/tests/scene.ts) builds the same frame headless and holds it to the
-// refdef id's client (the OriginalClient port, gated against the C) builds from the same game.
+// items, gibs, explosions, the weapon in the player's hands), the brush models (doors, lifts), the
+// dynamic lights, the light styles' patterns, the particles and the sounds the effects start.
+// session.ts draws it; the game fuzzer (oracle/tests/scene.ts) builds the same frame headless and
+// holds it to the refdef id's client (the OriginalClient port, gated against the C) builds from the
+// same game.
+//
+// The effects are id's own: `ClientEffects`, the port of client/cl_fx.c and cl_tent.c that the demo
+// lockstep holds to id's client particle for particle. What a client parses from the server (temp
+// entities, muzzle flashes, entity events) goes in as LocalHost hands it over, and each frame the
+// effects add what CL_AddEntities adds: trails and lights for entities with effects, the explosion
+// models, the particles and the dynamic lights.
 import {
-  DynamicLightManager,
   FrameLerpTracker,
+  aliasModelTransform,
   brushModelsFromEntities,
   modelEntitiesFromEntities,
   viewWeaponEntity,
   type BrushModelInstance,
   type DLight,
-  type EngineImports,
-  type EntityState,
   type Md2Model,
   type RenderableEntity,
   type SceneEntitySource,
 } from '@quake2ts/engine';
-import { ClientEffectSystem, processEntityEffects } from '@quake2ts/client';
+import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
 import type { LocalHost } from '@quake2ts/server';
 import { ConfigStringIndex, MAX_LIGHTSTYLES } from '@quake2ts/shared';
 import type { EffectAudio } from './audio';
+import { FramePvs } from './pvs';
 
 type Vec = { x: number; y: number; z: number };
+type V3 = [number, number, number];
+type EntityState = FxEntity['current'];
+type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
-/** The particle system the effects spawn into (the renderer's, or a test's own). */
-export interface SceneParticles {
-  readonly rng: unknown;
-  spawn(options: unknown): unknown;
+/** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
+export interface SceneParticle {
+  readonly origin: V3;
+  readonly color: number;
+  readonly alpha: number;
 }
 
 /** One frame of /play, as the renderer gets it. */
 export interface SceneFrame {
   /** The eye and view angles, the field of view, and the screen blend (none: /play draws no blend). */
   readonly view: { origin: Vec; angles: Vec; fov: number; blend: readonly [number, number, number, number] };
-  /** MD2 models, the view weapon last (isViewModel). */
+  /** MD2 models: the entities', then the effects' (explosions, smoke; no `id`), the view weapon last (isViewModel). */
   readonly entities: RenderableEntity[];
   readonly brushModels: BrushModelInstance[];
   readonly dlights: DLight[];
+  /** The effects' particles (palette indices: pics/colormap.pcx turns them into colours). */
+  readonly particles: SceneParticle[];
   /** Each light style's pattern (CS_LIGHTS), null where the game set none. */
   readonly lightStyles: readonly (string | null)[];
   /** The clock the renderer animates with (light styles, spinning items), in seconds. */
@@ -47,10 +59,36 @@ export interface SceneFrame {
 }
 
 export interface PlaySceneOptions {
-  readonly particles: SceneParticles;
   /** Where the effects' sounds go (GameAudio.effects); left out, they make none. */
   readonly audio?: EffectAudio;
+  /** Seeds the effects' random numbers (rand(), as id's client draws them). */
+  readonly seed?: number;
 }
+
+const v3 = (v: Vec): V3 => [v.x, v.y, v.z];
+
+/** svc_temp_entity as CL_ParseTEnt reads it, from the temp entity LocalHost handed over. */
+export function tempEntityMessage(effect: { type: number; pos: Vec; pos2?: Vec; dir?: Vec; cnt?: number; color?: number; ent?: number }): TempEntityMessage {
+  const zero = { x: 0, y: 0, z: 0 };
+  return {
+    type: effect.type,
+    pos: v3(effect.pos),
+    // TE_BLUEHYPERBLASTER's second vector is a point for CL_ParseTEnt (protocol 32 on), a direction for LocalHost
+    pos2: v3(effect.pos2 ?? (effect.type === BLUEHYPERBLASTER ? effect.dir : undefined) ?? zero),
+    dir: v3(effect.dir ?? zero),
+    cnt: effect.cnt,
+    color: effect.color,
+    ent: effect.ent,
+  };
+}
+const vec = (v: readonly number[]): Vec => ({ x: v[0]!, y: v[1]!, z: v[2]! });
+
+const SVF_NOCLIENT = 1;
+const RF_TRANSLUCENT = 32;
+const RF_BEAM = 128;
+const EV_OTHER_TELEPORT = 7;
+const MAX_PARTICLES = 4096;
+const BLUEHYPERBLASTER = 27;
 
 export class PlayScene {
   /** MD2s loaded so far by name, and every model name already asked for. */
@@ -58,33 +96,123 @@ export class PlayScene {
   private readonly requested = new Set<string>();
   /** Blends each model from its last frame to its current one over the 100 ms animation step. */
   private readonly frameLerp = new FrameLerpTracker();
-  /** Muzzle flashes, impacts and explosions, read as the client reads svc_muzzleflash and svc_temp_entity. */
-  readonly dlights = new DynamicLightManager();
-  private readonly effects: ClientEffectSystem;
+  /** id's client effects (cl_fx.c, cl_tent.c). */
+  readonly fx: ClientEffects;
+  /** The models the effects draw (CL_RegisterTEntModels), for `newModels`. */
+  private readonly fxModels: string[] = [];
+  /** centity_t for each entity: its trail state and where its trail last reached. */
+  private readonly centities = new Map<number, FxEntity & { seen: number }>();
+  private builds = 0;
+  /** The client frame being built: cl.time, cls.frametime, the eye, and what the effects add. */
+  private now = 0;
+  private frametime = 0;
+  private eye: V3 = [0, 0, 0];
+  private added: { models: RefEntity[]; lights: DLight[]; particles: SceneParticle[] } = { models: [], lights: [], particles: [] };
+  private readonly audio?: EffectAudio;
 
   constructor(
     private readonly host: LocalHost,
-    options: PlaySceneOptions,
+    options: PlaySceneOptions = {},
   ) {
-    // The effects read the entity that fired (its origin and angles), spawn into the particles and
-    // play their sounds (a weapon's report, a ricochet) through the game's mixer.
-    const engine = { renderer: { particleSystem: options.particles }, audio: options.audio } as unknown as EngineImports;
-    this.effects = new ClientEffectSystem(this.dlights, engine, {
-      getEntity: (n) => host.map.game.entities.getByIndex(n) as unknown as EntityState | undefined,
-      getPlayerNum: () => (host.player?.index ?? 1) - 1,
+    this.audio = options.audio;
+    const scene = this;
+    const fxHost: FxHost = {
+      get time() { return scene.now; },
+      get frametime() { return scene.frametime; },
+      get servertime() { return host.timeSeconds * 1000; },
+      // /play draws each entity where the game last left it
+      lerpfrac: 1,
+      get playernum() { return (host.player?.index ?? 1) - 1; },
+      get vieworg() { return scene.eye; },
+      footsteps: true,
+      entity: (n) => this.centity(n),
+      addEntity: (e) => void this.added.models.push({ ...e, origin: [...e.origin], oldorigin: [...e.oldorigin], angles: [...e.angles] }),
+      addLight: (org, intensity, r, g, b) => void this.added.lights.push({ origin: vec(org), color: { x: r, y: g, z: b }, intensity, die: Infinity }),
+      addParticle: (org, color, alpha) => {
+        if (this.added.particles.length < MAX_PARTICLES) this.added.particles.push({ origin: [org[0], org[1], org[2]], color, alpha });
+      },
+      startSound: (origin, ent, channel, name, volume, attenuation, timeofs) => this.startSound(origin, ent, channel, name, volume, attenuation, timeofs),
+    };
+    this.fx = new ClientEffects(fxHost, new Rand(options.seed ?? 1));
+    this.fx.registerModels((name) => {
+      this.fxModels.push(name);
+      return name;
     });
   }
 
-  /** The MD2 names the game has named since the last call (CS_MODELS grows as it precaches), for the caller to load into `models`. */
+  /**
+   * A new map (`map`, a restart): game time starts again, so what the effects hold (particles,
+   * explosions, lights, trails) and what the old map left queued are cleared, as CL_ClearState does.
+   */
+  reset(): void {
+    this.fx.clear();
+    this.centities.clear();
+    this.host.takeEffects();
+    this.host.takeEntityEvents();
+  }
+
+  /** The MD2 names the game (CS_MODELS grows as it precaches) and the effects have named since the last call, for the caller to load into `models`. */
   newModels(): string[] {
     const names: string[] = [];
+    const want = (name: string) => {
+      if (!this.requested.has(name) && name.endsWith('.md2') && !names.includes(name)) names.push(name);
+    };
     for (let i = 1; ; i++) {
       const name = this.host.modelName(i);
       if (name === undefined) break;
-      if (!this.requested.has(name) && name.endsWith('.md2')) names.push(name);
+      want(name);
     }
+    for (const name of this.fxModels) want(name);
     for (const name of names) this.requested.add(name);
     return names;
+  }
+
+  /** S_StartSound from the effects: at a point (a temp entity's), or on an entity (a muzzle flash, a footstep). */
+  private startSound(origin: V3 | null, ent: number, channel: number, name: string, volume: number, attenuation: number, timeofs: number): void {
+    const audio = this.audio;
+    if (!audio) return;
+    const index = audio.soundindex(name);
+    if (origin) audio.positioned_sound(vec(origin), index, volume, attenuation);
+    else audio.sound(ent, channel, index, volume, attenuation, timeofs);
+  }
+
+  /** The game entity as entity_state_t. */
+  private state(n: number): EntityState {
+    const e = this.host.map.game.entities.getByIndex(n);
+    const zero = { x: 0, y: 0, z: 0 };
+    return {
+      number: n,
+      origin: v3(e?.origin ?? zero),
+      angles: v3(e?.angles ?? zero),
+      old_origin: v3(e?.old_origin ?? e?.origin ?? zero),
+      modelindex: e?.modelindex ?? 0,
+      modelindex2: e?.modelindex2 ?? 0,
+      modelindex3: 0,
+      modelindex4: 0,
+      frame: e?.frame ?? 0,
+      skinnum: e?.skin ?? 0,
+      effects: (e?.effects ?? 0) >>> 0,
+      renderfx: e?.renderfx ?? 0,
+      solid: 0,
+      sound: e?.sound ?? 0,
+      event: e?.event ?? 0,
+    };
+  }
+
+  /**
+   * cl_entities[n], its state read from the game now. As CL_DeltaEntity does, an entity that was
+   * not in the last frame (or changed model) starts its trail afresh from its old origin.
+   */
+  private centity(n: number): FxEntity {
+    const current = this.state(n);
+    let cent = this.centities.get(n);
+    if (!cent || cent.current.modelindex !== current.modelindex || cent.seen < this.builds - 1) {
+      cent = { current, trailcount: 1024, fly_stoptime: 0, lerp_origin: [...current.old_origin], seen: this.builds };
+      this.centities.set(n, cent);
+    }
+    cent.current = current;
+    cent.seen = this.builds;
+    return cent;
   }
 
   /**
@@ -97,21 +225,49 @@ export class PlayScene {
     const origin = player ? { x: player.origin.x, y: player.origin.y, z: player.origin.z + (player.viewheight || 22) } : { x: 0, y: 0, z: 0 };
     const v = player?.client?.v_angle ?? { x: look.pitch, y: look.yaw, z: 0 };
     const angles = { x: v.x, y: v.y, z: v.z };
+    this.builds++;
+    this.now = nowMs;
+    this.frametime = deltaTime;
+    this.eye = v3(origin);
+    this.added = { models: [], lights: [], particles: [] };
+    const fx = this.fx;
+    // Run an effect as id's client would; one the 3.21 client does not have (the rerelease's own,
+    // the Rogue pack's, which the port throws for) draws nothing.
+    const attempt = (run: () => void) => {
+      try {
+        run();
+      } catch {
+        // not drawn
+      }
+    };
 
-    const gameSeconds = host.timeSeconds;
+    // What the client parsed since the last frame: CL_ParseFrame fires the entity events, then the
+    // multicasts that follow it in the packet (svc_muzzleflash, svc_muzzleflash2, svc_temp_entity).
+    // only the entities a server would send: those the eye's fat PVS takes in
+    const pvs = new FramePvs(host.map.model, origin);
+    const inFrame = (n: number) => {
+      const e = host.map.game.entities.getByIndex(n);
+      return !e || e === player || pvs.touches(e);
+    };
+    for (const ev of host.takeEntityEvents()) {
+      if (!inFrame(ev.entity)) continue;
+      if (ev.event === EV_OTHER_TELEPORT) this.centities.delete(ev.entity); // no trail across the jump
+      attempt(() => fx.entityEvent({ ...this.state(ev.entity), origin: v3(ev.origin), event: ev.event }));
+    }
     const impacts: SceneFrame['impacts'] = [];
     for (const effect of host.takeEffects()) {
-      if (effect.kind === 'muzzleflash') this.effects.onMuzzleFlash(effect.entity, effect.weapon, gameSeconds);
-      else {
-        this.effects.onTempEntity(effect.type, effect.pos, gameSeconds, effect.dir, effect.pos2);
+      if (effect.kind === 'muzzleflash') attempt(() => fx.muzzleFlash(effect.entity, effect.weapon));
+      else if (effect.kind === 'muzzleflash2') {
+        if (effect.flash < originalTables.monsterFlashOffset.length) attempt(() => fx.muzzleFlash2(effect.entity, effect.flash));
+      } else {
+        attempt(() => fx.tempEntity(tempEntityMessage(effect)));
         impacts.push({ type: effect.type, pos: { ...effect.pos } });
       }
     }
-    this.dlights.update(gameSeconds, deltaTime);
 
     const entities: SceneEntitySource[] = [];
-    const entityLights: DLight[] = [];
     let viewer: SceneEntitySource | undefined;
+    const withEffects: number[] = [];
     host.map.game.entities.forEachEntity((entity) => {
       const source: SceneEntitySource = {
         modelindex: entity.modelindex,
@@ -126,13 +282,36 @@ export class PlayScene {
       };
       if (entity === player) viewer = source;
       entities.push(source);
-      // CL_AddPacketEntities: a blaster bolt, rocket or grenade carries its own light.
-      if (entity.inUse && entity.effects) {
-        processEntityEffects({ effects: entity.effects, renderfx: entity.renderfx ?? 0, origin: entity.origin }, entityLights, gameSeconds);
-      }
+      if (entity.inUse && entity.effects && !((entity.svflags ?? 0) & SVF_NOCLIENT) && (entity === player || pvs.touches(entity))) withEffects.push(entity.index);
     });
     const modelName = (i: number) => host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
+
+    // CL_AddPacketEntities: the trails and lights of a blaster bolt, a rocket, a grenade, a gib
+    for (const n of withEffects) {
+      const cent = this.centity(n);
+      const s1 = cent.current;
+      if (n === player?.index) continue; // the viewer's own lights are the CTF flags'
+      if (!s1.modelindex) continue;
+      const ent: RefEntity = {
+        model: null, angles: [...s1.angles], origin: [...s1.origin], frame: s1.frame, oldorigin: [...s1.origin], oldframe: s1.frame,
+        backlerp: 0, skinnum: s1.skinnum, lightstyle: 0, alpha: 0, skin: null, flags: 0,
+      };
+      attempt(() => fx.entityEffects(cent, s1, s1.effects, ent));
+      cent.lerp_origin = [...ent.origin];
+    }
+    // the entities with no effects start their trail afresh when they get one
+    for (const n of [...this.centities.keys()]) if (this.centities.get(n)!.seen < this.builds - 1) this.centities.delete(n);
+
+    // CL_AddTEnts, CL_AddParticles, CL_AddDLights
+    attempt(() => fx.addTEnts());
+    attempt(() => fx.addParticles());
+    attempt(() => fx.addDlights());
+    for (const e of this.added.models) {
+      const m = this.effectModel(e);
+      if (m) drawn.push(m);
+    }
+
     const gunindex = player?.client?.gunindex ?? 0;
     const gunFrame = player?.client?.gun_frame ?? 0;
     const gunBlend = gunindex ? this.frameLerp.sample(-1, gunindex, gunFrame, nowMs) : undefined;
@@ -145,14 +324,35 @@ export class PlayScene {
     const lightStyles: (string | null)[] = [];
     for (let i = 0; i < MAX_LIGHTSTYLES; i++) lightStyles.push(host.configstring(ConfigStringIndex.Lights + i) ?? null);
 
-    return {
+    const frame: SceneFrame = {
       view: { origin, angles, fov: 90, blend: [0, 0, 0, 0] },
       entities: drawn,
       brushModels: brushModelsFromEntities(entities, modelName),
-      dlights: [...this.dlights.getActiveLights(), ...entityLights],
+      dlights: this.added.lights,
+      particles: this.added.particles,
       lightStyles,
       timeSeconds,
       impacts,
+    };
+    // advance local effects for next frame (CL_RunDLights)
+    fx.runDlights();
+    return frame;
+  }
+
+  /** An explosion, smoke puff or flash the effects add, as the renderer draws an alias model. */
+  private effectModel(e: RefEntity): RenderableMd2 | undefined {
+    if (!e.model || e.flags & RF_BEAM) return undefined; // lasers and beams: not drawn yet
+    const model = this.models.get(e.model);
+    if (!model) return undefined;
+    const last = model.frames.length - 1;
+    const clamp = (x: number) => Math.max(0, Math.min(last, x));
+    return {
+      type: 'md2',
+      model,
+      blend: { frame0: clamp(e.oldframe), frame1: clamp(e.frame), lerp: 1 - e.backlerp },
+      transform: aliasModelTransform(vec(e.origin), vec(e.angles)),
+      skin: (model.skins[e.skinnum] ?? model.skins[0])?.name,
+      ...(e.flags & RF_TRANSLUCENT ? { alpha: e.alpha } : {}),
     };
   }
 }
