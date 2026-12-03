@@ -104,6 +104,11 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.PLASMA_EXPLOSION:
         case TempEntity.PLAIN_EXPLOSION:
         case TempEntity.TRACKER_EXPLOSION:
+        case TempEntity.BOSSTPORT:
+        case TempEntity.CHAINFIST_SMOKE:
+        case TempEntity.TELEPORT_EFFECT:
+        case TempEntity.DBALL_GOAL:
+        case TempEntity.NUKEBLAST:
         case TempEntity.EXPLOSION1_BIG:
         case TempEntity.EXPLOSION1_NP:
         case TempEntity.EXPLOSION1_NL:
@@ -135,7 +140,6 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.ELECTRIC_SPARKS:
         case TempEntity.HEATBEAM_SPARKS:
         case TempEntity.HEATBEAM_STEAM:
         case TempEntity.STEAM:
@@ -163,6 +167,14 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.BULLET_SPARKS:
         case TempEntity.SCREEN_SPARKS:
         case TempEntity.SHIELD_SPARKS:
+        // CL_ParseTEnt reads these as a point and a direction too; until 2026-12-03 they were not
+        // written at all (only the type byte), so a shotgun blast or a hit on a monster that
+        // bleeds green left the rest of the packet unreadable (found by the fuzzer's scene check)
+        case TempEntity.SHOTGUN:
+        case TempEntity.GREENBLOOD:
+        case TempEntity.MOREBLOOD:
+        case TempEntity.ELECTRIC_SPARKS:
+        case TempEntity.BLASTER2:
             // Format: [pos, dir]
             writer.writePos(args[0] as Vec3);
             writer.writeDir(args[1] as Vec3);
@@ -208,7 +220,6 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.ELECTRIC_SPARKS:
         case TempEntity.HEATBEAM_SPARKS:
         case TempEntity.HEATBEAM_STEAM:
         case TempEntity.STEAM:

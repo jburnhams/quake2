@@ -116,6 +116,8 @@ const CS_MODELS = 62;
 
 /** How a run is set up: single player (the default) or deathmatch, which has no monsters. */
 export interface RunOptions {
+  /** Called after each TS game frame, before its dump takes the frame's events (the fuzzer's scene check). */
+  observe?: (game: TsGame, tick: number) => void;
   deathmatch?: boolean;
   /**
    * Leaves every monster_ entity out of the map (the host's nomonsters=1). Monsters are slice 4, and
@@ -505,6 +507,7 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
   for (let t = 0; t < (route ? Math.min(ticks, route.length) : ticks); t++) {
     const hurts = opts.damage ? DAMAGE_SCRIPT.filter((d) => d.tick === t) : [];
     game.tick(route ? routeCommand(route[t]!, t) : scriptCommand(t), route ? routeCommands(route[t]!) : [], hurts);
+    opts.observe?.(game, t);
     out.push(game.dump(t));
     if (game.exited) break;
   }

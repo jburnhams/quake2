@@ -204,6 +204,23 @@ sends, against id's client.
   /play's path (LocalHost's `tempEntityFields`, `ClientEffectSystem`) and id's (`ClientEffects`, the
   cl_tent.c and cl_fx.c port the demo lockstep holds to id's client) and compares the particles
   (count, mean colour through pics/colormap.pcx) and dynamic lights.
+- `tests/scene.ts` (`SceneCheck`) checks the whole picture and the sound. As the TS game runs, it
+  builds each frame the way /play does (`apps/explorer/src/play/scene.ts`, `PlayScene`: the frame
+  session.ts hands the renderer, built without the GPU, with a particle system of its own) and
+  records the sounds /play's mixer would start. Every fourth frame it sends the same game as a 3.21
+  server would (protocol 34: serverdata, configstrings, "precache", then svc_frame, playerinfo and
+  packetentities culled to the eye's fat PVS, svc_sound, temp entities and muzzle flashes), at 3.21's
+  10 Hz, to `OriginalClient`, the port of id's client the demo lockstep holds to id's C float for
+  float, whose refdef_t is then what ref_gl would draw. Each client frame lands at lerp 1, so both
+  sides draw the game as it is, and the check compares the view (eye with view offset and bob,
+  angles with kick, field of view, screen blend, under water), every model (which, frame, skin,
+  turn, glow, fullbright, translucent, shells), sprites and the explosion models id's client adds,
+  brush models and their texture frame, the view weapon, dynamic lights (colour, radius), light
+  style values, the particles alive (count, colour) and the sounds started (name, channel, volume,
+  attenuation, where). Keys are `scene.*`. The wire numbers models and sounds itself (the
+  rerelease's lists pass 3.x's 256), maps pmtype_t, moves the view height into the view offset, and
+  leaves off the rerelease's own monster flashes; a temp entity the server's `writeTempEntity` has no
+  format for is `scene.wire.te<N>`.
 - Gates (`tests/fuzz.oracle.test.ts`): every repro in `tests/fuzz-cases/` no longer shows the
   difference on its `# key` line; the twelve-case corpus in `tests/fuzz-corpus/` (made once, with
   `FUZZ_UPDATE=corpus`, from seeds 1 to 12) shows no difference `tests/fuzz-baseline.json` does not
@@ -225,6 +242,21 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   SpawnDamage's choice: blood for SVF_MONSTER and clients, electric sparks for FL_MECHANICAL,
   TE_SPARKS or TE_BULLET_SPARKS otherwise, and for god mode and armor saves.
 - misc_deadsoldier could not be hurt or gibbed: `takedamage` and `misc_deadsoldier_die` ported.
+- The dedicated server's `writeTempEntity` wrote no fields for TE_SHOTGUN, TE_GREENBLOOD,
+  TE_MOREBLOOD, TE_BLASTER2 and the one-point effects (boss teleport, chainfist smoke, teleport,
+  dball goal, nuke blast), and wrote TE_ELECTRIC_SPARKS as a laser's sparks, so a client read the
+  rest of the packet wrong after any of them: fixed (found by the scene check's wire).
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, all open): items have no
+  glow (RF_GLOW) and the view weapon no minimum light (RF_MINLIGHT); explosions draw no models
+  (`objects/r_explode`, `objects/explode`, `objects/smoke`, which id's client adds for each blast);
+  buttons never show their lit texture (a brush model's frame); the eye has no view offset, bob or
+  kick and the weapon no bob; no screen blend (pickup and damage flashes); dynamic lights
+  missing (id's explosion and muzzle-flash lights), extra or the wrong size and colour (/play's
+  entity lights are its own table, not cl_fx.c's); particles too few and the wrong colour (no rocket, grenade or blaster
+  trails); sounds: footsteps and landing (entity events), monster gunfire (muzzleflash2), ricochets
+  and explosions missing, `weapons/lashit.wav` misspelt `lasthit.wav`, /play playing `world/spark1.wav`
+  and `weapons/tink1.wav` where id's client plays `world/ric1`-`3` and `world/spark5`-`7`, the
+  blaster on channel 0 where id's is CHAN_WEAPON.
 - Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
   /play's effects are not id's (`display.*`: blood 24 dark red particles where id draws 60, sparks
   yellow, explosions without particles, splash colours wrong; /watch's `ClientEffects` is the

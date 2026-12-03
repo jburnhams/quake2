@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { MASK_PLAYERSOLID, MASK_SHOT, type Vec3 } from '@quake2ts/shared';
 import type { Entity } from '@quake2ts/game';
 import { compareRuns, type CompareOptions, type Difference } from './compare';
+import { SceneCheck } from './scene';
 import { displayDifferences } from './display';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 import { routeCommand, routeCommands } from './route';
@@ -258,15 +259,19 @@ export interface CaseResult {
 }
 
 /** Runs a case through both games and compares them. `tag` keeps parallel runs' files apart. */
-export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptions & { display?: boolean } = { game: true, events: true, display: true }): CaseResult {
+export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptions & { display?: boolean; scene?: boolean } = { game: true, events: true, display: true, scene: true }): CaseResult {
   mkdirSync(FUZZ_DIR, { recursive: true });
   const route = join(FUZZ_DIR, `${tag}.txt`);
   writeFileSync(route, caseText(fc));
   const opts: RunOptions = { route, god: fc.god, hunt: fc.hunt, nomonsters: fc.nomonsters, start: fc.start, tag };
   const c = runRerelease(fc.map, fc.lines.length, opts);
   let ts: Run;
+  let scene: SceneCheck | undefined;
   try {
-    ts = runTsGame(fc.map, fc.lines.length, opts);
+    ts = runTsGame(fc.map, fc.lines.length, {
+      ...opts,
+      observe: compare.scene ? (game, t) => (scene ??= new SceneCheck(game)).tick(t, game.events) : undefined,
+    });
   } catch (e) {
     // the TS game threw: a difference at the tick it threw on
     const tick = (e as { tick?: number }).tick ?? 0;
@@ -274,11 +279,12 @@ export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptio
   }
   const differences = compareRuns(c, ts, { ...compare, limit: compare.limit ?? 40 });
   if (compare.display) differences.push(...displayDifferences(c));
+  if (scene) differences.push(...scene.differences());
   return { c, ts, differences: differences.sort((a, b) => a.tick - b.tick) };
 }
 
 /** Whether a case still shows the difference `key`. */
-const SHRINK_COMPARE = { game: true, events: true, display: true, limit: 100_000, firstOnly: true };
+const SHRINK_COMPARE = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
 const shows = (fc: FuzzCase, key: string, tag: string) => runCase(fc, tag, SHRINK_COMPARE).differences.some((d) => d.key === key);
 
 /** A quiet tick: no movement, buttons or commands, the view held where the line had it. */

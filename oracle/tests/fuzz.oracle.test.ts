@@ -31,7 +31,7 @@ const BASELINE = join(__dirname, 'fuzz-baseline.json');
 const CORPUS_CASES = 12;
 const CORPUS_TICKS = 600;
 
-const everything = { game: true, events: true, display: true, limit: 100_000, firstOnly: true };
+const everything = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
 
 describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
   const repros = existsSync(CASES_DIR) ? readdirSync(CASES_DIR).filter((f) => f.endsWith('.txt')).sort() : [];
