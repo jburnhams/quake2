@@ -264,11 +264,15 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   where SV_Multicast would (`multicastReaches`: PVS or PHS from where it started). All `display.*`
   and the effects' `scene.*` keys are gone from the baseline; explosions drawn without
   RF_FULLBRIGHT are the renderer flags' item below.
-- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): items have no
-  glow (RF_GLOW), explosions are not fullbright (RF_FULLBRIGHT) and the view weapon has no minimum
-  light (RF_MINLIGHT); buttons never show their lit texture (a brush model's frame); the eye has no
+- Renderer flags: items had no glow (RF_GLOW), explosions were not fullbright (RF_FULLBRIGHT), the
+  view weapon had no minimum light (RF_MINLIGHT) and buttons never showed their lit texture (a
+  brush model's frame). Fixed 2026-12-03: `RenderableMd2.flags` carries the entity's renderfx (and
+  RF_TRANSLUCENT for the BFG ball, plasma and spheres), both backends shade it as R_DrawAliasModel
+  (`aliasModelLight`), `animatedFrame` steps EF_ANIM models, and a brush model's frame picks its
+  animated texture as R_TextureAnimation does. The `flags.*` and `scene.brush.frame` keys are gone.
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): the eye has no
   view offset, bob or kick and the weapon no bob; no screen blend (pickup and damage flashes);
-  lasers and beams are not drawn.
+  lasers and beams are not drawn; colour shells are not drawn.
 - Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
   svc_damage indicators (`event.missing.uc svc25`); sound channels and
   positioned_sound for speakers and doors; item water type; weapon pickup auto-switch; HUD stats

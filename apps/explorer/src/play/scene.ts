@@ -278,6 +278,7 @@ export class PlayScene {
         frame: entity.frame,
         skin: entity.skin,
         effects: entity.effects,
+        renderfx: entity.renderfx,
         ...(entity.modelindex ? this.frameLerp.sample(entity.index, entity.modelindex, entity.frame ?? 0, nowMs) : {}),
       };
       if (entity === player) viewer = source;
@@ -327,7 +328,7 @@ export class PlayScene {
     const frame: SceneFrame = {
       view: { origin, angles, fov: 90, blend: [0, 0, 0, 0] },
       entities: drawn,
-      brushModels: brushModelsFromEntities(entities, modelName),
+      brushModels: brushModelsFromEntities(entities, modelName, timeSeconds),
       dlights: this.added.lights,
       particles: this.added.particles,
       lightStyles,
@@ -352,6 +353,7 @@ export class PlayScene {
       blend: { frame0: clamp(e.oldframe), frame1: clamp(e.frame), lerp: 1 - e.backlerp },
       transform: aliasModelTransform(vec(e.origin), vec(e.angles)),
       skin: (model.skins[e.skinnum] ?? model.skins[0])?.name,
+      ...(e.flags ? { flags: e.flags } : {}),
       ...(e.flags & RF_TRANSLUCENT ? { alpha: e.alpha } : {}),
     };
   }

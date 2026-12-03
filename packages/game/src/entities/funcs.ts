@@ -1,4 +1,5 @@
 import { angleVectors, distance, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, addVec3, Vec3, dotVec3 } from '@quake2ts/shared';
+import { EntityEffects } from './enums.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entity.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import { EntitySystem } from './system.js';
@@ -142,9 +143,6 @@ const SPAWNFLAG_DOOR_ANIMATED = 16;
 const SPAWNFLAG_DOOR_TOGGLE = 32;
 const SPAWNFLAG_DOOR_ANIMATED_FAST = 64;
 
-// Effects constants from q_shared.h/g_local.h
-const EF_ANIM_ALL = 4;
-const EF_ANIM_ALLFAST = 8;
 
 // Local definition to handle legacy string sounds if needed, but should align with Entity definition
 interface MoveInfo {
@@ -1110,10 +1108,10 @@ export const func_wall: SpawnFunction = (entity, context) => {
     // entity.model is set by spawn system
 
     if (entity.spawnflags & SPAWNFLAG_WALL_ANIMATED) {
-        entity.effects |= EF_ANIM_ALL;
+        entity.effects |= EntityEffects.AnimAll;
     }
     if (entity.spawnflags & SPAWNFLAG_WALL_ANIMATED_FAST) {
-        entity.effects |= EF_ANIM_ALLFAST;
+        entity.effects |= EntityEffects.AnimAllFast;
     }
 
     // Just a wall

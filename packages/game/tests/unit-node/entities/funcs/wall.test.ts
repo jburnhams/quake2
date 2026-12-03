@@ -9,8 +9,8 @@ const SPAWNFLAG_WALL_TOGGLE = 2;
 const SPAWNFLAG_WALL_START_ON = 4;
 const SPAWNFLAG_WALL_ANIMATED = 8;
 const SPAWNFLAG_WALL_ANIMATED_FAST = 16;
-const EF_ANIM_ALL = 4;
-const EF_ANIM_ALLFAST = 8;
+const EF_ANIM_ALL = 0x1000; // q_shared.h
+const EF_ANIM_ALLFAST = 0x2000;
 
 describe('func_wall', () => {
     let context: any;
