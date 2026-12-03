@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { MASK_PLAYERSOLID, CONTENTS_SOLID, MZ_BLASTER, TempEntity, angleVectors, type Vec3 } from '@quake2ts/shared';
 import { MulticastType, Solid } from '@quake2ts/game';
-import { LocalHost } from '../../src/localHost.js';
+import { LocalHost, tokenizeCommand } from '../../src/localHost.js';
 
 const buf = readFileSync(resolve(__dirname, '../../../../pak.pak'));
 const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -53,6 +53,21 @@ describe('LocalHost: map demo1', () => {
     expect(client.inventory.ownedWeapons.has('shotgun' as never)).toBe(true);
     // a new weapon is switched to (G_CheckAutoSwitch)
     expect(client.newWeapon).toBe('shotgun');
+  });
+
+  it('a quoted item name is one word, and weaplast goes back after a switch', () => {
+    host.command('give "Super Shotgun"');
+    const client = host.player!.client!;
+    expect(client.inventory.ownedWeapons.has('supershotgun' as never)).toBe(true);
+    host.run(1, {}); // the blaster goes down and the super shotgun comes up
+    expect(client.inventory.currentWeapon).toBe('supershotgun');
+    host.command('weaplast');
+    expect(client.newWeapon).toBe('blaster');
+  });
+
+  it('tokenizeCommand: quotes group words, // ends the line', () => {
+    expect(tokenizeCommand('  use  "Super Shotgun" // comment')).toEqual(['use', 'Super Shotgun']);
+    expect(tokenizeCommand('')).toEqual([]);
   });
 
   it('the player comes to rest on the floor and stays out of solid', () => {

@@ -155,7 +155,8 @@ export class LocalHost {
    * ClientCommand as the server hands a client's string command to it (`use shotgun`, `invnext`).
    */
   command(line: string): void {
-    const words = line.trim().split(/\s+/);
+    const words = tokenizeCommand(line);
+    if (!words.length) return;
     const [cmd, ...args] = words;
     if (cmd === 'map') {
       if (!args[0]) throw new Error('usage: map <mapname>');
@@ -448,4 +449,27 @@ export class LocalHost {
     const p = this.player;
     return p ? { x: p.origin.x, y: p.origin.y, z: p.origin.z + p.mins.z } : undefined;
   }
+}
+
+/**
+ * Cmd_TokenizeString / COM_Parse: words split on whitespace, a quoted string is one word (without
+ * its quotes), and `//` ends the line.
+ */
+export function tokenizeCommand(line: string): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    while (i < line.length && line.charCodeAt(i) <= 32) i++;
+    if (i >= line.length || line.startsWith('//', i)) break;
+    if (line[i] === '"') {
+      const end = line.indexOf('"', i + 1);
+      words.push(line.slice(i + 1, end < 0 ? line.length : end));
+      i = end < 0 ? line.length : end + 1;
+      continue;
+    }
+    const start = i;
+    while (i < line.length && line.charCodeAt(i) > 32) i++;
+    words.push(line.slice(start, i));
+  }
+  return words;
 }
