@@ -294,6 +294,10 @@ export function createTestContext(options?: {
     sound: vi.fn((ent: Entity, chan: number, sound: string, vol: number, attn: number, timeofs: number) => {
       engine.sound(ent, chan, sound, vol, attn, timeofs);
     }),
+    // gi.positioned_sound: the mock has no positioned sound, so it plays on the entity
+    positionedSound: vi.fn((_origin: Vec3, ent: Entity, chan: number, sound: string, vol: number, attn: number, timeofs: number) => {
+      engine.sound(ent, chan, sound, vol, attn, timeofs);
+    }),
     soundIndex: vi.fn((sound: string) => engine.soundIndex(sound)),
     imageIndex: vi.fn((_image: string) => 0),
     useTargets: vi.fn((entity: Entity, activator: Entity | null) => {
