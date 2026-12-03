@@ -1,0 +1,273 @@
+/**
+ * Things that blow up, ported whole from the rerelease g_misc.cpp: func_explosive (a brush that
+ * breaks into debris, with a radius explosion if it has dmg) and misc_explobox (the barrel, which
+ * steps, can be pushed, burns for 750 ms when shot and then explodes, at once for a big hit).
+ */
+import { ServerCommand, TempEntity } from '@quake2ts/shared';
+import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
+import { M_walkmove, vectoyaw } from '../ai/m_move.js';
+import { DamageFlags } from '../combat/damageFlags.js';
+import { DamageMod } from '../combat/damageMods.js';
+import { T_RadiusDamage } from '../combat/radius.js';
+import { fscale, fsub, flength } from '../fvec.js';
+import { MulticastType } from '../imports.js';
+import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from './entity.js';
+import { EntityEffects } from './enums.js';
+import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
+import type { SpawnFunction, SpawnRegistry } from './spawn.js';
+import type { EntitySystem } from './system.js';
+import { becomeExplosion1 } from './train.js';
+
+const f = Math.fround;
+
+const CHAN_AUTO = 0;
+const ATTN_NORM = 1;
+
+/** EF_BARREL_EXPLODING is bit 35 of the rerelease's 64-bit effects, added arithmetically. */
+const EF_BARREL_EXPLODING = 2 ** 35;
+
+const SPAWNFLAGS_EXPLOSIVE_TRIGGER_SPAWN = 1;
+const SPAWNFLAGS_EXPLOSIVE_ANIMATED = 2;
+const SPAWNFLAGS_EXPLOSIVE_ANIMATED_FAST = 4;
+const SPAWNFLAGS_EXPLOSIVE_INACTIVE = 8;
+const SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE = 16;
+
+/** BecomeExplosion2: the smaller, grounded explosion. */
+function becomeExplosion2(self: Entity, sys: EntitySystem): void {
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION2, self.origin);
+  sys.free(self);
+}
+
+/** The sound func_explosive plays as it breaks, by name (noise_index holds its index). */
+const explosiveNoise = new WeakMap<Entity, string>();
+
+function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker: Entity | null, sys: EntitySystem): void {
+  self.takedamage = false;
+
+  if (self.dmg) T_RadiusDamage(self, attacker, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.EXPLOSIVE, sys);
+
+  // velocity = (inflictor origin - origin), normalized in place, times 150
+  const v = fsub((inflictor ?? self).origin, self.origin);
+  const len = flength(v);
+  self.velocity = fscale(len ? fscale(v, f(1 / len)) : v, 150);
+
+  const mass = self.mass || 75;
+
+  // big chunks
+  if (mass >= 100) {
+    const count = Math.min(Math.trunc(mass / 100), 8);
+    ThrowGibs(self, 1, [{ count, name: 'models/objects/debris1/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+  }
+
+  // small chunks
+  const count = Math.min(Math.trunc(mass / 25), 16);
+  ThrowGibs(self, 2, [{ count, name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+
+  // PMM - if we're part of a train, clean ourselves out of it
+  if (self.flags & EntityFlags.TeamSlave && self.teammaster?.inUse) {
+    for (let master: Entity | null = self.teammaster; master; master = master.teamchain) {
+      if (master.teamchain === self) {
+        master.teamchain = self.teamchain;
+        break;
+      }
+    }
+  }
+
+  sys.useTargets(self, attacker);
+
+  self.origin = { x: f(f(self.absmin.x + self.absmax.x) * 0.5), y: f(f(self.absmin.y + self.absmax.y) * 0.5), z: f(f(self.absmin.z + self.absmax.z) * 0.5) };
+
+  // gi.positioned_sound at the origin: the port's engine has no positioned sound, so it plays on the entity.
+  const noise = explosiveNoise.get(self);
+  if (self.noise_index && noise) sys.sound(self, CHAN_AUTO, noise, 1, ATTN_NORM, 0);
+
+  if (self.dmg) becomeExplosion1(self, sys);
+  else sys.free(self);
+}
+
+export const SP_func_explosive: SpawnFunction = (self, context) => {
+  const sys = context.entities;
+  if (sys.deathmatch) {
+    // auto-remove for deathmatch
+    sys.free(self);
+    return;
+  }
+
+  self.movetype = MoveType.Push;
+
+  sys.modelIndex('models/objects/debris1/tris.md2');
+  sys.modelIndex('models/objects/debris2/tris.md2');
+
+  if (self.model) sys.setModel(self, self.model);
+
+  const explode = (e: Entity, inflictor: Entity | null, attacker: Entity | null) => func_explosive_explode(e, inflictor, attacker, sys);
+  // Paril: pass activator to explode as attacker
+  const func_explosive_use = (e: Entity, _other: Entity | null, activator?: Entity | null) => explode(e, e, activator ?? null);
+  // func_explosive_spawn
+  const func_explosive_spawn = (e: Entity) => {
+    e.solid = Solid.Bsp;
+    e.svflags &= ~ServerFlags.NoClient;
+    e.use = undefined;
+    sys.linkentity(e);
+    sys.killBox(e);
+  };
+  // PGM: func_explosive_activate
+  const func_explosive_activate = (e: Entity, other: Entity | null, activator?: Entity | null) => {
+    let approved = false;
+    // PMM - looked like target and targetname were flipped here
+    if (other?.target && other.target === e.targetname) approved = true;
+    if (!approved && activator?.target && activator.target === e.targetname) approved = true;
+    if (!approved) return;
+    e.use = func_explosive_use;
+    if (!e.health) e.health = 100;
+    e.die = (d, inflictor, attacker) => explode(d, inflictor, attacker);
+    e.takedamage = true;
+  };
+
+  if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_TRIGGER_SPAWN) {
+    self.svflags |= ServerFlags.NoClient;
+    self.solid = Solid.Not;
+    self.use = func_explosive_spawn;
+  } else if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_INACTIVE) {
+    self.solid = Solid.Bsp;
+    if (self.targetname) self.use = func_explosive_activate;
+  } else {
+    self.solid = Solid.Bsp;
+    if (self.targetname) self.use = func_explosive_use;
+  }
+
+  if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ANIMATED) self.effects |= EntityEffects.AnimAll;
+  if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ANIMATED_FAST) self.effects |= EntityEffects.AnimAllFast;
+
+  // PGM
+  if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE || (self.use !== func_explosive_use && self.use !== func_explosive_activate)) {
+    if (!self.health) self.health = 100;
+    self.die = (d, inflictor, attacker) => explode(d, inflictor, attacker);
+    self.takedamage = true;
+  }
+
+  if (self.sounds) {
+    if (self.sounds === 1) {
+      explosiveNoise.set(self, 'world/brkglas.wav');
+      self.noise_index = sys.soundIndex('world/brkglas.wav');
+    } else context.warn?.(`${self.classname}: invalid "sounds" ${self.sounds}`);
+  }
+
+  sys.linkentity(self);
+};
+
+//
+// misc_explobox
+//
+
+function barrel_explode(self: Entity, sys: EntitySystem): void {
+  self.takedamage = false;
+  T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.BARREL, sys);
+  ThrowGibs(self, f(f(f(1.5) * self.dmg) / 200), [
+    { count: 2, name: 'models/objects/debris1/tris.md2', type: GIB_METALLIC | GIB_DEBRIS },
+    { count: 4, name: 'models/objects/debris3/tris.md2', type: GIB_METALLIC | GIB_DEBRIS },
+    { count: 8, name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS },
+  ], sys);
+  if (self.groundentity) becomeExplosion2(self, sys);
+  else becomeExplosion1(self, sys);
+}
+
+const barrelExplodeThinks = new WeakSet<object>();
+const barrelBurnThinks = new WeakSet<object>();
+
+function barrel_burn(self: Entity, sys: EntitySystem): void {
+  if (sys.timeSeconds >= self.timestamp) self.think = barrelExplodeThink(sys);
+  self.effects += self.effects % 2 ** 36 >= EF_BARREL_EXPLODING ? 0 : EF_BARREL_EXPLODING;
+  self.sound = sys.soundIndex('weapons/bfg__l1a.wav');
+  self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+}
+
+function barrelExplodeThink(sys: EntitySystem) {
+  const think = (e: Entity) => barrel_explode(e, sys);
+  barrelExplodeThinks.add(think);
+  return think;
+}
+
+function barrelBurnThink(sys: EntitySystem) {
+  const think = (e: Entity) => barrel_burn(e, sys);
+  barrelBurnThinks.add(think);
+  return think;
+}
+
+function barrel_delay(self: Entity, attacker: Entity | null, damage: number, sys: EntitySystem): void {
+  // allow "dead" barrels waiting to explode to still receive knockback
+  if (self.think && (barrelBurnThinks.has(self.think) || barrelExplodeThinks.has(self.think))) return;
+
+  // allow big booms to immediately blow up barrels (rockets, rail, other explosions) because it feels good and powerful
+  if (damage >= 90) {
+    self.think = barrelExplodeThink(sys);
+    self.activator = attacker;
+  } else {
+    self.timestamp = sys.timeSeconds + 0.75;
+    self.think = barrelBurnThink(sys);
+    self.activator = attacker;
+  }
+}
+
+export const SP_misc_explobox: SpawnFunction = (self, context) => {
+  const sys = context.entities;
+  if (sys.deathmatch) {
+    // auto-remove for deathmatch
+    sys.free(self);
+    return;
+  }
+
+  sys.modelIndex('models/objects/debris1/tris.md2');
+  sys.modelIndex('models/objects/debris2/tris.md2');
+  sys.modelIndex('models/objects/debris3/tris.md2');
+  sys.soundIndex('weapons/bfg__l1a.wav');
+
+  self.solid = Solid.BoundingBox;
+  self.movetype = MoveType.Step;
+
+  self.model = 'models/objects/barrels/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+  self.mins = { x: -16, y: -16, z: 0 };
+  self.maxs = { x: 16, y: 16, z: 40 };
+
+  if (!self.mass) self.mass = 50;
+  if (!self.health) self.health = 10;
+  if (!self.dmg) self.dmg = 150;
+
+  self.die = (e, _inflictor, attacker, damage) => barrel_delay(e, attacker, damage, sys);
+  self.takedamage = true;
+  // (FL_TRAP is bit 32 of the rerelease's 64-bit flags, past the port's 32)
+
+  // barrel_touch: something on the ground that walks into it pushes it
+  self.touch = (barrel, other, _plane, _surf, otherTouchingSelf) => {
+    if (!other || !other.groundentity || other.groundentity === barrel) return;
+    else if (!otherTouchingSelf) return;
+    const ratio = f(other.mass / barrel.mass);
+    const v = fsub(barrel.origin, other.origin);
+    M_walkmove(barrel, vectoyaw(v), f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025)), sys);
+  };
+
+  // PGM - change so barrels will think and hence, blow up
+  const barrelThink = (barrel: Entity) => {
+    // the think needs to be first since later stuff may override.
+    barrel.think = barrelThink;
+    barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+    M_CatagorizePosition(barrel, barrel.origin, sys);
+    barrel.flags |= EntityFlags.ImmuneSlime;
+    barrel.air_finished = sys.timeSeconds + 100;
+    M_WorldEffects(barrel, sys);
+  };
+  // barrel_start
+  self.think = (barrel) => {
+    M_droptofloor(barrel, sys);
+    barrel.think = barrelThink;
+    barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+  };
+  self.nextthink = sys.timeSeconds + 0.05;
+  sys.linkentity(self);
+};
+
+export function registerExplosiveSpawns(registry: SpawnRegistry): void {
+  registry.register('func_explosive', SP_func_explosive);
+  registry.register('misc_explobox', SP_misc_explobox);
+}

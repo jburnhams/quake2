@@ -1,0 +1,65 @@
+/**
+ * q_vec3.h's vec3_t arithmetic in float: each operation rounds to float as the C's does, so ports
+ * that feed positions, aims and damage from these stay in step with the rerelease.
+ */
+import type { Vec3 } from '@quake2ts/shared';
+
+const f = Math.fround;
+
+export const fadd = (a: Vec3, b: Vec3): Vec3 => ({ x: f(a.x + b.x), y: f(a.y + b.y), z: f(a.z + b.z) });
+export const fsub = (a: Vec3, b: Vec3): Vec3 => ({ x: f(a.x - b.x), y: f(a.y - b.y), z: f(a.z - b.z) });
+export const fscale = (a: Vec3, s: number): Vec3 => ({ x: f(a.x * s), y: f(a.y * s), z: f(a.z * s) });
+/** a + b * s, as `a + (b * s)`. */
+export const fma3 = (a: Vec3, b: Vec3, s: number): Vec3 => fadd(a, fscale(b, s));
+export const fdot = (a: Vec3, b: Vec3): number => f(f(f(a.x * b.x) + f(a.y * b.y)) + f(a.z * b.z));
+export const flength = (a: Vec3): number => f(Math.sqrt(fdot(a, a)));
+/** vec3_t::normalized: times the float reciprocal of the length; a zero vector stays as it is. */
+export function fnormalized(a: Vec3): Vec3 {
+  const len = flength(a);
+  return len ? fscale(a, f(1 / len)) : { ...a };
+}
+
+const RAD_PER_DEG = f(f(f(Math.PI) * 2) / 360);
+const DEG_PER_RAD = f(180 / f(Math.PI));
+
+/** AngleVectors in float (sinf and cosf of the float angle). */
+export function fAngleVectors(angles: Vec3): { forward: Vec3; right: Vec3; up: Vec3 } {
+  let a = f(angles.y * RAD_PER_DEG);
+  const sy = f(Math.sin(a));
+  const cy = f(Math.cos(a));
+  a = f(angles.x * RAD_PER_DEG);
+  const sp = f(Math.sin(a));
+  const cp = f(Math.cos(a));
+  a = f(angles.z * RAD_PER_DEG);
+  const sr = f(Math.sin(a));
+  const cr = f(Math.cos(a));
+  const srsp = f(f(-sr) * sp);
+  const crsp = f(cr * sp);
+  return {
+    forward: { x: f(cp * cy), y: f(cp * sy), z: -sp },
+    right: { x: f(f(srsp * cy) + f(f(-cr) * f(-sy))), y: f(f(srsp * sy) + f(f(-cr) * cy)), z: f(f(-sr) * cp) },
+    up: { x: f(f(crsp * cy) + f(f(-sr) * f(-sy))), y: f(f(crsp * sy) + f(f(-sr) * cy)), z: f(cr * cp) },
+  };
+}
+
+/** vectoangles (q_vec3.h): the double atan2s, stored as float. */
+export function fvectoangles(v: Vec3): Vec3 {
+  if (v.y === 0 && v.x === 0) return { x: v.z > 0 ? -90 : -270, y: 0, z: 0 };
+  let yaw: number;
+  if (v.x) yaw = f(Math.atan2(v.y, v.x) * DEG_PER_RAD);
+  else yaw = v.y > 0 ? 90 : 270;
+  if (yaw < 0) yaw = f(yaw + 360);
+  const forward = f(Math.sqrt(f(f(v.x * v.x) + f(v.y * v.y))));
+  let pitch = f(Math.atan2(v.z, forward) * DEG_PER_RAD);
+  if (pitch < 0) pitch = f(pitch + 360);
+  return { x: -pitch, y: yaw, z: 0 };
+}
+
+const STOP_EPSILON = f(0.1);
+
+/** The rerelease's ClipVelocity: the velocity reflected off the plane, scaled by overbounce - 1. */
+export function fClipVelocity(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
+  const dot = fdot(v, normal);
+  const out = fscale(fadd(v, fscale(normal, f(-2 * dot))), f(overbounce - 1));
+  return fdot(out, out) < f(STOP_EPSILON * STOP_EPSILON) ? { x: 0, y: 0, z: 0 } : out;
+}

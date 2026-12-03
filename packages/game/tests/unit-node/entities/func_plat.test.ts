@@ -3,6 +3,7 @@ import { registerFuncSpawns } from '../../../src/entities/funcs.js';
 import { createTestContext, createEntity } from '@quake2ts/test-utils';
 import { MoveType, Solid } from '../../../src/entities/entity.js';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
+import { moveinfo } from '../../../src/entities/movers.js';
 
 describe('func_plat', () => {
   it('should register func_plat', () => {
@@ -30,7 +31,7 @@ describe('func_plat', () => {
 
     expect(entity.solid).toBe(Solid.Bsp);
     expect(entity.movetype).toBe(MoveType.Push);
-    expect(entity.blocked).toBeDefined();
+    expect(moveinfo(entity).blocked).toBeDefined(); // the rerelease's moveinfo.blocked
     expect(entity.use).toBeDefined();
 
     expect(entity.pos1).toBeDefined();

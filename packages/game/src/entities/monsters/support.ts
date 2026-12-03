@@ -15,15 +15,19 @@ import {
   RenderFx,
   ServerCommand,
   angleVectors,
+  closestPointToBox,
+  normalizeVec3,
   type Vec3,
 } from '@quake2ts/shared';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
+import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { FoundTarget } from '../../ai/g_ai.js';
 import { AIFlags, AttackState } from '../../ai/constants.js';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
-import { createBlasterBolt } from '../projectiles.js';
+import { createBlasterBolt, fire_grenade, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
 
 /** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
@@ -108,24 +112,39 @@ export function monster_fire_blaster(
   monster_muzzleflash(self, start, flashtype, sys);
 }
 
+export function monster_fire_grenade(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, flashtype: number, right_adjust: number, up_adjust: number,
+  sys: EntitySystem,
+): void {
+  fire_grenade(self, start, aimdir, damage, speed, 2.5, Math.fround(damage + 40), right_adjust, up_adjust, true, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, sys: EntitySystem): void {
+  fire_rocket(self, start, dir, damage, speed, damage + 20, damage, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
 /** M_ProjectFlashSource: G_ProjectSource with the offset scaled by the model's scale. */
 export function M_ProjectFlashSource(self: Entity, offset: Vec3, forward: Vec3, right: Vec3): Vec3 {
-  const s = self.scale || 1;
-  const o = self.scale ? { x: offset.x * s, y: offset.y * s, z: offset.z * s } : offset;
+  // G_ProjectSource in float: ((point + forward * d[0]) + right * d[1]) + {0, 0, d[2]}
+  const f = Math.fround;
+  const o = self.scale ? { x: f(offset.x * self.scale), y: f(offset.y * self.scale), z: f(offset.z * self.scale) } : offset;
   return {
-    x: self.origin.x + forward.x * o.x + right.x * o.y,
-    y: self.origin.y + forward.y * o.x + right.y * o.y,
-    z: self.origin.z + forward.z * o.x + right.z * o.y + o.z,
+    x: f(f(self.origin.x + f(forward.x * o.x)) + f(right.x * o.y)),
+    y: f(f(self.origin.y + f(forward.y * o.x)) + f(right.y * o.y)),
+    z: f(f(f(self.origin.z + f(forward.z * o.x)) + f(right.z * o.y)) + o.z),
   };
 }
 
 /** [Paril-KEX] M_CheckClearShot: might shots fired from this offset be blocked? */
-export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem): boolean {
+export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem, out?: { start?: Vec3 }): boolean {
   const enemy = self.enemy;
   if (!enemy) return false;
 
   const { forward: f, right: r } = angleVectors({ x: self.angles.x, y: self.ideal_yaw, z: 0 });
   const start = M_ProjectFlashSource(self, offset, f, r);
+  if (out) out.start = start;
   const mi = self.monsterinfo;
   const isBlind = mi.attack_state === AttackState.Blind || !!(mi.aiflags & (AIFlags.ManualSteering | AIFlags.LostSight));
   const mask = MASK_PROJECTILE & ~CONTENTS_DEADMONSTER;
@@ -448,4 +467,72 @@ export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: Ent
   for (const gib of gibs) {
     for (let i = 0; i < (gib.count ?? 1); i++) ThrowGib(self, gib.name, damage, gib.type ?? GIB_NONE, (gib.scale ?? 1) * (self.scale || 1), sys);
   }
+}
+
+/** fire_hit (g_weapon.cpp): a melee blow at the enemy, if it is in reach. */
+export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number, sys: EntitySystem): boolean {
+  const enemy = self.enemy!;
+  const aim = { ...aimIn };
+  // see if enemy is in range
+  const range = distanceBetweenBoxes(enemy.absmin, enemy.absmax, self.absmin, self.absmax);
+  if (range > aim.x) return false;
+
+  if (!(aim.y > self.mins.x && aim.y < self.maxs.x)) {
+    // this is a side hit so adjust the "right" value out to the edge of their bbox
+    aim.y = aim.y < 0 ? enemy.mins.x : enemy.maxs.x;
+  }
+
+  let point = closestPointToBox(self.origin, enemy.absmin, enemy.absmax);
+
+  // check that we can hit the point on the bbox
+  let tr = sys.trace(self.origin, null, null, point, self, MASK_PROJECTILE);
+  let hitEnt = tr.ent ?? sys.world;
+  if (tr.fraction < 1) {
+    if (!hitEnt.takedamage) return false;
+    // if it will hit any client/monster then hit the one we wanted to hit
+    if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
+  }
+
+  // check that we can hit the player from the point
+  tr = sys.trace(point, null, null, enemy.origin, self, MASK_PROJECTILE);
+  hitEnt = tr.ent ?? sys.world;
+  if (tr.fraction < 1) {
+    if (!hitEnt.takedamage) return false;
+    if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
+  }
+
+  const { forward, right, up } = angleVectors(self.angles);
+  point = {
+    x: self.origin.x + forward.x * range + right.x * aim.y + up.x * aim.z,
+    y: self.origin.y + forward.y * range + right.y * aim.y + up.y * aim.z,
+    z: self.origin.z + forward.z * range + right.z * aim.y + up.z * aim.z,
+  };
+  const dir = { x: point.x - enemy.origin.x, y: point.y - enemy.origin.y, z: point.z - enemy.origin.z };
+
+  // do the damage
+  T_Damage(
+    hitEnt as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, point, { x: 0, y: 0, z: 0 }, damage,
+    Math.trunc(kick / 2), DamageFlags.NO_KNOCKBACK, DamageMod.HIT, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+  );
+
+  if (!(hitEnt.svflags & ServerFlags.Monster) && !hitEnt.client) return false;
+
+  // do our special form of knockback here
+  const v = normalizeVec3({
+    x: (enemy.absmin.x + enemy.absmax.x) * 0.5 - point.x,
+    y: (enemy.absmin.y + enemy.absmax.y) * 0.5 - point.y,
+    z: (enemy.absmin.z + enemy.absmax.z) * 0.5 - point.z,
+  });
+  enemy.velocity = { x: enemy.velocity.x + v.x * kick, y: enemy.velocity.y + v.y * kick, z: enemy.velocity.z + v.z * kick };
+  if (enemy.velocity.z > 0) enemy.groundentity = null;
+  return true;
+}
+
+function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
+  let d = 0;
+  for (const k of ['x', 'y', 'z'] as const) {
+    if (amax[k] < bmin[k]) d += (bmin[k] - amax[k]) ** 2;
+    else if (amin[k] > bmax[k]) d += (amin[k] - bmax[k]) ** 2;
+  }
+  return Math.sqrt(d);
 }

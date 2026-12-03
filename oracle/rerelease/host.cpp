@@ -31,6 +31,7 @@ extern "C" game_export_t *GetGameAPI(game_import_t *import);
 extern std::mt19937 mt_rand;
 extern "C" const char *rg_classname(const void *e);
 extern "C" void rg_damage(void *e, const float *dir, const float *off, int damage, int knockback, int dflags);
+extern "C" void rg_god(void *e);
 
 /* damage=1: the world hurts the player at these ticks, between ClientThink and RunFrame
  * (oracle/tests/rgame.ts DAMAGE_SCRIPT, the same list). */
@@ -670,6 +671,24 @@ static std::string without_monsters(const std::string &in) {
 	return out;
 }
 
+/* hunt=1: every monster_ block gets "hackflags" "1" (HACKFLAG_ATTACK_PLAYER, the rerelease's rtest
+ * flag), so each one goes for the player from its first frame and sees it through walls. */
+static std::string hunting(const std::string &in) {
+	std::string out;
+	size_t pos = 0;
+	while (pos < in.size()) {
+		size_t open = in.find('{', pos);
+		if (open == std::string::npos) break;
+		size_t close = in.find('}', open);
+		if (close == std::string::npos) break;
+		std::string block = in.substr(open, close + 1 - open);
+		if (block.find("\"classname\" \"monster_") != std::string::npos) block.insert(1, "\n\"hackflags\" \"1\"");
+		out += block + "\n";
+		pos = close + 1;
+	}
+	return out;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 4) {
 		fprintf(stderr, "usage: q2rgame <map.bsp> <mapname> <out.jsonl> [ticks=1200] [cvar=value...]\n");
@@ -695,6 +714,7 @@ int main(int argc, char **argv) {
 	PF_cvar("skill", "1", CVAR_LATCH);
 	bool nomonsters = false;
 	bool damage = false;
+	bool hunt = false;
 	std::vector<usercmd_t> route; // route=<file>: the usercmds to replay (oracle/tests/route.ts)
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
@@ -721,6 +741,10 @@ int main(int argc, char **argv) {
 		}
 		if (!strncmp(argv[i], "damage=", 7)) {
 			damage = atoi(eq + 1) != 0;
+			continue;
+		}
+		if (!strncmp(argv[i], "hunt=", 5)) {
+			hunt = atoi(eq + 1) != 0;
 			continue;
 		}
 		if (!strncmp(argv[i], "nomonsters=", 11)) {
@@ -818,6 +842,7 @@ int main(int argc, char **argv) {
 	// the player's are the only monster-free random draws (oracle/tests/rgame.ts RunOptions.nomonsters)
 	std::string entities = ws_entity_string();
 	if (nomonsters) entities = without_monsters(entities);
+	if (hunt) entities = hunting(entities);
 	ge->SpawnEntities(mapname, entities.c_str(), "");
 	// run two frames to allow everything to settle
 	ge->RunFrame(false);
@@ -833,6 +858,7 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	ge->ClientBegin(player);
+	if (hunt) rg_god(player);
 	dump_configstrings();
 
 	for (int tick = 0; tick < ticks; tick++) {

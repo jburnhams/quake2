@@ -12,6 +12,9 @@
  */
 import {
   CONTENTS_DEADMONSTER,
+  CONTENTS_MONSTER,
+  CONTENTS_PLAYER,
+  CONTENTS_PROJECTILE,
   boxLeafnums,
   headnodeForBox,
   pointContents,
@@ -23,6 +26,19 @@ import {
   type Vec3,
 } from '@quake2ts/shared';
 import { ServerFlags, Solid } from '@quake2ts/game';
+
+/**
+ * The rerelease server's contents for an entity's box: what it is, so a player's move passes
+ * through projectiles (the game touches them after the move, G_TouchProjectiles) and a trace
+ * without CONTENTS_PLAYER passes through players.
+ */
+function boxContents(ent: { svflags: number }): number {
+  if (ent.svflags & ServerFlags.DeadMonster) return CONTENTS_DEADMONSTER;
+  if (ent.svflags & ServerFlags.Monster) return CONTENTS_MONSTER;
+  if (ent.svflags & ServerFlags.Player) return CONTENTS_PLAYER;
+  if (ent.svflags & ServerFlags.Projectile) return CONTENTS_PROJECTILE;
+  return CONTENTS_MONSTER;
+}
 
 /** The fields sv_world.c reads and writes on an edict. Game entities satisfy it. */
 export interface WorldEntity {
@@ -237,7 +253,7 @@ export class World<E extends WorldEntity> {
       if (headnode === undefined) throw new Error(`Solid.Bsp entity ${ent.index} has modelindex ${ent.modelindex}, which is not a submodel`);
       return headnode;
     }
-    return headnodeForBox(this.model, ent.mins, ent.maxs);
+    return headnodeForBox(this.model, ent.mins, ent.maxs, boxContents(ent));
   }
 
   /** SV_PointContents: the world's contents at p, or'd with every solid entity there. */

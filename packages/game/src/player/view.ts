@@ -468,7 +468,8 @@ export function P_AssignClientSkinnum(ent: Entity): void {
   if (ent.modelindex !== MODELINDEX_PLAYER || !ent.client) return;
   const clientNum = ent.index - 1;
   const vwep = vwepIndex(ent.client.inventory.currentWeapon);
-  const viewheight = (ent.client.ps?.viewoffset.z ?? 0) + ent.viewheight;
+  // a float sum, as the C: 4.7e-8 + -2 rounds to -2 in a float, then truncates into the int8
+  const viewheight = Math.fround((ent.client.ps?.viewoffset.z ?? 0) + ent.viewheight);
   const team = 0; // (coop teams every player; team play is not ported)
   const poi = ent.deadflag ? 1 : 0;
   ent.skin = (clientNum & 0xff) | ((vwep & 0xff) << 8) | ((viewheight & 0xff) << 16) | ((team & 0xf) << 24) | ((poi & 0xf) << 28);

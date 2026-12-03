@@ -18,6 +18,7 @@ import { registerTargetSpawns } from './targets.js';
 import { registerTriggerSpawns } from './triggers/index.js';
 import { registerItemSpawns } from './items.js';
 import { registerFuncSpawns } from './funcs.js';
+import { registerExplosiveSpawns } from './explosive.js';
 import { registerPathSpawns } from './paths.js';
 import { registerLightSpawns } from './lights.js';
 import { registerMonsterSpawns } from './monsters/index.js';
@@ -69,13 +70,35 @@ function parseValue(type: FieldLookupEntry['type'], value: string): unknown {
   }
 }
 
+/** ED_LoadColor: "r g b [a]" (0..1 floats, or 0..255) packed as RGBA in an int32, else atoi. */
+function edLoadColor(value: string): number {
+  if (value.includes(' ')) {
+    const raw = [0, 0, 0, 1];
+    const tokens = value.trim().split(/\s+/);
+    let isFloat = true;
+    for (let i = 0; i < 4; i++) {
+      const token = tokens[i];
+      if (token) {
+        raw[i] = Math.fround(Number.parseFloat(token) || 0);
+        if (raw[i]! > 1) isFloat = false;
+      }
+    }
+    if (isFloat) for (let i = 0; i < 4; i++) raw[i] = Math.fround(raw[i]! * 255);
+    const c = raw.map((v) => Math.trunc(v) | 0);
+    return (c[3]! | (c[2]! << 8) | (c[1]! << 16) | (c[0]! << 24)) | 0;
+  }
+  return Number.parseInt(value, 10) | 0;
+}
+
 export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void {
   if ('angle' in values && !('angles' in values)) {
     entity.angles = { x: 0, y: Number.parseFloat(values.angle) || 0, z: 0 };
   }
 
   for (const [key, rawValue] of Object.entries(values)) {
-    if (key.startsWith('_')) {
+    if (key.startsWith('_') || key === 'rgba') {
+      // [Sam-KEX] _color (and the rgba field) set s.skinnum, for shadow lights
+      if (key === '_color' || key === 'rgba') entity.skin = edLoadColor(rawValue);
       continue;
     }
 
@@ -197,7 +220,9 @@ export function parseEntityLump(text: string): ParsedEntity[] {
         throw new Error('Malformed entity key/value pair');
       }
 
-      if (!keyToken.token.startsWith('_')) {
+      // keys with a leading underscore are comments for the map tools, except the rerelease's
+      // _color, which ED_ParseEntity keeps as a shadow light's colour
+      if (!keyToken.token.startsWith('_') || keyToken.token === '_color') {
         entity[keyToken.token] = valueToken.token;
       }
     }
@@ -496,6 +521,7 @@ export function registerDefaultSpawns(registry: SpawnRegistry, game?: any): void
     registerItemSpawns(game, registry);
   }
   registerFuncSpawns(registry);
+  registerExplosiveSpawns(registry);
   registerPathSpawns(registry);
   registerLightSpawns(registry);
   registerMonsterSpawns(registry);

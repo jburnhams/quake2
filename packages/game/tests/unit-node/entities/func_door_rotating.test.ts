@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { registerFuncSpawns, DoorState } from '../../../src/entities/funcs.js';
+import { registerFuncSpawns } from '../../../src/entities/funcs.js';
+import { moveinfo, STATE_BOTTOM, STATE_DOWN, STATE_TOP, STATE_UP } from '../../../src/entities/movers.js';
 import { Entity, MoveType, Solid } from '../../../src/entities/entity.js';
 import { createTestContext, createEntityFactory, spawnEntity } from '@quake2ts/test-utils';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
@@ -111,20 +112,14 @@ describe('func_door_rotating', () => {
 
     // Initially closed (pos1)
     expect(entity.angles).toEqual({ x: 0, y: 0, z: 0 });
-    expect(entity.state).toBe(DoorState.Closed);
+    expect(moveinfo(entity).state).toBe(STATE_BOTTOM);
 
-    // Use it
     const other = spawnEntity(context.entities, createEntityFactory({ number: 2 }));
     entity.use?.(entity, other, other);
 
-    // Should be opening
-    expect(entity.state).toBe(DoorState.Opening);
+    // door_go_up: turning towards pos2
+    expect(moveinfo(entity).state).toBe(STATE_UP);
     expect(entity.think).toBeDefined();
-
-    // Mock time passing to finish open
-    // We can't easily simulate physics/think loop here without full system
-    // But we can check if it scheduled a think
-    expect(context.entities.scheduleThink).toHaveBeenCalled();
   });
 
   it('should handle TOGGLE spawnflag', () => {
@@ -134,13 +129,13 @@ describe('func_door_rotating', () => {
     spawnFn?.(entity, context);
 
     entity.use?.(entity, null, null);
-    expect(entity.state).toBe(DoorState.Opening);
+    expect(moveinfo(entity).state).toBe(STATE_UP);
 
     // Force open state
-    entity.state = DoorState.Open;
+    moveinfo(entity).state = STATE_TOP;
     entity.angles = entity.pos2;
 
     entity.use?.(entity, null, null);
-    expect(entity.state).toBe(DoorState.Closing);
+    expect(moveinfo(entity).state).toBe(STATE_DOWN);
   });
 });

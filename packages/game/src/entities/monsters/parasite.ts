@@ -1,554 +1,686 @@
+/**
+ * The parasite, ported whole from the rerelease m_parasite.cpp: stand and fidget, walk and run,
+ * the proboscis (a tip fired at the enemy with PredictAim and a segment drawn back to the mouth,
+ * which sticks to what it hits and drains health, or sticks to a wall and makes the parasite pull
+ * itself free), jumps, pain and death. Every move, frame function and random draw is the C's, in
+ * the C's order.
+ */
+import { CONTENTS_DEADMONSTER, MASK_PROJECTILE, MASK_SOLID, RenderFx, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk } from '../../ai/g_ai.js';
+import { AIFlags } from '../../ai/constants.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  ZERO_VEC3,
-  lengthVec3,
-  scaleVec3,
-  addVec3,
-  vectorToAngles,
-  copyVec3,
-  ServerCommand,
-  TempEntity,
-  MASK_SHOT
-} from '@quake2ts/shared';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think
-} from '../../ai/index.js';
-import { DamageMod } from '../../combat/damageMods.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import type { EntitySystem } from '../system.js';
-import { T_Damage, Damageable } from '../../combat/damage.js';
+import { BlockedJumpResult, PredictAim, blocked_checkjump, blocked_checkplat, monster_jump_finished } from '../../ai/rogue.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckClearShot,
+  M_CheckGib,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  brandom,
+  monster_dead,
+  monster_footstep,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+const f = Math.fround;
 
-// Constants extracted from m_parasite.c
-const PARASITE_HEALTH = 175;
-const PARASITE_MASS = 250;
-const PARASITE_GIB_HEALTH = -50;
-const PARASITE_PAIN_DEBOUNCE = 3.0;
-const PARASITE_DRAIN_DAMAGE = 2;
-const PARASITE_DRAIN_DAMAGE_HIGH = 5;
-const PARASITE_MAX_DRAIN_DIST = 256;
-const PARASITE_FIDGET_CHANCE = 0.8;
-const PARASITE_ATTACK_ANGLE_LIMIT = 30;
+/** m_parasite.h: the frames this file names. */
+const FRAME = {
+  break01: 0, break19: 18, break31: 30, break32: 31, death101: 32, death107: 38, drain01: 39, drain04: 42, drain05: 43, drain06: 44,
+  drain12: 50, drain13: 51, drain14: 52, drain18: 56, pain101: 57, pain105: 61, pain111: 67, run01: 68, run02: 69, run03: 70,
+  run09: 76, stand01: 83, stand17: 99, stand18: 100, stand21: 103, stand22: 104, stand27: 109, stand28: 110, stand35: 117,
+  jump01: 118, jump08: 125,
+} as const;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const MODEL_SCALE = 1;
+
+const g_athena_parasite_miss_chance = f(0.1);
+const g_athena_parasite_proboscis_speed = 1250;
+const g_athena_parasite_proboscis_retract_modifier = 2;
+
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+
+const SPAWNFLAG_PARASITE_NOJUMPING = 8;
+
+const sound = {
+  pain1: 'parasite/parpain1.wav',
+  pain2: 'parasite/parpain2.wav',
+  die: 'parasite/pardeth1.wav',
+  launch: 'parasite/paratck1.wav',
+  impact: 'parasite/paratck2.wav',
+  suck: 'parasite/paratck3.wav',
+  reelin: 'parasite/paratck4.wav',
+  sight: 'parasite/parsght1.wav',
+  tap: 'parasite/paridle1.wav',
+  scratch: 'parasite/paridle2.wav',
+  search: 'parasite/parsrch1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = ((self: Entity, dist: number, sys: EntitySystem) => void) | null;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null, lerp_frame?: number): MonsterFrame =>
+  ({ ai, dist, think: think ?? null, ...(lerp_frame !== undefined ? { lerp_frame } : {}) }) as MonsterFrame;
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`parasite move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+
+const frameTime = (sys: EntitySystem) => f(sys.frameTimeSeconds || 0.025);
+
+function parasite_launch(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.launch, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+function parasite_reel_in(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.reelin, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+function parasite_sight(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
+function parasite_tap(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.tap, f(0.75), f(2.75), 0);
 }
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
+function parasite_scratch(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.scratch, f(0.75), f(2.75), 0);
 }
 
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let drain_move: MonsterMove;
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-let start_run_move: MonsterMove;
-let start_walk_move: MonsterMove;
-let start_fidget_move: MonsterMove;
-let fidget_move: MonsterMove;
-let end_fidget_move: MonsterMove;
+//
+// stand and fidget
+//
 
-// Sounds (indices to be resolved at spawn)
-let sound_pain1: number;
-let sound_pain2: number;
-let sound_die: number;
-let sound_launch: number;
-let sound_impact: number;
-let sound_suck: number;
-let sound_reelin: number;
-let sound_sight: number;
-let sound_tap: number;
-let sound_scratch: number;
-let sound_search: number;
+const parasite_move_start_fidget = move(FRAME.stand18, FRAME.stand21, ofDists(ai_stand, zeros(4)), (s, sys) => parasite_do_fidget(s, sys));
+const parasite_move_fidget = move(FRAME.stand22, FRAME.stand27, ofDists(ai_stand, zeros(6), { 0: parasite_scratch, 3: parasite_scratch }), (s, sys) =>
+  parasite_refidget(s, sys),
+);
+const parasite_move_end_fidget = move(FRAME.stand28, FRAME.stand35, ofDists(ai_stand, zeros(8), { 0: parasite_scratch }), (s, sys) => parasite_stand(s, sys));
 
-function parasite_launch(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'parasite/paratck1.wav', 1, 1, 0);
+function parasite_do_fidget(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, parasite_move_fidget, sys);
 }
 
-function parasite_reel_in(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'parasite/paratck4.wav', 1, 1, 0);
+function parasite_refidget(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() <= f(0.8)) M_SetAnimation(self, parasite_move_fidget, sys);
+  else M_SetAnimation(self, parasite_move_end_fidget, sys);
 }
 
-function parasite_sight(self: Entity, other: Entity): void {
-  // Sound handled in monsterinfo closure now
+function parasite_idle(self: Entity, sys: EntitySystem): void {
+  if (self.enemy) return;
+  M_SetAnimation(self, parasite_move_start_fidget, sys);
 }
 
-function parasite_tap(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'parasite/paridle1.wav', 1, 2, 0);
+const parasite_move_stand = move(
+  FRAME.stand01,
+  FRAME.stand17,
+  ofDists(ai_stand, zeros(17), { 2: parasite_tap, 4: parasite_tap, 8: parasite_tap, 10: parasite_tap, 14: parasite_tap, 16: parasite_tap }),
+  (s, sys) => parasite_stand(s, sys),
+);
+
+function parasite_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, parasite_move_stand, sys);
 }
 
-function parasite_scratch(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'parasite/paridle2.wav', 1, 2, 0);
+//
+// run and walk
+//
+
+const footsteps = { 2: monster_footstep, 3: monster_footstep, 5: monster_footstep, 6: monster_footstep };
+const parasite_move_run = move(FRAME.run03, FRAME.run09, ofDists(ai_run, [30, 30, 22, 19, 24, 28, 25], footsteps), null);
+const parasite_move_start_run = move(FRAME.run01, FRAME.run02, ofDists(ai_run, [0, 30]), (s, sys) => parasite_run(s, sys));
+
+function parasite_start_run(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, parasite_move_stand, sys);
+  else M_SetAnimation(self, parasite_move_start_run, sys);
 }
 
-function parasite_search(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'parasite/parsrch1.wav', 1, 2, 0);
+function parasite_run(self: Entity, sys: EntitySystem): void {
+  if (self.proboscus && self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, parasite_move_stand, sys);
+  else M_SetAnimation(self, parasite_move_run, sys);
 }
 
-// Fidget Logic
-function parasite_do_fidget(self: Entity): void {
-  self.monsterinfo.current_move = fidget_move;
+const parasite_move_walk = move(FRAME.run03, FRAME.run09, ofDists(ai_walk, [30, 30, 22, 19, 24, 28, 25], footsteps), (s, sys) => parasite_walk(s, sys));
+const parasite_move_start_walk = move(FRAME.run01, FRAME.run02, ofDists(ai_walk, [0, 30], { 1: (s, sys) => parasite_walk(s, sys) }), null);
+
+function parasite_start_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, parasite_move_start_walk, sys);
 }
 
-function parasite_refidget(self: Entity, context: EntitySystem): void {
-  if (context.rng.frandom() <= PARASITE_FIDGET_CHANCE) {
-    self.monsterinfo.current_move = fidget_move;
-  } else {
-    self.monsterinfo.current_move = end_fidget_move;
+function parasite_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, parasite_move_walk, sys);
+}
+
+//
+// the proboscis
+//
+
+/** proboscis_reset: hard reset on the proboscis, like we never existed. */
+function proboscis_reset(self: Entity, sys: EntitySystem): void {
+  if (self.owner) self.owner.proboscus = null;
+  if (self.proboscus) sys.free(self.proboscus);
+  sys.free(self);
+}
+
+function parasite_break_wait(self: Entity, sys: EntitySystem): void {
+  // prob exploded?
+  if (self.proboscus && self.proboscus.style !== 3) self.monsterinfo.nextframe = FRAME.break19;
+  else if (brandom(sys)) {
+    // don't get hurt
+    parasite_reel_in(self, sys);
+    self.monsterinfo.nextframe = FRAME.break31;
   }
 }
 
-function parasite_end_fidget(self: Entity): void {
-  self.monsterinfo.current_move = end_fidget_move;
+function proboscis_retract(self: Entity, sys: EntitySystem): void {
+  const owner = self.owner!;
+  // start retract animation
+  if (owner.monsterinfo.current_move === parasite_move_fire_proboscis) owner.monsterinfo.nextframe = FRAME.drain12;
+  // mark as retracting
+  self.movetype = MoveType.None;
+  self.solid = Solid.Not;
+  // come back real hard
+  if (self.style !== 2) self.speed = f(self.speed * g_athena_parasite_proboscis_retract_modifier);
+  self.style = 2;
+  sys.linkentity(self);
 }
 
-function parasite_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
+function parasite_break_retract(self: Entity, sys: EntitySystem): void {
+  if (self.proboscus) proboscis_retract(self.proboscus, sys);
 }
 
-function parasite_idle(self: Entity): void {
-  self.monsterinfo.current_move = start_fidget_move;
+function parasite_break_sound(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+  self.pain_debounce_time = sys.timeSeconds + 3;
 }
 
-function parasite_start_walk(self: Entity): void {
-  self.monsterinfo.current_move = start_walk_move;
+function parasite_charge_proboscis(self: Entity, dist: number, sys: EntitySystem): void {
+  if (self.frame >= FRAME.break01 && self.frame <= FRAME.break32) ai_move(self, dist, sys);
+  else ai_charge(self, dist, sys);
+  if (self.proboscus?.proboscus) proboscis_segment_draw(self.proboscus.proboscus, sys);
 }
 
-function parasite_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+function parasite_break_noise(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }
 
-function parasite_start_run(self: Entity): void {
-  self.monsterinfo.current_move = start_run_move;
+const parasite_move_break = move(
+  FRAME.break01,
+  FRAME.break32,
+  ofDists(parasite_charge_proboscis, [0, -3, 1, 2, -3, 1, 1, 3, 0, -18, 3, 9, 6, 0, -18, 0, 8, 9, 0, -18, 0, 0, 0, 0, 0, 0, 0, 4, 11, -2, -5, 1], {
+    1: parasite_break_noise,
+    8: parasite_break_noise,
+    16: parasite_break_retract,
+    18: parasite_break_wait,
+    19: parasite_break_sound,
+  }),
+  (s, sys) => parasite_start_run(s, sys),
+);
+
+/** What proboscis_touch reads of its trace. */
+interface ProboscisHit {
+  startsolid: boolean;
+  endpos: Vec3;
+  plane: CollisionPlane | null;
 }
 
-function parasite_run(self: Entity): void {
-    if (self.monsterinfo.aiflags && (self.monsterinfo.aiflags & 1)) {
-        self.monsterinfo.current_move = stand_move;
-    } else {
-        self.monsterinfo.current_move = run_move;
+const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
+
+function proboscis_touch(self: Entity, other: Entity | null, tr: ProboscisHit, sys: EntitySystem): void {
+  const owner = self.owner!;
+  // owner isn't trying to probe any more, don't touch anything
+  if (owner.monsterinfo.current_move !== parasite_move_fire_proboscis) return;
+
+  const normal = tr.plane?.normal ?? ZERO;
+  let p: Vec3;
+  // hit what we want to succ
+  if (other && (other.svflags & ServerFlags.Player || other === owner.enemy)) {
+    if (tr.startsolid) p = { ...tr.endpos };
+    else p = fsub(tr.endpos, fscale(fnormalized(fsub(self.origin, tr.endpos)), 12));
+
+    owner.monsterinfo.nextframe = FRAME.drain06;
+    self.movetype = MoveType.None;
+    self.solid = Solid.Not;
+    self.style = 1;
+    // stick to this guy
+    self.move_origin = fsub(p, other.origin);
+    self.enemy = other;
+    self.alpha = f(0.35);
+    sys.sound(self, CHAN_WEAPON, sound.suck, 1, ATTN_NORM, 0);
+  } else {
+    p = fadd(tr.endpos, normal);
+    // hit monster, don't suck but do small damage and retract immediately
+    if (other && other.svflags & (ServerFlags.Monster | ServerFlags.DeadMonster)) proboscis_retract(self, sys);
+    else {
+      // hit wall; stick to it and do break animation
+      owner.monsterinfo.current_move = parasite_move_break;
+      self.movetype = MoveType.None;
+      self.solid = Solid.Not;
+      self.style = 1;
+      owner.angles = { ...owner.angles, y: self.angles.y };
     }
+  }
+
+  if (other?.takedamage) {
+    T_Damage(other as unknown as Damageable, self as unknown as Damageable, owner as unknown as Damageable, normal, tr.endpos, normal, 5, 0,
+      DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+  }
+
+  // gi.positioned_sound at tr.endpos: the port's engine has no positioned sound, so it plays on the owner.
+  sys.sound(owner, CHAN_AUTO, sound.impact, 1, ATTN_NORM, 0);
+
+  self.origin = p;
+  self.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame
+  sys.linkentity(self);
 }
 
-function parasite_drain_attack_ok(start: Vec3, end: Vec3): boolean {
-  const dir = subtractVec3(end, start);
-  const dist = lengthVec3(dir);
-  if (dist > PARASITE_MAX_DRAIN_DIST) return false;
+/** from break01 */
+const parasite_break_offsets: Vec3[] = [
+  [7.0, 0, 7.0], [6.3, 14.5, 4.0], [8.5, 0, 5.6], [5.0, -15.25, 4.0], [9.5, -1.8, 5.9], [6.2, 14, 4.0], [12.25, 7.5, 1.4],
+  [13.8, 0, -2.4], [13.8, 0, -4.0], [0.1, 0, -0.7], [5.0, 0, 3.7], [11, 0, 4], [13.5, 0, -4.0], [13.5, 0, -4.0], [0.2, 0, -0.7],
+  [3.9, 0, 3.6], [8.5, 0, 5.0], [14.0, 0, -4], [14.0, 0, -4], [0.1, 0, -0.5],
+].map(([x, y, z]) => ({ x: f(x!), y: f(y!), z: f(z!) }));
 
-  const angles = vectorToAngles(dir);
-  let pitch = angles.x;
-  // Normalize pitch
-  if (pitch < -180) pitch += 360;
+/** from drain01 */
+const parasite_drain_offsets: Vec3[] = [
+  [-1.7, 0, 1.2], [-2.2, 0, -0.6], [7.7, 0, 7.2], [7.2, 0, 5.7], [6.2, 0, 7.8], [4.7, 0, 6.7], [5.0, 0, 9.0], [5.0, 0, 7.0],
+  [5.0, 0, 10.5], [4.5, 0, 9.7], [1.5, 0, 12.0], [2.9, 0, 11.0], [2.1, 0, 7.6],
+].map(([x, y, z]) => ({ x: f(x!), y: f(y!), z: f(z!) }));
 
-  if (Math.abs(pitch) > PARASITE_ATTACK_ANGLE_LIMIT) return false;
-
-  return true;
+function parasite_get_proboscis_start(self: Entity): Vec3 {
+  const { forward, right } = fAngleVectors(self.angles);
+  let offset: Vec3;
+  if (self.frame >= FRAME.break01 && self.frame < FRAME.break01 + parasite_break_offsets.length) offset = parasite_break_offsets[self.frame - FRAME.break01]!;
+  else if (self.frame >= FRAME.drain01 && self.frame < FRAME.drain01 + parasite_drain_offsets.length) offset = parasite_drain_offsets[self.frame - FRAME.drain01]!;
+  else offset = { x: 8, y: 0, z: 6 };
+  return M_ProjectFlashSource(self, offset, forward, right);
 }
 
-function parasite_drain_attack(self: Entity, context: EntitySystem): void {
-  if (!self.enemy) return;
+function proboscis_think(self: Entity, sys: EntitySystem): void {
+  const ft = frameTime(sys);
+  self.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame
+  const owner = self.owner!;
 
-  const vectors = angleVectors(self.angles);
-  const f = vectors.forward;
-  const r = vectors.right;
-  const u = vectors.up;
+  if (self.style === 2) {
+    // retracting; keep pulling until we hit the parasite
+    const start = parasite_get_proboscis_start(owner);
+    const delta = fsub(self.origin, start);
+    const dist = flength(delta);
+    const dir = dist ? fscale(delta, f(1 / dist)) : delta;
 
-  const offset = { x: 24, y: 0, z: 6 };
-  const start = addVec3(
-      self.origin,
-      addVec3(
-          scaleVec3(f, offset.x),
-          addVec3(scaleVec3(r, offset.y), scaleVec3(u, offset.z))
-      )
-  );
+    if (dist <= f(f(self.speed * 2) * ft)) {
+      // reached target; free self on next frame, let parasite know
+      self.style = 3;
+      self.think = proboscis_reset;
+      self.origin = start;
+      sys.linkentity(self);
+      return;
+    }
 
-  let end = copyVec3(self.enemy.origin);
+    // pull us in
+    self.origin = fsub(self.origin, fscale(dir, f(self.speed * ft)));
+    sys.linkentity(self);
+  } else if (self.style === 1) {
+    // stuck on target; do damage, suck health and check if target goes away
+    const enemy = self.enemy;
+    if (!enemy) {
+      // stuck in wall
+    } else if (!enemy.inUse || enemy.health <= 0 || !enemy.takedamage) {
+      // target gone, retract early
+      proboscis_retract(self, sys);
+    } else {
+      // update our position
+      self.origin = fadd(enemy.origin, self.move_origin);
+      const start = parasite_get_proboscis_start(owner);
+      self.angles = fvectoangles(fnormalized(fsub(self.origin, start)));
 
-  if (!parasite_drain_attack_ok(start, end)) {
-    end = { ...end, z: self.enemy.origin.z + self.enemy.maxs.z - 8 };
-    if (!parasite_drain_attack_ok(start, end)) {
-      end = { ...end, z: self.enemy.origin.z + self.enemy.mins.z + 8 };
-      if (!parasite_drain_attack_ok(start, end)) {
+      // see if we got cut by the world
+      const tr = sys.trace(start, null, null, self.origin, null, MASK_SOLID);
+      if (tr.fraction !== 1) {
+        // blocked, so retract
+        proboscis_retract(self, sys);
+        self.origin = { ...self.old_origin };
+      } else if (self.timestamp <= sys.timeSeconds) {
+        // succ & drain
+        const normal = tr.plane?.normal ?? ZERO;
+        T_Damage(enemy as unknown as Damageable, self as unknown as Damageable, owner as unknown as Damageable, normal, tr.endpos, normal, 2, 0,
+          DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+        owner.health = Math.min(owner.max_health, owner.health + 2);
+        owner.monsterinfo.setskin?.(owner);
+        self.timestamp = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+      }
+      sys.linkentity(self);
+    }
+  } else if (self.style === 0) {
+    // flying: owner gone away?
+    const enemy = owner.enemy;
+    if (!enemy || !enemy.inUse || enemy.health <= 0) {
+      proboscis_retract(self, sys);
+      return;
+    }
+
+    // if we're well behind our target and missed by 2x velocity, be smart enough to pull in automatically
+    const toDelta = fsub(self.origin, enemy.origin);
+    const distToTarget = flength(toDelta);
+    const toTarget = distToTarget ? fscale(toDelta, f(1 / distToTarget)) : toDelta;
+    if (distToTarget > f(f(self.speed * 2) / 15)) {
+      const fromOwner = fnormalized(fsub(self.origin, owner.origin));
+      const dot = f(f(f(toTarget.x * fromOwner.x) + f(toTarget.y * fromOwner.y)) + f(toTarget.z * fromOwner.z));
+      if (dot > 0) {
+        proboscis_retract(self, sys);
         return;
       }
     }
   }
+}
 
-  const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, MASK_SHOT);
+/** proboscis_segment_draw: the segment runs from the parasite's mouth to 8 units short of the tip. */
+function proboscis_segment_draw(self: Entity, sys: EntitySystem): void {
+  const tip = self.owner!;
+  const start = parasite_get_proboscis_start(tip.owner!);
+  self.origin = start;
+  self.old_origin = fsub(tip.origin, fscale(fnormalized(fsub(tip.origin, start)), 8));
+  sys.linkentity(self);
+}
 
-  if (tr.ent !== self.enemy) {
+function fire_proboscis(self: Entity, start: Vec3, dir: Vec3, speed: number, sys: EntitySystem): void {
+  const tip = sys.spawn();
+  tip.angles = fvectoangles(dir);
+  tip.modelindex = sys.modelIndex('models/monsters/parasite/tip/tris.md2');
+  tip.movetype = MoveType.FlyMissile;
+  tip.owner = self;
+  self.proboscus = tip;
+  tip.clipmask = MASK_PROJECTILE & ~CONTENTS_DEADMONSTER;
+  tip.origin = { ...start };
+  tip.old_origin = { ...start };
+  tip.speed = speed;
+  tip.velocity = fscale(dir, speed);
+  tip.solid = Solid.BoundingBox;
+  tip.takedamage = true;
+  tip.flags |= EntityFlags.NoDamageEffects | EntityFlags.NoKnockback;
+  tip.die = (e, _inflictor, _attacker, _damage, _point, mod) => {
+    if (mod === DamageMod.CRUSH) proboscis_reset(e, sys);
+  };
+  // the physics has moved the tip to the trace's end when it touches something
+  tip.touch = (e, other, plane) => proboscis_touch(e, other, { startsolid: false, endpos: { ...e.origin }, plane: plane ?? null }, sys);
+  tip.think = proboscis_think;
+  tip.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame
+  tip.svflags |= ServerFlags.Projectile;
+
+  const segment = sys.spawn();
+  segment.modelindex = sys.modelIndex('models/monsters/parasite/segment/tris.md2');
+  segment.renderfx = RenderFx.Beam;
+  segment.postthink = proboscis_segment_draw;
+
+  tip.proboscus = segment;
+  segment.owner = tip;
+
+  const tr = sys.trace(tip.origin, null, null, fadd(tip.origin, fscale(tip.velocity, frameTime(sys))), self, tip.clipmask);
+  if (tr.startsolid) {
+    proboscis_touch(tip, tr.ent, { startsolid: true, endpos: { ...start }, plane: { normal: fscale(dir, -1), dist: 0, type: 0, signbits: 0 } }, sys);
+  } else if (tr.fraction < 1) {
+    proboscis_touch(tip, tr.ent, { startsolid: false, endpos: tr.endpos, plane: tr.plane }, sys);
+  }
+
+  segment.origin = { ...start };
+  segment.old_origin = fadd(tip.origin, fscale(fnormalized(fsub(tip.origin, start)), 8));
+
+  sys.linkentity(tip);
+  sys.linkentity(segment);
+}
+
+function parasite_fire_proboscis(self: Entity, sys: EntitySystem): void {
+  if (self.proboscus && self.proboscus.style !== 2) proboscis_reset(self.proboscus, sys);
+  const start = parasite_get_proboscis_start(self);
+  const { aimdir } = PredictAim(sys, self, self.enemy!, start, g_athena_parasite_proboscis_speed, false, f(sys.rng.crandomOpen() * g_athena_parasite_miss_chance));
+  fire_proboscis(self, start, aimdir, g_athena_parasite_proboscis_speed, sys);
+}
+
+function parasite_proboscis_wait(self: Entity): void {
+  // loop frames while we wait
+  if (self.frame === FRAME.drain04) self.monsterinfo.nextframe = FRAME.drain05;
+  else self.monsterinfo.nextframe = FRAME.drain04;
+}
+
+function parasite_proboscis_pull_wait(self: Entity, sys: EntitySystem): void {
+  // prob exploded?
+  if (!self.proboscus || self.proboscus.style === 3) {
+    self.monsterinfo.nextframe = FRAME.drain14;
+    return;
+  }
+  // being pulled in, so wait until we get destroyed
+  if (self.frame === FRAME.drain12) self.monsterinfo.nextframe = FRAME.drain13;
+  else self.monsterinfo.nextframe = FRAME.drain12;
+  if (self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
+}
+
+const parasite_move_fire_proboscis: MonsterMove = move(
+  FRAME.drain01,
+  FRAME.drain18,
+  ofDists(parasite_charge_proboscis, [0, 0, 15, 0, 0, 0, 0, -2, -2, -3, -2, 0, -1, 0, -2, -2, -3, 0], {
+    0: parasite_launch,
+    2: parasite_fire_proboscis, // Target hits
+    3: parasite_proboscis_wait, // drain
+    4: parasite_proboscis_wait, // drain
+    11: parasite_proboscis_pull_wait, // drain
+    12: parasite_proboscis_pull_wait, // drain
+    13: parasite_reel_in, // let go
+  }),
+  (s, sys) => parasite_start_run(s, sys),
+);
+
+function parasite_attack(self: Entity, sys: EntitySystem): void {
+  if (!M_CheckClearShot(self, parasite_drain_offsets[0]!, sys)) return;
+  if (self.proboscus && self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
+  M_SetAnimation(self, parasite_move_fire_proboscis, sys);
+}
+
+//
+// ROGUE: jumps
+//
+
+function parasite_jump_down(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 100));
+  self.velocity = fadd(self.velocity, fscale(up, 300));
+}
+
+function parasite_jump_up(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 200));
+  self.velocity = fadd(self.velocity, fscale(up, 450));
+}
+
+function parasite_jump_wait_land(self: Entity, sys: EntitySystem): void {
+  if (self.groundentity === null) {
+    self.monsterinfo.nextframe = self.frame;
+    if (monster_jump_finished(sys, self)) self.monsterinfo.nextframe = self.frame + 1;
+  } else {
+    self.monsterinfo.nextframe = self.frame + 1;
+  }
+}
+
+const parasite_move_jump_up = move(FRAME.jump01, FRAME.jump08, ofDists(ai_move, [-8, -8, -8, -8, 0, 0, 0, 0], { 3: parasite_jump_up, 6: parasite_jump_wait_land }), (s, sys) =>
+  parasite_run(s, sys),
+);
+const parasite_move_jump_down = move(FRAME.jump01, FRAME.jump08, ofDists(ai_move, zeros(8), { 3: parasite_jump_down, 6: parasite_jump_wait_land }), (s, sys) =>
+  parasite_run(s, sys),
+);
+
+function parasite_jump(self: Entity, result: BlockedJumpResult, sys: EntitySystem): void {
+  if (!self.enemy) return;
+  if (result === BlockedJumpResult.JUMP_JUMP_UP) M_SetAnimation(self, parasite_move_jump_up, sys);
+  else M_SetAnimation(self, parasite_move_jump_down, sys);
+}
+
+function parasite_blocked(self: Entity, dist: number, sys: EntitySystem): boolean {
+  const result = blocked_checkjump(sys, self, dist);
+  if (result !== BlockedJumpResult.NO_JUMP) {
+    if (result !== BlockedJumpResult.JUMP_TURN) parasite_jump(self, result, sys);
+    return true;
+  }
+  if (blocked_checkplat(sys, self, dist)) return true;
+  return false;
+}
+
+//
+// death
+//
+
+function parasite_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  monster_dead(self, sys);
+}
+
+function parasite_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 0 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+}
+
+const parasite_move_death = move(
+  FRAME.death101,
+  FRAME.death107,
+  [fr(ai_move, 0, null, FRAME.stand01), fr(ai_move), fr(ai_move), fr(ai_move, 0, parasite_shrink), fr(ai_move, 0, monster_footstep), fr(ai_move), fr(ai_move)],
+  parasite_dead,
+);
+
+function parasite_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+  if (self.proboscus && self.proboscus.style !== 2) proboscis_reset(self.proboscus, sys);
+
+  // check for gib
+  if (M_CheckGib(self, mod)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = Math.trunc(self.skin / 2);
+    ThrowGibs(self, damage, [
+      { count: 1, name: 'models/objects/gibs/bone/tris.md2' },
+      { count: 3, name: 'models/objects/gibs/sm_meat/tris.md2' },
+      { name: 'models/monsters/parasite/gibs/chest.md2', type: GIB_SKINNED },
+      { count: 2, name: 'models/monsters/parasite/gibs/bleg.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { count: 2, name: 'models/monsters/parasite/gibs/fleg.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { name: 'models/monsters/parasite/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+    ], sys);
+    self.deadflag = DeadFlag.Dead;
     return;
   }
 
-  let damage = PARASITE_DRAIN_DAMAGE;
-  const currentFrame = self.frame;
+  if (self.deadflag) return;
 
-  // FRAME_drain03 is 41 (index 2 relative to 39)
-  if (currentFrame === 41) {
-    damage = PARASITE_DRAIN_DAMAGE_HIGH;
-    context.engine.sound?.(self.enemy, 0, 'parasite/paratck2.wav', 1, 1, 0);
-  } else {
-    // FRAME_drain04 is 42
-    if (currentFrame === 42) {
-      context.engine.sound?.(self, 0, 'parasite/paratck3.wav', 1, 1, 0);
-    }
-    damage = PARASITE_DRAIN_DAMAGE;
-  }
-
-  context.multicast(self.origin, 0 /* MulticastType.PVS */, ServerCommand.temp_entity, {
-    te: TempEntity.PARASITE_ATTACK,
-    entId: self.index,
-    start: start,
-    end: end
-  } as any);
-
-  const dir = normalizeVec3(subtractVec3(start, end));
-
-  T_Damage(
-    self.enemy as unknown as Damageable,
-    self as unknown as Damageable,
-    self as unknown as Damageable,
-    dir,
-    self.enemy.origin,
-    ZERO_VEC3,
-    damage,
-    0,
-    DamageFlags.NO_KNOCKBACK,
-    DamageMod.UNKNOWN,
-    context.timeSeconds,
-    undefined,
-    undefined,
-    context,
-  );
-
-  // Heal self
-  if (self.health < self.max_health) {
-    self.health += damage;
-    if (self.health > self.max_health) {
-      self.health = self.max_health;
-    }
-  }
+  // regular death
+  sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+  M_SetAnimation(self, parasite_move_death, sys);
 }
 
-function parasite_attack(self: Entity): void {
-  self.monsterinfo.current_move = drain_move;
+//
+// pain
+//
+
+const parasite_move_pain1 = move(
+  FRAME.pain101,
+  FRAME.pain111,
+  [
+    fr(ai_move, 0, null, FRAME.stand01),
+    fr(ai_move),
+    fr(ai_move, 0, (s) => {
+      s.monsterinfo.nextframe = FRAME.pain105;
+    }),
+    fr(ai_move, 0, monster_footstep),
+    fr(ai_move),
+    fr(ai_move),
+    fr(ai_move, 6, monster_footstep),
+    fr(ai_move, 16),
+    fr(ai_move, -6, monster_footstep),
+    fr(ai_move, -7),
+    fr(ai_move),
+  ],
+  (s, sys) => parasite_start_run(s, sys),
+);
+
+function parasite_pain(self: Entity, _other: Entity | null, _kick: number, _damage: number, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+  if (self.proboscus && self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
+  self.pain_debounce_time = sys.timeSeconds + 3;
+  if (sys.rng.frandom() < 0.5) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+  M_SetAnimation(self, parasite_move_pain1, sys);
 }
 
-function parasite_pain_func(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-  if (self.health < (self.max_health / 2)) {
-    self.skin = 1;
-  }
-
-  if (self.timestamp < (self.pain_finished_time || 0)) return;
-
-  self.pain_finished_time = self.timestamp + PARASITE_PAIN_DEBOUNCE;
-
-  if (context.rng.frandom() < 0.5) {
-      context.engine.sound?.(self, 0, 'parasite/parpain1.wav', 1, 1, 0);
-  } else {
-      context.engine.sound?.(self, 0, 'parasite/parpain2.wav', 1, 1, 0);
-  }
-
-  self.monsterinfo.current_move = pain_move;
+function parasite_setskin(self: Entity): void {
+  self.skin = self.health < self.max_health / 2 ? 1 : 0;
 }
 
-function parasite_die(self: Entity): void {
-  self.monsterinfo.current_move = death_move;
-}
-
-function parasite_dead(self: Entity): void {
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-    self.mins = { x: -16, y: -16, z: -24 };
-    self.maxs = { x: 16, y: 16, z: -8 };
-}
-
-// ----------------------------------------------------------------------
-// FRAMES & MOVES
-// ----------------------------------------------------------------------
-
-const stand_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_tap }
-];
-
-stand_move = {
-    firstframe: 83,
-    lastframe: 99,
-    frames: stand_frames,
-    endfunc: parasite_stand
-};
-
-const start_fidget_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 }
-];
-
-start_fidget_move = {
-    firstframe: 100,
-    lastframe: 103,
-    frames: start_fidget_frames,
-    endfunc: parasite_do_fidget
-};
-
-const fidget_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0, think: parasite_scratch },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0, think: parasite_scratch },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 }
-];
-
-fidget_move = {
-    firstframe: 104,
-    lastframe: 109,
-    frames: fidget_frames,
-    endfunc: parasite_refidget
-};
-
-const end_fidget_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0, think: parasite_scratch },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 }
-];
-
-end_fidget_move = {
-    firstframe: 110,
-    lastframe: 117,
-    frames: end_fidget_frames,
-    endfunc: parasite_stand
-};
-
-const start_run_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 0 },
-    { ai: monster_ai_run, dist: 30 }
-];
-
-start_run_move = {
-    firstframe: 68,
-    lastframe: 69,
-    frames: start_run_frames,
-    endfunc: parasite_run
-};
-
-const run_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 30 },
-    { ai: monster_ai_run, dist: 30 },
-    { ai: monster_ai_run, dist: 22 },
-    { ai: monster_ai_run, dist: 19 },
-    { ai: monster_ai_run, dist: 24 },
-    { ai: monster_ai_run, dist: 28 },
-    { ai: monster_ai_run, dist: 25 }
-];
-
-run_move = {
-    firstframe: 70,
-    lastframe: 76,
-    frames: run_frames,
-    endfunc: parasite_run
-};
-
-const start_walk_frames: MonsterFrame[] = [
-    { ai: monster_ai_walk, dist: 0 },
-    { ai: monster_ai_walk, dist: 30, think: parasite_walk }
-];
-
-start_walk_move = {
-    firstframe: 68,
-    lastframe: 69,
-    frames: start_walk_frames,
-    endfunc: parasite_walk
-};
-
-const walk_frames: MonsterFrame[] = [
-    { ai: monster_ai_walk, dist: 30 },
-    { ai: monster_ai_walk, dist: 30 },
-    { ai: monster_ai_walk, dist: 22 },
-    { ai: monster_ai_walk, dist: 19 },
-    { ai: monster_ai_walk, dist: 24 },
-    { ai: monster_ai_walk, dist: 28 },
-    { ai: monster_ai_walk, dist: 25 }
-];
-
-walk_move = {
-    firstframe: 70,
-    lastframe: 76,
-    frames: walk_frames,
-    endfunc: parasite_walk
-};
-
-const pain_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 6 },
-    { ai: monster_ai_move, dist: 16 },
-    { ai: monster_ai_move, dist: -6 },
-    { ai: monster_ai_move, dist: -7 },
-    { ai: monster_ai_move, dist: 0 }
-];
-
-pain_move = {
-    firstframe: 57,
-    lastframe: 67,
-    frames: pain_frames,
-    endfunc: parasite_start_run
-};
-
-const drain_frames: MonsterFrame[] = [
-    { ai: monster_ai_charge, dist: 0, think: parasite_launch },
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 15, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: -2, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: -2, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: -3, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: -2, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: -1, think: parasite_drain_attack },
-    { ai: monster_ai_charge, dist: 0, think: parasite_reel_in },
-    { ai: monster_ai_charge, dist: -2 },
-    { ai: monster_ai_charge, dist: -2 },
-    { ai: monster_ai_charge, dist: -3 },
-    { ai: monster_ai_charge, dist: 0 }
-];
-
-drain_move = {
-    firstframe: 39,
-    lastframe: 56,
-    frames: drain_frames,
-    endfunc: parasite_start_run
-};
-
-const death_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 }
-];
-
-death_move = {
-    firstframe: 32,
-    lastframe: 38,
-    frames: death_frames,
-    endfunc: parasite_dead
-};
-
-
+/** QUAKED monster_parasite (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight NoJumping */
 export function SP_monster_parasite(self: Entity, context: SpawnContext): void {
-  // Removing soundIndex calls as they caused build errors and are optional/implicit in string usage.
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
 
-  self.classname = 'monster_parasite';
-  self.model = 'models/monsters/parasite/tris.md2';
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+
+  sys.modelIndex('models/monsters/parasite/tip/tris.md2');
+  sys.modelIndex('models/monsters/parasite/segment/tris.md2');
+  self.modelindex = sys.modelIndex('models/monsters/parasite/tris.md2');
+  sys.modelIndex('models/monsters/parasite/gibs/head.md2');
+  sys.modelIndex('models/monsters/parasite/gibs/chest.md2');
+  sys.modelIndex('models/monsters/parasite/gibs/bleg.md2');
+  sys.modelIndex('models/monsters/parasite/gibs/fleg.md2');
+
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: 24 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = PARASITE_HEALTH * context.health_multiplier;
-  self.max_health = self.health;
-  self.mass = PARASITE_MASS;
-  self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => {
-    parasite_pain_func(ent, other, kick, dmg, context.entities);
-  };
+  self.health = Math.trunc(175 * context.health_multiplier);
+  self.gib_health = -50;
+  self.mass = 250;
 
-  self.die = (ent, inflictor, attacker, damage, point) => {
-    ent.deadflag = DeadFlag.Dead;
-    ent.solid = Solid.Not;
-
-    if (ent.health < PARASITE_GIB_HEALTH) {
-        throwGibs(context.entities, ent.origin, damage);
-        context.entities.free(ent);
-        return;
-    }
-
-    context.entities.engine.sound?.(ent, 0, 'parasite/pardeth1.wav', 1, 1, 0);
-    ent.takedamage = true;
-    parasite_die(ent);
-  };
+  self.pain = (s, other, kick, damage, mod) => parasite_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => parasite_die(s, inflictor, attacker, damage, point, mod, sys);
 
   self.monsterinfo.stand = parasite_stand;
   self.monsterinfo.walk = parasite_start_walk;
   self.monsterinfo.run = parasite_start_run;
   self.monsterinfo.attack = parasite_attack;
-  self.monsterinfo.sight = (ent, other) => {
-    parasite_sight(ent, other);
-    context.entities.engine.sound?.(ent, 0, 'parasite/parsght1.wav', 1, 1, 0);
-  };
+  self.monsterinfo.sight = (s) => parasite_sight(s, sys);
   self.monsterinfo.idle = parasite_idle;
+  self.monsterinfo.blocked = (s, dist) => parasite_blocked(s, dist, sys);
+  self.monsterinfo.setskin = parasite_setskin;
 
-  walkmonster_start(self, context.entities);
+  sys.linkentity(self);
 
-  parasite_stand(self);
+  M_SetAnimation(self, parasite_move_stand, sys);
+  self.monsterinfo.scale = MODEL_SCALE;
+  self.yaw_speed = 30;
+  self.monsterinfo.can_jump = !(self.spawnflags & SPAWNFLAG_PARASITE_NOJUMPING);
+  self.monsterinfo.drop_height = 256;
+  self.monsterinfo.jump_height = 68;
+
+  walkmonster_start(self, sys);
 }
 
 export function registerParasiteSpawns(registry: SpawnRegistry): void {

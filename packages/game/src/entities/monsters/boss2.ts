@@ -170,8 +170,8 @@ function boss2_fire_rocket(self: Entity, context: any): void {
 }
 
 function boss2_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
-    self.pain_finished_time = self.timestamp + 3.0;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
+    self.pain_finished_time = context.timeSeconds + 3.0;
 
     context.engine.sound?.(self, 0, 'boss2/bs2pain1.wav', 1, 1, 0);
 

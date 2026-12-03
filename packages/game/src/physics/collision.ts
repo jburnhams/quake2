@@ -22,13 +22,13 @@ export function resolveImpact(ent: Entity, trace: GameTraceResult, system: Entit
     // Actually GameImports trace return GameTraceResult which only has surfaceFlags.
     // We can cast or change the type if needed, but for now passing undefined is safe as most logic uses plane/flags.
     const surf = trace.surfaceFlags ? { name: '', flags: trace.surfaceFlags, value: 0 } : null;
-    other.touch(other, ent, trace.plane, surf);
+    other.touch(other, ent, trace.plane, surf, true);
   }
 
   // Call touch on the moving entity
   if (ent.touch) {
     const surf = trace.surfaceFlags ? { name: '', flags: trace.surfaceFlags, value: 0 } : null;
-    ent.touch(ent, other, trace.plane, surf);
+    ent.touch(ent, other, trace.plane, surf, false);
   }
 }
 
@@ -57,6 +57,6 @@ export function checkTriggers(ent: Entity, system: EntitySystem): void {
     if (ent.absmax.y < other.absmin.y || ent.absmin.y > other.absmax.y) continue;
     if (ent.absmax.z < other.absmin.z || ent.absmin.z > other.absmax.z) continue;
 
-    other.touch(other, ent);
+    other.touch(other, ent, null, null, true);
   }
 }

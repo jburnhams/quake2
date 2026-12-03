@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { registerFuncSpawns } from '../../../src/entities/funcs.js';
+import { registerExplosiveSpawns } from '../../../src/entities/explosive.js';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
 import { Entity, MoveType, Solid } from '../../../src/entities/entity.js';
 import { EntitySystem } from '../../../src/entities/system.js';
@@ -10,16 +11,15 @@ describe('func_misc', () => {
     registerFuncSpawns(registry);
     expect(registry.get('func_conveyor')).toBeDefined();
     expect(registry.get('func_water')).toBeDefined();
-    expect(registry.get('func_explosive')).toBeDefined();
     expect(registry.get('func_killbox')).toBeDefined();
   });
 
   it('should initialize func_explosive', () => {
     const registry = new SpawnRegistry();
-    registerFuncSpawns(registry);
+    registerExplosiveSpawns(registry);
     const spawn = registry.get('func_explosive');
     const entity = { classname: 'func_explosive' } as Entity;
-    spawn?.(entity, { entities: {} } as any);
+    spawn?.(entity, { entities: { modelIndex: () => 1, linkentity: () => {}, setModel: () => {} } } as any);
 
     expect(entity.solid).toBe(Solid.Bsp);
     expect(entity.takedamage).toBe(true);

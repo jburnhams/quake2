@@ -1,78 +1,70 @@
+/**
+ * The berserker, ported whole from the rerelease m_berserk.cpp: stand and fidget, walk and run,
+ * the spike and club swings, the swing on the run, the leap that slams down with radius damage
+ * (T_SlamRadiusDamage), jumps, the forward dive it rarely uses to dodge, pain and death. Every
+ * move, frame function and random draw is the C's, in the C's order.
+ */
+import { MASK_SOLID, ServerCommand, TempEntity, closestPointToBox, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to } from '../../ai/g_ai.js';
+import { AIFlags, AttackState, RANGE_NEAR } from '../../ai/constants.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  normalizeVec3,
-  scaleVec3,
-  subtractVec3,
-  Vec3,
-  ZERO_VEC3,
-  ServerCommand,
-  TempEntity,
-  vectorToAngles
-} from '@quake2ts/shared';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid
-} from '../entity.js';
-import { monster_done_dodge } from './common.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { T_Damage, T_RadiusDamage } from '../../combat/damage.js';
-import { DamageMod } from '../../combat/damageMods.js';
+import { BlockedJumpResult, PredictAim, blocked_checkjump, blocked_checkplat, monster_jump_finished } from '../../ai/rogue.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
-import { throwGibs } from '../gibs.js';
-import { AIFlags, SPAWNFLAG_MONSTER_AMBUSH } from '../../ai/constants.js';
-import { EntitySystem } from '../system.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { CanDamage, findradius } from '../../combat/radius.js';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub } from '../../fvec.js';
 import { MulticastType } from '../../imports.js';
-import { rangeTo } from '../../ai/perception.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_MonsterDodge,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  MELEE_DISTANCE,
+  ThrowGibs,
+  brandom,
+  fire_hit,
+  monster_dead,
+  monster_done_dodge,
+  monster_duck_down,
+  monster_duck_hold,
+  monster_duck_up,
+  monster_footstep,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
-const MELEE_DISTANCE = 80;
-const SPAWNFLAG_BERSERK_NOJUMPING = 16;
-const BERSERK_HEALTH = 240;
-const BERSERK_MASS = 250;
-const BERSERK_GIB_HEALTH = -60;
-const BERSERK_PAIN_DEBOUNCE = 3.0;
-const BERSERK_JUMP_RECOVERY = 3.0;
-const BERSERK_JUMP_CHANCE_DIST = 150;
-const BERSERK_ATTACK_CHANCE = 0.15; // Random chance to fidget or idle
-const BERSERK_MELEE_DEBOUNCE_SPIKE = 1.2;
-const BERSERK_MELEE_DEBOUNCE_CLUB = 2.5;
+const f = Math.fround;
 
-// Wrappers to match function signatures
-function monster_ai_stand(self: Entity, dist: number, context: EntitySystem): void {
-  ai_stand(self, dist, context);
-}
+/** m_berserk.h: the frames this file names. */
+const FRAME = {
+  stand1: 0, stand5: 4, standb1: 5, standb20: 24, walkc1: 25, walkc11: 35, run1: 36, run6: 41, att_c1: 76, att_c8: 83, att_c9: 84,
+  att_c20: 95, r_att1: 110, r_att13: 122, r_att18: 127, slam1: 146, slam3: 148, slam5: 150, slam18: 163, slam23: 168, duck1: 169,
+  duck10: 178, fall2: 180, fall18: 196, painc1: 199, painc4: 202, painb1: 203, painb20: 222, death1: 223, death13: 235, deathc1: 236,
+  deathc8: 243, jump1: 244, jump9: 252,
+} as const;
 
-function monster_ai_walk(self: Entity, dist: number, context: EntitySystem): void {
-  ai_walk(self, dist, context);
-}
+const MODEL_SCALE = 1;
 
-function monster_ai_run(self: Entity, dist: number, context: EntitySystem): void {
-  ai_run(self, dist, context);
-}
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
 
-function monster_ai_charge(self: Entity, dist: number, context: EntitySystem): void {
-  ai_charge(self, dist, context);
-}
+/** COMBAT_MELEE */
+const COMBAT_MELEE = 1;
 
-function monster_ai_move(self: Entity, dist: number, context: EntitySystem): void {
-  ai_move(self, dist, context);
-}
+const SPAWNFLAG_BERSERK_NOJUMPING = 8;
 
-// Sound constants
-const SOUNDS = {
+const sound = {
   pain: 'berserk/berpain2.wav',
   die: 'berserk/berdeth2.wav',
   idle: 'berserk/beridle1.wav',
@@ -83,582 +75,505 @@ const SOUNDS = {
   thud: 'mutant/thud1.wav',
   explod: 'world/explod2.wav',
   jump: 'berserk/jump.wav',
-  footstep: 'misc/step1.wav'
 };
 
-function monster_footstep(self: Entity, context: EntitySystem): void {
-  context.sound(self, 2, SOUNDS.footstep, 1, 1, 0);
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = ((self: Entity, dist: number, sys: EntitySystem) => void) | null;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null }) as MonsterFrame;
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`berserk move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+const runEnd: Think = (s, sys) => berserk_run(s, sys);
+
+function berserk_sight(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function M_SetAnimation(self: Entity, move: MonsterMove): void {
-  self.monsterinfo.current_move = move;
-  self.monsterinfo.nextframe = move.firstframe;
-  self.frame = move.firstframe;
-  self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+function berserk_search(self: Entity, sys: EntitySystem): void {
+  if (brandom(sys)) sys.sound(self, CHAN_VOICE, sound.idle2, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }
 
-// Forward declarations
-let berserk_move_stand: MonsterMove;
-let berserk_move_stand_fidget: MonsterMove;
-let berserk_move_walk: MonsterMove;
-let berserk_move_run1: MonsterMove;
-let berserk_move_attack_spike: MonsterMove;
-let berserk_move_attack_club: MonsterMove;
-let berserk_move_attack_strike: MonsterMove;
-let berserk_move_run_attack1: MonsterMove;
-let berserk_move_pain1: MonsterMove;
-let berserk_move_pain2: MonsterMove;
-let berserk_move_death1: MonsterMove;
-let berserk_move_death2: MonsterMove;
+//
+// stand, walk and run
+//
 
-// STAND
+const berserk_move_stand = move(FRAME.stand1, FRAME.stand5, ofDists(ai_stand, zeros(5), { 0: (s, sys) => berserk_fidget(s, sys) }), null);
 
-function berserk_stand(self: Entity, context: EntitySystem): void {
-  M_SetAnimation(self, berserk_move_stand);
+function berserk_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, berserk_move_stand, sys);
 }
 
-function berserk_fidget(self: Entity, context: EntitySystem): void {
+const berserk_move_stand_fidget = move(FRAME.standb1, FRAME.standb20, ofDists(ai_stand, zeros(20)), (s, sys) => berserk_stand(s, sys));
+
+function berserk_fidget(self: Entity, sys: EntitySystem): void {
   if (self.monsterinfo.aiflags & AIFlags.StandGround) return;
-  if (self.enemy) return;
-  if (context.game.random.frandom() > BERSERK_ATTACK_CHANCE) return;
-
-  M_SetAnimation(self, berserk_move_stand_fidget);
-  context.sound(self, 1, SOUNDS.idle, 1, 2, 0);
+  else if (self.enemy) return;
+  if (sys.rng.frandom() > f(0.15)) return;
+  M_SetAnimation(self, berserk_move_stand_fidget, sys);
+  sys.sound(self, CHAN_WEAPON, sound.idle, 1, ATTN_IDLE, 0);
 }
 
-const berserk_frames_stand: MonsterFrame[] = [
-  { ai: monster_ai_stand, dist: 0, think: berserk_fidget },
-  { ai: monster_ai_stand, dist: 0 },
-  { ai: monster_ai_stand, dist: 0 },
-  { ai: monster_ai_stand, dist: 0 },
-  { ai: monster_ai_stand, dist: 0 }
-];
+const berserk_move_walk = move(
+  FRAME.walkc1,
+  FRAME.walkc11,
+  ofDists(ai_walk, [9.1, 6.3, 4.9, 6.7, 6.0, 8.2, 7.2, 6.1, 4.9, 4.7, 4.7].map(f), { 3: monster_footstep, 9: monster_footstep }),
+  null,
+);
 
-berserk_move_stand = {
-  firstframe: 0,
-  lastframe: 4,
-  frames: berserk_frames_stand,
-  endfunc: null
-};
-
-const berserk_frames_stand_fidget: MonsterFrame[] = Array.from({ length: 20 }, () => ({
-  ai: monster_ai_stand, dist: 0
-}));
-
-berserk_move_stand_fidget = {
-  firstframe: 5,
-  lastframe: 24,
-  frames: berserk_frames_stand_fidget,
-  endfunc: berserk_stand
-};
-
-// WALK
-
-const berserk_frames_walk: MonsterFrame[] = [
-  { ai: monster_ai_walk, dist: 9.1 },
-  { ai: monster_ai_walk, dist: 6.3 },
-  { ai: monster_ai_walk, dist: 4.9 },
-  { ai: monster_ai_walk, dist: 6.7, think: monster_footstep },
-  { ai: monster_ai_walk, dist: 6.0 },
-  { ai: monster_ai_walk, dist: 8.2 },
-  { ai: monster_ai_walk, dist: 7.2 },
-  { ai: monster_ai_walk, dist: 6.1 },
-  { ai: monster_ai_walk, dist: 4.9 },
-  { ai: monster_ai_walk, dist: 4.7, think: monster_footstep },
-  { ai: monster_ai_walk, dist: 4.7 }
-];
-
-berserk_move_walk = {
-  firstframe: 25,
-  lastframe: 35,
-  frames: berserk_frames_walk,
-  endfunc: null
-};
-
-function berserk_walk(self: Entity, context: EntitySystem): void {
-  M_SetAnimation(self, berserk_move_walk);
+function berserk_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, berserk_move_walk, sys);
 }
 
-// RUN
+const berserk_move_run1 = move(FRAME.run1, FRAME.run6, ofDists(ai_run, [21, 11, 21, 25, 18, 19], { 1: monster_footstep, 3: monster_done_dodge, 4: monster_footstep }), null);
 
-const berserk_frames_run1: MonsterFrame[] = [
-  { ai: monster_ai_run, dist: 21 },
-  { ai: monster_ai_run, dist: 11, think: monster_footstep },
-  { ai: monster_ai_run, dist: 21 },
-  { ai: monster_ai_run, dist: 25, think: monster_done_dodge },
-  { ai: monster_ai_run, dist: 18, think: monster_footstep },
-  { ai: monster_ai_run, dist: 19 }
-];
-
-berserk_move_run1 = {
-  firstframe: 36,
-  lastframe: 41,
-  frames: berserk_frames_run1,
-  endfunc: null
-};
-
-function berserk_run(self: Entity, context: EntitySystem): void {
+function berserk_run(self: Entity, sys: EntitySystem): void {
   monster_done_dodge(self);
-  if (self.monsterinfo.aiflags & AIFlags.StandGround) {
-    M_SetAnimation(self, berserk_move_stand);
-  } else {
-    M_SetAnimation(self, berserk_move_run1);
-  }
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, berserk_move_stand, sys);
+  else M_SetAnimation(self, berserk_move_run1, sys);
 }
 
-// ATTACK
+//
+// melee
+//
 
-function fire_hit(self: Entity, aim: Vec3, damage: number, kick: number, context: EntitySystem): boolean {
-  const start: Vec3 = {
-    x: self.origin.x,
-    y: self.origin.y,
-    z: self.origin.z + self.viewheight
-  };
-  const forward = angleVectors(self.angles).forward;
-
-  const end: Vec3 = {
-    x: start.x + forward.x + aim.x,
-    y: start.y + forward.y + aim.y,
-    z: start.z + forward.z + aim.z
-  };
-
-  const endTrace: Vec3 = {
-      x: start.x + forward.x * MELEE_DISTANCE,
-      y: start.y + forward.y * MELEE_DISTANCE,
-      z: start.z + forward.z * MELEE_DISTANCE
-  };
-
-  const tr = context.trace(start, null, null, endTrace, self, 0x1 | 0x20000000); // MASK_SHOT
-  if (!tr.ent || !tr.ent.takedamage) return false;
-
-  T_Damage(
-    tr.ent as any,
-    self as any,
-    self as any,
-    forward,
-    tr.endpos,
-    tr.plane?.normal || ZERO_VEC3,
-    damage,
-    kick,
-    DamageFlags.NONE,
-    DamageMod.UNKNOWN,
-    context.timeSeconds,
-    context.multicast.bind(context),
-    undefined,
-    context,
-  );
-  return true;
+function berserk_attack_spike(self: Entity, sys: EntitySystem): void {
+  const aim = { x: MELEE_DISTANCE, y: 0, z: -24 };
+  // Faster attack -- upwards and backwards
+  if (!fire_hit(self, aim, sys.rng.irandomRange(5, 11), 80, sys)) self.monsterinfo.melee_debounce_time = sys.timeSeconds + 1.2;
 }
 
-function berserk_attack_spike(self: Entity, context: EntitySystem): void {
-  if (!fire_hit(self, {x: MELEE_DISTANCE, y: 0, z: -24}, context.rng.irandomRange(5, 11), 80, context)) {
-    self.monsterinfo.melee_debounce_time = context.timeSeconds + BERSERK_MELEE_DEBOUNCE_SPIKE;
-  }
+function berserk_swing(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.punch, 1, ATTN_NORM, 0);
 }
 
-function berserk_swing(self: Entity, context: EntitySystem): void {
-  context.sound(self, 1, SOUNDS.punch, 1, 1, 0);
+const berserk_move_attack_spike = move(FRAME.att_c1, FRAME.att_c8, ofDists(ai_charge, zeros(8), { 2: berserk_swing, 3: berserk_attack_spike }), runEnd);
+
+function berserk_attack_club(self: Entity, sys: EntitySystem): void {
+  const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: -4 };
+  // Slower attack
+  if (!fire_hit(self, aim, sys.rng.irandomRange(15, 21), 400, sys)) self.monsterinfo.melee_debounce_time = sys.timeSeconds + 2.5;
 }
 
-const berserk_frames_attack_spike: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: berserk_swing },
-  { ai: monster_ai_charge, dist: 0, think: berserk_attack_spike },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 }
-];
+const berserk_move_attack_club = move(
+  FRAME.att_c9,
+  FRAME.att_c20,
+  ofDists(ai_charge, zeros(12), { 2: monster_footstep, 4: berserk_swing, 6: berserk_attack_club }),
+  runEnd,
+);
 
-berserk_move_attack_spike = {
-  firstframe: 67,
-  lastframe: 74,
-  frames: berserk_frames_attack_spike,
-  endfunc: berserk_run
-};
-
-function berserk_attack_club(self: Entity, context: EntitySystem): void {
-  if (!fire_hit(self, {x: MELEE_DISTANCE, y: 0, z: -4}, context.rng.irandomRange(15, 21), 400, context)) {
-    self.monsterinfo.melee_debounce_time = context.timeSeconds + BERSERK_MELEE_DEBOUNCE_CLUB;
-  }
-}
-
-const berserk_frames_attack_club: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: monster_footstep },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: berserk_swing },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: berserk_attack_club },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 }
-];
-
-berserk_move_attack_club = {
-  firstframe: 75,
-  lastframe: 86,
-  frames: berserk_frames_attack_club,
-  endfunc: berserk_run
-};
-
-// SLAM / JUMP ATTACK
-
-function T_SlamRadiusDamage(inflictor: Entity, attacker: Entity, damage: number, radius: number, kick: number, context: EntitySystem): void {
-  const entities = context.findByRadius(inflictor.origin, radius);
-
-  for (const ent of entities) {
-    if (ent === inflictor) continue;
+/** T_SlamRadiusDamage: damage and kick falling off with the square of the distance; players in the air are spared. */
+function T_SlamRadiusDamage(
+  pointIn: Vec3, inflictor: Entity, attacker: Entity, damage: number, kick: number, ignore: Entity | null, radius: number, mod: DamageMod,
+  sys: EntitySystem,
+): void {
+  const point = { ...pointIn };
+  for (const ent of findradius(inflictor.origin, f(radius * 2), sys)) {
+    if (ent === ignore) continue;
     if (!ent.takedamage) continue;
+    if (!CanDamage(ent, inflictor, sys)) continue;
+    // don't hit players in mid air
+    if (ent.client && !ent.groundentity) continue;
 
-    // Distance calculation
-    const dist = Math.sqrt(
-      Math.pow(ent.origin.x - inflictor.origin.x, 2) +
-      Math.pow(ent.origin.y - inflictor.origin.y, 2) +
-      Math.pow(ent.origin.z - inflictor.origin.z, 2)
-    );
+    const v = fsub(closestPointToBox(point, fadd(ent.origin, ent.mins), fadd(ent.origin, ent.maxs)), point);
 
-    const amount = Math.max(0, 1.0 - (dist / radius));
+    // calculate contribution amount
+    let amount = Math.min(1, f(1 - f(flength(v) / radius)));
+    // too far away
     if (amount <= 0) continue;
+    amount = f(amount * amount);
 
-    const points = Math.max(1, damage * amount * amount);
-    const k = kick * amount * amount;
+    // damage & kick are exponentially scaled
+    const points = Math.max(1, f(damage * amount));
+    const dir = fnormalized(fsub(ent.origin, point));
 
-    const dir = normalizeVec3(subtractVec3(ent.origin, inflictor.origin));
+    // keep the point at their feet so they always get knocked up
+    point.z = ent.absmin.z;
+    T_Damage(ent as unknown as Damageable, inflictor as unknown as Damageable, attacker as unknown as Damageable, dir, { ...point }, dir,
+      Math.trunc(points), Math.trunc(f(kick * amount)), DamageFlags.RADIUS, mod, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
 
-    T_Damage(ent as any, inflictor as any, attacker as any, dir, ent.origin, dir, points, k, DamageFlags.RADIUS, DamageMod.UNKNOWN, context.timeSeconds, context.multicast.bind(context), undefined, context);
-
-    // Kick upwards
-    if (ent.client) {
-      ent.velocity = { ...ent.velocity, z: Math.max(270, ent.velocity.z) };
-    }
+    if (ent.client) ent.velocity = { ...ent.velocity, z: Math.max(270, ent.velocity.z) };
   }
 }
 
-function berserk_attack_slam(self: Entity, context: EntitySystem): void {
-  context.sound(self, 1, SOUNDS.thud, 1, 1, 0);
-  context.sound(self, 2, SOUNDS.explod, 0.75, 1, 0);
+function berserk_attack_slam(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.thud, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_AUTO, sound.explod, f(0.75), ATTN_NORM, 0);
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, { x: 20, y: f(-14.3), z: -21 }, forward, right);
+  const tr = sys.trace(self.origin, null, null, start, self, MASK_SOLID);
+  sys.multicast(tr.endpos, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BERSERK_SLAM, tr.endpos, { x: 0, y: 0, z: 1 });
+  self.gravity = 1;
+  self.velocity = { x: 0, y: 0, z: 0 };
+  self.flags |= EntityFlags.KillVelocity;
 
-  // Visual effect
-  const { forward, right } = angleVectors(self.angles);
-  const flashOffset = { x: 20, y: -14.3, z: -21 };
-  const start = {
-      x: self.origin.x + forward.x * flashOffset.x + right.x * flashOffset.y,
-      y: self.origin.y + forward.y * flashOffset.x + right.y * flashOffset.y,
-      z: self.origin.z + forward.z * flashOffset.x + right.z * flashOffset.y + flashOffset.z
-  };
-  const tr = context.trace(self.origin, null, null, start, self, 1); // MASK_SOLID
-
-  context.multicast(tr.endpos, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BERSERK_SLAM, tr.endpos);
-
-  self.gravity = 1.0;
-  self.velocity = {x:0, y:0, z:0};
-
-  // Use the new radius damage function
-  T_SlamRadiusDamage(self, self, 8, 165, 300, context);
+  T_SlamRadiusDamage(tr.endpos, self, self, 8, 300, self, 165, DamageMod.UNKNOWN, sys);
 }
 
-function berserk_jump_touch(self: Entity, other: Entity | null, plane: any, surf: any, context: EntitySystem): void {
+function berserk_jump_touch(self: Entity, sys: EntitySystem): void {
   if (self.health <= 0) {
     self.touch = undefined;
     return;
   }
-
-  // If we hit something while jumping, do slam damage immediately if appropriate
-  if (other && other.takedamage) {
-     self.touch = undefined;
-     berserk_attack_slam(self, context);
+  if (self.groundentity) {
+    self.frame = FRAME.slam18;
+    if (self.touch) berserk_attack_slam(self, sys);
+    self.touch = undefined;
   }
 }
 
-function berserk_high_gravity(self: Entity, context: EntitySystem): void {
-  const base = 800;
-  if (self.velocity.z < 0) {
-    self.gravity = 2.25 * (800 / base);
-  } else {
-    self.gravity = 5.25 * (800 / base);
-  }
+function berserk_high_gravity(self: Entity, sys: EntitySystem): void {
+  const g = sys.levelGravity;
+  if (self.velocity.z < 0) self.gravity = f(f(2.25) * f(800 / g));
+  else self.gravity = f(f(5.25) * f(800 / g));
 }
 
-function berserk_jump_takeoff(self: Entity, context: EntitySystem): void {
-  if (!self.enemy) return;
+function berserk_jump_takeoff(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
 
-  const diff = subtractVec3(self.enemy.origin, self.origin);
-  const dist = Math.sqrt(diff.x*diff.x + diff.y*diff.y + diff.z*diff.z);
-  const fwd_speed = dist * 1.95;
-
-  const forward = normalizeVec3({x: diff.x, y: diff.y, z: 0});
-  const angles = vectorToAngles(forward);
-  self.angles = { x: self.angles.x, y: angles.y, z: self.angles.z };
-
-  const origin = { ...self.origin };
-  origin.z += 1;
-  self.origin = origin;
-
-  self.velocity = {
-    x: forward.x * fwd_speed,
-    y: forward.y * fwd_speed,
-    z: 450
-  };
+  // immediately turn to where we need to go
+  const length = flength(fsub(self.origin, enemy.origin));
+  const fwd_speed = f(length * f(1.95));
+  const { aimdir } = PredictAim(sys, self, enemy, self.origin, fwd_speed, false, 0);
+  self.angles = { ...self.angles, y: vectoyaw(aimdir) };
+  const { forward } = fAngleVectors(self.angles);
+  self.origin = { ...self.origin, z: f(self.origin.z + 1) };
+  self.velocity = { ...fscale(forward, fwd_speed), z: 450 };
   self.groundentity = null;
   self.monsterinfo.aiflags |= AIFlags.Ducked;
-  self.monsterinfo.attack_finished = context.timeSeconds + BERSERK_JUMP_RECOVERY;
-
-  // Bind context to callback
-  self.touch = (s, o, p, su) => {
-      berserk_jump_touch(s, o, p, su, context);
-      if (s.groundentity) {
-          s.frame = 104;
-          berserk_attack_slam(s, context);
-          s.touch = undefined;
-      }
-  };
-
-  berserk_high_gravity(self, context);
+  self.monsterinfo.attack_finished = sys.timeSeconds + 3;
+  self.touch = (e) => berserk_jump_touch(e, sys);
+  berserk_high_gravity(self, sys);
 }
 
-function berserk_check_landing(self: Entity, context: EntitySystem): void {
-  berserk_high_gravity(self, context);
+function berserk_check_landing(self: Entity, sys: EntitySystem): void {
+  berserk_high_gravity(self, sys);
+
   if (self.groundentity) {
     self.monsterinfo.attack_finished = 0;
-    self.monsterinfo.aiflags &= ~AIFlags.Ducked;
-    self.frame = 104; // FRAME_slam18
+    self.monsterinfo.unduck?.(self);
+    self.frame = FRAME.slam18;
     if (self.touch) {
-      berserk_attack_slam(self, context);
+      berserk_attack_slam(self, sys);
       self.touch = undefined;
     }
+    self.flags &= ~EntityFlags.KillVelocity;
     return;
   }
 
-  if (context.timeSeconds > (self.monsterinfo.attack_finished || 0)) {
-    self.monsterinfo.nextframe = 89; // FRAME_slam3
-  } else {
-    self.monsterinfo.nextframe = 91; // FRAME_slam5
+  if (sys.timeSeconds > (self.monsterinfo.attack_finished ?? 0)) self.monsterinfo.nextframe = FRAME.slam3;
+  else self.monsterinfo.nextframe = FRAME.slam5;
+}
+
+const berserk_move_attack_strike = move(
+  FRAME.slam1,
+  FRAME.slam23,
+  [
+    fr(ai_charge),
+    fr(ai_charge),
+    ...ofDists(ai_move, zeros(21), {
+      0: berserk_jump_takeoff,
+      1: berserk_high_gravity,
+      2: berserk_check_landing,
+      3: monster_footstep,
+      5: monster_footstep,
+      20: monster_footstep,
+    }),
+  ],
+  runEnd,
+);
+
+function berserk_melee(self: Entity, sys: EntitySystem): void {
+  if ((self.monsterinfo.melee_debounce_time ?? 0) > sys.timeSeconds) return;
+  // if we're *almost* ready to land down the hammer from run-attack, don't switch us
+  else if (self.monsterinfo.current_move === berserk_move_run_attack1 && self.frame >= FRAME.r_att13) {
+    self.monsterinfo.attack_state = AttackState.Straight;
+    self.monsterinfo.attack_finished = 0;
+    return;
+  }
+
+  monster_done_dodge(self);
+
+  if (brandom(sys)) M_SetAnimation(self, berserk_move_attack_spike, sys);
+  else M_SetAnimation(self, berserk_move_attack_club, sys);
+}
+
+function berserk_run_attack_speed(self: Entity): void {
+  if (self.enemy && range_to(self, self.enemy) < MELEE_DISTANCE) {
+    self.monsterinfo.nextframe = self.frame + 6;
+    monster_done_dodge(self);
   }
 }
 
-const berserk_frames_attack_strike: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_move, dist: 0, think: berserk_jump_takeoff },
-  { ai: monster_ai_move, dist: 0, think: berserk_high_gravity },
-  { ai: monster_ai_move, dist: 0, think: berserk_check_landing },
-  { ai: monster_ai_move, dist: 0, think: monster_footstep },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0, think: monster_footstep },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0, think: monster_footstep }
-];
-
-berserk_move_attack_strike = {
-  firstframe: 87,
-  lastframe: 109,
-  frames: berserk_frames_attack_strike,
-  endfunc: berserk_run
-};
-
-function berserk_melee(self: Entity, context: EntitySystem): void {
-  if (context.rng.frandom() > 0.5) {
-    M_SetAnimation(self, berserk_move_attack_spike);
-  } else {
-    M_SetAnimation(self, berserk_move_attack_club);
+function berserk_run_swing(self: Entity, sys: EntitySystem): void {
+  berserk_swing(self, sys);
+  self.monsterinfo.melee_debounce_time = sys.timeSeconds + 0.6;
+  if (self.monsterinfo.attack_state === AttackState.Sliding) {
+    self.monsterinfo.attack_state = AttackState.Straight;
+    monster_done_dodge(self);
   }
 }
 
-function berserk_attack(self: Entity, context: EntitySystem): void {
-  const dist = self.enemy ? rangeTo(self, self.enemy) : 1000;
+const berserk_move_run_attack1: MonsterMove = move(
+  FRAME.r_att1,
+  FRAME.r_att18,
+  ofDists(ai_run, [21, 11, 21, 25, 18, 19, 21, 11, 21, 25, 18, 19, 21, 11, 21, 25, 18, 19], {
+    0: berserk_run_attack_speed,
+    1: (s) => {
+      berserk_run_attack_speed(s);
+      monster_footstep(s);
+    },
+    2: berserk_run_attack_speed,
+    3: (s) => {
+      berserk_run_attack_speed(s);
+      monster_done_dodge(s);
+    },
+    4: (s) => {
+      berserk_run_attack_speed(s);
+      monster_footstep(s);
+    },
+    5: berserk_run_attack_speed,
+    7: monster_footstep,
+    10: monster_footstep,
+    12: berserk_run_swing,
+    13: monster_footstep,
+    16: monster_footstep,
+    17: berserk_attack_club,
+  }),
+  runEnd,
+);
 
-  if ((self.monsterinfo.melee_debounce_time || 0) <= context.timeSeconds && dist < MELEE_DISTANCE) {
-    berserk_melee(self, context);
-  } else if (self.timestamp < context.timeSeconds && context.rng.frandom() > 0.5 && dist > BERSERK_JUMP_CHANCE_DIST) {
-    // Check for NOJUMPING flag
-    if (self.spawnflags & SPAWNFLAG_BERSERK_NOJUMPING) return;
-
-    M_SetAnimation(self, berserk_move_attack_strike);
-    context.sound(self, 1, SOUNDS.jump, 1, 1, 0);
-    self.timestamp = context.timeSeconds + 5.0;
+function berserk_attack(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy!;
+  if ((self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds && range_to(self, enemy) < MELEE_DISTANCE) berserk_melee(self, sys);
+  // only jump if they are far enough away for it to make sense (otherwise
+  // it gets annoying to have them keep hopping over and over again)
+  else if (!(self.spawnflags & SPAWNFLAG_BERSERK_NOJUMPING) && self.timestamp < sys.timeSeconds && brandom(sys) && range_to(self, enemy) > 150) {
+    M_SetAnimation(self, berserk_move_attack_strike, sys);
+    // don't do this for a while, otherwise we just keep doing it
+    sys.sound(self, CHAN_WEAPON, sound.jump, 1, ATTN_NORM, 0);
+    self.timestamp = sys.timeSeconds + 5;
+  } else if (self.monsterinfo.current_move === berserk_move_run1 && range_to(self, enemy) <= RANGE_NEAR) {
+    M_SetAnimation(self, berserk_move_run_attack1, sys);
+    self.monsterinfo.nextframe = FRAME.r_att1 + (self.frame - FRAME.run1) + 1;
   }
 }
 
-// PAIN
+//
+// pain and death
+//
 
-const berserk_frames_pain1: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 }
-];
+const berserk_move_pain1 = move(FRAME.painc1, FRAME.painc4, ofDists(ai_move, zeros(4)), runEnd);
+const berserk_move_pain2 = move(FRAME.painb1, FRAME.painb20, ofDists(ai_move, zeros(20), { 4: monster_footstep, 13: monster_footstep, 19: monster_footstep }), runEnd);
 
-berserk_move_pain1 = {
-  firstframe: 149,
-  lastframe: 152,
-  frames: berserk_frames_pain1,
-  endfunc: berserk_run
-};
+function berserk_pain(self: Entity, _other: Entity | null, _kick: number, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  // if we're jumping, don't pain
+  const m = self.monsterinfo.current_move;
+  if (m === berserk_move_jump || m === berserk_move_jump2 || m === berserk_move_attack_strike) return;
 
-const berserk_frames_pain2: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
-  ai: monster_ai_move, dist: 0, think: (i % 5 === 4) ? monster_footstep : undefined
-}));
+  if (sys.timeSeconds < self.pain_debounce_time) return;
 
-berserk_move_pain2 = {
-  firstframe: 153,
-  lastframe: 172,
-  frames: berserk_frames_pain2,
-  endfunc: berserk_run
-};
+  self.pain_debounce_time = sys.timeSeconds + 3;
+  sys.sound(self, CHAN_VOICE, sound.pain, 1, ATTN_NORM, 0);
 
-function berserk_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-  if (self.monsterinfo.current_move === berserk_move_attack_strike) return;
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
 
-  if (context.timeSeconds < self.pain_debounce_time) return;
+  monster_done_dodge(self);
 
-  self.pain_debounce_time = context.timeSeconds + BERSERK_PAIN_DEBOUNCE;
-  context.sound(self, 2, SOUNDS.pain, 1, 1, 0);
-
-  if (damage <= 50 || context.rng.frandom() < 0.5) {
-    M_SetAnimation(self, berserk_move_pain1);
-  } else {
-    M_SetAnimation(self, berserk_move_pain2);
-  }
+  if (damage <= 50 || sys.rng.frandom() < 0.5) M_SetAnimation(self, berserk_move_pain1, sys);
+  else M_SetAnimation(self, berserk_move_pain2, sys);
 }
 
-// DEATH
+function berserk_setskin(self: Entity): void {
+  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+}
 
-function berserk_dead(self: Entity, context: EntitySystem): void {
+function berserk_dead(self: Entity, sys: EntitySystem): void {
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: -8 };
-  self.monsterinfo.nextframe = berserk_move_death1.lastframe;
-  self.nextthink = -1;
-  self.deadflag = DeadFlag.Dead;
+  monster_dead(self, sys);
 }
 
-const berserk_frames_death1: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0, think: monster_footstep },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 }
-];
+function berserk_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 0 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+}
 
-berserk_move_death1 = {
-  firstframe: 173,
-  lastframe: 185,
-  frames: berserk_frames_death1,
-  endfunc: berserk_dead
-};
+const berserk_move_death1 = move(FRAME.death1, FRAME.death13, ofDists(ai_move, zeros(13), { 4: monster_footstep, 6: berserk_shrink }), berserk_dead);
+const berserk_move_death2 = move(FRAME.deathc1, FRAME.deathc8, ofDists(ai_move, zeros(8), { 3: berserk_shrink, 4: monster_footstep }), berserk_dead);
 
-const berserk_frames_death2: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0, think: monster_footstep },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 }
-];
-
-berserk_move_death2 = {
-  firstframe: 186,
-  lastframe: 193,
-  frames: berserk_frames_death2,
-  endfunc: berserk_dead
-};
-
-function berserk_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: EntitySystem): void {
-  if (self.health <= BERSERK_GIB_HEALTH) { // gib_health
-    context.sound(self, 2, "misc/udeath.wav", 1, 1, 0);
-    throwGibs(context, self.origin, damage);
-    context.free(self);
+function berserk_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+  if (M_CheckGib(self, mod)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = 0;
+    ThrowGibs(self, damage, [
+      { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+      { count: 3, name: 'models/objects/gibs/sm_meat/tris.md2' },
+      { count: 1, name: 'models/objects/gibs/gear/tris.md2' },
+      { name: 'models/monsters/berserk/gibs/chest.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/berserk/gibs/hammer.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { name: 'models/monsters/berserk/gibs/thigh.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/berserk/gibs/head.md2', type: GIB_HEAD | GIB_SKINNED },
+    ], sys);
+    self.deadflag = DeadFlag.Dead;
     return;
   }
 
-  if (self.deadflag === DeadFlag.Dead) return;
+  if (self.deadflag) return;
 
-  context.sound(self, 2, SOUNDS.die, 1, 1, 0);
+  sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
 
-  if (damage >= 50) {
-    M_SetAnimation(self, berserk_move_death1);
+  if (damage >= 50) M_SetAnimation(self, berserk_move_death1, sys);
+  else M_SetAnimation(self, berserk_move_death2, sys);
+}
+
+//
+// PGM: jumps
+//
+
+function berserk_jump_now(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 100));
+  self.velocity = fadd(self.velocity, fscale(up, 300));
+}
+
+function berserk_jump2_now(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 150));
+  self.velocity = fadd(self.velocity, fscale(up, 400));
+}
+
+function berserk_jump_wait_land(self: Entity, sys: EntitySystem): void {
+  if (self.groundentity === null) {
+    self.monsterinfo.nextframe = self.frame;
+    if (monster_jump_finished(sys, self)) self.monsterinfo.nextframe = self.frame + 1;
   } else {
-    M_SetAnimation(self, berserk_move_death2);
+    self.monsterinfo.nextframe = self.frame + 1;
   }
 }
 
-function berserk_sight(self: Entity, other: Entity): void {
-  // We need context to play sound, but MonsterSightCallback signature is (self, enemy)
-  // We can't access context here unless we bind it or change signature.
-  // However, we can't change signature easily as it's defined in Entity.
-  // Let's assume we can't play sight sound yet or need a workaround.
-  // Actually, we can get context if we change how sight is called or if we attach context to entity (bad practice).
-  // Or we can use a closure when assigning.
+const berserk_move_jump: MonsterMove = move(FRAME.jump1, FRAME.jump9, ofDists(ai_move, zeros(9), { 3: berserk_jump_now, 6: berserk_jump_wait_land }), runEnd);
+const berserk_move_jump2: MonsterMove = move(
+  FRAME.jump1,
+  FRAME.jump9,
+  ofDists(ai_move, [-8, -4, -4, 0, 0, 0, 0, 0, 0], { 3: berserk_jump2_now, 6: berserk_jump_wait_land }),
+  runEnd,
+);
+
+function berserk_jump(self: Entity, result: BlockedJumpResult, sys: EntitySystem): void {
+  if (!self.enemy) return;
+  if (result === BlockedJumpResult.JUMP_JUMP_UP) M_SetAnimation(self, berserk_move_jump2, sys);
+  else M_SetAnimation(self, berserk_move_jump, sys);
 }
 
-function berserk_search(self: Entity, context: EntitySystem): void {
-  if (context.rng.frandom() > 0.5) {
-    context.sound(self, 2, SOUNDS.idle2, 1, 1, 0);
-  } else {
-    context.sound(self, 2, SOUNDS.search, 1, 1, 0);
+function berserk_blocked(self: Entity, dist: number, sys: EntitySystem): boolean {
+  const result = blocked_checkjump(sys, self, dist);
+  if (result !== BlockedJumpResult.NO_JUMP) {
+    if (result !== BlockedJumpResult.JUMP_TURN) berserk_jump(self, result, sys);
+    return true;
   }
+  if (blocked_checkplat(sys, self, dist)) return true;
+  return false;
 }
 
+function berserk_sidestep(self: Entity, sys: EntitySystem): boolean {
+  // if we're jumping or in long pain, don't dodge
+  const m = self.monsterinfo.current_move;
+  if (m === berserk_move_jump || m === berserk_move_jump2 || m === berserk_move_attack_strike || m === berserk_move_pain2) return false;
+  if (m !== berserk_move_run1) M_SetAnimation(self, berserk_move_run1, sys);
+  return true;
+}
+
+const berserk_move_duck2 = move(
+  FRAME.fall2,
+  FRAME.fall18,
+  ofDists(ai_move, [21, 28, 20, 12, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {
+    0: monster_duck_down,
+    3: monster_footstep,
+    5: monster_footstep,
+    7: monster_duck_hold,
+    12: monster_footstep,
+    13: monster_duck_up,
+    16: monster_footstep,
+  }),
+  runEnd,
+);
+
+function berserk_duck(self: Entity, _eta: number, sys: EntitySystem): boolean {
+  // berserk only dives forward, and very rarely
+  if (sys.rng.frandom() >= f(0.05)) return false;
+  // if we're jumping, don't dodge
+  const m = self.monsterinfo.current_move;
+  if (m === berserk_move_jump || m === berserk_move_jump2) return false;
+  M_SetAnimation(self, berserk_move_duck2, sys);
+  return true;
+}
+
+/** QUAKED monster_berserk (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight */
 export function SP_monster_berserk(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_berserk';
-  self.model = 'models/monsters/berserk/tris.md2';
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
+  // pre-caches
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+
+  self.modelindex = sys.modelIndex('models/monsters/berserk/tris.md2');
+  sys.modelIndex('models/monsters/berserk/gibs/head.md2');
+  sys.modelIndex('models/monsters/berserk/gibs/chest.md2');
+  sys.modelIndex('models/monsters/berserk/gibs/hammer.md2');
+  sys.modelIndex('models/monsters/berserk/gibs/thigh.md2');
+
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: 32 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = BERSERK_HEALTH * context.health_multiplier;
-  self.max_health = self.health;
-  self.mass = BERSERK_MASS;
-  self.takedamage = true;
 
-  self.pain = (s, o, k, d) => berserk_pain(s, o, k, d, context.entities);
-  self.die = (s, i, a, d, p) => berserk_die(s, i, a, d, p, context.entities);
+  self.health = Math.trunc(240 * context.health_multiplier);
+  self.gib_health = -60;
+  self.mass = 250;
 
-  self.monsterinfo.stand = berserk_stand;
-  self.monsterinfo.walk = berserk_walk;
-  self.monsterinfo.run = berserk_run;
-  self.monsterinfo.attack = berserk_attack;
-  self.monsterinfo.melee = berserk_melee;
-  self.monsterinfo.sight = (s, o) => {
-      context.entities.sound(s, 2, SOUNDS.sight, 1, 1, 0);
-  };
-  self.monsterinfo.search = berserk_search;
+  self.pain = (s, other, kick, damage, mod) => berserk_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => berserk_die(s, inflictor, attacker, damage, point, mod, sys);
 
-  walkmonster_start(self, context.entities);
+  const mi = self.monsterinfo;
+  mi.stand = berserk_stand;
+  mi.walk = berserk_walk;
+  mi.run = berserk_run;
+  // pmm
+  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+  mi.duck = (s, eta) => berserk_duck(s, eta, sys);
+  mi.unduck = (s) => monster_duck_up(s, sys);
+  mi.sidestep = (s) => berserk_sidestep(s, sys);
+  mi.blocked = (s, dist) => berserk_blocked(s, dist, sys); // PGM
+  // pmm
+  mi.attack = berserk_attack;
+  mi.melee = berserk_melee;
+  mi.sight = (s) => berserk_sight(s, sys);
+  mi.search = berserk_search;
+  mi.setskin = berserk_setskin;
 
-  context.entities.linkentity(self);
+  M_SetAnimation(self, berserk_move_stand, sys);
+  mi.scale = MODEL_SCALE;
 
-  berserk_stand(self, context.entities);
-  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
+  mi.combat_style = COMBAT_MELEE;
+  mi.can_jump = !(self.spawnflags & SPAWNFLAG_BERSERK_NOJUMPING);
+  mi.drop_height = 256;
+  mi.jump_height = 40;
+
+  sys.linkentity(self);
+
+  walkmonster_start(self, sys);
 }
 
 export function registerBerserkSpawns(registry: SpawnRegistry): void {

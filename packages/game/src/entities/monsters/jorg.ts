@@ -185,7 +185,7 @@ function jorg_pain(self: Entity, other: Entity | null, kick: number, damage: num
       self.skin = 1;
     }
 
-    if (self.timestamp < (self.pain_finished_time || 0)) return;
+    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
 
     if (damage <= 40 && context.rng.frandom() <= JORG_PAIN_CHANCE_LOW) return;
 
@@ -195,7 +195,7 @@ function jorg_pain(self: Entity, other: Entity | null, kick: number, damage: num
         if (context.rng.frandom() > JORG_PAIN_CHANCE_ATTACK) return;
     }
 
-    self.pain_finished_time = self.timestamp + 3.0;
+    self.pain_finished_time = context.timeSeconds + 3.0;
 
     if (damage <= JORG_PAIN_DAMAGE_THRESHOLD_1) {
         context.engine.sound?.(self, 0, 'boss3/bs3pain1.wav', 1, 1, 0);

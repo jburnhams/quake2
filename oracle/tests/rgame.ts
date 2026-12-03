@@ -4,14 +4,14 @@
  * each dumped tick by tick in the host's shape.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { MAX_CONFIGSTRINGS } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
-import { DamageMod, T_Damage, type Damageable } from '@quake2ts/game';
+import { DamageMod, EntityFlags, T_Damage, type Damageable } from '@quake2ts/game';
 import type { UserCommand } from '@quake2ts/shared';
-import { BUILD_DIR, PAK_PATH, extractMap } from './oracle';
+import { BUILD_DIR, FULL_PAK_PATH, PAK_PATH, extractMap } from './oracle';
 import { routeCommand } from './route';
 
 type S3 = [number, number, number];
@@ -92,6 +92,12 @@ export interface RunOptions {
   nomonsters?: boolean;
   /** The world hurts the player at DAMAGE_SCRIPT's ticks (the host's damage=1). */
   damage?: boolean;
+  /**
+   * Every monster hunts the player from its first frame (the host's hunt=1: "hackflags" "1",
+   * HACKFLAG_ATTACK_PLAYER, on each monster_) and the player is in god mode, so every monster's
+   * attacks run for the whole script.
+   */
+  hunt?: boolean;
   /** Replays this route file's usercmds in place of the script (the host's route=<file>; oracle/tests/route.ts). */
   route?: string;
 }
@@ -106,14 +112,17 @@ export const DAMAGE_SCRIPT: { tick: number; dir: S3; off: S3; damage: number; kn
   { tick: 520, dir: [0, -1, 0], off: [8, 16, -8], damage: 4, knockback: 60, dflags: 0 },
 ];
 
-const suffix = (opts: RunOptions) => `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}`;
+/** demo1 is in the repository's pak.pak; demo2 and demo3 only in the fetched demo pak0.pak. */
+export const pakFor = (map: string) => (map === 'demo1' || !existsSync(FULL_PAK_PATH) ? PAK_PATH : FULL_PAK_PATH);
+
+const suffix = (opts: RunOptions) => `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.hunt ? '-hunt' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}`;
 
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
-  const { file } = extractMap(`maps/${map}.bsp`);
+  const { file } = extractMap(`maps/${map}.bsp`, pakFor(map));
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
-  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.route ? [`route=${opts.route}`] : [])];
+  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
   const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   // the configstrings once the player has begun, and the indexes precached during the run (the
@@ -176,16 +185,34 @@ export function withoutMonsters(raw: string): string {
   return out;
 }
 
+/** host.cpp's hunting: "hackflags" "1" at the top of every monster_ block. */
+export function hunting(raw: string): string {
+  let out = '';
+  let pos = 0;
+  while (pos < raw.length) {
+    const open = raw.indexOf('{', pos);
+    if (open < 0) break;
+    const close = raw.indexOf('}', open);
+    if (close < 0) break;
+    let block = raw.slice(open, close + 1);
+    if (block.includes('"classname" "monster_')) block = `{\n"hackflags" "1"${block.slice(1)}`;
+    out += `${block}\n`;
+    pos = close + 1;
+  }
+  return out;
+}
+
 const v = (p: { x: number; y: number; z: number } | undefined): S3 => (p ? [p.x, p.y, p.z] : [0, 0, 0]);
 
 /** Runs the TS game for `ticks` ticks on `map` and dumps it after each. */
 export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Run {
-  const buf = readFileSync(PAK_PATH);
+  const buf = readFileSync(pakFor(map));
   const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
   const host = new LocalHost({ readFile: (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch,
-    entityString: opts.nomonsters ? withoutMonsters : undefined,
+    entityString: opts.nomonsters ? withoutMonsters : opts.hunt ? hunting : undefined,
   });
   host.loadMap(map);
+  if (opts.hunt) host.player!.flags |= EntityFlags.GodMode;
   const configstrings = new Map<number, string>();
   for (let i = 0; i < MAX_CONFIGSTRINGS; i++) {
     const v = host.configstring(i);

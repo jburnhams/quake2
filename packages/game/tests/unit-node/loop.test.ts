@@ -139,12 +139,4 @@ describe('GameFrameLoop Physics Integration', () => {
     // Check that gravity was applied
     expect(ent.velocity.z).toBeLessThan(100);
   });
-
-  it('should initialize the timestamp of a newly spawned entity', () => {
-    const { imports, engine } = createGameImportsAndEngine();
-    const entitySystem = new EntitySystem(engine, imports, { x: 0, y: 0, z: 0 });
-    entitySystem.beginFrame(123.45);
-    const ent = entitySystem.spawn();
-    expect(ent.timestamp).toBe(123.45);
-  });
 });

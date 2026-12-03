@@ -37,7 +37,6 @@ describe('target_speaker', () => {
     }, { registry, entities });
 
     expect(target).not.toBeNull();
-    expect(target?.message).toBe('world/amb1.wav');
     expect(target?.noise_index).toBe(10);
     expect(target?.volume).toBe(0.5);
     expect(target?.attenuation).toBe(2);
@@ -79,7 +78,6 @@ describe('target_speaker', () => {
 
   it('should toggle looped sound when used', () => {
     const LOOPED_ON = 1;
-    const LOOPED_OFF = 2;
 
     // Start with LOOPED_ON
     const target = spawnEntityFromDictionary({
@@ -95,8 +93,7 @@ describe('target_speaker', () => {
         target.use(target, null, null, context.entities);
     }
 
-    expect(target?.spawnflags & LOOPED_ON).toBe(0);
-    expect(target?.spawnflags & LOOPED_OFF).toBe(LOOPED_OFF);
+    // Use_Target_Speaker toggles the looped sound, not the spawnflags
     expect(target?.sound).toBe(0);
 
     // Toggle on
@@ -104,8 +101,6 @@ describe('target_speaker', () => {
         target.use(target, null, null, context.entities);
     }
 
-    expect(target?.spawnflags & LOOPED_ON).toBe(LOOPED_ON);
-    expect(target?.spawnflags & LOOPED_OFF).toBe(0);
     expect(target?.sound).toBe(10);
   });
 });

@@ -1,488 +1,667 @@
+/**
+ * The tank and the tank commander, ported whole from the rerelease m_tank.cpp: stand, walk and
+ * run, the blaster (refired while it sees its enemy), the rocket volley (leading its target by
+ * skill), the sweeping machinegun, the strike at a dead enemy, blind fire, pain only from big hits,
+ * and the death that drops its arm. Every move, frame function and random draw is the C's, in
+ * the C's order.
+ */
+import { MASK_PROJECTILE, angleVectors, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, visible } from '../../ai/g_ai.js';
+import { AIFlags, AttackState } from '../../ai/constants.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, MASK_SHOT, angleVectors, scaleVec3, addVec3, vectorToYaw } from '@quake2ts/shared';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-  AIFlags,
-  AttackState
-} from '../../ai/index.js';
-import { M_ShouldReactToPain, M_AdjustBlindfireTarget } from './common.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { GIB_METALLIC, throwGibs } from '../gibs.js';
-import { rangeTo, RangeCategory, infront } from '../../ai/perception.js';
-import { monster_fire_blaster, monster_fire_bullet, monster_fire_rocket, monster_fire_heat } from './attack.js';
+import { PredictAim, blocked_checkplat } from '../../ai/rogue.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { EntitySystem } from '../system.js';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { monster_fire_heat } from './attack.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import {
+  DEFAULT_BULLET_HSPREAD,
+  DEFAULT_BULLET_VSPREAD,
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckClearShot,
+  M_CheckGib,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGib,
+  ThrowGibs,
+  brandom,
+  monster_dead,
+  monster_fire_blaster,
+  monster_fire_bullet,
+  monster_fire_rocket,
+  randomTime,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+/** m_tank.h: the frames this file names. */
+const FRAME = {
+  stand01: 0, stand30: 29, walk01: 30, walk04: 33, walk05: 34, walk20: 49, attak101: 55, attak108: 62, attak110: 64, attak111: 65,
+  attak113: 67, attak116: 70, attak117: 71, attak122: 76, attak201: 77, attak238: 114, attak301: 115, attak321: 135, attak322: 136,
+  attak324: 138, attak327: 141, attak330: 144, attak331: 145, attak353: 167, attak401: 168, attak406: 173, attak411: 178,
+  attak415: 182, attak419: 186, attak429: 196, pain101: 197, pain104: 200, pain201: 201, pain205: 205, pain301: 206, pain316: 221,
+  death101: 222, death132: 253,
+} as const;
 
-function tank_blind_check(self: Entity, context: any): void {
+const MODEL_SCALE = 1;
+
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const CHAN_BODY = 4;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+const SPAWNFLAG_TANK_COMMANDER_GUARDIAN = 8;
+const SPAWNFLAG_TANK_COMMANDER_HEAT_SEEKING = 16;
+
+/** HOLD_FOREVER: a pausetime that never ends. */
+const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
+
+const sound = {
+  thud: 'tank/tnkdeth2.wav',
+  pain: 'tank/tnkpain2.wav',
+  pain2: 'tank/pain.wav',
+  idle: 'tank/tnkidle1.wav',
+  die: 'tank/death.wav',
+  step: 'tank/step.wav',
+  windup: 'tank/tnkatck4.wav',
+  strike: 'tank/tnkatck5.wav',
+  sight: 'tank/sight1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = ((self: Entity, dist: number, sys: EntitySystem) => void) | null;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null }) as MonsterFrame;
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, f: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (f.length !== lastframe - firstframe + 1) throw new Error(`tank move ${firstframe}-${lastframe} has ${f.length} frames`);
+  return { firstframe, lastframe, frames: f, endfunc };
+};
+
+//
+// misc
+//
+
+function tank_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
+}
+
+function tank_footstep(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, sound.step, 1, ATTN_NORM, 0);
+}
+
+function tank_thud(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, sound.thud, 1, ATTN_NORM, 0);
+}
+
+function tank_windup(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.windup, 1, ATTN_NORM, 0);
+}
+
+function tank_idle(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.idle, 1, ATTN_IDLE, 0);
+}
+
+//
+// stand
+//
+
+const tank_move_stand = move(FRAME.stand01, FRAME.stand30, ofDists(ai_stand, zeros(30)), null);
+
+function tank_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, tank_move_stand, sys);
+}
+
+//
+// walk
+//
+
+const tank_move_walk = move(FRAME.walk05, FRAME.walk20, ofDists(ai_walk, [4, 5, 3, 2, 5, 5, 4, 4, 3, 5, 4, 5, 7, 7, 6, 6], { 7: tank_footstep, 15: tank_footstep }), null);
+
+function tank_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, tank_move_walk, sys);
+}
+
+//
+// run
+//
+
+const runEnd: Think = (s, sys) => tank_run(s, sys);
+const tank_move_start_run = move(FRAME.walk01, FRAME.walk04, ofDists(ai_run, [0, 6, 6, 11], { 3: tank_footstep }), runEnd);
+const tank_move_run = move(FRAME.walk05, FRAME.walk20, ofDists(ai_run, [4, 5, 3, 2, 5, 5, 4, 4, 3, 5, 4, 5, 7, 7, 6, 6], { 7: tank_footstep, 15: tank_footstep }), null);
+
+function tank_run(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  if (self.enemy && self.enemy.client) mi.aiflags |= AIFlags.Brutal;
+  else mi.aiflags &= ~AIFlags.Brutal;
+
+  if (mi.aiflags & AIFlags.StandGround) {
+    M_SetAnimation(self, tank_move_stand, sys);
+    return;
+  }
+
+  if (mi.current_move === tank_move_walk || mi.current_move === tank_move_start_run) M_SetAnimation(self, tank_move_run, sys);
+  else M_SetAnimation(self, tank_move_start_run, sys);
+}
+
+//
+// pain
+//
+
+const tank_move_pain1 = move(FRAME.pain101, FRAME.pain104, ofDists(ai_move, zeros(4)), runEnd);
+const tank_move_pain2 = move(FRAME.pain201, FRAME.pain205, ofDists(ai_move, zeros(5)), runEnd);
+const tank_move_pain3 = move(FRAME.pain301, FRAME.pain316, ofDists(ai_move, [-7, 0, 0, 0, 2, 0, 0, 3, 0, 2, 0, 0, 0, 0, 0, 0], { 15: tank_footstep }), runEnd);
+
+function tank_pain(self: Entity, _other: Entity | null, _kick: number, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  if (mod !== DamageMod.CHAINFIST && damage <= 10) return;
+
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  if (mod !== DamageMod.CHAINFIST) {
+    if (damage <= 30) if (sys.rng.frandom() > Math.fround(0.2)) return;
+
+    // don't go into pain while attacking
+    if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak330) return;
+    if (self.frame >= FRAME.attak101 && self.frame <= FRAME.attak116) return;
+  }
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  if (self.count) sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain, 1, ATTN_NORM, 0);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  // PMM - blindfire cleanup
+  self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+  // pmm
+
+  if (damage <= 30) M_SetAnimation(self, tank_move_pain1, sys);
+  else if (damage <= 60) M_SetAnimation(self, tank_move_pain2, sys);
+  else M_SetAnimation(self, tank_move_pain3, sys);
+}
+
+function tank_setskin(self: Entity): void {
+  if (self.health < self.max_health / 2) self.skin |= 1;
+  else self.skin &= ~1;
+}
+
+/** [Paril-KEX] M_AdjustBlindfireTarget: the target, or 20 units left or right of it, if a shot gets at least halfway. */
+export function M_AdjustBlindfireTarget(self: Entity, start: Vec3, target: Vec3, right: Vec3, sys: EntitySystem): Vec3 | null {
+  const ok = (to: Vec3) => {
+    const trace = sys.trace(start, null, null, to, self, MASK_PROJECTILE);
+    // blindfire has different fail criteria for the trace
+    return !(trace.startsolid || trace.allsolid || trace.fraction < 0.5);
+  };
+  if (ok(target)) return fnormalized(fsub(target, start));
+  // try shifting the target to the left a little (to help counter large offset)
+  const left_target = fadd(target, fscale(right, -20));
+  if (ok(left_target)) return fnormalized(fsub(left_target, start));
+  // ok, that failed.  try to the right
+  const right_target = fadd(target, fscale(right, 20));
+  if (ok(right_target)) return fnormalized(fsub(right_target, start));
+  return null;
+}
+
+//
+// attacks
+//
+
+function TankBlaster(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+
+  const blindfire = !!(self.monsterinfo.aiflags & AIFlags.ManualSteering);
+
+  let flash_number: number;
+  if (self.frame === FRAME.attak110) flash_number = MZ2.TANK_BLASTER_1;
+  else if (self.frame === FRAME.attak113) flash_number = MZ2.TANK_BLASTER_2;
+  else flash_number = MZ2.TANK_BLASTER_3;
+
+  const { forward, right } = angleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+
+  let dir: Vec3;
+  if (blindfire) {
+    const target = self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 };
+    const d = M_AdjustBlindfireTarget(self, start, target, right, sys);
+    if (!d) return;
+    dir = d;
+  } else {
+    dir = PredictAim(sys, self, enemy, start, 0, false, 0).aimdir;
+  }
+
+  monster_fire_blaster(self, start, dir, 30, 800, flash_number, 1 << 3 /* EF_BLASTER */, sys);
+}
+
+function TankStrike(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.strike, 1, ATTN_NORM, 0);
+}
+
+function TankRocket(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+
+  const blindfire = !!(self.monsterinfo.aiflags & AIFlags.ManualSteering);
+
+  let flash_number: number;
+  if (self.frame === FRAME.attak324) flash_number = MZ2.TANK_ROCKET_1;
+  else if (self.frame === FRAME.attak327) flash_number = MZ2.TANK_ROCKET_2;
+  else flash_number = MZ2.TANK_ROCKET_3;
+
+  const { forward, right } = angleVectors(self.angles);
+  // [Paril-KEX] scale
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+
+  let rocketSpeed: number;
+  if (self.speed) rocketSpeed = Math.trunc(self.speed);
+  else if (self.spawnflags & SPAWNFLAG_TANK_COMMANDER_HEAT_SEEKING) rocketSpeed = 500;
+  else rocketSpeed = 650;
+
+  // PMM
+  const target = blindfire ? (self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 }) : enemy.origin;
+
+  let vec: Vec3;
+  let dir: Vec3;
+  if (blindfire) {
+    // PMM - blindfire shooting
+    vec = target;
+    dir = fsub(vec, start);
+  } else if (sys.rng.frandom() < f(0.66) || start.z < enemy.absmin.z) {
+    // don't shoot at feet if they're above me.
+    vec = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+    dir = fsub(vec, start);
+  } else {
+    vec = { ...enemy.origin, z: f(enemy.absmin.z + 1) };
+    dir = fsub(vec, start);
+  }
+
+  // PMM - lead target (not when blindfiring); 20, 35, 50, 65 chance of leading
+  if (!blindfire && sys.rng.frandom() < f(f(0.2) + f((3 - sys.skill) * f(0.15)))) {
+    const p = PredictAim(sys, self, enemy, start, rocketSpeed, false, 0);
+    dir = p.aimdir;
+    vec = p.aimpoint;
+  }
+
+  dir = fnormalized(dir);
+
+  const fire = (d: Vec3) => {
+    if (self.spawnflags & SPAWNFLAG_TANK_COMMANDER_HEAT_SEEKING) monster_fire_heat(self, start, d, 50, rocketSpeed, flash_number, self.accel, sys);
+    else monster_fire_rocket(self, start, d, 50, rocketSpeed, flash_number, sys);
+  };
+
+  // pmm blindfire doesn't check target (done in checkattack); paranoia, make sure we're not shooting a target right next to us
+  if (blindfire) {
+    // blindfire has different fail criteria for the trace
+    const d = M_AdjustBlindfireTarget(self, start, vec, right, sys);
+    if (d) fire(d);
+  } else {
+    const trace = sys.trace(start, null, null, vec, self, MASK_PROJECTILE);
+    if (trace.fraction > 0.5 || (trace.ent ?? sys.world).solid !== Solid.Bsp) fire(dir);
+  }
+}
+
+function TankMachineGun(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
+
+  const flash_number = MZ2.TANK_MACHINEGUN_1 + (self.frame - FRAME.attak406);
+
+  const { forward: fwd, right } = angleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, fwd, right);
+
+  const vec = fvectoangles(fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start));
+  const dir = {
+    x: vec.x,
+    y: self.frame <= FRAME.attak415 ? f(self.angles.y - 8 * (self.frame - FRAME.attak411)) : f(self.angles.y + 8 * (self.frame - FRAME.attak419)),
+    z: 0,
+  };
+  const { forward } = fAngleVectors(dir);
+  monster_fire_bullet(self, start, forward, 20, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash_number, sys);
+}
+
+function tank_blind_check(self: Entity): void {
   if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
-    if (self.monsterinfo.blind_fire_target) {
-        const aim = subtractVec3(self.monsterinfo.blind_fire_target, self.origin);
-        self.ideal_yaw = vectorToYaw(aim);
-    }
+    const aim = fsub(self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 }, self.origin);
+    self.ideal_yaw = vectoyaw(aim);
   }
 }
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
-}
+const reattackBlaster: Think = (s, sys) => tank_reattack_blaster(s, sys);
+const tank_move_attack_blast = move(
+  FRAME.attak101,
+  FRAME.attak116,
+  ofDists(ai_charge, [0, 0, 0, 0, -1, -2, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0], { 7: (s) => tank_blind_check(s), 9: TankBlaster, 12: TankBlaster, 15: TankBlaster }),
+  reattackBlaster,
+);
+const tank_move_reattack_blast = move(FRAME.attak111, FRAME.attak116, ofDists(ai_charge, zeros(6), { 2: TankBlaster, 5: TankBlaster }), reattackBlaster);
+const tank_move_attack_post_blast = move(FRAME.attak117, FRAME.attak122, ofDists(ai_move, [0, 0, 2, 3, 2, -2], { 5: tank_footstep }), runEnd);
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
-}
-
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_blaster_move: MonsterMove;
-let attack_machinegun_move: MonsterMove;
-let attack_rocket_move: MonsterMove;
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-
-function tank_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
-
-function tank_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
-}
-
-function tank_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function classifyRange(distance: number): RangeCategory {
-    if (distance <= 150) return RangeCategory.Melee;
-    if (distance <= 500) return RangeCategory.Near;
-    if (distance <= 1000) return RangeCategory.Mid;
-    return RangeCategory.Far;
-}
-
-function tank_checkattack(self: Entity, context: any): boolean {
-  if (!self.enemy) return false;
-
-  const visibleEnemy = rangeTo(self, self.enemy) <= 1000 && context.trace(self.origin, ZERO_VEC3, ZERO_VEC3, self.enemy.origin, self, MASK_SHOT).fraction === 1.0; // Simplified visibility check
-
-  if (visibleEnemy) {
-      self.monsterinfo.blind_fire_target = addVec3(self.enemy.origin, scaleVec3(self.enemy.velocity, -0.1));
-      self.monsterinfo.blind_fire_delay = 0;
-  } else {
-      if (self.monsterinfo.blindfire && (self.monsterinfo.blind_fire_delay || 0) <= 20.0) {
-           if ((self.monsterinfo.attack_finished ?? 0) > context.timeSeconds) return false;
-
-           if (context.timeSeconds < (self.monsterinfo.trail_time + (self.monsterinfo.blind_fire_delay || 0))) {
-               return false;
-           }
-
-           if (self.monsterinfo.blind_fire_target) {
-               const tr = context.trace(self.origin, ZERO_VEC3, ZERO_VEC3, self.monsterinfo.blind_fire_target, self, 0); // Check line of sight to blind target? C++ checks CONTENTS_MONSTER
-               // C++: tr = gi.traceline(spot1, self->monsterinfo.blind_fire_target, self, CONTENTS_MONSTER);
-               // Here just check if blocked by world? Or simplify.
-               // If valid, set AS_BLIND
-               self.monsterinfo.attack_state = AttackState.Blind;
-               return true;
-           }
-      }
-      return false;
-  }
-
-  // Normal attack checks
-  const dist = rangeTo(self, self.enemy);
-
-  if ((self.monsterinfo.attack_finished ?? 0) > context.timeSeconds) return false;
-
-  let chance = 0.0;
-  if (dist <= 150) chance = 0.4; // Melee
-  else if (dist <= 500) chance = 0.25; // Near
-  else if (dist <= 1000) chance = 0.06; // Mid
-  else chance = 0.0; // Far
-
-  if (context.rng.frandom() < chance) {
-      self.monsterinfo.attack_state = AttackState.Missile;
-      self.monsterinfo.attack_finished = context.timeSeconds;
-      return true;
-  }
-
-  return false;
-}
-
-function tank_attack(self: Entity, context: EntitySystem): void {
-  if (!self.enemy) return;
-
-  // Blindfire check
-  if (self.monsterinfo.attack_state === AttackState.Blind) {
-      let chance = 1.0;
-      if ((self.monsterinfo.blind_fire_delay || 0) < 1.0) chance = 1.0;
-      else if ((self.monsterinfo.blind_fire_delay || 0) < 7.5) chance = 0.4;
-      else chance = 0.1;
-
-      if (context.rng.frandom() > chance) return;
-
-      self.monsterinfo.blind_fire_delay = (self.monsterinfo.blind_fire_delay || 0) + 5.2 + (context.rng.frandomMax(3.0));
-
-      if (!self.monsterinfo.blind_fire_target) return;
-
-      // Turn on manual steering
-      self.monsterinfo.aiflags |= AIFlags.ManualSteering;
-
-      // Randomly choose between rocket and blaster
-      if (context.rng.frandom() < 0.5) {
-          self.monsterinfo.current_move = attack_rocket_move;
-      } else {
-          self.monsterinfo.current_move = attack_blaster_move;
-          self.monsterinfo.nextframe = 69; // FRAME_attak108 (approximate mapping needed)
-      }
-
-      self.pain_debounce_time = self.timestamp + 5.0;
-      return;
-  }
-
-  const dist = rangeTo(self, self.enemy);
-  const range = classifyRange(dist);
-
-  if (range === RangeCategory.Melee || range === RangeCategory.Near) {
-      if (context.rng.frandom() < 0.4) {
-          self.monsterinfo.current_move = attack_machinegun_move;
-      } else {
-          self.monsterinfo.current_move = attack_blaster_move;
-      }
-  } else if (range === RangeCategory.Mid) {
-      if (context.rng.frandom() < 0.5) {
-          self.monsterinfo.current_move = attack_machinegun_move;
-      } else {
-          self.monsterinfo.current_move = attack_rocket_move;
-      }
-  } else {
-      self.monsterinfo.current_move = attack_rocket_move;
-  }
-}
-
-function tank_fire_blaster(self: Entity, context: any): void {
-   if (!self.enemy) return;
-
-   const start: Vec3 = {
-       x: self.origin.x,
-       y: self.origin.y,
-       z: self.origin.z + (self.viewheight || 0),
-   };
-
-   let dir: Vec3;
-   const blindfire = (self.monsterinfo.aiflags & AIFlags.ManualSteering) !== 0;
-
-   if (blindfire && self.monsterinfo.blind_fire_target) {
-       const angles = self.angles;
-       const { right } = angleVectors(angles);
-       const target = self.monsterinfo.blind_fire_target;
-       const adj = M_AdjustBlindfireTarget(self, start, target, right, context);
-       if (!adj) return;
-       dir = adj;
-   } else {
-       dir = normalizeVec3(subtractVec3(self.enemy.origin, start));
-   }
-
-   const damage = 30;
-   const speed = 1000;
-
-   monster_fire_blaster(self, start, dir, damage, speed, 0, 0, context, DamageMod.BLASTER);
-}
-
-function tank_fire_machinegun(self: Entity, context: any): void {
-   if (!self.enemy) return;
-
-   const start: Vec3 = {
-       x: self.origin.x,
-       y: self.origin.y,
-       z: self.origin.z + (self.viewheight || 0),
-   };
-   const dir = normalizeVec3(subtractVec3(self.enemy.origin, start));
-   const damage = 20;
-   const kick = 2;
-
-   monster_fire_bullet(self, start, dir, damage, kick, 0.05, 0.05, 0, context, DamageMod.MACHINEGUN);
-}
-
-function tank_fire_rocket(self: Entity, context: any): void {
-   if (!self.enemy) return;
-
-   const start: Vec3 = {
-       x: self.origin.x,
-       y: self.origin.y,
-       z: self.origin.z + (self.viewheight || 0), // Firing from shoulder
-   };
-
-   let dir: Vec3;
-   const blindfire = (self.monsterinfo.aiflags & AIFlags.ManualSteering) !== 0;
-
-   if (blindfire && self.monsterinfo.blind_fire_target) {
-       const angles = self.angles;
-       const { right } = angleVectors(angles);
-       const target = self.monsterinfo.blind_fire_target;
-       const adj = M_AdjustBlindfireTarget(self, start, target, right, context);
-       if (!adj) return;
-       dir = adj;
-   } else {
-       dir = normalizeVec3(subtractVec3(self.enemy.origin, start));
-   }
-
-   const damage = 50;
-   const speed = 650;
-
-   if (self.spawnflags & 16) { // SPAWNFLAG_TANK_COMMANDER_HEAT_SEEKING
-       monster_fire_heat(self, start, dir, damage, speed, 0, (self.accel || 0.075), context);
-   } else {
-       monster_fire_rocket(self, start, dir, damage, speed, 0, context);
-   }
-}
-
-
-function tank_pain(self: Entity): void {
-  self.monsterinfo.current_move = pain_move;
-}
-
-function tank_die(self: Entity): void {
-  self.monsterinfo.current_move = death_move;
-}
-
-function tank_dead(self: Entity): void {
-  self.monsterinfo.nextframe = death_move.lastframe;
-  self.nextthink = -1;
-}
-
-function tank_refire_rocket(self: Entity, context: any): void {
-  // Blindfire cleanup
+function tank_reattack_blaster(self: Entity, sys: EntitySystem): void {
   if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
     self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+    M_SetAnimation(self, tank_move_attack_post_blast, sys);
+    return;
   }
-  tank_run(self);
+  if (visible(self, self.enemy!, sys) && self.enemy!.health > 0 && sys.rng.frandom() <= Math.fround(0.6)) {
+    M_SetAnimation(self, tank_move_reattack_blast, sys);
+    return;
+  }
+  M_SetAnimation(self, tank_move_attack_post_blast, sys);
 }
 
-function tank_idle(self: Entity, context: EntitySystem): void {
-    if (context.rng.frandom() < 0.2) {
-        context.sound?.(self, 0, 'tank/tnkidle.wav', 1, 2, 0);
+function tank_poststrike(self: Entity, sys: EntitySystem): void {
+  self.enemy = null;
+  // [Paril-KEX]
+  self.monsterinfo.pausetime = HOLD_FOREVER;
+  self.monsterinfo.stand?.(self, sys);
+}
+
+const tank_move_attack_strike = move(
+  FRAME.attak201,
+  FRAME.attak238,
+  ofDists(
+    ai_move,
+    [3, 2, 2, 1, 6, 7, 9, 2, 1, 2, 2, 2, 0, 0, 0, 0, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -3, -10, -10, -2, -3, -2],
+    { 6: tank_footstep, 10: tank_footstep, 18: tank_windup, 25: TankStrike, 37: tank_footstep },
+  ),
+  tank_poststrike,
+);
+
+const tank_move_attack_pre_rocket = move(
+  FRAME.attak301,
+  FRAME.attak321,
+  ofDists(ai_charge, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 7, 7, 7, 0, 0, 0, 0, -3], { 15: tank_footstep }),
+  (s, sys) => tank_doattack_rocket(s, sys),
+);
+const tank_move_attack_fire_rocket = move(
+  FRAME.attak322,
+  FRAME.attak330,
+  ofDists(ai_charge, [-3, 0, 0, 0, 0, 0, 0, 0, -1], { 0: (s) => tank_blind_check(s), 2: TankRocket, 5: TankRocket, 8: TankRocket }),
+  (s, sys) => tank_refire_rocket(s, sys),
+);
+const tank_move_attack_post_rocket = move(
+  FRAME.attak331,
+  FRAME.attak353,
+  ofDists(ai_charge, [0, -1, -1, 0, 2, 3, 4, 2, 0, 0, 0, -9, -8, -7, -1, -1, 0, 0, 0, 0, 0, 0, 0], { 15: tank_footstep }),
+  runEnd,
+);
+const tank_move_attack_chain = move(
+  FRAME.attak401,
+  FRAME.attak429,
+  [...ofDists(ai_charge, zeros(5)), ...Array.from({ length: 19 }, () => fr(null, 0, TankMachineGun)), ...ofDists(ai_charge, zeros(5))],
+  runEnd,
+);
+
+function tank_refire_rocket(self: Entity, sys: EntitySystem): void {
+  // PMM - blindfire cleanup
+  if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
+    self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+    M_SetAnimation(self, tank_move_attack_post_rocket, sys);
+    return;
+  }
+  // pmm
+  if (self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= Math.fround(0.4)) {
+    M_SetAnimation(self, tank_move_attack_fire_rocket, sys);
+    return;
+  }
+  M_SetAnimation(self, tank_move_attack_post_rocket, sys);
+}
+
+function tank_doattack_rocket(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, tank_move_attack_fire_rocket, sys);
+}
+
+function tank_attack(self: Entity, sys: EntitySystem): void {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  const mi = self.monsterinfo;
+  if (!enemy || !enemy.inUse) return;
+
+  if (enemy.health <= 0) {
+    M_SetAnimation(self, tank_move_attack_strike, sys);
+    mi.aiflags &= ~AIFlags.Brutal;
+    return;
+  }
+
+  // PMM
+  if (mi.attack_state === AttackState.Blind) {
+    // setup shot probabilities
+    const delay = mi.blind_fire_delay ?? 0;
+    let chance: number;
+    if (delay < 1) chance = 1;
+    else if (delay < 7.5) chance = f(0.4);
+    else chance = f(0.1);
+
+    const r = sys.rng.frandom();
+
+    mi.blind_fire_delay = Math.round((delay + 5.2 + sys.rng.randomTime(3000) / 1000) * 1000) / 1000;
+
+    // don't shoot at the origin
+    const t = mi.blind_fire_target;
+    if (!t || !(t.x || t.y || t.z)) return;
+
+    // don't shoot if the dice say not to
+    if (r > chance) return;
+
+    const rocket_visible = M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_ROCKET_1]!, sys);
+    const blaster_visible = M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_BLASTER_1]!, sys);
+    if (!rocket_visible && !blaster_visible) return;
+
+    const use_rocket = rocket_visible && blaster_visible ? brandom(sys) : rocket_visible;
+
+    // turn on manual steering to signal both manual steering and blindfire
+    mi.aiflags |= AIFlags.ManualSteering;
+
+    if (use_rocket) {
+      M_SetAnimation(self, tank_move_attack_fire_rocket, sys);
+    } else {
+      M_SetAnimation(self, tank_move_attack_blast, sys);
+      mi.nextframe = FRAME.attak108;
     }
+
+    mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 3000, 5000)) * 1000) / 1000;
+    self.pain_debounce_time = timeAfter(sys, 5000); // no pain for a while
+    return;
+  }
+  // pmm
+
+  const range = flength(fsub(enemy.origin, self.origin));
+  const r = sys.rng.frandom();
+
+  const notTesla = !enemy.classname || enemy.classname !== 'tesla_mine';
+  if (range <= 125) {
+    const can_machinegun = notTesla && M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_MACHINEGUN_5]!, sys);
+    if (can_machinegun && r < 0.5) M_SetAnimation(self, tank_move_attack_chain, sys);
+    else if (M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_BLASTER_1]!, sys)) M_SetAnimation(self, tank_move_attack_blast, sys);
+  } else if (range <= 250) {
+    const can_machinegun = notTesla && M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_MACHINEGUN_5]!, sys);
+    if (can_machinegun && r < 0.25) M_SetAnimation(self, tank_move_attack_chain, sys);
+    else if (M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_BLASTER_1]!, sys)) M_SetAnimation(self, tank_move_attack_blast, sys);
+  } else {
+    const can_machinegun = M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_MACHINEGUN_5]!, sys);
+    const can_rocket = M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_ROCKET_1]!, sys);
+    if (can_machinegun && r < f(0.33)) {
+      M_SetAnimation(self, tank_move_attack_chain, sys);
+    } else if (can_rocket && r < f(0.66)) {
+      M_SetAnimation(self, tank_move_attack_pre_rocket, sys);
+      self.pain_debounce_time = timeAfter(sys, 5000); // no pain for a while
+    } else if (M_CheckClearShot(self, monster_flash_offset[MZ2.TANK_BLASTER_1]!, sys)) {
+      M_SetAnimation(self, tank_move_attack_blast, sys);
+    }
+  }
 }
 
-// Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0,
-}));
+//
+// death
+//
 
-stand_move = {
-  firstframe: 0,
-  lastframe: 29,
-  frames: stand_frames,
-  endfunc: tank_stand,
-};
+function tank_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -16 };
+  self.maxs = { x: 16, y: 16, z: -0 };
+  monster_dead(self, sys);
+}
 
-const walk_frames: MonsterFrame[] = Array.from({ length: 16 }, () => ({
-  ai: monster_ai_walk,
-  dist: 5,
-}));
+function tank_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 0 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+}
 
-walk_move = {
-  firstframe: 30,
-  lastframe: 45,
-  frames: walk_frames,
-  endfunc: tank_walk,
-};
+const tank_move_death = move(
+  FRAME.death101,
+  FRAME.death132,
+  ofDists(
+    ai_move,
+    [-7, -2, -2, 1, 3, 6, 1, 1, 2, 0, 0, 0, -2, 0, 0, -3, 0, 0, 0, 0, 0, 0, -4, -6, -4, -5, -7, -15, -5, 0, 0, 0],
+    { 26: tank_shrink, 27: tank_thud },
+  ),
+  (s, sys) => tank_dead(s, sys),
+);
 
-const run_frames: MonsterFrame[] = Array.from({ length: 16 }, () => ({
-  ai: monster_ai_run,
-  dist: 10,
-}));
+function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+  const f = Math.fround;
+  // check for gib
+  if (M_CheckGib(self, mod)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = Math.trunc(self.skin / 2);
+    ThrowGibs(self, damage, [
+      { name: 'models/objects/gibs/sm_meat/tris.md2' },
+      { count: 3, name: 'models/objects/gibs/sm_metal/tris.md2', type: GIB_METALLIC },
+      { name: 'models/objects/gibs/gear/tris.md2', type: GIB_METALLIC },
+      { count: 2, name: 'models/monsters/tank/gibs/foot.md2', type: GIB_SKINNED | GIB_METALLIC },
+      { count: 2, name: 'models/monsters/tank/gibs/thigh.md2', type: GIB_SKINNED | GIB_METALLIC },
+      { name: 'models/monsters/tank/gibs/chest.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/tank/gibs/head.md2', type: GIB_HEAD | GIB_SKINNED },
+    ], sys);
+    if (!self.style) ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys);
+    self.deadflag = DeadFlag.Dead;
+    return;
+  }
 
-run_move = {
-  firstframe: 46,
-  lastframe: 61,
-  frames: run_frames,
-  endfunc: tank_run,
-};
+  if (self.deadflag) return;
 
-// Attack 1: Blaster
-const attack_blaster_frames: MonsterFrame[] = Array.from({ length: 16 }, (_, i) => {
-    let think: ((self: Entity, context: any) => void) | null | undefined = null;
-    if (i === 7) think = tank_blind_check;
-    else if (i > 5 && i < 12) think = tank_fire_blaster;
+  // [Paril-KEX] dropped arm
+  if (!self.style) {
+    self.style = 1;
+    const { right: rgt, up } = fAngleVectors(self.angles);
+    const arm_gib = ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys);
+    // ThrowGib gives up inside solid; the C dereferences it anyway and would crash
+    if (arm_gib) {
+    arm_gib.origin = fadd(fadd(self.origin, fscale(rgt, -16)), fscale(up, 23));
+    arm_gib.old_origin = { ...arm_gib.origin };
+    const ax = f(sys.rng.crandom() * 15);
+    const ay = f(sys.rng.crandom() * 15);
+    arm_gib.avelocity = { x: ax, y: ay, z: 180 };
+    arm_gib.velocity = fadd(fscale(up, 100), fscale(rgt, -120));
+    arm_gib.angles = { ...self.angles, z: -90 };
+    arm_gib.skin = Math.trunc(arm_gib.skin / 2);
+    sys.linkentity(arm_gib);
+    }
+  }
 
-    return {
-        ai: monster_ai_charge,
-        dist: 0,
-        think
-    };
-});
+  // regular death
+  sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+  M_SetAnimation(self, tank_move_death, sys);
+}
 
-attack_blaster_move = {
-    firstframe: 62,
-    lastframe: 77,
-    frames: attack_blaster_frames,
-    endfunc: tank_run
-};
+// PGM
+function tank_blocked(self: Entity, dist: number, sys: EntitySystem): boolean {
+  return blocked_checkplat(sys, self, dist);
+}
 
-// Attack 2: Machinegun
-const attack_machinegun_frames: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i % 2 === 0 && i > 5) ? tank_fire_machinegun : null
-}));
-
-attack_machinegun_move = {
-    firstframe: 78,
-    lastframe: 97,
-    frames: attack_machinegun_frames,
-    endfunc: tank_run
-};
-
-// Attack 3: Rocket
-const attack_rocket_frames: MonsterFrame[] = Array.from({ length: 18 }, (_, i) => {
-    let think: ((self: Entity, context: any) => void) | null | undefined = null;
-    if (i === 0) think = tank_blind_check;
-    else if (i === 8 || i === 12 || i === 16) think = tank_fire_rocket;
-
-    return {
-        ai: monster_ai_charge,
-        dist: 0,
-        think
-    };
-});
-
-attack_rocket_move = {
-    firstframe: 98,
-    lastframe: 115,
-    frames: attack_rocket_frames,
-    endfunc: tank_refire_rocket
-};
-
-const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-  ai: monster_ai_move,
-  dist: 0,
-}));
-
-pain_move = {
-  firstframe: 116,
-  lastframe: 121,
-  frames: pain_frames,
-  endfunc: tank_run,
-};
-
-const death_frames: MonsterFrame[] = Array.from({ length: 16 }, () => ({
-  ai: monster_ai_move,
-  dist: 0,
-}));
-
-death_move = {
-  firstframe: 122,
-  lastframe: 137,
-  frames: death_frames,
-  endfunc: tank_dead,
-};
-
-
+/**
+ * QUAKED monster_tank (1 .5 0) (-32 -32 -16) (32 32 72) Ambush Trigger_Spawn Sight
+ * QUAKED monster_tank_commander (1 .5 0) (-32 -32 -16) (32 32 72) Ambush Trigger_Spawn Sight Guardian HeatSeeking
+ */
 export function SP_monster_tank(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_tank';
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
   self.model = 'models/monsters/tank/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
   self.mins = { x: -32, y: -32, z: -16 };
   self.maxs = { x: 32, y: 32, z: 64 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 750 * context.health_multiplier;
-  self.max_health = self.health;
+
+  sys.modelIndex('models/monsters/tank/gibs/barm.md2');
+  sys.modelIndex('models/monsters/tank/gibs/head.md2');
+  sys.modelIndex('models/monsters/tank/gibs/chest.md2');
+  sys.modelIndex('models/monsters/tank/gibs/foot.md2');
+  sys.modelIndex('models/monsters/tank/gibs/thigh.md2');
+
+  for (const name of [sound.thud, sound.idle, sound.die, sound.step, sound.windup, sound.strike, sound.sight]) sys.soundIndex(name);
+  for (const name of ['tank/tnkatck1.wav', 'tank/tnkatk2a.wav', 'tank/tnkatk2b.wav', 'tank/tnkatk2c.wav', 'tank/tnkatk2d.wav', 'tank/tnkatk2e.wav', 'tank/tnkatck3.wav']) {
+    sys.soundIndex(name);
+  }
+
+  if (self.classname === 'monster_tank_commander') {
+    self.health = 1000 * context.health_multiplier;
+    self.gib_health = -225;
+    self.count = 1;
+    sys.soundIndex(sound.pain2);
+  } else {
+    self.health = 750 * context.health_multiplier;
+    self.gib_health = -200;
+    sys.soundIndex(sound.pain);
+  }
+
+  const mi = self.monsterinfo;
+  mi.scale = MODEL_SCALE;
+
+  // [Paril-KEX] N64 tank commander is a chonky boy
+  if (self.spawnflags & SPAWNFLAG_TANK_COMMANDER_GUARDIAN) {
+    if (!self.scale) self.scale = 1.5;
+    self.health = 1500 * context.health_multiplier;
+  }
+
+  // heat seekingness
+  if (!self.accel) self.accel = Math.fround(0.075);
+
   self.mass = 500;
-  self.takedamage = true;
-  self.viewheight = 64; // Tank is large
 
-  self.pain = (self, other, kick, damage) => {
-    // If health is low, change skin to show damage
-    if (self.health < (self.max_health / 2)) {
-      self.skin = 1;
-    }
+  self.pain = (s, other, kick, damage, mod) => tank_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => tank_die(s, inflictor, attacker, damage, point, mod, sys);
+  mi.stand = (s) => tank_stand(s, sys);
+  mi.walk = (s) => tank_walk(s, sys);
+  mi.run = (s) => tank_run(s, sys);
+  mi.dodge = undefined;
+  mi.attack = (s) => tank_attack(s, sys);
+  mi.melee = undefined;
+  mi.sight = (s, other) => tank_sight(s, other, sys);
+  mi.idle = (s) => tank_idle(s, sys);
+  mi.blocked = (s, dist) => tank_blocked(s, dist, sys); // PGM
+  mi.setskin = tank_setskin;
 
-    // Pain debounce
-    if (self.timestamp < (self.pain_finished_time || 0)) {
-        return;
-    }
+  sys.linkentity(self);
 
-    self.pain_finished_time = self.timestamp + 3.0;
+  M_SetAnimation(self, tank_move_stand, sys);
 
-    if (self.count) {
-        context.entities.sound?.(self, 0, 'tank/pain.wav', 1, 1, 0);
-    } else {
-        context.entities.sound?.(self, 0, 'tank/tnkpain2.wav', 1, 1, 0);
-    }
+  walkmonster_start(self, sys);
 
-    if (!M_ShouldReactToPain(self, context.entities)) {
-        return;
-    }
-
-    // Small chance to ignore pain if not severe
-    if (damage <= 10 && context.entities.rng.frandom() < 0.5) return;
-
-    self.monsterinfo.current_move = pain_move;
-  };
-
-  self.die = (self, inflictor, attacker, damage, point) => {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-
-    if (self.health < -40) {
-        throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-        context.entities.free(self);
-        return;
-    }
-
-    context.entities.sound?.(self, 0, 'tank/tnkdeth2.wav', 1, 1, 0);
-    tank_die(self);
-  };
-
-  self.monsterinfo.stand = tank_stand;
-  self.monsterinfo.walk = tank_walk;
-  self.monsterinfo.run = tank_run;
-  self.monsterinfo.attack = (ent) => tank_attack(ent, context.entities);
-  self.monsterinfo.attack_machinegun = attack_machinegun_move;
-  self.monsterinfo.checkattack = tank_checkattack;
-  self.monsterinfo.blindfire = true;
-  self.monsterinfo.idle = (self) => tank_idle(self, context.entities);
-
-  walkmonster_start(self, context.entities);
-
-  tank_stand(self);
+  // PMM
+  mi.aiflags |= AIFlags.IgnoreShots;
+  mi.blindfire = true;
+  // pmm
+  if (self.classname === 'monster_tank_commander') self.skin = 2;
 }
 
 export function registerTankSpawns(registry: SpawnRegistry): void {

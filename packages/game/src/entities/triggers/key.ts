@@ -1,51 +1,63 @@
+/**
+ * trigger_key, ported from the rerelease g_trigger.cpp: a relay that fires its targets only for a
+ * player carrying the key named by its "item" key, and takes the key. Without the key it says so
+ * and plays misc/keytry.wav, at most every five seconds.
+ */
+import type { KeyId } from '../../inventory/playerInventory.js';
+import { findItemByClassname } from '../items/spawnItem.js';
 import { Entity } from '../entity.js';
-import { EntitySystem } from '../system.js';
-import { SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import type { SpawnRegistry } from '../spawn.js';
 
-function triggerKeyUse(self: Entity, activator: Entity | null, entities: EntitySystem, warn: (message: string) => void): void {
-  if (!self.item || !activator) {
+const CHAN_AUTO = 0;
+const ATTN_NORM = 1;
+
+function triggerKeyUse(self: Entity, activator: Entity | null, sys: EntitySystem): void {
+  if (!self.item) return;
+  if (!activator?.client) return;
+
+  const keys = activator.client.inventory.keys as Set<KeyId>;
+  // the port stores the coloured keys as key_blue..key_yellow, where the game's classnames are key_blue_key
+  const key = self.item.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1') as KeyId;
+  if (!keys.has(key)) {
+    if (sys.timeSeconds < self.touch_debounce_time) return;
+    self.touch_debounce_time = sys.timeSeconds + 5;
+    sys.engine.centerprintf?.(activator, `You need the ${findItemByClassname(self.item)?.use_name ?? self.item}`);
+    sys.sound(activator, CHAN_AUTO, 'misc/keytry.wav', 1, ATTN_NORM, 0);
     return;
   }
 
-  const available = activator.inventory[self.item] ?? 0;
-  if (available <= 0) {
-    if (self.timestamp > entities.timeSeconds) {
-      return;
-    }
-    self.timestamp = entities.timeSeconds + 5;
-    // In strict Q2, it prints "You need the X".
-    // warn() logs to console. We might want centerprint.
-    // context.warn is passed here.
-    // Let's check existing implementation. It used warn.
-    // Ideally should be centerprint if activator is client.
-    if (activator.client) {
-         entities.engine.centerprintf?.(activator, `You need the ${self.item}`); // TODO: Proper item name lookup
-         entities.sound(activator, 0, 'misc/keytry.wav', 1, 1, 0);
-    }
-    return;
-  }
+  sys.sound(activator, CHAN_AUTO, 'misc/keyuse.wav', 1, ATTN_NORM, 0);
+  // single player: the activator gives up the key (coop's sharing is not ported)
+  keys.delete(key);
 
-  activator.inventory[self.item] = available - 1;
-  if (activator.inventory[self.item] <= 0) {
-    delete activator.inventory[self.item];
-  }
-
-  entities.sound(activator, 0, 'misc/keyuse.wav', 1, 1, 0);
-
-  entities.useTargets(self, activator);
+  sys.useTargets(self, activator);
   self.use = undefined;
 }
 
 export function registerTriggerKey(registry: SpawnRegistry): void {
-  registry.register('trigger_key', (entity, context) => {
-    const requiredItem = context.keyValues.item;
-    if (!requiredItem) {
-      context.warn('trigger_key requires an item');
-      context.free(entity);
+  // SP_trigger_key
+  registry.register('trigger_key', (self, context) => {
+    const sys = context.entities;
+    const item = context.keyValues.item;
+    if (!item) {
+      context.warn(`${self.classname}: no key item`);
+      return;
+    }
+    if (!findItemByClassname(item)) {
+      context.warn(`${self.classname}: item ${item} not found`);
+      return;
+    }
+    self.item = item;
+
+    if (!self.target) {
+      context.warn(`${self.classname}: no target`);
       return;
     }
 
-    entity.item = requiredItem;
-    entity.use = (self, other, activator) => triggerKeyUse(self, activator ?? other, context.entities, context.warn);
+    sys.soundIndex('misc/keytry.wav');
+    sys.soundIndex('misc/keyuse.wav');
+
+    self.use = (e, _other, activator) => triggerKeyUse(e, activator ?? null, sys);
   });
 }

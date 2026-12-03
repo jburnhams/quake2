@@ -308,9 +308,9 @@ function chick_pain(self: Entity, other: Entity | null, kick: number, damage: nu
     self.skin |= 1;
   }
 
-  if (self.timestamp < (self.pain_debounce_time || 0)) return;
+  if (context.timeSeconds < (self.pain_debounce_time || 0)) return;
 
-  self.pain_debounce_time = self.timestamp + 3;
+  self.pain_debounce_time = context.timeSeconds + 3;
 
   const r = context.rng.frandom();
   if (r < 0.33) context.engine.sound?.(self, 0, 'chick/chkpain1.wav', 1, 1, 0);
@@ -486,7 +486,7 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   context.entities.linkentity(self);
 
   chick_stand(self);
-  self.nextthink = self.timestamp + MONSTER_TICK;
+  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 }
 
 export function registerChickSpawns(registry: SpawnRegistry): void {

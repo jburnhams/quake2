@@ -10,6 +10,7 @@ import { T_Damage, Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { EntitySystem } from './system.js';
 import { useTargetChangelevel } from '../player/intermission.js';
+import { registerTargetLaser } from './laser.js';
 
 const ATTN_NONE = 0;
 const ATTN_NORM = 1;
@@ -24,28 +25,22 @@ const SPEAKER_SPAWNFLAGS = {
   Reliable: 1 << 2,
 } as const;
 
-function targetSpeakerUse(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
-  let noiseIndex = self.noise_index;
-  const channel = 2; // CHAN_VOICE or similar
-  const entities = context.entities;
+/** target_speaker's sound, by name: the port's sound call takes the name (noise_index holds its index). */
+const speakerNoise = new WeakMap<Entity, string>();
 
-  if (self.spawnflags & 3) { // Looped
-    if (self.spawnflags & SPEAKER_SPAWNFLAGS.LoopedOn) {
-      self.spawnflags &= ~SPEAKER_SPAWNFLAGS.LoopedOn;
-      self.spawnflags |= SPEAKER_SPAWNFLAGS.LoopedOff;
-      self.sound = 0;
-    } else {
-      self.spawnflags &= ~SPEAKER_SPAWNFLAGS.LoopedOff;
-      self.spawnflags |= SPEAKER_SPAWNFLAGS.LoopedOn;
-      self.sound = noiseIndex;
-    }
-  } else { // Normal one-shot
-    if (noiseIndex) {
-        if (self.message) {
-            entities.sound(self, channel, self.message, self.volume, self.attenuation, 0);
-        }
-    }
+/** Use_Target_Speaker: a looped speaker toggles; any other plays its sound once where it stands. */
+function targetSpeakerUse(self: Entity, _other: Entity | null, _activator: Entity | null, context: any) {
+  const entities = context.entities;
+  if (self.spawnflags & (SPEAKER_SPAWNFLAGS.LoopedOn | SPEAKER_SPAWNFLAGS.LoopedOff)) {
+    // looping sound toggles
+    self.sound = self.sound ? 0 : self.noise_index;
+    return;
   }
+  // normal sound: CHAN_VOICE, | CHAN_RELIABLE for a reliable speaker. gi.positioned_sound at the
+  // speaker's origin: the port's engine has no positioned sound, so it plays on the speaker.
+  const chan = self.spawnflags & SPEAKER_SPAWNFLAGS.Reliable ? 2 | 16 : 2;
+  const noise = speakerNoise.get(self);
+  if (noise) entities.sound(self, chan, noise, self.volume, self.attenuation, 0);
 }
 
 function useTargetTempEntity(self: Entity, context: any) {
@@ -235,168 +230,6 @@ function useTargetLightramp(self: Entity, other: Entity | null, activator: Entit
 }
 
 
-// target_laser implementation
-
-const TARGET_LASER_START_ON = 1;
-const TARGET_LASER_RED = 2;
-const TARGET_LASER_GREEN = 4;
-const TARGET_LASER_BLUE = 8;
-const TARGET_LASER_YELLOW = 16;
-const TARGET_LASER_ORANGE = 32;
-const TARGET_LASER_FAT = 64;
-
-function target_laser_think(self: Entity, context: any) {
-    let count: number;
-
-    if (self.spawnflags & 0x80000000) {
-        count = 8;
-    } else {
-        count = 4;
-    }
-
-    if (self.enemy) {
-        const last_movedir = { ...self.movedir };
-        const size = subtractVec3(self.enemy.maxs, self.enemy.mins);
-        const centerOffset = scaleVec3(size, 0.5);
-        const enemyCenter = addVec3(self.enemy.mins, centerOffset);
-
-        const dir = subtractVec3(enemyCenter, self.origin);
-        self.movedir = normalizeVec3(dir);
-
-        if (Math.abs(self.movedir.x - last_movedir.x) > 0.001 ||
-            Math.abs(self.movedir.y - last_movedir.y) > 0.001 ||
-            Math.abs(self.movedir.z - last_movedir.z) > 0.001) {
-             self.spawnflags |= 0x80000000;
-        }
-    }
-
-    let ignore: Entity = self;
-    let start = { ...self.origin };
-    const end = addVec3(start, scaleVec3(self.movedir, 2048));
-    let traceResult: any;
-
-    while (true) {
-        traceResult = context.entities.trace(start, end, ZERO_VEC3, ZERO_VEC3, ignore, CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER);
-
-        if (!traceResult.ent) {
-            break;
-        }
-
-        const trEnt = traceResult.ent;
-
-        // hurt it if we can
-        if (trEnt.takedamage && !(trEnt.flags & 0x00000002)) { // FL_IMMUNE_LASER? assuming 2.
-             T_Damage(trEnt as unknown as Damageable, self as unknown as Damageable, self.activator as unknown as Damageable, self.movedir, traceResult.endpos, ZERO_VEC3, self.dmg, 1, DamageFlags.ENERGY, DamageMod.TARGET_LASER, context.entities.timeSeconds);
-        }
-
-        // if we hit something that's not a monster or player or is immune to lasers, we're done
-        if (!(trEnt.svflags & 0x00000001) && !trEnt.client) { // SVF_MONSTER
-            if (self.spawnflags & 0x80000000) {
-                 self.spawnflags &= ~0x80000000;
-                 context.entities.multicast(traceResult.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.LASER_SPARKS, count, traceResult.endpos, traceResult.plane?.normal || ZERO_VEC3, self.skin);
-            }
-            break;
-        }
-
-        ignore = trEnt;
-        start = { ...traceResult.endpos };
-    }
-
-    // Update old_origin to endpos for beam rendering
-    self.old_origin = { ...traceResult.endpos };
-
-    self.nextthink = context.entities.timeSeconds + 0.1;
-}
-
-function target_laser_on(self: Entity, context: any) {
-    if (!self.activator) {
-        self.activator = self;
-    }
-    self.spawnflags |= 0x80000001;
-    self.svflags &= ~ServerFlags.NoClient;
-    target_laser_think(self, context);
-}
-
-function target_laser_off(self: Entity) {
-    self.spawnflags &= ~1; // Clear START_ON / Active bit
-    self.svflags |= ServerFlags.NoClient;
-    self.nextthink = 0;
-}
-
-function target_laser_use(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
-    self.activator = activator;
-    if (self.spawnflags & 1) {
-        target_laser_off(self);
-    } else {
-        target_laser_on(self, context);
-    }
-}
-
-function target_laser_start(self: Entity, context: any) {
-    self.movetype = MoveType.None;
-    self.solid = Solid.Not;
-    self.renderfx |= RenderFx.Beam | RenderFx.Translucent;
-
-    self.modelindex = 1;
-
-    if (self.spawnflags & TARGET_LASER_FAT) {
-        self.frame = 16;
-    } else {
-        self.frame = 4;
-    }
-
-    if (self.spawnflags & TARGET_LASER_RED) {
-        self.skin = 0xf2f2f0f0;
-    } else if (self.spawnflags & TARGET_LASER_GREEN) {
-        self.skin = 0xd0d1d2d3;
-    } else if (self.spawnflags & TARGET_LASER_BLUE) {
-        self.skin = 0xf3f3f1f1;
-    } else if (self.spawnflags & TARGET_LASER_YELLOW) {
-        self.skin = 0xdcdddedf;
-    } else if (self.spawnflags & TARGET_LASER_ORANGE) {
-        self.skin = 0xe0e1e2e3;
-    }
-
-    if (!self.enemy) {
-        if (self.target) {
-            let found: Entity | null = null;
-            context.entities.forEachEntity((ent: Entity) => {
-                if (ent.targetname === self.target) {
-                    found = ent;
-                }
-            });
-
-            if (found) {
-                self.enemy = found;
-            } else {
-                context.warn(`${self.classname} at ${self.origin}: ${self.target} is a bad target`);
-                 self.movedir = setMovedir(self.angles);
-                 self.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
-            }
-        } else {
-            self.movedir = setMovedir(self.angles);
-            self.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
-        }
-    }
-
-    self.use = (s, o, a) => target_laser_use(s, o, a || null, context);
-    self.think = (s) => target_laser_think(s, context);
-
-    if (!self.dmg) {
-        self.dmg = 1;
-    }
-
-    self.absmin = addVec3(self.origin, { x: -8, y: -8, z: -8 });
-    self.absmax = addVec3(self.origin, { x: 8, y: 8, z: 8 });
-    context.entities.linkentity(self);
-
-    if (self.spawnflags & TARGET_LASER_START_ON) {
-        target_laser_on(self, context);
-    } else {
-        target_laser_off(self);
-    }
-}
-
 // target_gravity implementation
 function useTargetGravity(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
     context.entities.imports.cvar_set("sv_gravity", `${self.gravity}`);
@@ -583,32 +416,39 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.svflags |= ServerFlags.NoClient;
   });
 
+  // SP_target_speaker
   registry.register('target_speaker', (entity, context) => {
     const noise = context.keyValues.noise;
-    if (noise) {
-        entity.message = noise;
-        entity.noise_index = context.entities.soundIndex(noise);
+    if (!noise) {
+      context.warn?.(`${entity.classname}: no noise set`);
+      return;
     }
+    const name = noise.includes('.wav') ? noise : `${noise}.wav`;
+    speakerNoise.set(entity, name);
+    entity.noise_index = context.entities.soundIndex(name);
 
-    const attenuation = context.keyValues.attenuation;
-    if (attenuation) {
-        entity.attenuation = Number.parseFloat(attenuation);
-    } else {
-        entity.attenuation = ATTN_NORM;
-    }
+    if (!entity.volume) entity.volume = 1.0;
 
-    if (context.keyValues.volume) {
-        entity.volume = Number.parseFloat(context.keyValues.volume);
-    } else {
-        entity.volume = 1.0;
+    const looped = entity.spawnflags & (SPEAKER_SPAWNFLAGS.LoopedOn | SPEAKER_SPAWNFLAGS.LoopedOff);
+    if (!entity.attenuation) entity.attenuation = looped ? 3 /* ATTN_STATIC */ : ATTN_NORM;
+    else if (entity.attenuation === -1) {
+      // use -1 so 0 defaults to 1
+      if (looped) {
+        entity.attenuation = -1; // ATTN_LOOP_NONE
+        entity.svflags |= ServerFlags.NoCull;
+      } else entity.attenuation = 0; // ATTN_NONE
     }
+    entity.loop_attenuation = entity.attenuation;
 
-    if (entity.spawnflags & SPEAKER_SPAWNFLAGS.LoopedOn) {
-        entity.sound = entity.noise_index;
-    }
+    // check for prestarted looping sound
+    if (entity.spawnflags & SPEAKER_SPAWNFLAGS.LoopedOn) entity.sound = entity.noise_index;
+    if (entity.spawnflags & 8 /* SPAWNFLAG_SPEAKER_NO_STEREO */) entity.renderfx |= RenderFx.WeaponModel; // RF_NO_STEREO
 
     entity.use = (self, other, activator) => targetSpeakerUse(self, other, activator ?? null, context);
-    entity.solid = Solid.Not;
+
+    // must link the entity so we get areas and clusters so
+    // the server can determine who to send updates to
+    context.entities.linkentity(entity);
   });
 
   registry.register('target_explosion', (entity, { entities }) => {
@@ -702,11 +542,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       entity.svflags |= ServerFlags.NoClient;
   });
 
-  registry.register('target_laser', (entity, context) => {
-      entity.think = (self) => target_laser_start(self, context);
-      entity.think = (self) => target_laser_start(self, context);
-      entity.nextthink = context.entities.timeSeconds + 1;
-  });
+  registerTargetLaser(registry);
 
   registry.register('target_crosslevel_trigger', (entity, context) => {
     entity.svflags |= ServerFlags.NoClient;

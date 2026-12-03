@@ -60,7 +60,7 @@ function damage(targ: Entity, train: Entity, amount: number, sys: EntitySystem):
 }
 
 /** BecomeExplosion1 */
-function becomeExplosion1(self: Entity, sys: EntitySystem): void {
+export function becomeExplosion1(self: Entity, sys: EntitySystem): void {
   sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
   sys.free(self);
 }

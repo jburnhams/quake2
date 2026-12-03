@@ -2,7 +2,8 @@ import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtr
 import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
-import { EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
+import { EntityFlags, MoveType, ServerFlags, type Entity } from '../entities/entity.js';
+import { fadd, fnormalized, fscale } from '../fvec.js';
 import { M_ReactToDamage } from '../ai/monsterPain.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ATTN_NORM, ServerCommand, SoundChannel, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
@@ -114,11 +115,19 @@ function applyKnockback(
     return { x: 0, y: 0, z: 0 };
   }
 
-  const mass = Math.max(50, targ.mass ?? 200);
-  const normalized = normalizeVec3(dir);
-  const scale = attacker === targ ? 1600 : 500;
-  const delta = scaleVec3(normalized, (scale * knockback) / mass);
-  targ.velocity = addVec3(targ.velocity, delta);
+  // only things that move take the push
+  const movetype = (targ as unknown as Entity).movetype;
+  if (movetype === MoveType.None || movetype === MoveType.Bounce || movetype === MoveType.Push || movetype === MoveType.Stop) {
+    return { x: 0, y: 0, z: 0 };
+  }
+
+  // float, as the C: normalized * (500.0f * knockback / mass)
+  const f = Math.fround;
+  const mass = (targ.mass ?? 200) < 50 ? 50 : f(targ.mass ?? 200);
+  const normalized = fnormalized(dir);
+  const scale = (targ as unknown as Entity).client && attacker === targ ? 1600 : 500; // the rocket jump hack...
+  const delta = fscale(normalized, f(f(scale * knockback) / mass));
+  targ.velocity = fadd(targ.velocity, delta);
   return delta;
 }
 

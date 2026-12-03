@@ -104,7 +104,10 @@ export interface CollisionSurface {
 
 export type ThinkCallback = (self: Entity, context: EntitySystem) => void;
 // Replaced 'any' with specific types or explicitly kept 'any' where uncertain but documented
-export type TouchCallback = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => void;
+/** TOUCH: other_touching_self is true when other moved into self (G_Impact's second call, pmove's and the triggers' touches). */
+export type TouchCallback = (
+  self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null, otherTouchingSelf?: boolean,
+) => void;
 export type UseCallback = (self: Entity, other: Entity | null, activator?: Entity | null) => void;
 export type BlockedCallback = (self: Entity, other: Entity | null, context?: EntitySystem) => void;
 export type PainCallback = (self: Entity, other: Entity | null, kick: number, damage: number, mod: DamageMod) => void;
@@ -268,6 +271,12 @@ export interface MonsterInfo {
   fly_min_distance?: number;
   fly_max_distance?: number;
   fly_buzzard?: boolean; // Added
+  /** SV_alternate_flystep: hold fly_ideal_position (absolute) instead of circling the enemy. */
+  fly_pinned?: boolean;
+  /** Where to hover, relative to the enemy (or absolute while pinned). */
+  fly_ideal_position?: Vec3;
+  fly_recovery_time?: number;
+  fly_recovery_dir?: Vec3;
   blindfire?: boolean;
   /** M_MonsterDodge and kin: tr is the projectile's trace into the monster, gravity whether it falls. */
   dodge?: (self: Entity, attacker: Entity, eta: number, tr?: { endpos: Vec3 } | null, gravity?: boolean) => void;
@@ -425,6 +434,10 @@ export class Entity {
   lip = 0;
   state = 0;
   style = 0;
+  /** The parasite's proboscis tip (and the tip's segment, on the tip). */
+  proboscus: Entity | null = null;
+  /** move_origin: where a stuck proboscis sits, relative to what it sticks to. */
+  move_origin: Vec3 = copyVec3();
   sounds = 0;
   /** s.sound: the sound the entity loops (a sound index); `sounds` is the map's style key. */
   sound = 0;
@@ -465,6 +478,8 @@ export class Entity {
   blocked?: BlockedCallback;
   pain?: PainCallback | PlayerPainCallback;
   die?: DieCallback;
+  /** PRETHINK: runs before the entity's physics each frame. */
+  prethink?: ThinkCallback;
   postthink?: ThinkCallback;
   activator: Entity | null = null;
   alpha = 0;

@@ -4,7 +4,6 @@ import { Entity } from '../../../../src/entities/entity.js';
 import { createTestContext } from '@quake2ts/test-utils';
 import * as gibs from '../../../../src/entities/gibs.js';
 import { SP_monster_medic } from '../../../../src/entities/monsters/medic.js';
-import { SP_monster_flyer } from '../../../../src/entities/monsters/flyer.js';
 import { SP_monster_icarus } from '../../../../src/entities/monsters/icarus.js';
 import { SP_monster_supertank } from '../../../../src/entities/monsters/supertank.js';
 import { SP_monster_fixbot } from '../../../../src/entities/monsters/fixbot.js';
@@ -72,9 +71,7 @@ describe('Robot Gibbing System', () => {
         checkRobotGibs(SP_monster_medic, 'monster_medic');
     });
 
-    it('monster_flyer throws metallic gibs', () => {
-        checkRobotGibs(SP_monster_flyer, 'monster_flyer');
-    });
+    // monster_flyer is not here: the rerelease throws its meat gibs with its metal ones (flyer_die).
 
     it('monster_icarus throws metallic gibs', () => {
         checkRobotGibs(SP_monster_icarus, 'monster_icarus');

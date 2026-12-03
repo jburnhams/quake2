@@ -2,6 +2,7 @@ import type { Vec3 } from '@quake2ts/shared';
 import { angleVectors, ZERO_VEC3, normalizeVec3, scaleVec3, clipVelocityVec3 } from '@quake2ts/shared';
 import { Entity, Solid } from './entity.js';
 import { EntitySystem } from './system.js';
+import { fAngleVectors } from '../fvec.js';
 
 const VEC_UP: Vec3 = { x: 0, y: -1, z: 0 } as const;
 const MOVEDIR_UP: Vec3 = { x: 0, y: 0, z: 1 } as const;
@@ -23,7 +24,8 @@ export function setMovedir(angles: Vec3): Vec3 {
   if (vecEquals(angles, VEC_DOWN)) {
     return { ...MOVEDIR_DOWN };
   }
-  return { ...angleVectors(angles).forward };
+  // AngleVectors in float, as the C (cos 90° is -4.37e-8, not 6e-17)
+  return { ...fAngleVectors(angles).forward };
 }
 
 export function touchTriggers(ent: Entity, system: EntitySystem): void {
@@ -47,7 +49,7 @@ export function touchTriggers(ent: Entity, system: EntitySystem): void {
     }
 
     if (other.touch) {
-      other.touch(other, ent);
+      other.touch(other, ent, null, null, true);
     }
   });
 }
@@ -70,12 +72,11 @@ export function G_PickTarget(targetName: string | undefined | null, context: Ent
     return null;
   }
 
-  let found: Entity | null = null;
-  // TODO: Optimize using a targetname lookup map (e.g. context.find(targetname))
+  // G_PickTarget (g_utils.cpp): the first MAXCHOICES (8) matches in edict order, then one at random.
+  const choices: Entity[] = [];
   context.forEachEntity((ent) => {
-    if (ent.targetname === targetName) {
-      found = ent;
-    }
+    if (choices.length < 8 && ent.targetname === targetName) choices.push(ent);
   });
-  return found;
+  if (choices.length === 0) return null;
+  return choices[context.rng.irandom(choices.length)]!;
 }

@@ -111,7 +111,7 @@ export function createMonsterSpawn(config: MonsterConfig) {
     self.think = monsterThinkFor(context.entities);
 
     self.monsterinfo.stand(self, context.entities);
-    self.nextthink = self.timestamp + MONSTER_TICK;
+    self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
   };
 }
 

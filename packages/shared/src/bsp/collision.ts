@@ -814,6 +814,8 @@ export function boxContents(origin: Vec3, mins: Vec3, maxs: Vec3, model: Collisi
 interface BoxHull {
   readonly headnode: number;
   readonly planes: CollisionPlane[];
+  readonly brush: CollisionBrush;
+  readonly leaf: number;
 }
 
 const boxHulls = new WeakMap<CollisionModel, BoxHull>();
@@ -867,7 +869,7 @@ function boxHullFor(model: CollisionModel): BoxHull {
     model.nodes.push({ plane: planes[i * 2], children });
   }
 
-  const hull = { headnode, planes };
+  const hull = { headnode, planes, brush, leaf: boxLeaf };
   boxHulls.set(model, hull);
   return hull;
 }
@@ -875,9 +877,12 @@ function boxHullFor(model: CollisionModel): BoxHull {
 /**
  * CM_HeadnodeForBox: points the model's box hull at mins/maxs and returns its headnode.
  * Like the C original there is one hull per model, so use the result before the next call.
+ * The rerelease's takes the box's contents too (a player, a projectile, a dead monster).
  */
-export function headnodeForBox(model: CollisionModel, mins: Vec3, maxs: Vec3): number {
-  const { headnode, planes } = boxHullFor(model);
+export function headnodeForBox(model: CollisionModel, mins: Vec3, maxs: Vec3, contents: number = CONTENTS_MONSTER): number {
+  const { headnode, planes, brush, leaf } = boxHullFor(model);
+  brush.contents = contents;
+  (model.leaves[leaf] as { contents: number }).contents = contents;
   planes[0].dist = maxs.x;
   planes[1].dist = -maxs.x;
   planes[2].dist = mins.x;
