@@ -111,6 +111,9 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     }, null, { timeout: 10_000 });
     await page.mouse.move(512, 320);
     await page.evaluate(() => {
+      // where the browser did grant the click's lock, let it go: synthetic mouse moves under a real
+      // lock arrive with no movementX/Y, so the test drives the page's own (faked) capture instead
+      document.exitPointerLock();
       const canvas = document.querySelector('canvas');
       Object.defineProperty(document, 'pointerLockElement', { get: () => canvas, configurable: true });
       document.dispatchEvent(new Event('pointerlockchange'));
