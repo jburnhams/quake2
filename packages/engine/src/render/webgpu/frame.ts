@@ -16,7 +16,7 @@ import { DLight } from '../dlight.js';
 import type { PackedBspSurface } from '../bsp.js';
 import type { WorldRenderState as SharedWorldRenderState } from '../frame.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from '../light.js';
-import { aliasModelLight } from '../sceneEntities.js';
+import { aliasModelLight, RF } from '../sceneEntities.js';
 import { buildWorldDrawList, type BrushModelInstance, type WorldBatch, type WorldDraw } from '../worldDrawList.js';
 import { CameraState } from '../types/camera.js';
 
@@ -483,9 +483,12 @@ export class FrameRenderer {
                     renderMode: pipelineRenderMode,
                     brightness: options.brightness,
                     gamma: options.gamma,
-                    fullbright: options.fullbright,
+                    // RF_FULLBRIGHT takes no light from the world or dlights; RF_TRANSLUCENT draws at its alpha
+                    fullbright: options.fullbright || !!((entity.flags ?? 0) & RF.FULLBRIGHT),
                     ambient: options.ambient,
-                    tint: entity.tint
+                    tint: (entity.alpha ?? 1) < 1
+                        ? [...(entity.tint ?? [1, 1, 1, 1]).slice(0, 3), (entity.tint?.[3] ?? 1) * entity.alpha!] as [number, number, number, number]
+                        : entity.tint
                 }, texture, blend.lerp);
 
                 this.pipelines.md2.draw(opaquePass, mesh);

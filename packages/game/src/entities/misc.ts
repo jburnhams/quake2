@@ -96,7 +96,7 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
     }
 
     if (entity.spawnflags & SPAWNFLAGS_OBJECT_ANIMATED) {
-        // entity.effects |= EF_ANIM_ALL;
+        entity.effects |= EntityEffects.AnimAll;
     }
 
     // entity.clipmask = MASK_MONSTERSOLID; // Not fully supported in TS types yet?

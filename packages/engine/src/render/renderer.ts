@@ -11,7 +11,7 @@ import { SpriteRenderer } from './sprite.js';
 import { Texture2D } from './resources.js';
 import { CollisionVisRenderer } from './collisionVis.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from './light.js';
-import { aliasModelLight } from './sceneEntities.js';
+import { aliasModelLight, RF } from './sceneEntities.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
 import { findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, reachableAreasFrom, type ViewPoint } from './bspTraversal.js';
@@ -490,6 +490,10 @@ export const createRenderer = (
                             activeRenderMode = { ...activeRenderMode, color: randColor };
                         }
 
+                        // RF_TRANSLUCENT draws the model at its alpha, blended, without writing depth
+                        const md2Entity = entity as RenderableMd2;
+                        const alpha = md2Entity.alpha ?? 1;
+                        const tint = entity.tint ?? [1, 1, 1, 1];
                         md2Pipeline.bind({
                             cameraState: cameraState!,
                             modelViewProjection,
@@ -498,13 +502,23 @@ export const createRenderer = (
                             ambientLight: light,
                             dlights: options.dlights,
                             renderMode: activeRenderMode,
-                            tint: entity.tint,
+                            tint: alpha < 1 ? [tint[0], tint[1], tint[2], tint[3] * alpha] : entity.tint,
                             brightness,
                             gamma,
-                            fullbright,
+                            // RF_FULLBRIGHT: R_DrawAliasModel takes no light from the world or dlights
+                            fullbright: fullbright || !!((md2Entity.flags ?? 0) & RF.FULLBRIGHT),
                             ambient
                         });
+                        if (alpha < 1) {
+                            gl.enable(gl.BLEND);
+                            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                            gl.depthMask(false);
+                        }
                         md2Pipeline.draw(mesh, activeRenderMode);
+                        if (alpha < 1) {
+                            gl.depthMask(true);
+                            gl.disable(gl.BLEND);
+                        }
                         entityDrawCalls++;
                         entityVertices += mesh.geometry.vertices.length;
 
