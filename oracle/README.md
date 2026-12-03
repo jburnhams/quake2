@@ -270,9 +270,21 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   RF_TRANSLUCENT for the BFG ball, plasma and spheres), both backends shade it as R_DrawAliasModel
   (`aliasModelLight`), `animatedFrame` steps EF_ANIM models, and a brush model's frame picks its
   animated texture as R_TextureAnimation does. The `flags.*` and `scene.brush.frame` keys are gone.
-- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): the eye has no
-  view offset, bob or kick and the weapon no bob; no screen blend (pickup and damage flashes);
-  lasers and beams are not drawn; colour shells are not drawn.
+- The view: /play's eye had no view offset (a landing's dip, the bob's lift), its angles no kick,
+  the weapon no gun offset or turn, and the screen no blend (pickup and damage flashes, powerups).
+  Fixed 2026-12-03: PlayScene reads the game's player_state (`viewoffset`, `kick_angles`,
+  `gunoffset`, `gunangles`) as CL_CalcViewValues does, and draws SV_CalcBlend's one blend
+  (`viewBlend`: the screen blend with the damage blend over it, which the wire now sends too) over
+  the frame. A model whose frame or old frame the model lacks is drawn at frame 0, as
+  R_DrawAliasModel does ("no such frame": the rerelease's animations on 3.21 models). The check's
+  angle difference now wraps any number of turns, an id light past its die time (drawn a frame
+  more, and a 10 Hz client's frame is 100 ms) is not looked for in /play, and a frame zeroed for an
+  old frame only one side had is not a difference. Every `scene.view.*`, `scene.weapon.*`,
+  `scene.dlight.*` and `scene.model.*.frame` key is gone.
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, open): lasers and beams
+  are not drawn; colour shells are not drawn. `scene.particles.count` and `.colour` are mostly the
+  rates: /play runs a trail every 25 ms game frame from when the entity appears, a 10 Hz client
+  from the server frame it is first sent in.
 - Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
   svc_damage indicators (`event.missing.uc svc25`); sound channels and
   positioned_sound for speakers and doors; item water type; weapon pickup auto-switch; HUD stats

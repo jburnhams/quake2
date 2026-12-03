@@ -271,6 +271,7 @@ export {
 export {
   aliasModelLight,
   aliasModelTransform,
+  frameBlend,
   animatedFrame,
   brushModelsFromEntities,
   RF,

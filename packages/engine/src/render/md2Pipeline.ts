@@ -24,6 +24,8 @@ export interface Md2FrameBlend {
   readonly frame0: number;
   readonly frame1: number;
   readonly lerp: number;
+  /** The frame or old frame asked for is one the model lacks, so frame 0 is drawn (R_DrawAliasModel's "no such frame"). */
+  readonly noSuchFrame?: boolean;
 }
 
 export interface Md2BindOptions {

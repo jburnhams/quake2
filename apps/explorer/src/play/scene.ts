@@ -14,6 +14,7 @@ import {
   FrameLerpTracker,
   aliasModelTransform,
   brushModelsFromEntities,
+  frameBlend,
   modelEntitiesFromEntities,
   viewWeaponEntity,
   type BrushModelInstance,
@@ -25,11 +26,17 @@ import {
 import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
 import type { LocalHost } from '@quake2ts/server';
 import { ConfigStringIndex, MAX_LIGHTSTYLES } from '@quake2ts/shared';
+import { viewBlend } from '@quake2ts/game';
 import type { EffectAudio } from './audio';
 import { FramePvs } from './pvs';
 
 type Vec = { x: number; y: number; z: number };
 type V3 = [number, number, number];
+type Xyz = { x: number; y: number; z: number };
+/** The rerelease's player_state_t view fields the game fills in ClientEndServerFrame. */
+type ViewState = { viewoffset?: Xyz; viewangles?: Xyz; kick_angles?: Xyz; gunoffset?: Xyz; gunangles?: Xyz; screen_blend?: number[]; damage_blend?: number[] };
+const ZERO: Xyz = { x: 0, y: 0, z: 0 };
+const add = (a: Xyz, b: Xyz | undefined): Xyz => (b ? { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } : a);
 type EntityState = FxEntity['current'];
 type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
@@ -222,9 +229,17 @@ export class PlayScene {
   build(timeSeconds: number, deltaTime: number, nowMs: number, look: { pitch: number; yaw: number }): SceneFrame {
     const host = this.host;
     const player = host.player;
-    const origin = player ? { x: player.origin.x, y: player.origin.y, z: player.origin.z + (player.viewheight || 22) } : { x: 0, y: 0, z: 0 };
-    const v = player?.client?.v_angle ?? { x: look.pitch, y: look.yaw, z: 0 };
-    const angles = { x: v.x, y: v.y, z: v.z };
+    // CL_CalcViewValues: the eye is the origin plus the view offset (the view height, a landing's
+    // dip, the bob's lift), the view turned by the kick; the screen blend is ps.blend
+    const ps = player?.client?.ps as ViewState | undefined;
+    const vo = ps?.viewoffset ?? ZERO;
+    const kick = ps?.kick_angles ?? ZERO;
+    const origin = player
+      ? { x: player.origin.x + vo.x, y: player.origin.y + vo.y, z: player.origin.z + vo.z + (player.viewheight ?? 0) }
+      : { x: 0, y: 0, z: 0 };
+    const v = ps?.viewangles ?? player?.client?.v_angle ?? { x: look.pitch, y: look.yaw, z: 0 };
+    const angles = { x: v.x + kick.x, y: v.y + kick.y, z: v.z + kick.z };
+    const blend = viewBlend(ps);
     this.builds++;
     this.now = nowMs;
     this.frametime = deltaTime;
@@ -318,7 +333,7 @@ export class PlayScene {
     const gunBlend = gunindex ? this.frameLerp.sample(-1, gunindex, gunFrame, nowMs) : undefined;
     this.frameLerp.endFrame();
     const weapon = player && gunindex
-      ? viewWeaponEntity({ ...gunBlend, origin, angles, model: host.modelName(gunindex), frame: gunFrame, models: this.models })
+      ? viewWeaponEntity({ ...gunBlend, origin: add(origin, ps?.gunoffset), angles: add(angles, ps?.gunangles), model: host.modelName(gunindex), frame: gunFrame, models: this.models })
       : undefined;
     if (weapon) drawn.push(weapon);
 
@@ -326,7 +341,7 @@ export class PlayScene {
     for (let i = 0; i < MAX_LIGHTSTYLES; i++) lightStyles.push(host.configstring(ConfigStringIndex.Lights + i) ?? null);
 
     const frame: SceneFrame = {
-      view: { origin, angles, fov: 90, blend: [0, 0, 0, 0] },
+      view: { origin, angles, fov: 90, blend },
       entities: drawn,
       brushModels: brushModelsFromEntities(entities, modelName, timeSeconds),
       dlights: this.added.lights,
@@ -345,12 +360,10 @@ export class PlayScene {
     if (!e.model || e.flags & RF_BEAM) return undefined; // lasers and beams: not drawn yet
     const model = this.models.get(e.model);
     if (!model) return undefined;
-    const last = model.frames.length - 1;
-    const clamp = (x: number) => Math.max(0, Math.min(last, x));
     return {
       type: 'md2',
       model,
-      blend: { frame0: clamp(e.oldframe), frame1: clamp(e.frame), lerp: 1 - e.backlerp },
+      blend: frameBlend(model, e.frame, e.oldframe, 1 - e.backlerp),
       transform: aliasModelTransform(vec(e.origin), vec(e.angles)),
       skin: (model.skins[e.skinnum] ?? model.skins[0])?.name,
       ...(e.flags ? { flags: e.flags } : {}),

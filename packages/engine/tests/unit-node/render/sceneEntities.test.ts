@@ -21,7 +21,7 @@ describe('modelEntitiesFromEntities', () => {
     const drawn = modelEntitiesFromEntities(
       [
         { modelindex: 3, origin: at(1), angles: none, frame: 2, skin: 1 },
-        { modelindex: 3, origin: at(2), angles: none, frame: 99 }, // clamped to the last frame
+        { modelindex: 3, origin: at(2), angles: none, frame: 99 }, // no such frame: drawn at 0
         { modelindex: 2, origin: at(3), angles: none }, // a brush model
         { modelindex: 4, origin: at(4), angles: none }, // not loaded
         { modelindex: 3, origin: at(5), angles: none, svflags: 1 }, // hidden
@@ -34,11 +34,11 @@ describe('modelEntitiesFromEntities', () => {
     expect(drawn.map((d) => d.transform[12])).toEqual([1, 2]);
     expect(drawn[0].blend).toEqual({ frame0: 2, frame1: 2, lerp: 0 });
     expect(drawn[0].skin).toBe('models/x/pain.pcx');
-    expect(drawn[1].blend.frame0).toBe(2);
+    expect(drawn[1].blend).toEqual({ frame0: 0, frame1: 0, lerp: 0, noSuchFrame: true });
     expect(drawn[1].skin).toBe('models/x/skin.pcx');
   });
 
-  it('blends from the old frame when the source gives one, clamping both', () => {
+  it('blends from the old frame when the source gives one, drawing frame 0 for a frame the model lacks', () => {
     const drawn = modelEntitiesFromEntities(
       [
         { modelindex: 3, origin: none, angles: none, oldFrame: 0, frame: 1, frameLerp: 0.25 },
@@ -50,7 +50,7 @@ describe('modelEntitiesFromEntities', () => {
     );
     expect(drawn.map((d) => d.blend)).toEqual([
       { frame0: 0, frame1: 1, lerp: 0.25 },
-      { frame0: 2, frame1: 1, lerp: 0.5 },
+      { frame0: 0, frame1: 0, lerp: 0, noSuchFrame: true },
       { frame0: 1, frame1: 1, lerp: 0 },
     ]);
   });
