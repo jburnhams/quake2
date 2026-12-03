@@ -1,40 +1,20 @@
 {
  "seed-1": [
-  "event.missing.uc svc25",
-  "gib.angles",
-  "gib.g.avelocity",
-  "gib.g.ground",
-  "gib.g.velocity",
-  "gib.g.watertype",
-  "gib.old_origin",
-  "gib.origin",
   "monster_soldier_light.g.velocity",
-  "player.ps.stats[50]",
   "scene.particles.count"
  ],
  "seed-2": [
   "event.missing.mc svc3 te1",
-  "event.missing.uc svc25",
-  "player.ps.stats[50]",
   "scene.particles.count"
  ],
  "seed-3": [
-  "event.missing.uc svc25",
   "scene.model.models/objects/debris2/tris.md2.angles",
   "scene.particles.count"
  ],
  "seed-4": [
   "event.extra.mc svc10",
   "event.missing.mc svc3 te1",
-  "event.missing.uc svc25",
-  "gib.angles",
-  "gib.g.avelocity",
-  "gib.g.ground",
-  "gib.g.velocity",
-  "gib.old_origin",
-  "gib.origin",
   "player.ps.stats[14]",
-  "player.ps.stats[50]",
   "player_noise.old_origin",
   "player_noise.origin",
   "scene.particles.count",
@@ -71,6 +51,7 @@
   "event.extra.snd soldier/solpain2.wav",
   "event.extra.snd soldier/solsght1.wav",
   "event.extra.snd world/explod2.wav",
+  "event.extra.uc svc25",
   "event.mc svc1",
   "event.mc svc3 te1",
   "event.mc svc3 te2",
@@ -93,6 +74,7 @@
   "event.missing.snd parasite/paridle1.wav",
   "event.missing.snd soldier/solidle1.wav",
   "event.missing.uc svc25",
+  "event.uc svc25",
   "monster_berserk.angles",
   "monster_berserk.event",
   "monster_berserk.frame",
@@ -189,19 +171,8 @@
   "rng",
   "scene.kex.te58"
  ],
- "seed-6": [
-  "event.missing.uc svc25"
- ],
+ "seed-6": [],
  "seed-7": [
-  "event.missing.uc svc25",
-  "gib.angles",
-  "gib.g.avelocity",
-  "gib.g.ground",
-  "gib.g.velocity",
-  "gib.g.watertype",
-  "gib.old_origin",
-  "gib.origin",
-  "player.ps.stats[50]",
   "scene.particles.count"
  ],
  "seed-8": [
@@ -227,6 +198,7 @@
   "event.extra.snd soldier/solpain2.wav",
   "event.extra.snd soldier/solsrch1.wav",
   "event.extra.snd weapons/grenlb1b.wav",
+  "event.extra.uc svc25",
   "event.mc svc1",
   "event.mc svc3 te10",
   "event.mc svc3 te2",
@@ -295,6 +267,7 @@
   "player.ps.stats[34]",
   "player.ps.stats[3]",
   "player.ps.stats[47]",
+  "player.ps.stats[50]",
   "player.ps.stats[53]",
   "player.ps.velocity",
   "player.ps.viewangles",
@@ -319,13 +292,6 @@
   "target_speaker.sound"
  ],
  "seed-9": [
-  "gib.angles",
-  "gib.g.avelocity",
-  "gib.g.ground",
-  "gib.g.velocity",
-  "gib.old_origin",
-  "gib.origin",
-  "player.ps.stats[50]",
   "scene.particles.count"
  ],
  "seed-10": [
@@ -333,10 +299,6 @@
   "event.mc svc2",
   "event.mc svc3 te0",
   "event.missing.mc svc3 te1",
-  "event.missing.uc svc25",
-  "gib.angles",
-  "gib.g.avelocity",
-  "gib.g.ground",
   "gib.g.velocity",
   "gib.g.watertype",
   "gib.old_origin",
@@ -351,18 +313,15 @@
   "player.origin",
   "player.ps.pm_flags",
   "player.ps.pm_time",
-  "player.ps.stats[50]",
   "player.ps.velocity",
   "player.ps.viewoffset",
   "player.skin",
   "scene.particles.count"
  ],
  "seed-11": [
-  "event.missing.mc svc3 te1",
-  "event.missing.uc svc25"
+  "event.missing.mc svc3 te1"
  ],
  "seed-12": [
-  "event.missing.uc svc25",
   "monster_soldier.g.velocity",
   "monster_soldier.old_origin",
   "monster_soldier.origin",
@@ -370,7 +329,6 @@
   "monster_soldier_light.old_origin",
   "monster_soldier_light.origin",
   "player.old_origin",
-  "player.origin",
-  "player.ps.stats[50]"
+  "player.origin"
  ]
 }
