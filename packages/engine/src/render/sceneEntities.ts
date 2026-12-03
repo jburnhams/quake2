@@ -8,6 +8,8 @@
  * means something through the server's model configstrings.
  */
 import type { Md2Model } from '../assets/md2.js';
+import type { SpriteModel } from '../assets/sprite.js';
+import type { WorldSprite } from './worldSprite.js';
 import type { RenderableMd2 } from './scene.js';
 import type { Md2FrameBlend } from './md2Pipeline.js';
 import { rotateForEntity, type BrushModelInstance } from './worldDrawList.js';
@@ -212,6 +214,66 @@ export function modelEntitiesFromEntities(
       ...(look.flags ? { flags: look.flags } : {}),
       ...(look.alpha !== undefined ? { alpha: look.alpha } : {}),
     });
+  }
+  return drawn;
+}
+
+/** A sprite entity as drawn: the WorldSprite, with its model, frame (after the modulo) and entity id. */
+export interface SceneSprite extends WorldSprite {
+  readonly model: string;
+  readonly frame: number;
+  /** As modelEntitiesFromEntities numbers its models: the entity's place in the list, from 1. */
+  readonly id?: number;
+}
+
+/**
+ * The frame of a sprite R_DrawSpriteModel draws (`e->frame %= numframes`, C's remainder, so a
+ * negative frame stays negative and has no picture) as a WorldSprite, or undefined when the sprite
+ * has no such frame.
+ */
+export function spriteFrame(sprite: SpriteModel, name: string, origin: Vec, frame: number, alpha: number, id?: number): SceneSprite | undefined {
+  if (!sprite.frames.length) return undefined;
+  const f = frame % sprite.frames.length;
+  const pic = sprite.frames[f];
+  if (!pic) return undefined;
+  return {
+    origin: { x: origin.x, y: origin.y, z: origin.z },
+    width: pic.width,
+    height: pic.height,
+    originX: pic.originX,
+    originY: pic.originY,
+    texture: pic.name,
+    alpha,
+    model: name,
+    frame: f,
+    ...(id !== undefined ? { id } : {}),
+  };
+}
+
+/**
+ * The sprite entities to draw (`.sp2` models: the BFG's ball), as modelEntitiesFromEntities picks
+ * its models: in use, sent to clients, not the viewer, at the frame its effects animate it to, at
+ * the alpha CL_AddPacketEntities gives it (0.3 for the BFG ball).
+ */
+export function spriteEntitiesFromEntities(
+  entities: Iterable<SceneEntitySource>,
+  modelName: (index: number) => string | undefined,
+  options: { readonly sprites: ReadonlyMap<string, SpriteModel>; readonly timeSeconds?: number; readonly viewer?: SceneEntitySource }
+): SceneSprite[] {
+  const drawn: SceneSprite[] = [];
+  let id = 0;
+  for (const entity of entities) {
+    id++;
+    if (entity === options.viewer || entity.inUse === false || !entity.modelindex) continue;
+    if ((entity.svflags ?? 0) & SVF_NOCLIENT) continue;
+    const name = modelName(entity.modelindex);
+    const sprite = name ? options.sprites.get(name) : undefined;
+    if (!name || !sprite) continue;
+    const effects = entity.effects ?? 0;
+    const look = entityLook(effects, entity.renderfx ?? 0);
+    const frame = animatedFrame(effects, entity.frame ?? 0, options.timeSeconds ?? 0);
+    const s = spriteFrame(sprite, name, entity.origin, frame, look.alpha ?? 1, id);
+    if (s) drawn.push(s);
   }
   return drawn;
 }

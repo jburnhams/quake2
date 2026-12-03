@@ -276,8 +276,11 @@ export {
   brushModelsFromEntities,
   RF,
   modelEntitiesFromEntities,
+  spriteEntitiesFromEntities,
+  spriteFrame,
   viewWeaponEntity,
   type ModelEntitiesOptions,
+  type SceneSprite,
   type SceneEntitySource,
   type ViewWeaponOptions,
 } from './render/sceneEntities.js';
@@ -359,6 +362,7 @@ export {
   type BlasterImpactContext,
 } from './render/particleSystem.js';
 export { beamTriangles, BeamRenderer, type Beam } from './render/beam.js';
+export { spriteQuad, WorldSpriteRenderer, type WorldSprite } from './render/worldSprite.js';
 export { createRenderer, type Pic, type Renderer } from './render/renderer.js';
 export { createWebGPURenderer } from './render/webgpu/renderer.js';
 export { type FrameRenderStats, type FrameRenderOptions, type WorldRenderState, type FrameRenderer, type RenderModeConfig } from './render/frame.js'; // Export FrameRenderer and RenderModeConfig

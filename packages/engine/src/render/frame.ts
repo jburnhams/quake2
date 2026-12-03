@@ -1,4 +1,5 @@
 import type { Beam } from './beam.js';
+import type { WorldSprite } from './worldSprite.js';
 import type { ParticleSystem } from './particleSystem.js';
 import type { BspMap } from '../assets/bsp.js';
 import { applySurfaceState, BspSurfacePipeline } from './bspPipeline.js';
@@ -99,6 +100,8 @@ interface FrameRenderOptions {
   readonly portalState?: ReadonlyArray<boolean>; // Portal visibility state
   /** Lasers and other RF_BEAM entities (R_DrawBeam), drawn with the translucent entities. */
   readonly beams?: readonly Beam[];
+  /** Sprite entities and effects (R_DrawSpriteModel), drawn facing the view after the opaque entities. */
+  readonly sprites?: readonly WorldSprite[];
   /** Doors, lifts and other brush-model entities, each drawn at its entity's position. */
   readonly brushModels?: readonly BrushModelInstance[];
 
