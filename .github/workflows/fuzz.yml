@@ -1,0 +1,73 @@
+name: Game fuzzer (nightly)
+
+# Fresh seeded play on the demo maps through id's rerelease game and the TS game (oracle/tests/fuzz.ts):
+# every difference in game state, effects, sounds and /play's drawing of effects, each case's first
+# difference shrunk to a short repro. The pull-request gate is the fixed corpus in the C Oracle
+# workflow; this looks further, with new seeds each night. It reports (the job summary, and the
+# repros as the fuzz-repros artifact) and fails only when run with strict on.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Cases to play
+        default: '40'
+      ticks:
+        description: Ticks per case (40 a second)
+        default: '1200'
+      seed:
+        description: 'First seed (default: the date)'
+        default: ''
+      strict:
+        description: Fail if any case differs
+        type: boolean
+        default: false
+
+jobs:
+  fuzz:
+    name: Fuzz the game against the rerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: fmt and jsoncpp
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfmt-dev libjsoncpp-dev
+      - name: id source
+        uses: ./.github/actions/id-source
+      - name: Demo paks
+        uses: ./.github/actions/demo-paks
+      - name: Build the rerelease host
+        run: sh oracle/build.sh && sh oracle/rerelease/build.sh
+      - name: Fuzz
+        env:
+          Q2ORACLE_BIN: ${{ github.workspace }}/oracle/build/q2oracle
+          Q2RGAME_BIN: ${{ github.workspace }}/oracle/build/q2rgame
+          Q2DEMO_BIN: /nonexistent
+          NODE_OPTIONS: --max-old-space-size=6144
+          FUZZ_CASES: ${{ inputs.cases || '40' }}
+          FUZZ_TICKS: ${{ inputs.ticks || '1200' }}
+          FUZZ_SEED: ${{ inputs.seed }}
+          FUZZ_STRICT: ${{ inputs.strict && '1' || '' }}
+        run: pnpm vitest run -c oracle/vitest.config.ts oracle/tests/fuzz.oracle.test.ts -t "fresh cases"
+      - name: Summary
+        if: always()
+        run: test -f oracle/build/fuzz/summary.md && cat oracle/build/fuzz/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fuzz-repros
+          path: |
+            oracle/build/fuzz/repros
+            oracle/build/fuzz/summary.md
+          if-no-files-found: ignore

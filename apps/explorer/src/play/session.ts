@@ -14,28 +14,18 @@
 // that appears mid-game (a gib) shows a frame or two later.
 import {
   Camera,
-  DynamicLightManager,
-  FrameLerpTracker,
-  brushModelsFromEntities,
   createRenderer,
-  modelEntitiesFromEntities,
   parseBsp,
   prepareModels,
   prepareWorld,
-  viewWeaponEntity,
   type FileSource,
-  type Md2Model,
   type RenderableEntity,
-  type SceneEntitySource,
   type Renderer,
   type WorldRenderState,
-  type EngineImports,
-  type EntityState,
-  type DLight,
 } from '@quake2ts/engine';
-import { ClientEffectSystem, processEntityEffects } from '@quake2ts/client';
 import { LocalHost } from '@quake2ts/server';
-import { ConfigStringIndex, MAX_LIGHTSTYLES } from '@quake2ts/shared';
+import { MAX_LIGHTSTYLES } from '@quake2ts/shared';
+import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
 
@@ -117,15 +107,9 @@ export class GameSession {
   private lastStatus = '';
   private readonly camera: Camera;
   private readonly timings = new FrameStats();
-  /** MD2s loaded so far by name, and every model name already asked for. */
-  private readonly models = new Map<string, Md2Model>();
-  private readonly requested = new Set<string>();
-  /** Blends each model from its last frame to its current one over the 100 ms animation step. */
-  private readonly frameLerp = new FrameLerpTracker();
-  /** Muzzle flashes, impacts and explosions, read as the client reads svc_muzzleflash and svc_temp_entity. */
-  private readonly dlights = new DynamicLightManager();
-  private readonly effects: ClientEffectSystem;
-  private lastDrawSeconds = 0;
+  /** What each frame hands the renderer (scene.ts), built without the GPU so the fuzzer can check it. */
+  private readonly scene: PlayScene;
+  private lastDrawGameSeconds = 0;
   private lastDrawn: RenderableEntity[] = [];
   private impactsSinceInspect: FrameInspection['impacts'] = [];
   /** The pattern last given the renderer for each style (undefined: never given). */
@@ -143,13 +127,7 @@ export class GameSession {
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
     this.audio = GameAudio.create(options.files, host);
-    // The effects read the entity that fired (its origin and angles), spawn into the renderer's
-    // particles and play their sounds (a weapon's report, a ricochet) through the game's mixer.
-    const engine = { renderer, audio: this.audio?.effects } as unknown as EngineImports;
-    this.effects = new ClientEffectSystem(this.dlights, engine, {
-      getEntity: (n) => host.map.game.entities.getByIndex(n) as unknown as EntityState | undefined,
-      getPlayerNum: () => (host.player?.index ?? 1) - 1,
-    });
+    this.scene = new PlayScene(host, { particles: renderer.particleSystem as never, audio: this.audio?.effects });
     const start = host.player?.angles;
     this.yaw = start?.y ?? 0;
   }
@@ -177,7 +155,7 @@ export class GameSession {
   /** What the last frame drew and where shots landed since the last call: the end-to-end tests' view of the game. */
   inspect(): FrameInspection {
     const names = new Map<unknown, string>();
-    for (const [name, model] of this.models) names.set(model, name);
+    for (const [name, model] of this.scene.models) names.set(model, name);
     const impacts = this.impactsSinceInspect;
     this.impactsSinceInspect = [];
     return {
@@ -222,7 +200,7 @@ export class GameSession {
         this.owed -= FRAME_MS;
         this.host.frame(this.command());
       }
-      this.draw(now / 1000);
+      this.draw();
       this.report();
       this.timings.frame(now, performance.now() - cpuStart);
     };
@@ -279,102 +257,44 @@ export class GameSession {
 
   /** Starts loading any model the game has named since the last frame (CS_MODELS grows as it precaches). */
   private loadNewModels(): void {
-    const names: string[] = [];
-    for (let i = 1; ; i++) {
-      const name = this.host.modelName(i);
-      if (name === undefined) break;
-      if (!this.requested.has(name) && name.endsWith('.md2')) names.push(name);
-    }
+    const names = this.scene.newModels();
     if (names.length === 0) return;
-    for (const name of names) this.requested.add(name);
     prepareModels(this.options.files, names).then(
       (prepared) => {
         this.renderer.uploadModels(this.world, prepared);
-        for (const [name, model] of prepared.models) this.models.set(name, model);
+        for (const [name, model] of prepared.models) this.scene.models.set(name, model);
       },
       () => undefined, // a model that fails to load is not drawn; the game goes on
     );
   }
 
-  private draw(timeSeconds: number): void {
-    const player = this.host.player;
+  private draw(): void {
     const { canvas } = this.options;
-    if (player) {
-      this.camera.setPosition(player.origin.x, player.origin.y, player.origin.z + (player.viewheight || 22));
-      const view = player.client?.v_angle ?? { x: this.pitch, y: this.yaw, z: 0 };
-      this.camera.setRotation(view.x, view.y, view.z);
-    }
     this.gl.viewport(0, 0, canvas.width, canvas.height);
     this.loadNewModels();
-    this.syncLightStyles();
-    const gameSeconds = this.host.timeSeconds;
-    for (const effect of this.host.takeEffects()) {
-      if (effect.kind === 'muzzleflash') this.effects.onMuzzleFlash(effect.entity, effect.weapon, gameSeconds);
-      else {
-        this.effects.onTempEntity(effect.type, effect.pos, gameSeconds, effect.dir, effect.pos2);
-        this.impactsSinceInspect = [...this.impactsSinceInspect.slice(-31), { type: effect.type, pos: { ...effect.pos } }];
-      }
-    }
-    const deltaTime = this.lastDrawSeconds ? Math.min(timeSeconds - this.lastDrawSeconds, 0.1) : 0;
-    this.lastDrawSeconds = timeSeconds;
-    this.dlights.update(gameSeconds, deltaTime);
     // Game time now, between game frames: the 25 ms frames run so far plus the time owed to the next.
+    // Everything animates on it (light styles, spinning items), as id's client does on cl.time.
     const nowMs = this.host.timeSeconds * 1000 + this.owed;
-    const entities: SceneEntitySource[] = [];
-    const entityLights: DLight[] = [];
-    let viewer: SceneEntitySource | undefined;
-    this.host.map.game.entities.forEachEntity((entity) => {
-      const source: SceneEntitySource = {
-        modelindex: entity.modelindex,
-        origin: entity.origin,
-        angles: entity.angles,
-        svflags: entity.svflags,
-        inUse: entity.inUse,
-        frame: entity.frame,
-        skin: entity.skin,
-        effects: entity.effects,
-        ...(entity.modelindex ? this.frameLerp.sample(entity.index, entity.modelindex, entity.frame ?? 0, nowMs) : {}),
-      };
-      if (entity === player) viewer = source;
-      entities.push(source);
-      // CL_AddPacketEntities: a blaster bolt, rocket or grenade carries its own light.
-      if (entity.inUse && entity.effects) {
-        processEntityEffects({ effects: entity.effects, renderfx: entity.renderfx ?? 0, origin: entity.origin }, entityLights, gameSeconds);
-      }
-    });
-    const modelName = (i: number) => this.host.modelName(i);
-    const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, {
-      models: this.models,
-      timeSeconds,
-      viewer,
-    });
-    const gunindex = player?.client?.gunindex ?? 0;
-    const gunFrame = player?.client?.gun_frame ?? 0;
-    const gunBlend = gunindex ? this.frameLerp.sample(-1, gunindex, gunFrame, nowMs) : undefined;
-    this.frameLerp.endFrame();
-    const weapon = player && gunindex
-      ? viewWeaponEntity({
-          ...gunBlend,
-          origin: { x: this.camera.position[0], y: this.camera.position[1], z: this.camera.position[2] },
-          angles: { x: this.camera.angles[0], y: this.camera.angles[1], z: this.camera.angles[2] },
-          model: this.host.modelName(gunindex),
-          frame: gunFrame,
-          models: this.models,
-        })
-      : undefined;
-    if (weapon) drawn.push(weapon);
-    this.lastDrawn = drawn;
+    const gameSeconds = nowMs / 1000;
+    const deltaTime = this.lastDrawGameSeconds ? Math.max(0, Math.min(gameSeconds - this.lastDrawGameSeconds, 0.1)) : 0;
+    this.lastDrawGameSeconds = gameSeconds;
+    const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw });
+    this.camera.setPosition(frame.view.origin.x, frame.view.origin.y, frame.view.origin.z);
+    this.camera.setRotation(frame.view.angles.x, frame.view.angles.y, frame.view.angles.z);
+    this.syncLightStyles(frame.lightStyles);
+    this.impactsSinceInspect = [...this.impactsSinceInspect, ...frame.impacts].slice(-32);
+    this.lastDrawn = frame.entities;
     this.renderer.renderFrame(
       {
         camera: this.camera,
         world: this.world,
         clearColor: [0, 0, 0, 1],
-        timeSeconds,
+        timeSeconds: frame.timeSeconds,
         deltaTime,
-        dlights: [...this.dlights.getActiveLights(), ...entityLights],
-        brushModels: brushModelsFromEntities(entities, modelName),
+        dlights: frame.dlights,
+        brushModels: frame.brushModels,
       },
-      drawn,
+      frame.entities,
     );
     const eye = this.camera.position;
     const look = this.camera.angles;
@@ -385,9 +305,9 @@ export class GameSession {
    * CL_SetLightstyle: the game's CS_LIGHTS configstrings (the table SP_worldspawn sets, and a
    * switchable light's on and off) are the patterns the renderer plays for each style.
    */
-  private syncLightStyles(): void {
+  private syncLightStyles(patterns: readonly (string | null)[]): void {
     for (let i = 0; i < MAX_LIGHTSTYLES; i++) {
-      const pattern = this.host.configstring(ConfigStringIndex.Lights + i) ?? null;
+      const pattern = patterns[i] ?? null;
       if (pattern === this.lightStyles[i]) continue;
       this.lightStyles[i] = pattern;
       this.renderer.setLightStyle(i, pattern);

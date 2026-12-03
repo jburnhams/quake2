@@ -19,3 +19,29 @@ extern "C" void rg_damage(void *e, const float *dir, const float *off, int damag
 extern "C" void rg_god(void *e) {
 	static_cast<edict_t *>(e)->flags |= FL_GODMODE;
 }
+
+/* The game's own fields of an edict for host.cpp's dump, as JSON members after a comma: health,
+ * life and movement for every edict, and for a client its inventory by item classname and the
+ * weapon in hand (oracle/tests/rgame.ts Edict.g). */
+extern "C" void rg_fields(const void *p, FILE *out) {
+	const edict_t *e = static_cast<const edict_t *>(p);
+	fprintf(out, ",\"g\":{\"health\":%d,\"max_health\":%d,\"deadflag\":%d,\"takedamage\":%d,\"movetype\":%d,"
+		"\"velocity\":[%.9g,%.9g,%.9g],\"avelocity\":[%.9g,%.9g,%.9g],\"ground\":%d,\"waterlevel\":%d,\"watertype\":%d,\"flags\":%llu",
+		e->health, e->max_health, e->deadflag ? 1 : 0, e->takedamage ? 1 : 0, (int) e->movetype,
+		(double) e->velocity[0], (double) e->velocity[1], (double) e->velocity[2],
+		(double) e->avelocity[0], (double) e->avelocity[1], (double) e->avelocity[2],
+		e->groundentity ? (int) (e->groundentity - g_edicts) : -1, (int) e->waterlevel, (int) e->watertype,
+		(unsigned long long) e->flags);
+	if (e->client) {
+		const client_persistant_t &pers = e->client->pers;
+		fprintf(out, ",\"weapon\":\"%s\",\"inv\":{", pers.weapon && pers.weapon->classname ? pers.weapon->classname : "");
+		bool first = true;
+		for (int i = 0; i < IT_TOTAL; i++) {
+			if (!pers.inventory[i] || !itemlist[i].classname) continue;
+			fprintf(out, "%s\"%s\":%d", first ? "" : ",", itemlist[i].classname, pers.inventory[i]);
+			first = false;
+		}
+		fprintf(out, "}");
+	}
+	fprintf(out, "}");
+}

@@ -172,3 +172,95 @@ the item spawns and wheels, func_train, func_rotating, target_secret, target_goa
 misc_deadsoldier, misc_explobox and the player starts are ports of the rerelease; `s.sound` (the
 looping sound) is its own field, apart from the map's `sounds` key; a think set at spawn waits one
 frame (25 ms) even before the first frame has run.
+
+## Game fuzzer (`tests/fuzz.ts`, `tests/fuzz.oracle.test.ts`)
+
+Seeded random play on demo1 to demo3 through the rerelease game (q2rgame above) and the TS game,
+compared on everything either side shows a player: every edict's state, the player's state and HUD
+stats, the game's own fields (health, max health, life, movement, water, flags; a client's
+inventory by item classname and its weapon), everything the game sends (each `gi.Write*` message
+it multicasts or unicasts: temp entities, muzzle flashes, damage indicators, layouts; every sound,
+positioned and local sound; prints), and what the /play page draws for the effects the rerelease
+sends, against id's client.
+
+- `rerelease/host.cpp` records the messages, sounds and prints as each tick's `ev` list, and
+  `rerelease/game_fields.cpp` (`rg_fields`) the game's own fields as each edict's `g`. A route line
+  can carry commands after the usercmd, `msec buttons pitch yaw roll fwd side up | weapnext | !hurt
+  25 40 0 1 0 0 16 0 8`: client commands go to ClientCommand before the tick's usercmd, `!hurt`
+  (damage, knockback, dflags, direction, offset from the player) hurts the player from the world
+  after ClientThink. `god=1` and `start=x,y,z,yaw` (the map's single-player start moved there) are
+  the host's too. `tests/rgame.ts`' `TsGame` does the same on the TS side, recording what the game
+  sends through `LocalHostOptions.instrument`.
+- `tests/fuzz.ts` makes a case by playing the TS game: segments of wandering (moving, turning,
+  jumping, crouching), fighting (aiming at the nearest monster, barrel or func_explosive it can see
+  and firing), seeking (walking to the nearest item it can see, health first when hurt), taking
+  damage (`!hurt`), console commands (weapnext, use, give, drop, kill...) and idling, from a random
+  start under an item, a monster or a start spot, with the monsters, without them, hunting a
+  god-mode player, or god mode alone. The rerelease replays the same usercmds. `runCase` runs a
+  case through both; `compare.ts` lists the differences, each with a key (`monster_soldier.frame`,
+  `event.missing.mc svc3 te9`, `display.te1`); `shrinkCase` cuts a case after a key first shows,
+  drops the options it does not need, then quiets ever smaller runs of ticks while the key stays.
+- `tests/display.ts` sends each kind of temp entity and muzzle flash the rerelease multicast down
+  /play's path (LocalHost's `tempEntityFields`, `ClientEffectSystem`) and id's (`ClientEffects`, the
+  cl_tent.c and cl_fx.c port the demo lockstep holds to id's client) and compares the particles
+  (count, mean colour through pics/colormap.pcx) and dynamic lights.
+- `tests/scene.ts` (`SceneCheck`) checks the whole picture and the sound. As the TS game runs, it
+  builds each frame the way /play does (`apps/explorer/src/play/scene.ts`, `PlayScene`: the frame
+  session.ts hands the renderer, built without the GPU, with a particle system of its own) and
+  records the sounds /play's mixer would start. Every fourth frame it sends the same game as a 3.21
+  server would (protocol 34: serverdata, configstrings, "precache", then svc_frame, playerinfo and
+  packetentities culled to the eye's fat PVS, svc_sound, temp entities and muzzle flashes), at 3.21's
+  10 Hz, to `OriginalClient`, the port of id's client the demo lockstep holds to id's C float for
+  float, whose refdef_t is then what ref_gl would draw. Each client frame lands at lerp 1, so both
+  sides draw the game as it is, and the check compares the view (eye with view offset and bob,
+  angles with kick, field of view, screen blend, under water), every model (which, frame, skin,
+  turn, glow, fullbright, translucent, shells), sprites and the explosion models id's client adds,
+  brush models and their texture frame, the view weapon, dynamic lights (colour, radius), light
+  style values, the particles alive (count, colour) and the sounds started (name, channel, volume,
+  attenuation, where). Keys are `scene.*`. The wire numbers models and sounds itself (the
+  rerelease's lists pass 3.x's 256), maps pmtype_t, moves the view height into the view offset, and
+  leaves off the rerelease's own monster flashes; a temp entity the server's `writeTempEntity` has no
+  format for is `scene.wire.te<N>`.
+- Gates (`tests/fuzz.oracle.test.ts`): every repro in `tests/fuzz-cases/` no longer shows the
+  difference on its `# key` line; the twelve-case corpus in `tests/fuzz-corpus/` (made once, with
+  `FUZZ_UPDATE=corpus`, from seeds 1 to 12) shows no difference `tests/fuzz-baseline.json` does not
+  list for it. A fix that removes differences warns until the baseline is cut with `FUZZ_UPDATE=1`.
+  `FUZZ_CASES=n` (with `FUZZ_SEED`, `FUZZ_TICKS`, `FUZZ_SHRINK`) plays fresh cases, shrinks each
+  case's first difference into `build/fuzz/repros/` and writes `build/fuzz/summary.md`; the nightly
+  workflow (`.github/workflows/fuzz.yml`) runs 40 cases of 30 seconds and keeps both.
+
+The rows compare to 1/128 as the lockstep does. Not compared: prints (the rerelease prints through
+localisation keys, `$g_...`, where the TS prints English), flags above bit 31 (`FL_TRAP`, read by
+bots and Rogue only; the port's flags are 32 bits in bit operations), a sound's origin (`sound`
+against `positioned_sound` is compared by kind).
+
+What it found on its first runs (2026-12-03), with the fix where there is one:
+- The player spawned with `max_health` 0, so `Pickup_Health` refused every health pickup (health
+  >= max_health): fixed in PutClientInServer (`createGame` respawn). Repro: `fuzz-cases/health-pickup.txt`.
+- T_Damage sent TE_BLOOD only for things with `monsterinfo` and nothing for anything else, so a
+  barrel or a corpse prop showed no sparks, god mode showed none and armor's saves none; now
+  SpawnDamage's choice: blood for SVF_MONSTER and clients, electric sparks for FL_MECHANICAL,
+  TE_SPARKS or TE_BULLET_SPARKS otherwise, and for god mode and armor saves.
+- misc_deadsoldier could not be hurt or gibbed: `takedamage` and `misc_deadsoldier_die` ported.
+- The dedicated server's `writeTempEntity` wrote no fields for TE_SHOTGUN, TE_GREENBLOOD,
+  TE_MOREBLOOD, TE_BLASTER2 and the one-point effects (boss teleport, chainfist smoke, teleport,
+  dball goal, nuke blast), and wrote TE_ELECTRIC_SPARKS as a laser's sparks, so a client read the
+  rest of the packet wrong after any of them: fixed (found by the scene check's wire).
+- What /play draws and plays against id's client (`scene.*`, 2026-12-03, all open): items have no
+  glow (RF_GLOW) and the view weapon no minimum light (RF_MINLIGHT); explosions draw no models
+  (`objects/r_explode`, `objects/explode`, `objects/smoke`, which id's client adds for each blast);
+  buttons never show their lit texture (a brush model's frame); the eye has no view offset, bob or
+  kick and the weapon no bob; no screen blend (pickup and damage flashes); dynamic lights
+  missing (id's explosion and muzzle-flash lights), extra or the wrong size and colour (/play's
+  entity lights are its own table, not cl_fx.c's); particles too few and the wrong colour (no rocket, grenade or blaster
+  trails); sounds: footsteps and landing (entity events), monster gunfire (muzzleflash2), ricochets
+  and explosions missing, `weapons/lashit.wav` misspelt `lasthit.wav`, /play playing `world/spark1.wav`
+  and `weapons/tink1.wav` where id's client plays `world/ric1`-`3` and `world/spark5`-`7`, the
+  blaster on channel 0 where id's is CHAN_WEAPON.
+- Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
+  /play's effects are not id's (`display.*`: blood 24 dark red particles where id draws 60, sparks
+  yellow, explosions without particles, splash colours wrong; /watch's `ClientEffects` is the
+  port to use); svc_damage indicators (`event.missing.uc svc25`); sound channels and
+  positioned_sound for speakers and doors; item water type; weapon pickup auto-switch; HUD stats
+  (`ps.stats[6..12]`, `[50]` hit marker); gib velocities; monster sight and turning drift on
+  demo3 from a moved start.

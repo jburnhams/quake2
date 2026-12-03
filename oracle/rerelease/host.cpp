@@ -32,6 +32,7 @@ extern std::mt19937 mt_rand;
 extern "C" const char *rg_classname(const void *e);
 extern "C" void rg_damage(void *e, const float *dir, const float *off, int damage, int knockback, int dflags);
 extern "C" void rg_god(void *e);
+extern "C" void rg_fields(const void *e, FILE *out);
 
 /* damage=1: the world hurts the player at these ticks, between ClientThink and RunFrame
  * (oracle/tests/rgame.ts DAMAGE_SCRIPT, the same list). */
@@ -513,26 +514,106 @@ static bool PF_Info_SetValueForKey(char *s, const char *key, const char *value) 
 
 /* ---------------- what the host does not need yet ---------------- */
 
-static void PF_Broadcast_Print(print_type_t, const char *) {}
+static void print_event(const char *kind, edict_t *ent, int level, const char *text);
+static void PF_Broadcast_Print(print_type_t level, const char *text) { print_event("bprint", nullptr, (int) level, text); }
 static void PF_Com_Print(const char *msg) {
 	if (getenv("Q2RGAME_LOG")) fputs(msg, stderr);
 }
-static void PF_Client_Print(edict_t *, print_type_t, const char *) {}
-static void PF_Center_Print(edict_t *, const char *) {}
-static void PF_sound(edict_t *, soundchan_t, int, float, float, float) {}
-static void PF_positioned_sound(gvec3_cref_t, edict_t *, soundchan_t, int, float, float, float) {}
-static void PF_local_sound(edict_t *, gvec3_cptr_t, edict_t *, soundchan_t, int, float, float, float, uint32_t) {}
+/* ---------------- what the game sends: effects, sounds and prints ----------------
+ * Each tick's dump carries every message the game wrote (gi.Write* then gi.multicast or gi.unicast:
+ * muzzle flashes, temp entities, layouts, the inventory), every sound it started and every print,
+ * as an "ev" list, so the fuzzer holds the TS game to what a client would be told to draw and play
+ * (oracle/tests/rgame.ts GameEvent). Values are kept as numbers, strings and entity numbers, not
+ * bytes: a WriteDir and the TS's normal are the same direction, not the same byte. */
+static std::string writes; // the message being written, as JSON values
+static std::string events; // this tick's events, as JSON arrays
+static void json_string(std::string &to, const char *s) {
+	to += '"';
+	for (const unsigned char *c = (const unsigned char *) s; c && *c; c++) {
+		char buf[8];
+		if (*c == '"' || *c == '\\') { to += '\\'; to += (char) *c; }
+		else if (*c < 0x20 || *c >= 0x7f) { snprintf(buf, sizeof buf, "\\u%04x", *c); to += buf; }
+		else to += (char) *c;
+	}
+	to += '"';
+}
+static void json_num(std::string &to, double v) {
+	char buf[40];
+	snprintf(buf, sizeof buf, "%.9g", v);
+	if (!to.empty() && to.back() != '[') to += ',';
+	to += buf;
+}
+static void json_vec(std::string &to, const float *v) {
+	if (!to.empty() && to.back() != '[') to += ',';
+	char buf[100];
+	snprintf(buf, sizeof buf, "[%.9g,%.9g,%.9g]", (double) v[0], (double) v[1], (double) v[2]);
+	to += buf;
+}
+static void event_begin() {
+	if (!events.empty()) events += ',';
+	events += '[';
+}
+static void PF_WriteInt(int v) { json_num(writes, v); }
+static void PF_WriteFloat(float v) { json_num(writes, v); }
+static void PF_WriteString(const char *s) {
+	if (!writes.empty()) writes += ',';
+	json_string(writes, s);
+}
+static void PF_WriteVec(gvec3_cref_t v) { json_vec(writes, &v[0]); }
+static void PF_WriteEntity(const edict_t *e) { json_num(writes, e ? (double) NUM(e) : 0); }
+static void PF_multicast(gvec3_cref_t origin, multicast_t to, bool) {
+	event_begin();
+	events += "\"mc\"";
+	json_num(events, (int) to);
+	json_vec(events, &origin[0]);
+	events += ",[" + writes + "]]";
+	writes.clear();
+}
+static void PF_unicast(edict_t *ent, bool reliable, uint32_t) {
+	event_begin();
+	events += "\"uc\"";
+	json_num(events, ent ? NUM(ent) : 0);
+	json_num(events, reliable ? 1 : 0);
+	events += ",[" + writes + "]]";
+	writes.clear();
+}
+static void sound_event(const char *kind, const float *origin, edict_t *ent, soundchan_t channel, int index, float volume, float attenuation, float timeofs) {
+	event_begin();
+	json_string(events, kind);
+	json_num(events, ent ? NUM(ent) : -1);
+	json_num(events, (int) channel);
+	events += ',';
+	json_string(events, index > 0 && index < MAX_SOUNDS ? configstrings[CS_SOUNDS + index].c_str() : "");
+	json_num(events, volume);
+	json_num(events, attenuation);
+	json_num(events, timeofs);
+	if (origin) json_vec(events, origin);
+	events += ']';
+}
+static void PF_sound(edict_t *ent, soundchan_t channel, int index, float volume, float attenuation, float timeofs) {
+	sound_event("snd", nullptr, ent, channel, index, volume, attenuation, timeofs);
+}
+static void PF_positioned_sound(gvec3_cref_t origin, edict_t *ent, soundchan_t channel, int index, float volume, float attenuation, float timeofs) {
+	sound_event("psnd", &origin[0], ent, channel, index, volume, attenuation, timeofs);
+}
+static void PF_local_sound(edict_t *, gvec3_cptr_t origin, edict_t *ent, soundchan_t channel, int index, float volume, float attenuation, float timeofs, uint32_t) {
+	sound_event("lsnd", origin, ent, channel, index, volume, attenuation, timeofs);
+}
+static void print_event(const char *kind, edict_t *ent, int level, const char *text) {
+	event_begin();
+	json_string(events, kind);
+	json_num(events, ent ? NUM(ent) : -1);
+	json_num(events, level);
+	events += ',';
+	json_string(events, text);
+	events += ']';
+}
+static void PF_Client_Print(edict_t *ent, print_type_t level, const char *text) { print_event("print", ent, (int) level, text); }
+static void PF_Center_Print(edict_t *ent, const char *text) { print_event("cp", ent, 0, text); }
 [[noreturn]] static void PF_Com_Error(const char *message) {
 	fprintf(stderr, "Com_Error: %s\n", message);
 	exit(3);
 }
-static void PF_multicast(gvec3_cref_t, multicast_t, bool) {}
-static void PF_unicast(edict_t *, bool, uint32_t) {}
-static void PF_WriteInt(int) {}
-static void PF_WriteFloat(float) {}
-static void PF_WriteString(const char *) {}
-static void PF_WriteVec(gvec3_cref_t) {}
-static void PF_WriteEntity(const edict_t *) {}
 static bool level_exited; // the game asked for the next map (ExitLevel): the run ends there
 static void PF_AddCommandString(const char *text) {
 	if (getenv("Q2RGAME_LOG")) fprintf(stderr, "command: %s", text);
@@ -547,7 +628,12 @@ static bool PF_GetPathToGoal(const PathRequest &, PathInfo &info) {
 	info.returnCode = PathReturnCode::NoNavAvailable;
 	return false;
 }
-static void PF_Loc_Print(edict_t *, print_type_t, const char *, const char **, size_t) {}
+/* Loc_Print: the localization key and its arguments, as the TS game is held to the key, not the English. */
+static void PF_Loc_Print(edict_t *ent, print_type_t level, const char *base, const char **args, size_t nargs) {
+	std::string text = base ? base : "";
+	for (size_t i = 0; i < nargs; i++) text += std::string("\x1f") + (args[i] ? args[i] : "");
+	print_event("loc", ent, (int) level, text.c_str());
+}
 static void PF_Draw_Line(gvec3_cref_t, gvec3_cref_t, const rgba_t &, const float, const bool) {}
 static void PF_Draw_Point(gvec3_cref_t, const float, const rgba_t &, const float, const bool) {}
 static void PF_Draw_Circle(gvec3_cref_t, const float, const rgba_t &, const float, const bool) {}
@@ -629,10 +715,12 @@ static void dump(int tick, const usercmd_t &cmd) {
 			for (size_t i = 0; i < MAX_STATS; i++) fprintf(out, "%s%d", i ? "," : "", (int)ps.stats[i]);
 			fprintf(out, "]}");
 		}
+		rg_fields(e, out);
 		fprintf(out, "}");
 		first = false;
 	}
-	fprintf(out, "]}\n");
+	fprintf(out, "],\"ev\":[%s]}\n", events.c_str());
+	events.clear();
 }
 
 /** Every configstring that is set, as {"t":"cs","cs":{"index":"value",...}}. */
@@ -689,6 +777,32 @@ static std::string hunting(const std::string &in) {
 	return out;
 }
 
+/* start=x,y,z,yaw: the map's single-player start (the first info_player_start with no targetname)
+ * moved there and turned to face yaw, so a fuzz case can begin anywhere the player fits. */
+static std::string moved_start(const std::string &in, const std::string &start) {
+	float x, y, z, yaw;
+	if (sscanf(start.c_str(), "%f,%f,%f,%f", &x, &y, &z, &yaw) != 4) return in;
+	std::string out;
+	size_t pos = 0;
+	bool done = false;
+	while (pos < in.size()) {
+		size_t open = in.find('{', pos);
+		if (open == std::string::npos) break;
+		size_t close = in.find('}', open);
+		if (close == std::string::npos) break;
+		std::string block = in.substr(open, close + 1 - open);
+		if (!done && block.find("\"classname\" \"info_player_start\"") != std::string::npos && block.find("\"targetname\"") == std::string::npos) {
+			char buf[200];
+			snprintf(buf, sizeof buf, "{\n\"classname\" \"info_player_start\"\n\"origin\" \"%g %g %g\"\n\"angle\" \"%g\"\n}", x, y, z, yaw);
+			block = buf;
+			done = true;
+		}
+		out += block + "\n";
+		pos = close + 1;
+	}
+	return out;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 4) {
 		fprintf(stderr, "usage: q2rgame <map.bsp> <mapname> <out.jsonl> [ticks=1200] [cvar=value...]\n");
@@ -716,15 +830,21 @@ int main(int argc, char **argv) {
 	bool damage = false;
 	bool hunt = false;
 	std::vector<usercmd_t> route; // route=<file>: the usercmds to replay (oracle/tests/route.ts)
+	std::vector<std::vector<std::string>> route_cmds; // each tick's commands, after " | " on its line
+	bool god = false;
+	std::string start; // start=x,y,z,yaw: the player starts here (oracle/tests/fuzz.ts)
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
 		if (!eq) continue;
 		if (!strncmp(argv[i], "route=", 6)) {
 			FILE *rf = fopen(eq + 1, "r");
 			if (!rf) { perror(eq + 1); return 1; }
-			int msec, buttons;
-			float pitch, yaw, roll, fwd, side, up;
-			while (fscanf(rf, "%d %d %f %f %f %f %f %f", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) == 8) {
+			char line[4096];
+			while (fgets(line, sizeof line, rf)) {
+				if (line[0] == '#' || line[0] == '\n') continue; // the fuzzer's header and comments
+				int msec, buttons;
+				float pitch, yaw, roll, fwd, side, up;
+				if (sscanf(line, "%d %d %f %f %f %f %f %f", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) break;
 				usercmd_t c = {};
 				c.msec = msec;
 				c.buttons = (button_t) buttons;
@@ -733,10 +853,28 @@ int main(int argc, char **argv) {
 				c.angles[ROLL] = roll;
 				c.forwardmove = fwd;
 				c.sidemove = side;
+				// (the rerelease's usercmd_t has no upmove: jump and crouch are buttons)
 				route.push_back(c);
-				(void) up;
+				std::vector<std::string> cmds;
+				for (char *bar = strchr(line, '|'); bar; ) {
+					char *next = strchr(bar + 1, '|');
+					std::string cmd(bar + 1, next ? next : bar + 1 + strlen(bar + 1));
+					while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == ' ')) cmd.pop_back();
+					while (!cmd.empty() && cmd.front() == ' ') cmd.erase(0, 1);
+					if (!cmd.empty()) cmds.push_back(cmd);
+					bar = next;
+				}
+				route_cmds.push_back(cmds);
 			}
 			fclose(rf);
+			continue;
+		}
+		if (!strncmp(argv[i], "god=", 4)) {
+			god = atoi(eq + 1) != 0;
+			continue;
+		}
+		if (!strncmp(argv[i], "start=", 6)) {
+			start = eq + 1;
 			continue;
 		}
 		if (!strncmp(argv[i], "damage=", 7)) {
@@ -843,6 +981,7 @@ int main(int argc, char **argv) {
 	std::string entities = ws_entity_string();
 	if (nomonsters) entities = without_monsters(entities);
 	if (hunt) entities = hunting(entities);
+	if (!start.empty()) entities = moved_start(entities, start);
 	ge->SpawnEntities(mapname, entities.c_str(), "");
 	// run two frames to allow everything to settle
 	ge->RunFrame(false);
@@ -858,15 +997,25 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	ge->ClientBegin(player);
-	if (hunt) rg_god(player);
+	if (hunt || god) rg_god(player);
 	dump_configstrings();
 
 	for (int tick = 0; tick < ticks; tick++) {
 		usercmd_t cmd;
+		std::vector<std::string> hurts;
 		if (!route.empty()) {
 			if (tick >= (int) route.size()) break;
 			cmd = route[tick];
 			cmd.server_frame = server_frame;
+			// a route line's commands: client commands (ClientCommand, as the console sends them before
+			// the tick's usercmd), or the host's own (!hurt, after ClientThink as damage= does)
+			for (const std::string &c : route_cmds[tick]) {
+				if (c[0] == '!') hurts.push_back(c);
+				else {
+					tokenize(c.c_str());
+					ge->ClientCommand(player);
+				}
+			}
 		} else
 			script(cmd, tick);
 		if (route.empty() && tick % 320 == 240) { // weapnext as phase 6 starts
@@ -877,6 +1026,16 @@ int main(int argc, char **argv) {
 		if (damage)
 			for (const scripted_damage &d : damage_script)
 				if (d.tick == tick) rg_damage(player, d.dir, d.off, d.damage, d.knockback, d.dflags);
+		for (const std::string &h : hurts) { // !hurt damage knockback dflags dx dy dz ox oy oz
+			int dmg, kb, fl;
+			float dir[3], off[3];
+			if (sscanf(h.c_str(), "!hurt %d %d %d %f %f %f %f %f %f", &dmg, &kb, &fl, &dir[0], &dir[1], &dir[2], &off[0], &off[1], &off[2]) == 9)
+				rg_damage(player, dir, off, dmg, kb, fl);
+			else {
+				fprintf(stderr, "unknown host command: %s\n", h.c_str());
+				return 4;
+			}
+		}
 		ge->RunFrame(true);
 		server_frame++;
 		dump(tick, cmd);

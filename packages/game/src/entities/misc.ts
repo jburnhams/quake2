@@ -2,7 +2,9 @@ import type { SpawnRegistry, SpawnFunction } from './spawn.js';
 import { MoveType, Solid, ServerFlags, Entity, EntityFlags, CollisionSurface, DeadFlag } from './entity.js';
 import { EntitySystem } from './system.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { closestPointToBox, CollisionPlane, Vec3 } from '@quake2ts/shared';
+import { ATTN_NORM, closestPointToBox, CollisionPlane, SoundChannel, Vec3 } from '@quake2ts/shared';
+import { AIFlags } from '../ai/constants.js';
+import { GIB_HEAD, ThrowGibs } from './monsters/support.js';
 import { EntityEffects } from './enums.js';
 import { T_Damage } from '../combat/damage.js';
 import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
@@ -184,9 +186,20 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     entity.frame = pose < 0 ? 0 : pose + 1;
     entity.maxs = { x: 16, y: 16, z: 16 };
     entity.deadflag = DeadFlag.Dead;
-    // (takedamage and misc_deadsoldier_die come with the gibs, which are not ported yet)
+    entity.takedamage = true;
     // nb: SVF_MONSTER is here so it bleeds
     entity.svflags |= ServerFlags.Monster | ServerFlags.DeadMonster;
+    // misc_deadsoldier_die: enough damage (health below -30) gibs it
+    entity.die = (self, _inflictor, _attacker, damage) => {
+      if (self.health > -30) return;
+      const sys = context.entities;
+      sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      ThrowGibs(self, damage, [
+        { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
+      ], sys);
+    };
+    entity.monsterinfo.aiflags |= AIFlags.GoodGuy | AIFlags.DoNotCount;
     context.entities.linkentity(entity);
   });
 

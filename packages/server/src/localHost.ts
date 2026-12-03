@@ -17,6 +17,7 @@ import {
   spawnEntityFromDictionary,
   Solid,
   type Entity,
+  type GameEngine,
   type GameExports,
   type GameImports,
   type GameStateSnapshot,
@@ -41,6 +42,11 @@ export interface LocalHostOptions {
    * the game (its AI senses, ai_movement_disabled) hold from the first frame.
    */
   readonly beforeSpawn?: (game: GameExports) => void;
+  /**
+   * Sees the game's imports and engine services before the game is made, to wrap or add any of
+   * them: the C oracle's fuzzer records every multicast, unicast, sound and print through it.
+   */
+  readonly instrument?: (imports: Partial<GameImports>, engine: GameEngine) => void;
   readonly onWarning?: (message: string) => void;
 }
 
@@ -209,16 +215,18 @@ export class LocalHost {
       },
     };
 
+    const engine: GameEngine = {
+      trace: () => undefined,
+      modelIndex: (n) => this.modelIndex(n),
+      soundIndex: (n) => this.soundIndex(n),
+      sound: (ent, channel, name, volume, attenuation, timeofs) => this.startSound(ent, channel, name, volume, attenuation, timeofs),
+      imageIndex: (n) => this.imageIndex(n),
+      configstring: (index, value) => this.configstrings.set(index, value),
+    };
+    this.options.instrument?.(imports, engine);
     game = createGame(
       imports,
-      {
-        trace: () => undefined,
-        modelIndex: (n) => this.modelIndex(n),
-        soundIndex: (n) => this.soundIndex(n),
-        sound: (ent, channel, name, volume, attenuation, timeofs) => this.startSound(ent, channel, name, volume, attenuation, timeofs),
-        imageIndex: (n) => this.imageIndex(n),
-        configstring: (index, value) => this.configstrings.set(index, value),
-      },
+      engine,
       { gravity: { x: 0, y: 0, z: -800 }, deathmatch: this.options.deathmatch ?? false, skill: this.options.skill ?? 1 },
     );
     // One client (maxclients 1), so the player is edict 1 and map entities follow it.

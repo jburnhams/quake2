@@ -147,6 +147,9 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
         return { peak, sounds: w.q2play.inspect().sounds };
       });
     };
+    // From a fresh start: by now the demo's monsters (which fight as the rerelease's do since the
+    // lockstep's monster slices) may have the player in the air or dead, and a jump needs the ground.
+    await page.evaluate(() => (window as unknown as { q2play: { restart(): void } }).q2play.restart());
     await listen();
     await page.keyboard.down('Space');
     await page.waitForTimeout(100);

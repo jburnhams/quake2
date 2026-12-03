@@ -722,6 +722,8 @@ export function createGame(
        ent.air_finished = entities.timeSeconds + 12;
        ent.clipmask = MASK_PLAYERSOLID;
        ent.health = 100;
+       // FetchClientEntData: the cap health pickups heal to (Pickup_Health refuses at or above it)
+       ent.max_health = client.pers?.max_health || 100;
        ent.waterlevel = 0;
        ent.watertype = 0;
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
