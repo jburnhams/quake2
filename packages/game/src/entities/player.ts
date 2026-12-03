@@ -229,38 +229,8 @@ export function player_think(self: Entity, sys: EntitySystem) {
 
     // (Invulnerability is T_Damage's check of invincible_time, not god mode)
 
-    // Quad/Double Damage Sound
-    // Ref: rerelease/p_weapon.cpp:656 Weapon_PowerupSound
-    const quadTime = self.client.quad_time || 0;
-    const doubleTime = self.client.double_time || 0;
-    const soundTime = self.client.quadsound_time || 0;
-
-    if ((quadTime > sys.timeSeconds) || (doubleTime > sys.timeSeconds)) {
-        if (soundTime < sys.timeSeconds) {
-            self.client.quadsound_time = sys.timeSeconds + 1.0;
-            sys.sound(self, 2, 'items/damage3.wav', 1, 1, 0); // CHAN_ITEM = 2
-        }
-    }
-
-    // Warn about expiration
-    for (const [id, expiresAt] of self.client.inventory.powerups.entries()) {
-        if (expiresAt === null) continue;
-
-        const remaining = (expiresAt - nowMs) / 1000;
-
-        // Warning sound at 4 seconds remaining
-        // Standard behavior: play a sound when countdown is low.
-        // We check if the fractional part is small enough to trigger once per second.
-        // Since think interval is 0.1s, we use < 0.1 window.
-        if (remaining <= 4 && remaining > 0) {
-            if ((remaining % 1.0) < 0.1) {
-                 // Use a generic powerup sound or specific one if available.
-                 // 'misc/power1.wav' is often used for powerup wearoff/warning.
-                 sys.sound(self, 0, 'misc/power1.wav', 1, 1, 0);
-            }
-        }
-    }
-
+    // (the powerups' sounds are Weapon_PowerupSound's, on each shot, and SV_CalcBlend's as they
+    // begin to fade: there is no sound on a timer here)
     clearExpiredPowerups(self.client.inventory, nowMs);
 
     // Weapon think

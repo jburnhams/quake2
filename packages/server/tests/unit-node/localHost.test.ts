@@ -47,6 +47,14 @@ describe('LocalHost: map demo1', () => {
     expect(player.origin.y).toBeCloseTo(start.origin.y, 0);
   });
 
+  it('hands any other command to the game as the player\'s (ClientCommand)', () => {
+    host.command('give shotgun');
+    const client = host.player!.client!;
+    expect(client.inventory.ownedWeapons.has('shotgun' as never)).toBe(true);
+    // a new weapon is switched to (G_CheckAutoSwitch)
+    expect(client.newWeapon).toBe('shotgun');
+  });
+
   it('the player comes to rest on the floor and stays out of solid', () => {
     host.run(1, {});
     const player = host.player!;

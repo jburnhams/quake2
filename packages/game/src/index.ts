@@ -80,6 +80,7 @@ export interface GameStateSnapshot {
 
 import { findPlayerStart, SelectSpawnPoint } from './entities/spawn.js';
 import { player_die, player_think, player_pain } from './entities/player.js';
+import { ClientCommand } from './player/commands.js';
 import { WeaponStateEnum } from './combat/weapons/state.js';
 import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/weapons/think.js';
 import { finishChangeWeapon } from './combat/weapons/switching.js';
@@ -139,6 +140,8 @@ export interface GameExports extends GameSimulation<GameStateSnapshot>, CustomEn
   clientBegin(client: PlayerClient): Entity;
   clientDisconnect(ent: Entity): void;
   clientThink(ent: Entity, cmd: UserCommand): void;
+  /** ClientCommand: a client's console line (`use shotgun`, `give all`, `invnext`), split into words. */
+  clientCommand(ent: Entity, args: readonly string[]): void;
   /** G_PrepFrame: after the frame has been sent, each entity's one-frame event is cleared. */
   prepFrame(): void;
   respawn(ent: Entity): void;
@@ -827,6 +830,9 @@ export function createGame(
     },
     clientThink(ent: Entity, cmd: UserCommand) {
         clientThink(ent, cmd);
+    },
+    clientCommand(ent: Entity, args: readonly string[]) {
+        ClientCommand(ent, args, entities);
     },
     prepFrame() {
       entities.forEachEntity((ent) => {

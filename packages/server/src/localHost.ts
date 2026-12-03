@@ -150,15 +150,21 @@ export class LocalHost {
     return this.current?.game.entities.find((e) => e.classname === 'player');
   }
 
-  /** Console commands. Only `map <name>` for now. */
+  /**
+   * Console commands: `map <name>` loads a map; anything else is the player's, handed to the game's
+   * ClientCommand as the server hands a client's string command to it (`use shotgun`, `invnext`).
+   */
   command(line: string): void {
-    const [cmd, ...args] = line.trim().split(/\s+/);
+    const words = line.trim().split(/\s+/);
+    const [cmd, ...args] = words;
     if (cmd === 'map') {
       if (!args[0]) throw new Error('usage: map <mapname>');
       this.loadMap(args[0]);
       return;
     }
-    throw new Error(`Unknown command: ${cmd}`);
+    const player = this.player;
+    if (!this.current || !player) throw new Error(`Unknown command: ${cmd}`);
+    this.current.game.clientCommand(player, words);
   }
 
   /** SV_SpawnServer for a single-player game. */

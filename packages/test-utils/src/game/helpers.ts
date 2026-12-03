@@ -279,6 +279,9 @@ export function createTestContext(options?: {
     touchTriggers: vi.fn(),
     inPHS: vi.fn(() => true),
     modelIndex: vi.fn(() => 0),
+    setModel: vi.fn((entity: Entity, name: string) => {
+      entity.model = name;
+    }),
     scheduleThink: vi.fn((entity: Entity, time: number) => {
       entity.nextthink = time;
     }),
