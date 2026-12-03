@@ -114,7 +114,7 @@ export class BeamRenderer {
     gl.uniformMatrix4fv(this.program.getUniformLocation('u_viewProjection'), false, viewProjection);
     const colour = this.program.getUniformLocation('u_color');
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); // keep the canvas opaque
     gl.depthMask(false);
     const culling = gl.isEnabled(gl.CULL_FACE);
     gl.disable(gl.CULL_FACE);

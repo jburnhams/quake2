@@ -513,7 +513,7 @@ export const createRenderer = (
                         });
                         if (alpha < 1) {
                             gl.enable(gl.BLEND);
-                            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); // keep the canvas opaque
                             gl.depthMask(false);
                         }
                         md2Pipeline.draw(mesh, activeRenderMode);
