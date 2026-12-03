@@ -12,6 +12,7 @@ import { Texture2D } from './resources.js';
 import { CollisionVisRenderer } from './collisionVis.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from './light.js';
 import { aliasModelLight, RF } from './sceneEntities.js';
+import { BeamRenderer } from './beam.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
 import { findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, reachableAreasFrom, type ViewPoint } from './bspTraversal.js';
@@ -79,6 +80,7 @@ export const createRenderer = (
 
     const particleSystem = new ParticleSystem(4096, particleRng);
     const particleRenderer = new ParticleRenderer(gl, particleSystem);
+    const beamRenderer = new BeamRenderer(gl);
 
     // Track shader memory
     const shaderBytes = bspPipeline.shaderSize +
@@ -635,6 +637,9 @@ export const createRenderer = (
                     break;
             }
         }
+
+        // R_DrawBeam: lasers, after the opaque entities
+        if (options.beams?.length) beamRenderer.render(viewProjection as Float32Array, options.beams);
 
         // Use CameraState for particle rendering
         // ParticleRenderer now builds matrices internally from cameraState

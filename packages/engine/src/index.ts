@@ -358,6 +358,7 @@ export {
   type SparksContext,
   type BlasterImpactContext,
 } from './render/particleSystem.js';
+export { beamTriangles, BeamRenderer, type Beam } from './render/beam.js';
 export { createRenderer, type Pic, type Renderer } from './render/renderer.js';
 export { createWebGPURenderer } from './render/webgpu/renderer.js';
 export { type FrameRenderStats, type FrameRenderOptions, type WorldRenderState, type FrameRenderer, type RenderModeConfig } from './render/frame.js'; // Export FrameRenderer and RenderModeConfig

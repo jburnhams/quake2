@@ -324,7 +324,14 @@ export class GameSession {
         deltaTime,
         dlights: frame.dlights,
         brushModels: frame.brushModels,
-        // V_RenderView's screen blend (R_PolyBlend): pickups, damage, powerups, water
+        beams: frame.beams.map((b) => ({
+          start: { x: b.start[0], y: b.start[1], z: b.start[2] },
+          end: { x: b.end[0], y: b.end[1], z: b.end[2] },
+          diameter: b.diameter,
+          color: [this.palette[b.color * 3]! / 255, this.palette[b.color * 3 + 1]! / 255, this.palette[b.color * 3 + 2]! / 255] as const,
+          alpha: b.alpha,
+        })),
+        // V_RenderView's screen blend (R_PolyBlend): damage, drowning, powerups
         ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
       },
       frame.entities,
