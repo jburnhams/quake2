@@ -511,7 +511,7 @@ export class SceneCheck {
         if (!b) add(`scene.brush.missing`, `id draws brush model ${model} at ${fmt(e.origin)}; /play does not`);
         else {
           if (dist(e.origin, vec(b.origin)) > 0.25) add('scene.brush.origin', `brush model ${model}: id at ${fmt(e.origin)}, /play ${fmt(vec(b.origin))}`);
-          if (e.frame !== 0) add('scene.brush.frame', `brush model ${model}: id draws its textures' frame ${e.frame} (a button's lit texture, R_TextureAnimation); /play always frame 0`);
+          if (e.frame !== (b.frame ?? 0)) add('scene.brush.frame', `brush model ${model}: id draws its textures' frame ${e.frame} (a button's lit texture, R_TextureAnimation); /play frame ${b.frame ?? 0}`);
         }
         continue;
       }
@@ -539,8 +539,10 @@ export class SceneCheck {
         // the wire carries angles in 256ths of a turn and origins in eighths, so a little apart is the same
         if (want.some((x, i) => i < 12 && Math.abs(x - p.e.transform[i]!) > 0.05)) add(`${key}.angles`, `${model}: id turned ${fmt(e.angles)}, /play's matrix differs`);
       } else if (isWeapon(e) && dist(e.origin, (originOf(p.e))) > 0.5) add(`${key}.origin`, `the view weapon: id at ${fmt(e.origin)} (the eye plus gun offset, bob), /play at ${fmt((originOf(p.e)))}`);
-      const flags = e.flags & (d.RF_GLOW | d.RF_FULLBRIGHT | d.RF_SHELL_RED | d.RF_SHELL_GREEN | d.RF_SHELL_BLUE | d.RF_SHELL_DOUBLE | d.RF_SHELL_HALF_DAM | d.RF_MINLIGHT);
-      if (flags) add(`${key}.flags.${flags}`, `${model}: id draws it with renderer flags ${rfNames(flags)}; /play has none of them`);
+      const shading = d.RF_GLOW | d.RF_FULLBRIGHT | d.RF_SHELL_RED | d.RF_SHELL_GREEN | d.RF_SHELL_BLUE | d.RF_SHELL_DOUBLE | d.RF_SHELL_HALF_DAM | d.RF_MINLIGHT;
+      const flags = e.flags & shading;
+      const playFlags = (p.e.flags ?? 0) & shading;
+      if (flags !== playFlags) add(`${key}.flags.${flags}`, `${model}: id draws it with renderer flags ${rfNames(flags) || 'none'}; /play ${rfNames(playFlags) || 'none'}`);
       const alpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
       if (Math.abs(alpha - (p.e.alpha ?? 1)) > 0.05) add(`${key}.alpha`, `${model}: id alpha ${alpha.toFixed(2)}, /play ${p.e.alpha ?? 1}`);
     }

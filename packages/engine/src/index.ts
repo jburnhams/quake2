@@ -269,8 +269,11 @@ export {
   type WorldDrawListOptions,
 } from './render/worldDrawList.js';
 export {
+  aliasModelLight,
   aliasModelTransform,
+  animatedFrame,
   brushModelsFromEntities,
+  RF,
   modelEntitiesFromEntities,
   viewWeaponEntity,
   type ModelEntitiesOptions,

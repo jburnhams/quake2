@@ -162,6 +162,6 @@ describe.skipIf(!demoPakAvailable())('buildWorldDrawList on demo1', () => {
       ],
       (i) => names[i]
     );
-    expect(instances).toEqual([{ model: 19, origin: at, angles: none }]);
+    expect(instances).toEqual([{ model: 19, origin: at, angles: none, frame: 0 }]);
   });
 });

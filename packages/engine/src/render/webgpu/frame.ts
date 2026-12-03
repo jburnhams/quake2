@@ -16,6 +16,7 @@ import { DLight } from '../dlight.js';
 import type { PackedBspSurface } from '../bsp.js';
 import type { WorldRenderState as SharedWorldRenderState } from '../frame.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from '../light.js';
+import { aliasModelLight } from '../sceneEntities.js';
 import { buildWorldDrawList, type BrushModelInstance, type WorldBatch, type WorldDraw } from '../worldDrawList.js';
 import { CameraState } from '../types/camera.js';
 
@@ -474,9 +475,10 @@ export class FrameRenderer {
                     modelMatrix: modelMatrix,
                     lightDirection: MODEL_LIGHT_DIRECTION,
                     // The light under the model, as the WebGL backend (and R_LightPoint) takes it.
-                    ambientLight: entity.ambientLight ?? calculateEntityLight(options.world?.map, {
+                    // RF_FULLBRIGHT, RF_MINLIGHT and RF_GLOW, as R_DrawAliasModel shades
+                    ambientLight: aliasModelLight(entity.ambientLight ?? calculateEntityLight(options.world?.map, {
                         x: modelMatrix[12], y: modelMatrix[13], z: modelMatrix[14],
-                    }),
+                    }), entity.flags ?? 0, options.timeSeconds ?? 0),
                     dlights: options.dlights,
                     renderMode: pipelineRenderMode,
                     brightness: options.brightness,

@@ -11,6 +11,7 @@ import { SpriteRenderer } from './sprite.js';
 import { Texture2D } from './resources.js';
 import { CollisionVisRenderer } from './collisionVis.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from './light.js';
+import { aliasModelLight } from './sceneEntities.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
 import { findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, reachableAreasFrom, type ViewPoint } from './bspTraversal.js';
@@ -443,9 +444,13 @@ export const createRenderer = (
                 y: entity.transform[13],
                 z: entity.transform[14]
             };
-            const light = entity.type === 'md2' && entity.ambientLight !== undefined
+            const baseLight = entity.type === 'md2' && entity.ambientLight !== undefined
                 ? entity.ambientLight
                 : calculateEntityLight(options.world?.map, position);
+            // RF_FULLBRIGHT, RF_MINLIGHT and RF_GLOW, as R_DrawAliasModel shades
+            const light = entity.type === 'md2' && entity.flags
+                ? aliasModelLight(baseLight, entity.flags, options.timeSeconds ?? 0)
+                : baseLight;
 
             const highlightColor = (entity.id !== undefined) ? highlightedEntities.get(entity.id) : undefined;
 

@@ -35,6 +35,81 @@ export interface SceneEntitySource {
   readonly effects?: number;
   /** s.scale: the model drawn bigger or smaller about its origin; 0 or left out draws it as it is. */
   readonly scale?: number;
+  /** s.renderfx: RF_ flags the game set (RF_GLOW on items, RF_TRANSLUCENT, RF_FULLBRIGHT...). */
+  readonly renderfx?: number;
+}
+
+/** The RF_ flags (q_shared.h). */
+export const RF = {
+  MINLIGHT: 1,
+  VIEWERMODEL: 2,
+  WEAPONMODEL: 4,
+  FULLBRIGHT: 8,
+  DEPTHHACK: 16,
+  TRANSLUCENT: 32,
+  FRAMELERP: 64,
+  BEAM: 128,
+  CUSTOMSKIN: 256,
+  GLOW: 512,
+  SHELL_RED: 1024,
+  SHELL_GREEN: 2048,
+  SHELL_BLUE: 4096,
+  SHELL_DOUBLE: 0x10000,
+  SHELL_HALF_DAM: 0x20000,
+} as const;
+
+const EF_ANIM01 = 0x400;
+const EF_ANIM23 = 0x800;
+const EF_ANIM_ALL = 0x1000;
+const EF_ANIM_ALLFAST = 0x2000;
+const EF_BFG = 0x80;
+const EF_PLASMA = 0x01000000;
+const EF_SPHERETRANS = 0x10000000;
+const EF_TRACKERTRAIL = 0x80000000;
+
+/**
+ * The frame CL_AddPacketEntities draws: the EF_ANIM effects step a model (or a brush model's
+ * textures) on the client's clock, 2 frames a second (EF_ANIM01 between 0 and 1, EF_ANIM23
+ * between 2 and 3, EF_ANIM_ALL through all) or 10 (EF_ANIM_ALLFAST); otherwise the entity's own.
+ */
+export function animatedFrame(effects: number, frame: number, timeSeconds: number): number {
+  const autoanim = Math.floor(timeSeconds * 2);
+  if (effects & EF_ANIM01) return autoanim & 1;
+  if (effects & EF_ANIM23) return 2 + (autoanim & 1);
+  if (effects & EF_ANIM_ALL) return autoanim;
+  if (effects & EF_ANIM_ALLFAST) return Math.floor(timeSeconds * 10);
+  return frame;
+}
+
+/**
+ * An alias model's light as R_DrawAliasModel shades it: RF_FULLBRIGHT draws it at full light,
+ * RF_MINLIGHT keeps it at 0.1 at least (the view weapon in the dark), RF_GLOW pulses it by 0.1 at
+ * 7 radians a second, never under 0.8 of its light (items on the floor).
+ */
+export function aliasModelLight(light: number, flags: number, timeSeconds: number): number {
+  if (flags & RF.FULLBRIGHT) return 1;
+  let shade = light;
+  if (flags & RF.MINLIGHT && shade <= 0.1) shade = 0.1;
+  if (flags & RF.GLOW) {
+    const min = shade * 0.8;
+    shade += 0.1 * Math.sin(timeSeconds * 7);
+    if (shade < min) shade = min;
+  }
+  return shade;
+}
+
+/**
+ * The flags and alpha CL_AddPacketEntities draws an entity with: its renderfx (none when a colour
+ * shell is drawn over it, which is not drawn yet), translucent for the BFG ball, plasma and spheres.
+ */
+function entityLook(effects: number, renderfx: number): { flags: number; alpha?: number } {
+  let flags = renderfx;
+  let alpha: number | undefined;
+  if (renderfx === RF.TRANSLUCENT) alpha = 0.7; // "only used for black hole model right now"
+  if (effects & EF_BFG) { flags |= RF.TRANSLUCENT; alpha = 0.3; }
+  if (effects & EF_PLASMA) { flags |= RF.TRANSLUCENT; alpha = 0.6; }
+  if (effects & EF_SPHERETRANS) { flags |= RF.TRANSLUCENT; alpha = effects & EF_TRACKERTRAIL ? 0.6 : 0.3; }
+  return { flags, alpha: flags & RF.TRANSLUCENT ? alpha ?? 1 : undefined };
 }
 
 const SVF_NOCLIENT = 1;
@@ -45,7 +120,8 @@ const SVF_NOCLIENT = 1;
  */
 export function brushModelsFromEntities(
   entities: Iterable<SceneEntitySource>,
-  modelName: (index: number) => string | undefined
+  modelName: (index: number) => string | undefined,
+  timeSeconds = 0
 ): BrushModelInstance[] {
   const instances: BrushModelInstance[] = [];
   for (const entity of entities) {
@@ -55,7 +131,10 @@ export function brushModelsFromEntities(
     if (!name?.startsWith('*')) continue;
     const model = Number(name.slice(1));
     if (!Number.isInteger(model) || model <= 0) continue;
-    instances.push({ model, origin: entity.origin, angles: entity.angles });
+    // R_TextureAnimation steps a brush model's animated textures by the entity's frame (a button
+    // lit when pressed), or by the EF_ANIM clock
+    const frame = animatedFrame(entity.effects ?? 0, entity.frame ?? 0, timeSeconds);
+    instances.push({ model, origin: entity.origin, angles: entity.angles, frame });
   }
   return instances;
 }
@@ -117,13 +196,18 @@ export function modelEntitiesFromEntities(
       ? { x: 0, y: ((options.timeSeconds ?? 0) * 100) % 360, z: 0 }
       : entity.angles;
     const skin = model.skins[entity.skin ?? 0] ?? model.skins[0];
+    const effects = entity.effects ?? 0;
+    const look = entityLook(effects, entity.renderfx ?? 0);
+    const frame = animatedFrame(effects, entity.frame ?? 0, options.timeSeconds ?? 0);
     drawn.push({
       type: 'md2',
       model,
-      blend: frameBlend(model, entity.frame ?? 0, entity.oldFrame, entity.frameLerp),
+      blend: frame === (entity.frame ?? 0) ? frameBlend(model, frame, entity.oldFrame, entity.frameLerp) : frameBlend(model, frame, undefined, undefined),
       transform: aliasModelTransform(entity.origin, angles, entity.scale),
       skin: skin?.name,
       id,
+      ...(look.flags ? { flags: look.flags } : {}),
+      ...(look.alpha !== undefined ? { alpha: look.alpha } : {}),
     });
   }
   return drawn;
@@ -153,5 +237,7 @@ export function viewWeaponEntity(options: ViewWeaponOptions): RenderableMd2 | un
     transform: aliasModelTransform(options.origin, options.angles),
     skin: model.skins[0]?.name,
     isViewModel: true,
+    // CL_AddViewWeapon
+    flags: RF.MINLIGHT | RF.DEPTHHACK | RF.WEAPONMODEL,
   };
 }

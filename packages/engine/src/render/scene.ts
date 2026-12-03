@@ -15,6 +15,8 @@ export interface RenderableMd2 {
     readonly id?: number; // Optional numeric ID for stable randomization
     readonly tint?: readonly [number, number, number, number];
     readonly isViewModel?: boolean;
+    /** entity_t.flags: the RF_ bits ref_gl draws by (RF_GLOW, RF_FULLBRIGHT, RF_MINLIGHT, RF_TRANSLUCENT...). */
+    readonly flags?: number;
 }
 
 export interface RenderableMd3 {

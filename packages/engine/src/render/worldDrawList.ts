@@ -110,6 +110,11 @@ export interface BrushModelInstance {
   readonly origin: { readonly x: number; readonly y: number; readonly z: number };
   /** Pitch, yaw and roll in degrees, as an entity's `angles`. */
   readonly angles?: { readonly x: number; readonly y: number; readonly z: number };
+  /**
+   * The entity's frame, which picks the step of its animated textures (R_TextureAnimation: a
+   * button's lit texture). Left out, they animate on the clock as the world's do.
+   */
+  readonly frame?: number;
 }
 
 export interface WorldDrawListOptions {
@@ -140,14 +145,14 @@ export function isTransparentSurface(flags: SurfaceFlag): boolean {
  * The texture a face shows at a time, following its texinfo's animation chain at 2 frames a
  * second as R_TextureAnimation does for the world. Undefined when the face does not animate.
  */
-export function animatedTextureName(map: BspMap, faceIndex: number, timeSeconds: number): string | undefined {
+export function animatedTextureName(map: BspMap, faceIndex: number, timeSeconds: number, frame?: number): string | undefined {
   const first = map.faces?.[faceIndex]?.texInfo ?? -1;
   const start = map.texInfo?.[first];
   // Mod_LoadTexinfo keeps a next only when nexttexinfo > 0.
   if (!start || start.nextTexInfo <= 0) return undefined;
   const frames = textureAnimationFrames(map.texInfo, first);
   let index = first;
-  for (let step = Math.floor(timeSeconds * 2) % frames; step > 0; step--) index = map.texInfo[index].nextTexInfo;
+  for (let step = (frame ?? Math.floor(timeSeconds * 2)) % frames; step > 0; step--) index = map.texInfo[index].nextTexInfo;
   return map.texInfo[index]?.texture;
 }
 
@@ -184,6 +189,8 @@ const BACKFACE_EPSILON = 0.01;
 
 interface PlacedFace extends VisibleFace {
   readonly transform?: Float32Array;
+  /** A brush model's frame, for its animated textures. */
+  readonly frame?: number;
 }
 
 /**
@@ -230,7 +237,7 @@ function gatherBrushModelFaces(
         const dot = org[0] * plane.normal[0] + org[1] * plane.normal[1] + org[2] * plane.normal[2] - plane.dist;
         if (face.side ? dot > -BACKFACE_EPSILON : dot < BACKFACE_EPSILON) continue;
       }
-      faces.push({ faceIndex, leafIndex: -1, sortKey, transform });
+      faces.push({ faceIndex, leafIndex: -1, sortKey, transform, frame: instance.frame });
     }
   }
   return faces;
@@ -275,10 +282,10 @@ export function buildWorldDrawList<TSurface extends WorldDrawSurface>(
     return id;
   };
 
-  const toDraw = ({ faceIndex, transform }: PlacedFace): WorldDraw<TSurface> & { readonly key: string } => {
+  const toDraw = ({ faceIndex, transform, frame }: PlacedFace): WorldDraw<TSurface> & { readonly key: string } => {
     const surface = world.surfaces[faceIndex]!;
     const material = world.materials?.getMaterial(surface.texture);
-    const texture = animatedTextureName(world.map, faceIndex, timeSeconds) ?? surface.texture;
+    const texture = animatedTextureName(world.map, faceIndex, timeSeconds, frame) ?? surface.texture;
 
     let renderMode = options.renderMode;
     if (renderMode && !renderMode.applyToAll && (options.hasTexture?.(texture) ?? true)) {

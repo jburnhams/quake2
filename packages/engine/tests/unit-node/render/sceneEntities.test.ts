@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { Md2Model } from '../../../src/assets/md2.js';
-import { aliasModelTransform, modelEntitiesFromEntities, viewWeaponEntity } from '../../../src/render/sceneEntities.js';
+import { aliasModelLight, aliasModelTransform, animatedFrame, brushModelsFromEntities, modelEntitiesFromEntities, RF, viewWeaponEntity } from '../../../src/render/sceneEntities.js';
 
 const model = {
   skins: [{ name: 'models/x/skin.pcx' }, { name: 'models/x/pain.pcx' }],
@@ -87,5 +87,43 @@ describe('viewWeaponEntity', () => {
   it('blends the weapon between frames', () => {
     const weapon = viewWeaponEntity({ origin: none, angles: none, model: 'models/x/tris.md2', oldFrame: 1, frame: 2, frameLerp: 0.5, models });
     expect(weapon?.blend).toEqual({ frame0: 1, frame1: 2, lerp: 0.5 });
+  });
+});
+
+describe('renderer flags', () => {
+  it('shades alias models as R_DrawAliasModel: fullbright, minimum light, glow', () => {
+    expect(aliasModelLight(0.3, RF.FULLBRIGHT, 0)).toBe(1);
+    expect(aliasModelLight(0.02, RF.MINLIGHT, 0)).toBe(0.1);
+    expect(aliasModelLight(0.5, RF.MINLIGHT, 0)).toBe(0.5);
+    expect(aliasModelLight(0.5, RF.GLOW, Math.PI / 14)).toBeCloseTo(0.6); // sin(pi/2)
+    expect(aliasModelLight(0.2, RF.GLOW, (3 * Math.PI) / 14)).toBeCloseTo(0.16); // floored at 0.8x
+  });
+
+  it('carries the game\'s renderfx and makes the BFG ball translucent', () => {
+    const [glow, bfg] = modelEntitiesFromEntities(
+      [
+        { modelindex: 3, origin: at(1), angles: none, renderfx: RF.GLOW },
+        { modelindex: 3, origin: at(2), angles: none, effects: 0x80 },
+      ],
+      (i) => names[i], { models },
+    ) as Array<{ flags?: number; alpha?: number }>;
+    expect(glow!.flags).toBe(RF.GLOW);
+    expect(glow!.alpha).toBeUndefined();
+    expect(bfg!.flags).toBe(RF.TRANSLUCENT);
+    expect(bfg!.alpha).toBeCloseTo(0.3);
+  });
+
+  it('steps EF_ANIM frames on the clock, and gives brush models their frame', () => {
+    expect(animatedFrame(0x400, 5, 0.6)).toBe(1); // EF_ANIM01
+    expect(animatedFrame(0x800, 5, 0.2)).toBe(2); // EF_ANIM23
+    expect(animatedFrame(0x2000, 5, 1.25)).toBe(12); // EF_ANIM_ALLFAST
+    expect(animatedFrame(0, 5, 1.25)).toBe(5);
+    const [button] = brushModelsFromEntities([{ modelindex: 2, origin: none, angles: none, frame: 1 }], (i) => names[i], 3);
+    expect(button!.frame).toBe(1);
+  });
+
+  it('gives the view weapon RF_MINLIGHT and RF_DEPTHHACK', () => {
+    const weapon = viewWeaponEntity({ origin: none, angles: none, model: 'models/x/tris.md2', frame: 0, models });
+    expect(weapon!.flags).toBe(RF.MINLIGHT | RF.DEPTHHACK | RF.WEAPONMODEL);
   });
 });
