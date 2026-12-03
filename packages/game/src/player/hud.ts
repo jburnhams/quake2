@@ -117,7 +117,8 @@ export function itemOfWeapon(weapon: WeaponId | undefined | null): number {
 
 const ARMOR_ITEM: Record<string, number> = { body: ItemId.IT_ARMOR_BODY, combat: ItemId.IT_ARMOR_COMBAT, jacket: ItemId.IT_ARMOR_JACKET };
 
-const POWERUP_ITEM: Partial<Record<number, PowerupId>> = {
+/** The port's running powerups (inventory.powerups) by item. */
+export const POWERUP_ITEM: Partial<Record<number, PowerupId>> = {
   [ItemId.IT_ITEM_QUAD]: PowerupId.QuadDamage,
   [ItemId.IT_ITEM_INVULNERABILITY]: PowerupId.Invulnerability,
   [ItemId.IT_ITEM_DOUBLE]: PowerupId.DoubleDamage,
@@ -126,6 +127,25 @@ const POWERUP_ITEM: Partial<Record<number, PowerupId>> = {
   [ItemId.IT_ITEM_REBREATHER]: PowerupId.Rebreather,
   [ItemId.IT_ITEM_SILENCER]: PowerupId.Silencer,
 };
+
+/** The power armour items, which the port keeps in inventory.items by classname. */
+const POWER_ARMOR_ITEMS = new Set<number>([ItemId.IT_ITEM_POWER_SCREEN, ItemId.IT_ITEM_POWER_SHIELD]);
+
+/** The port's name for a key item: it names the coloured keys key_blue..key_yellow, where the game's are key_blue_key. */
+function keyName(it: ItemDef): string | undefined {
+  return it.classname?.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1');
+}
+
+/** GetItemByAmmo: the item for an ammo_t. */
+export function itemOfAmmo(ammo: number): ItemDef | undefined {
+  return ammolist[ammo];
+}
+
+/** The weapon an item is (a weapon, or ammo that is one, such as grenades), if any. */
+export function weaponOfItem(id: number): WeaponId | undefined {
+  for (const [w, item] of weaponItemId()) if (item === id) return w;
+  return undefined;
+}
 
 /** pers.inventory[id], read out of the port's inventory. */
 export function itemCount(ent: Entity, id: number): number {
@@ -142,13 +162,56 @@ export function itemCount(ent: Entity, id: number): number {
     return inv.armor && inv.armor.armorType && ARMOR_ITEM[inv.armor.armorType] === id ? inv.armor.armorCount : 0;
   }
   if (it.flags & IF_KEY) {
-    // the port names the coloured keys key_blue..key_yellow, where the game's are key_blue_key
-    const key = it.classname?.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1');
+    const key = keyName(it);
     return key && inv.keys.has(key as never) ? 1 : 0;
   }
-  const powerup = POWERUP_ITEM[id];
-  if (powerup !== undefined && inv.powerups.has(powerup)) return 1;
-  return it.classname && inv.items.has(it.classname) ? 1 : 0;
+  if (POWER_ARMOR_ITEMS.has(id)) return it.classname && inv.items.has(it.classname) ? 1 : 0;
+  // everything else (powerups held but not used, adrenaline, the compass) is counted in `held`
+  return inv.held?.get(id) ?? (it.classname && inv.items.has(it.classname) ? 1 : 0);
+}
+
+/**
+ * pers.inventory[id] = count, written into the port's inventory. Weapons, keys and power armour are
+ * had or not (any count above 0 is one); armour is one kind at a time.
+ */
+export function setItemCount(ent: Entity, id: number, count: number): void {
+  const inv = ent.client!.inventory;
+  const it = ITEMLIST[id];
+  if (!it) return;
+  if (it.flags & IF_AMMO && it.tag >= 0 && it.tag < AMMO_MAX && ammolist[it.tag] === it) {
+    inv.ammo.counts[it.tag] = count;
+    return;
+  }
+  if (it.flags & IF_WEAPON) {
+    const w = weaponOfItem(id);
+    if (w === undefined) return;
+    if (count > 0) inv.ownedWeapons.add(w);
+    else inv.ownedWeapons.delete(w);
+    return;
+  }
+  const armor = Object.entries(ARMOR_ITEM).find(([, item]) => item === id)?.[0];
+  if (armor) {
+    if (count > 0) inv.armor = { armorType: armor as never, armorCount: count };
+    else if (inv.armor?.armorType === armor) inv.armor = null;
+    return;
+  }
+  if (it.flags & IF_KEY) {
+    const key = keyName(it);
+    if (!key) return;
+    if (count > 0) inv.keys.add(key as never);
+    else inv.keys.delete(key as never);
+    return;
+  }
+  if (POWER_ARMOR_ITEMS.has(id)) {
+    if (!it.classname) return;
+    if (count > 0) inv.items.add(it.classname);
+    else inv.items.delete(it.classname);
+    return;
+  }
+  const held = ((inv as { held?: Map<number, number> }).held ??= new Map());
+  if (it.classname) inv.items.delete(it.classname);
+  if (count > 0) held.set(id, count);
+  else held.set(id, 0);
 }
 
 /** The stats as little-endian bytes: set_compressed_integer writes a short at any byte. */

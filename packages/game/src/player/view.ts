@@ -46,11 +46,10 @@ import {
   FRAME_stand40,
 } from '../entities/player_anim.js';
 import type { EntitySystem } from '../entities/system.js';
-import { WEAPON_ITEMS } from '../inventory/items.js';
 import type { WeaponId } from '../inventory/playerInventory.js';
 import { ITEMLIST } from '../items/itemlist.js';
 import { P_DamageFeedback, SV_CalcBlend } from './feedback.js';
-import { G_PlayerNotifyGoal, G_SetClientSound, G_SetStats } from './hud.js';
+import { G_PlayerNotifyGoal, G_SetClientSound, G_SetStats, itemOfWeapon } from './hud.js';
 import { P_WorldEffects } from './worldEffects.js';
 
 /** MODELINDEX_PLAYER: the entity uses the model its skin names. */
@@ -455,8 +454,7 @@ let vwepModels: string[] | undefined;
 function vwepIndex(weapon: WeaponId | undefined): number {
   if (weapon === undefined) return 0;
   vwepModels ??= [...new Set(ITEMLIST.filter((it) => it?.vwep_model).map((it) => it!.vwep_model!.toLowerCase()))];
-  const classname = Object.values(WEAPON_ITEMS).find((w) => w.weaponId === weapon)?.id;
-  const model = ITEMLIST.find((it) => it?.classname === classname)?.vwep_model?.toLowerCase();
+  const model = ITEMLIST[itemOfWeapon(weapon)]?.vwep_model?.toLowerCase();
   return model ? vwepModels.indexOf(model) + 1 : 0;
 }
 

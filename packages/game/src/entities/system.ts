@@ -2,7 +2,6 @@ import type { Vec3 } from '@quake2ts/shared';
 import { createRandomGenerator, scaleVec3, RandomGenerator } from '@quake2ts/shared';
 import { SV_Physics_Toss } from '../physics/toss.js';
 import { physicsStep } from '../physics/step.js';
-import { checkWater } from '../physics/fluid.js';
 import { GameImports, GameEngine, TraceFunction, PointContentsFunction, MulticastType } from '../imports.js';
 import {
   DeadFlag,
@@ -18,7 +17,9 @@ import {
 import { EntityPool, type EntityPoolSnapshot } from './pool.js';
 import type { ThinkScheduleEntry } from './thinkScheduler.js';
 import { getClipMask, physicsPusher } from '../physics/pusher.js';
-import { M_CheckGround } from '../ai/monsterStart.js';
+import { M_CheckGround, SPAWNFLAG_MONSTER_DEAD } from '../ai/monsterStart.js';
+import { G_MonsterKilled } from '../ai/monsterPain.js';
+import { AIFlags } from '../ai/constants.js';
 import { lengthVec3, subtractVec3, ServerCommand, RenderFx } from '@quake2ts/shared';
 import type { AnyCallback, CallbackRegistry } from './callbacks.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
@@ -495,8 +496,45 @@ export class EntitySystem {
     this.engine.sound?.(entity, channel, sound, volume, attenuation, timeofs);
   }
 
+  /**
+   * gi.positioned_sound: a sound at a fixed point, on `entity`'s channel (a brush model's middle, where
+   * an object went into water). Played on the entity where the host has no positioned sound.
+   */
+  positionedSound(origin: Vec3, entity: Entity, channel: number, sound: string, volume: number, attenuation: number, timeofs: number): void {
+    const play = this.imports.positioned_sound;
+    if (!play) {
+      this.sound(entity, channel, sound, volume, attenuation, timeofs);
+      return;
+    }
+    play({ ...origin }, entity, channel, this.soundIndex(sound), volume, attenuation, timeofs);
+  }
+
   soundIndex(sound: string): number {
-    return this.engine.soundIndex?.(sound) || 0;
+    const index = this.engine.soundIndex?.(sound) || 0;
+    if (index) this.soundNames.set(index, sound);
+    return index;
+  }
+
+  /** The sounds soundIndex has given out, by index (gi.sound takes the index; the port's engine the name). */
+  private readonly soundNames = new Map<number, string>();
+
+  /** gi.sound with a CS_SOUNDS index from soundIndex. */
+  soundByIndex(entity: Entity, channel: number, index: number, volume: number, attenuation: number, timeofs: number): void {
+    const name = this.soundNames.get(index);
+    if (name) this.sound(entity, channel, name, volume, attenuation, timeofs);
+  }
+
+  /**
+   * G_PrintActivationMessage: an entity's message, centre-printed to the player that set it off,
+   * with its noise (misc/talk1.wav unless it has its own, none if noise_index is -1).
+   */
+  printActivationMessage(entity: Entity, activator: Entity | null): void {
+    if (!entity.message || !activator || activator.svflags & ServerFlags.Monster) return;
+    this.engine.centerprintf?.(activator, entity.message);
+    if (entity.noise_index >= 0) {
+      if (entity.noise_index) this.soundByIndex(activator, 0, entity.noise_index, 1, 1, 0);
+      else this.sound(activator, 0, 'misc/talk1.wav', 1, 1, 0);
+    }
   }
 
   configStringIndex(str: string): number {
@@ -741,22 +779,30 @@ export class EntitySystem {
     }
   }
 
+  /**
+   * G_UseTargets: after its delay (a DelayedUse entity), print the entity's message, remove its
+   * killtargets and use its targets.
+   */
   useTargets(entity: Entity, activator: Entity | null = null): void {
-    if (entity.delay > 0) {
+    if (entity.delay) {
+      // create a temp object to fire at a later time
       const delayed = this.spawn();
       delayed.classname = 'DelayedUse';
+      delayed.activator = activator;
+      delayed.message = entity.message;
       delayed.target = entity.target;
       delayed.killtarget = entity.killtarget;
-      delayed.message = entity.message;
       delayed.think = (self) => {
-        this.useTargetsImmediate(self, activator ?? entity);
+        // Think_Delay
+        this.useTargets(self, self.activator);
         this.free(self);
       };
       this.scheduleThink(delayed, this.currentTimeSeconds + entity.delay);
       return;
     }
 
-    this.useTargetsImmediate(entity, activator ?? entity);
+    this.printActivationMessage(entity, activator);
+    this.useTargetsImmediate(entity, activator);
   }
 
   /**
@@ -820,19 +866,6 @@ export class EntitySystem {
     ent.prethink?.(ent, this);
 
     const frametime = this.currentDeltaSeconds;
-    // MOVETYPE_STEP finds its own water level (M_CatagorizePosition in SV_Physics_Step), and
-    // must not get this check's FL_SWIM changes: a land monster would never drown.
-    if (
-      ent.movetype !== MoveType.None &&
-      ent.movetype !== MoveType.Push &&
-      ent.movetype !== MoveType.Stop &&
-      ent.movetype !== MoveType.Noclip &&
-      ent.movetype !== MoveType.Step &&
-      // a player's water level is pmove's, and its water sounds P_WorldEffects'
-      ent.movetype !== MoveType.Walk
-    ) {
-      checkWater(ent, this, this.imports);
-    }
 
     switch (ent.movetype) {
       case MoveType.Push:
@@ -1075,23 +1108,49 @@ export class EntitySystem {
     }
   }
 
+  /** G_UseTargets' killtargets and targets. */
   private useTargetsImmediate(entity: Entity, activator: Entity | null): void {
-    if (entity.target) {
-      for (const target of this.findByTargetName(entity.target)) {
-        if (target === entity) {
-          continue;
+    if (entity.killtarget) {
+      for (const t of this.findByTargetName(entity.killtarget)) {
+        if (t.teammaster) {
+          if (t.flags & EntityFlags.TeamSlave) {
+            // if this entity is part of a chain, cleanly remove it
+            for (let master: Entity | null = t.teammaster; master; master = master.teamchain) {
+              if (master.teamchain === t) {
+                master.teamchain = t.teamchain;
+                break;
+              }
+            }
+          } else if (t.flags & EntityFlags.TeamMaster) {
+            // [Paril-KEX] remove teammaster too
+            t.teammaster.flags &= ~EntityFlags.TeamMaster;
+            const newMaster = t.teammaster.teamchain;
+            if (newMaster) {
+              newMaster.flags |= EntityFlags.TeamMaster;
+              newMaster.flags &= ~EntityFlags.TeamSlave;
+              for (let m: Entity | null = newMaster; m; m = m.teamchain) m.teammaster = newMaster;
+            }
+          }
         }
-        target.use?.(target, entity, activator);
+        // [Paril-KEX] if we killtarget a monster, clean up properly
+        if (t.svflags & ServerFlags.Monster) {
+          if (!t.deadflag && !(t.monsterinfo.aiflags & AIFlags.DoNotCount) && !(t.spawnflags & SPAWNFLAG_MONSTER_DEAD)) G_MonsterKilled(t, this);
+        }
+        this.free(t);
+        if (!entity.inUse) return; // entity was removed while using killtargets
       }
     }
 
-    if (entity.killtarget) {
-      for (const victim of this.findByTargetName(entity.killtarget)) {
-        if (victim === entity) {
-          continue;
-        }
-        this.free(victim);
+    if (entity.target) {
+      for (const t of this.findByTargetName(entity.target)) {
+        // doors fire area portals in a specific way
+        const cls = entity.classname?.toLowerCase();
+        if (t.classname?.toLowerCase() === 'func_areaportal' &&
+          (cls === 'func_door' || cls === 'func_door_rotating' || cls === 'func_door_secret' || cls === 'func_water')) continue;
+        if (t !== entity) t.use?.(t, entity, activator);
+        if (!entity.inUse) return; // entity was removed while using targets
       }
     }
   }
+
 }

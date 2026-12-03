@@ -101,8 +101,7 @@ function doorPlaySound(self: Entity, sound: string, sys: EntitySystem): void {
     sys.sound(self, MOVER_CHANNEL, sound, 1, ATTN_STATIC, 0);
     return;
   }
-  // gi.positioned_sound: the port's engine has no positioned sound, so play it on the door.
-  sys.sound(self, MOVER_CHANNEL, sound, 1, ATTN_STATIC, 0);
+  sys.positionedSound(scale(p, 1 / c), self, MOVER_CHANNEL, sound, 1, ATTN_STATIC, 0);
 }
 
 function doorHitTop(self: Entity, sys: EntitySystem): void {

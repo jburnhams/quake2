@@ -77,9 +77,8 @@ function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker
 
   self.origin = { x: f(f(self.absmin.x + self.absmax.x) * 0.5), y: f(f(self.absmin.y + self.absmax.y) * 0.5), z: f(f(self.absmin.z + self.absmax.z) * 0.5) };
 
-  // gi.positioned_sound at the origin: the port's engine has no positioned sound, so it plays on the entity.
   const noise = explosiveNoise.get(self);
-  if (self.noise_index && noise) sys.sound(self, CHAN_AUTO, noise, 1, ATTN_NORM, 0);
+  if (self.noise_index && noise) sys.positionedSound(self.origin, self, CHAN_AUTO, noise, 1, ATTN_NORM, 0);
 
   if (self.dmg) becomeExplosion1(self, sys);
   else sys.free(self);

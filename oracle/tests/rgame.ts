@@ -9,7 +9,7 @@ import { basename, join } from 'node:path';
 import { ConfigStringIndex, MAX_CONFIGSTRINGS } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
-import { DamageMod, EntityFlags, T_Damage, type Damageable } from '@quake2ts/game';
+import { DamageMod, EntityFlags, ITEMLIST, itemCount, T_Damage, type Damageable } from '@quake2ts/game';
 import type { UserCommand } from '@quake2ts/shared';
 import { BUILD_DIR, FULL_PAK_PATH, PAK_PATH, extractMap } from './oracle';
 import { readRoute, routeCommand, routeCommands } from './route';
@@ -288,40 +288,18 @@ function writeValue(a: unknown): string | number | number[] | null {
   return null;
 }
 
-/** The TS powerup ids whose item classname is not item_<id> (g_items.cpp itemlist). */
-const POWERUP_CLASSNAMES: Record<string, string> = {
-  enviro_suit: 'item_enviro',
-  rebreather: 'item_breather',
-  ammo_pack: 'item_pack',
-  double_damage: 'item_double',
-  sphere_vengeance: 'item_sphere_vengeance',
-  sphere_hunter: 'item_sphere_hunter',
-  sphere_defender: 'item_sphere_defender',
-};
-
 /** The TS inventory as host.cpp's rg_fields lists the rerelease's: item classname to count. */
 export function inventoryByClassname(client: { inventory?: unknown }): { weapon: string; inv: Record<string, number> } {
-  const inv = client.inventory as {
-    ammo: { counts: number[] };
-    ownedWeapons: Set<string>;
-    currentWeapon?: string;
-    armor: { armorType: string | null; armorCount: number } | null;
-    powerups: Map<string, number | null>;
-    keys: Set<string>;
-    items: Set<string>;
-  };
-  const out: Record<string, number> = {};
+  const inv = client.inventory as { currentWeapon?: string };
   const weaponClass = (w: string) => (w === 'grenades' ? 'ammo_grenades' : `weapon_${w}`);
-  for (const w of inv.ownedWeapons) if (w !== 'grenades') out[weaponClass(w)] = 1;
-  const ammo = ['ammo_bullets', 'ammo_shells', 'ammo_rockets', 'ammo_grenades', 'ammo_cells', 'ammo_slugs'];
-  ammo.forEach((c, i) => {
-    const n = inv.ammo.counts[i] ?? 0;
-    if (n) out[c] = n;
-  });
-  if (inv.armor && inv.armor.armorType && inv.armor.armorCount) out[`item_armor_${inv.armor.armorType}`] = inv.armor.armorCount;
-  for (const p of inv.powerups.keys()) out[POWERUP_CLASSNAMES[p] ?? `item_${p}`] = 1;
-  for (const k of inv.keys) out[k] = 1;
-  for (const k of inv.items) out[k] = 1;
+  // pers.inventory, as the TS game reads it (itemCount)
+  const out: Record<string, number> = {};
+  const ent = { client } as unknown as Parameters<typeof itemCount>[0];
+  for (const it of ITEMLIST) {
+    if (!it?.classname) continue;
+    const n = itemCount(ent, it.id);
+    if (n) out[it.classname] = n;
+  }
   return { weapon: inv.currentWeapon ? weaponClass(inv.currentWeapon) : '', inv: out };
 }
 

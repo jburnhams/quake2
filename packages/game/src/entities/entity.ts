@@ -534,6 +534,8 @@ export class Entity {
 
   get powerArmor(): PowerArmorState | undefined {
     if (this.client) {
+        // PowerArmorType: none unless it is switched on (FL_POWER_ARMOR)
+        if (!(this.flags & EntityFlags.PowerArmor)) return undefined;
         let type: 'screen' | 'shield' | null = null;
         if (hasItem(this.client.inventory, 'item_power_shield')) {
             type = 'shield';

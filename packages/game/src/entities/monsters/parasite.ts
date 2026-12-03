@@ -285,8 +285,7 @@ function proboscis_touch(self: Entity, other: Entity | null, tr: ProboscisHit, s
       DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
   }
 
-  // gi.positioned_sound at tr.endpos: the port's engine has no positioned sound, so it plays on the owner.
-  sys.sound(owner, CHAN_AUTO, sound.impact, 1, ATTN_NORM, 0);
+  sys.positionedSound(tr.endpos, owner, CHAN_AUTO, sound.impact, 1, ATTN_NORM, 0);
 
   self.origin = p;
   self.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame

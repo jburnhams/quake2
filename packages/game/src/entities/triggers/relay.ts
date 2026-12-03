@@ -1,3 +1,4 @@
+/** trigger_relay (g_trigger.cpp): fires its targets when used. NO_SOUND silences its message's noise. */
 import { Entity } from '../entity.js';
 import { SpawnRegistry } from '../spawn.js';
 
@@ -11,14 +12,7 @@ export function registerTriggerRelay(registry: SpawnRegistry): void {
       entity.noise_index = -1;
     }
 
-    entity.use = (self, _other, activator) => {
-      if (!(self.spawnflags & RELAY_SPAWNFLAGS.NoSound)) {
-          context.entities.sound(self, 0, 'misc/trigger1.wav', 1, 1, 0);
-      }
-      if (self.message && activator && activator.client) {
-           context.entities.engine.centerprintf?.(activator, self.message);
-      }
-      context.entities.useTargets(self, activator ?? self);
-    };
+    // trigger_relay_use (crosslevel_flags are not ported); its message and sound are G_UseTargets'
+    entity.use = (self, _other, activator) => context.entities.useTargets(self, activator ?? null);
   });
 }

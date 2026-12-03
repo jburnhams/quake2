@@ -1,6 +1,5 @@
 import type { SpawnRegistry } from '../spawn.js';
 import { registerTriggerMultiple } from './multiple.js';
-import { registerTriggerOnce } from './once.js';
 import { registerTriggerRelay } from './relay.js';
 import { registerTriggerAlways } from './always.js';
 import { registerTriggerCounter } from './counter.js';
@@ -19,7 +18,6 @@ import { registerBadArea } from './bad_area.js';
 
 export function registerTriggerSpawns(registry: SpawnRegistry): void {
   registerTriggerMultiple(registry);
-  registerTriggerOnce(registry);
   registerTriggerRelay(registry);
   registerTriggerAlways(registry);
   registerTriggerCounter(registry);

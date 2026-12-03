@@ -1,3 +1,4 @@
+import { EntityFlags } from '../../../src/entities/enums.js';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Entity, Solid } from '../../../src/entities/entity.js';
 import { EntitySystem } from '../../../src/entities/system.js';
@@ -29,6 +30,7 @@ describe('T_Damage power armor integration', () => {
     it('absorbs damage with power screen and consumes cells', () => {
         // Give power screen and cells
         pickupPowerArmor(target.client!.inventory, POWER_ARMOR_ITEMS['item_power_screen'], 0);
+        target.flags |= EntityFlags.PowerArmor; // switched on, as Use_PowerArmor does
         addAmmo(target.client!.inventory.ammo, AmmoType.Cells, 50);
 
         // Hit from front (attacker is East, target facing East, hitpoint in front?)
@@ -64,6 +66,7 @@ describe('T_Damage power armor integration', () => {
     it('does NOT absorb damage with power screen from behind', () => {
         // Give power screen and cells
         pickupPowerArmor(target.client!.inventory, POWER_ARMOR_ITEMS['item_power_screen'], 0);
+        target.flags |= EntityFlags.PowerArmor; // switched on, as Use_PowerArmor does
         addAmmo(target.client!.inventory.ammo, AmmoType.Cells, 50);
 
         // Hit from behind (attacker is West, target facing East).
@@ -97,6 +100,7 @@ describe('T_Damage power armor integration', () => {
     it('absorbs damage with power shield and consumes cells', () => {
         // Give power shield and cells
         pickupPowerArmor(target.client!.inventory, POWER_ARMOR_ITEMS['item_power_shield'], 0);
+        target.flags |= EntityFlags.PowerArmor; // switched on, as Use_PowerArmor does
         addAmmo(target.client!.inventory.ammo, AmmoType.Cells, 50);
 
         const hitPoint = { x: 50, y: 0, z: 0 };
@@ -125,6 +129,7 @@ describe('T_Damage power armor integration', () => {
     it('absorbs damage with power shield even from behind', () => {
         // Power shield protects all directions
         pickupPowerArmor(target.client!.inventory, POWER_ARMOR_ITEMS['item_power_shield'], 0);
+        target.flags |= EntityFlags.PowerArmor; // switched on, as Use_PowerArmor does
         addAmmo(target.client!.inventory.ammo, AmmoType.Cells, 50);
 
         const hitPoint = { x: -50, y: 0, z: 0 }; // Behind

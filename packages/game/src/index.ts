@@ -90,6 +90,8 @@ import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
 import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
 import { viewBlend, type Blend } from './player/feedback.js';
 export { viewBlend } from './player/feedback.js';
+export { itemCount, setItemCount } from './player/hud.js';
+export { ITEMLIST, ItemId } from './items/itemlist.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
 import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';

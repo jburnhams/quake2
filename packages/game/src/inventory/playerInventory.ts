@@ -55,6 +55,11 @@ export interface PlayerInventory {
   readonly powerups: Map<PowerupId, number | null>; // id -> expiration time
   readonly keys: Set<KeyId>;
   readonly items: Set<string>; // Generic items like Power Screen/Shield
+  /**
+   * pers.inventory's counts for the items the port keeps nowhere else (powerups carried and not yet
+   * used, adrenaline): read and written through itemCount and setItemCount (player/hud.ts).
+   */
+  held?: Map<number, number>;
   // Pickup state
   pickupItem?: string;
   pickupTime?: number;
@@ -275,6 +280,7 @@ export function createPlayerInventory(init: PlayerInventoryOptions = {}): Player
     powerups: new Map(),
     keys: new Set(),
     items: new Set(),
+    held: new Map(),
   };
 
   if (init.ammo) {
@@ -310,6 +316,7 @@ export function resetInventory(inventory: PlayerInventory) {
     inventory.powerups.clear();
     inventory.keys.clear();
     inventory.items.clear();
+    inventory.held?.clear();
 
     inventory.pickupItem = undefined;
     inventory.pickupTime = undefined;
@@ -645,6 +652,7 @@ export interface SerializedPlayerInventory {
   readonly powerups: readonly [PowerupId, number | null][];
   readonly keys: readonly KeyId[];
   readonly items: readonly string[];
+  readonly held?: readonly [number, number][];
 }
 
 export function serializePlayerInventory(inventory: PlayerInventory): SerializedPlayerInventory {
@@ -656,6 +664,7 @@ export function serializePlayerInventory(inventory: PlayerInventory): Serialized
     powerups: [...inventory.powerups.entries()],
     keys: [...inventory.keys],
     items: [...inventory.items],
+    held: [...(inventory.held ?? [])],
   };
 }
 
@@ -677,5 +686,6 @@ export function deserializePlayerInventory(
     powerups: new Map(serialized.powerups),
     keys: new Set(serialized.keys),
     items: new Set(serialized.items),
+    held: new Map(serialized.held ?? []),
   };
 }

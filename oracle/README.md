@@ -292,8 +292,27 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   player neither shows (the player's own model is not drawn and no demo monster has them). `scene.particles.count` and `.colour` are mostly the
   rates: /play runs a trail every 25 ms game frame from when the entity appears, a 10 Hz client
   from the server frame it is first sent in.
-- Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`);
-  svc_damage indicators (`event.missing.uc svc25`); sound channels and
-  positioned_sound for speakers and doors; item water type; weapon pickup auto-switch; HUD stats
-  (`ps.stats[6..12]`, `[50]` hit marker); gib velocities; monster sight and turning drift on
-  demo3 from a moved start.
+- Sounds, water and pickups (2026-12-04). Doors, func_explosive, target_speaker, target_earthquake,
+  the parasite's tongue and a thrown object entering water played a plain sound on the entity where
+  id plays `positioned_sound` at a point (a door team's middle, the impact): now
+  `EntitySystem.positionedSound` (and the earthquake's sound every 6.5 s, not 0.5 s). Monster water
+  sounds were on CHAN_VOICE, not CHAN_BODY. An invented `checkWater` ran on every tossed entity, so
+  items lying in water took FL_SWIM, played `watr_in.wav` and read water type 0: removed
+  (`SV_Physics_Toss` sets it as id does). Only health, armour and plain ammo had id's pickups; the
+  others were the port's own, which played `items/pkup.wav` on channel 0, switched to every weapon
+  picked up and turned powerups on at once. Now every single-player pickup is id's (`Pickup_Weapon`,
+  `_Ammo` for grenades, `_Powerup` carried until used, `_Key`, `_PowerArmor`, `_Bandolier`,
+  `_Pack`, `_General`, `_LegacyHead`) with `G_CheckAutoSwitch`, the inventory has id's counts for
+  carried items (`itemCount`/`setItemCount`), and power armour protects only once switched on
+  (FL_POWER_ARMOR). The player model's vwep for grenades was 0. G_UseTargets now prints the
+  entity's message with its noise (`misc/talk1.wav` unless the trigger's `sounds` gave one) on the
+  player, and removes killtargets before using targets; trigger_multiple/once and trigger_relay
+  played their noise on themselves every time instead. target_splash's count defaults to 32.
+  The fuzzer's inventory is the game's `itemCount` over itemlist. Repros:
+  `fuzz-cases/door-positioned-sound.txt`, `trigger-message-sound.txt`, `grenade-autoswitch.txt`,
+  `item-watertype.txt`. Baseline 1098 rows to 921.
+- Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`),
+  so carried powerups cannot be used and `give` does nothing; the hand grenade weapon's frames and
+  sounds; svc_damage indicators (`event.missing.uc svc25`); HUD stats (`ps.stats[6..12]`, `[50]`
+  hit marker); gib velocities; monster sight and turning drift on demo3 from a moved start; the
+  player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
