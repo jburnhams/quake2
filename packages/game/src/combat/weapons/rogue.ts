@@ -147,7 +147,8 @@ export function firePhalanx(game: GameExports, player: Entity, inventory: Player
         flash = MZ_PHALANX2;
     } else {
         yawOffset = 1.5;
-        frameRadiusDamage = 120;
+        // the quad multiplies the splash too, on this frame only (frame 8 resets it to 30)
+        frameRadiusDamage = 120 * fireState.damage_multiplier;
         flash = MZ_PHALANX;
     }
 

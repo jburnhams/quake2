@@ -183,8 +183,9 @@ export function T_Damage(
 ): DamageApplicationResult | null {
   const sys = sysArg ?? options?.sys;
   // Trigger hook if present
-  if (options?.hooks) {
-     const hookRegistry = options.hooks;
+  // the game's script hooks, when a caller passes none (the C has no options: every hit is seen)
+  const hookRegistry = options?.hooks ?? sys?.scriptHooks;
+  if (hookRegistry) {
      // We cast targ, inflictor, attacker to Entity because ScriptHooks expects Entity.
      // T_Damage uses Damageable which is a subset/interface of Entity.
      // In practice they are Entities.
@@ -198,9 +199,14 @@ export function T_Damage(
   // Friendly fire check
   let currentMod = mod;
   let currentDamage = damage;
-  if (options?.checkFriendlyFire && attacker && targ !== attacker && (targ as any).client && (attacker as any).client) {
+  // friendly fire avoidance: in coop every player is on one team, and with g_friendly_fire off a
+  // teammate's hit does no damage. Like the C it needs no option from the caller (the game's own
+  // coop and friendly fire settings); an option still overrides them.
+  const checkFriendlyFire = options?.checkFriendlyFire ?? !!sys?.coop;
+  const noFriendlyFire = options?.noFriendlyFire ?? !sys?.friendlyFire;
+  if (checkFriendlyFire && attacker && targ !== attacker && (targ as any).client && (attacker as any).client) {
     if (onSameTeam(targ as Entity, attacker as Entity)) {
-      if (options.noFriendlyFire) {
+      if (noFriendlyFire) {
         currentDamage = 0;
       } else {
         currentMod = DamageMod.FRIENDLY_FIRE;

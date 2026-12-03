@@ -2,6 +2,7 @@
 // Quake II - Chainfist Weapon (Rogue Mission Pack)
 // =================================================================
 
+import { fireState } from './runThink.js';
 import { Entity } from '../../entities/entity.js';
 import { EntitySystem } from '../../entities/system.js';
 import { GameExports } from '../../index.js';
@@ -168,9 +169,8 @@ export function fireChainfist(game: GameExports, player: Entity, inventory: Play
 
     let damage = 7;
     if (game.deathmatch) damage = 15;
-    if (player.client && player.client.quad_time && player.client.quad_time > game.time) {
-        damage *= 4;
-    }
+    // is_quad: quad and double damage, set by P_DamageModifier when the weapon thinks
+    if (fireState.is_quad) damage *= fireState.damage_multiplier;
 
     const hit = firePlayerMelee(game, player, start, forward, CHAINFIST_REACH, damage, 100, DamageMod.CHAINFIST);
 
