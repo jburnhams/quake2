@@ -59,5 +59,5 @@ describe('PVS lab view', () => {
     expect(opened.facesBehindDoors).toBe(0);
     expect(opened.facesDrawn).toBe(seesDoor.facesDrawn + seesDoor.facesBehindDoors);
     expect([...seesDoor.fate.values()]).toContain('door');
-  });
+  }, 30_000); // walks every floor of an area through the PVS: about 4 s here, over 5 s on a CI runner
 });
