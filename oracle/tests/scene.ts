@@ -36,6 +36,9 @@ import { FULL_PAK_PATH, PAK_PATH } from './oracle';
 import type { GameEvent, TsGame } from './rgame';
 import { pakAssets } from './demo/lockstep';
 
+/** TE_BLUEHYPERBLASTER_KEX: the first temp entity the rerelease added after 3.21. */
+const TE_FIRST_KEX = 56;
+
 type V3 = [number, number, number];
 type Vec = { x: number; y: number; z: number };
 
@@ -200,7 +203,7 @@ export class SceneCheck {
 
     // a 3.21 server frame (every fourth): what the server sends, built first so /play can be given
     // the same (see the flashes in frameMessage)
-    const nowMs = host.timeSeconds * 1000;
+    const nowMs = Math.round(host.timeSeconds * 1000);
     this.serverFrameNow = Math.round(nowMs) % 100 === 0;
     const messages: { data: Uint8Array; ack: number }[] = [];
     if (this.serverFrameNow) {
@@ -243,6 +246,8 @@ export class SceneCheck {
     }
     for (const te of this.wireGaps) this.add(t, `scene.wire.te${te}`, `the server's writeTempEntity has no format for temp entity ${te}: a client would read the rest of the packet wrong`);
     this.wireGaps = [];
+    for (const te of this.kexOnly) this.add(t, `scene.kex.te${te}`, `temp entity ${te} is the rerelease's alone: id's 3.21 client cannot draw it, so it is not compared`);
+    this.kexOnly = [];
     const sounds = this.playSounds;
     this.playSounds = [];
     if (!refdef || this.client.lerpfrac !== 1) return;
@@ -277,6 +282,8 @@ export class SceneCheck {
   private readonly sentConfig = new Map<number, string>();
   /** Temp entities the server's writeTempEntity has no format for, seen this frame. */
   private wireGaps: number[] = [];
+  /** The rerelease's own temp entities seen this frame, left off the 3.21 wire. */
+  private kexOnly: number[] = [];
   /** The entities the last frame sent: /play draws every entity and leaves the rest to its renderer's culling. */
   private readonly sent = new Set<number>();
 
@@ -451,6 +458,13 @@ export class SceneCheck {
         w.writeShort(args[1] as number);
         w.writeByte(args[2] as number);
       } else {
+        // the rerelease's own temp entities (TE_BLUEHYPERBLASTER_KEX and on) are not in id's 3.21
+        // client, which stops at a type it does not know: each is left off its wire and named, so the
+        // frames after it are still compared
+        if ((args[1] as number) >= TE_FIRST_KEX) {
+          this.kexOnly.push(args[1] as number);
+          continue;
+        }
         const sub = new BinaryWriter(1024);
         try {
           writeServerCommand(sub, ServerCommand.temp_entity, ...args.slice(1));

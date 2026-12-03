@@ -154,8 +154,10 @@ export function itemCount(ent: Entity, id: number): number {
   const it = ITEMLIST[id];
   if (!it) return 0;
   if (it.flags & IF_AMMO && it.tag >= 0 && it.tag < AMMO_MAX && ammolist[it.tag] === it) return inv.ammo.counts[it.tag] ?? 0;
+  // weapons, keys and power armour are had in the port's sets; how many in `held`
+  const many = () => Math.max(1, inv.held?.get(id) ?? 1);
   if (it.flags & IF_WEAPON) {
-    for (const [w, item] of weaponItemId()) if (item === id && inv.ownedWeapons.has(w)) return 1;
+    for (const [w, item] of weaponItemId()) if (item === id && inv.ownedWeapons.has(w)) return many();
     return 0;
   }
   if (id === ItemId.IT_ARMOR_BODY || id === ItemId.IT_ARMOR_COMBAT || id === ItemId.IT_ARMOR_JACKET) {
@@ -163,21 +165,27 @@ export function itemCount(ent: Entity, id: number): number {
   }
   if (it.flags & IF_KEY) {
     const key = keyName(it);
-    return key && inv.keys.has(key as never) ? 1 : 0;
+    return key && inv.keys.has(key as never) ? many() : 0;
   }
-  if (POWER_ARMOR_ITEMS.has(id)) return it.classname && inv.items.has(it.classname) ? 1 : 0;
+  if (POWER_ARMOR_ITEMS.has(id)) return it.classname && inv.items.has(it.classname) ? many() : 0;
   // everything else (powerups held but not used, adrenaline, the compass) is counted in `held`
   return inv.held?.get(id) ?? (it.classname && inv.items.has(it.classname) ? 1 : 0);
 }
 
 /**
  * pers.inventory[id] = count, written into the port's inventory. Weapons, keys and power armour are
- * had or not (any count above 0 is one); armour is one kind at a time.
+ * had or not in the port's sets, with any count above one kept in `held` (give all's eight keys, a
+ * second weapon); armour is one kind at a time.
  */
 export function setItemCount(ent: Entity, id: number, count: number): void {
   const inv = ent.client!.inventory;
   const it = ITEMLIST[id];
   if (!it) return;
+  const held = ((inv as { held?: Map<number, number> }).held ??= new Map());
+  const counted = () => {
+    if (count > 1) held.set(id, count);
+    else held.delete(id);
+  };
   if (it.flags & IF_AMMO && it.tag >= 0 && it.tag < AMMO_MAX && ammolist[it.tag] === it) {
     inv.ammo.counts[it.tag] = count;
     return;
@@ -187,6 +195,7 @@ export function setItemCount(ent: Entity, id: number, count: number): void {
     if (w === undefined) return;
     if (count > 0) inv.ownedWeapons.add(w);
     else inv.ownedWeapons.delete(w);
+    counted();
     return;
   }
   const armor = Object.entries(ARMOR_ITEM).find(([, item]) => item === id)?.[0];
@@ -200,15 +209,16 @@ export function setItemCount(ent: Entity, id: number, count: number): void {
     if (!key) return;
     if (count > 0) inv.keys.add(key as never);
     else inv.keys.delete(key as never);
+    counted();
     return;
   }
   if (POWER_ARMOR_ITEMS.has(id)) {
     if (!it.classname) return;
     if (count > 0) inv.items.add(it.classname);
     else inv.items.delete(it.classname);
+    counted();
     return;
   }
-  const held = ((inv as { held?: Map<number, number> }).held ??= new Map());
   if (it.classname) inv.items.delete(it.classname);
   if (count > 0) held.set(id, count);
   else held.set(id, 0);

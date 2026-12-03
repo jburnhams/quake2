@@ -116,6 +116,8 @@ export function finishChangeWeapon(ent: Entity, sys?: ChangeWeaponSystem) {
     if (current && client.newWeapon && client.newWeapon !== current) {
         sys?.sound(ent, 1, 'weapons/change.wav', 1, 1, 0);
     }
+    // pers.lastweapon = pers.weapon, for weaplast
+    if (client.pers) (client.pers as { lastweapon?: WeaponId }).lastweapon = current;
     if (client.newWeapon) selectWeapon(client.inventory, client.newWeapon);
     client.newWeapon = undefined;
     client.machinegun_shots = 0;

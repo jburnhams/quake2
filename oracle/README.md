@@ -292,7 +292,7 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   player neither shows (the player's own model is not drawn and no demo monster has them). `scene.particles.count` and `.colour` are mostly the
   rates: /play runs a trail every 25 ms game frame from when the entity appears, a 10 Hz client
   from the server frame it is first sent in.
-- Sounds, water and pickups (2026-12-04). Doors, func_explosive, target_speaker, target_earthquake,
+- Sounds, water and pickups (2026-12-03). Doors, func_explosive, target_speaker, target_earthquake,
   the parasite's tongue and a thrown object entering water played a plain sound on the entity where
   id plays `positioned_sound` at a point (a door team's middle, the impact): now
   `EntitySystem.positionedSound` (and the earthquake's sound every 6.5 s, not 0.5 s). Monster water
@@ -311,8 +311,22 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   The fuzzer's inventory is the game's `itemCount` over itemlist. Repros:
   `fuzz-cases/door-positioned-sound.txt`, `trigger-message-sound.txt`, `grenade-autoswitch.txt`,
   `item-watertype.txt`. Baseline 1098 rows to 921.
-- Open (each a key in the baseline): the TS game has no ClientCommand at all (`unsupported.ClientCommand`),
-  so carried powerups cannot be used and `give` does nothing; the hand grenade weapon's frames and
-  sounds; svc_damage indicators (`event.missing.uc svc25`); HUD stats (`ps.stats[6..12]`, `[50]`
-  hit marker); gib velocities; monster sight and turning drift on demo3 from a moved start; the
-  player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
+- Console commands (2026-12-03). The TS game had no ClientCommand, so the fuzzer's `use`,
+  `give`, `drop`, `invnext`/`invuse` and `weapnext` lines did nothing. Now `player/commands.ts`
+  ports g_cmds.cpp's (use, give, drop, god, notarget, noclip, the inventory and weapon cycling,
+  kill, putaway) with the item uses (`Use_Weapon` with its chains, `Use_Quad` and the other timed
+  powerups, `Use_PowerArmor`, `Use_Adrenaline`, `Use_Silencer`) and drops (`Drop_Item`, `_Ammo`,
+  `_Weapon`, `_General`, `_PowerArmor`), as `GameExports.clientCommand`; LocalHost hands it any
+  console line but `map`, and /play binds default.cfg's keys (1 to 0, G, Q, [ ], Enter, /). Fixed
+  with it: the starting ammo caps of traps, tesla and the disruptor (5, 5, 12, not 50, 50, 200);
+  weapons, keys and power armour count past one (`give all`'s eight keys); a player think played
+  `items/damage3.wav` every second under quad (and `misc/power1.wav` as powerups ran out), which id
+  plays only on each shot. Repro: `fuzz-cases/client-commands.txt`. Baseline 921 rows to 787.
+- Open (each a key in the baseline): weapon frame tables (the super shotgun, rocket launcher,
+  grenade launcher, railgun, BFG, machinegun and chaingun use other frames than id's
+  Weapon_Generic/Weapon_Repeating calls, `player.ps.gunframe`), and the BFG fires as the port's own
+  (`weapons/bfg__f1y.wav`); the hand grenade weapon's frames and sounds; the disruptor is not a
+  weapon in the port (`g.inv.weapon_disintegrator`); svc_damage indicators
+  (`event.missing.uc svc25`); HUD stats (`ps.stats[50]` hit marker); gib velocities; monster sight
+  and turning drift on demo3 from a moved start; the player's KillBox at a start on a monster
+  (`event.missing.mc svc3 te1` at tick 0).

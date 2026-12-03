@@ -41,6 +41,34 @@ const MOVE_SPEED = 400;
 const UP_SPEED = 200;
 const MOUSE_DEGREES_PER_PIXEL = 0.022 * 3; // m_pitch/m_yaw 0.022 at sensitivity 3, the original defaults.
 
+/**
+ * The keys default.cfg binds to commands (the demo's own), less the ones the movement keys here
+ * take (s, e, a). Each is sent once, as the key goes down.
+ */
+export const KEY_COMMANDS: Readonly<Record<string, string>> = {
+  Digit1: 'use Blaster',
+  Digit2: 'use Shotgun',
+  Digit3: 'use Super Shotgun',
+  Digit4: 'use Machinegun',
+  Digit5: 'use Chaingun',
+  Digit6: 'use Grenade Launcher',
+  Digit7: 'use Rocket Launcher',
+  Digit8: 'use HyperBlaster',
+  Digit9: 'use Railgun',
+  Digit0: 'use BFG10K',
+  Enter: 'invuse',
+  BracketLeft: 'invprev',
+  BracketRight: 'invnext',
+  Quote: 'invdrop',
+  Backspace: 'invdrop',
+  Slash: 'weapnext',
+  KeyG: 'use grenades',
+  KeyQ: 'use quad damage',
+  KeyB: 'use rebreather',
+  KeyI: 'use invulnerability',
+  KeyP: 'use power shield',
+};
+
 export type InputState = { keys: ReadonlySet<string>; attack: boolean; pitch: number; yaw: number };
 
 /**
@@ -232,6 +260,8 @@ export class GameSession {
 
   key(code: string, down: boolean): void {
     if (down) {
+      const bound = KEY_COMMANDS[code];
+      if (bound && !this.keys.has(code) && this.host.player) this.host.command(bound);
       this.keys.add(code);
       this.pressed.add(code);
     } else this.keys.delete(code);

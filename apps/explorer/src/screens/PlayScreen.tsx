@@ -28,6 +28,9 @@ const CONTROLS: [string, string][] = [
   ['Click', 'Fire'],
   ['Space', 'Jump'],
   ['C', 'Crouch'],
+  ['1 to 0, /', 'Weapons, next weapon'],
+  ['[ ] Enter', 'Pick and use an item'],
+  ['G Q', 'Grenades, quad damage'],
   ['M', 'Mute or unmute'],
   ['Esc', 'Let go of the mouse'],
 ];

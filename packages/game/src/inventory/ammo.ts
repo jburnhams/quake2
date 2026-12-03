@@ -64,12 +64,10 @@ export function createBaseAmmoCaps(): number[] {
   caps[AmmoType.Bullets] = 200;
   caps[AmmoType.Shells] = 100;
   caps[AmmoType.Cells] = 200;
-  caps[AmmoType.MagSlugs] = 50;
+  caps[AmmoType.Trap] = 5;
   caps[AmmoType.Flechettes] = 200;
-  caps[AmmoType.Disruptor] = 200; // Assuming similar to cells/bullets
-  caps[AmmoType.Tesla] = 50;
-  caps[AmmoType.Trap] = 50;
-  caps[AmmoType.Prox] = 50;
+  caps[AmmoType.Disruptor] = 12;
+  caps[AmmoType.Tesla] = 5;
   return caps;
 }
 

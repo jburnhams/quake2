@@ -32,7 +32,7 @@ const HEALTH_IGNORE_MAX = 1;
 const HEALTH_TIMED = 2;
 
 /** IF_ANY */
-const IF_ANY = 0xffffffff;
+export const IF_ANY = 0xffffffff;
 const SELECTED_ITEM_TIME = 3;
 
 const ARMOR_TYPE: Partial<Record<number, ArmorType>> = {
@@ -197,7 +197,7 @@ function addAmmoAndCap(other: Entity, item: ItemDef, count: number): boolean {
 }
 
 /** Add_Ammo */
-function Add_Ammo(other: Entity, item: ItemDef, count: number): boolean {
+export function Add_Ammo(other: Entity, item: ItemDef, count: number): boolean {
   if (!other.client || item.tag < 0 || item.tag >= AMMO_TYPE_COUNT) return false;
   return addAmmoAndCap(other, item, count);
 }
@@ -395,6 +395,24 @@ export function SelectNextItem(ent: Entity, itflags: number, sys: EntitySystem):
   const pers = client.pers;
   for (let i = ItemId.IT_NULL + 1; i <= ItemId.IT_TOTAL; i++) {
     const index = ((pers.selected_item ?? 0) + i) % ItemId.IT_TOTAL;
+    if (!itemCount(ent, index)) continue;
+    const it = ITEMLIST[index];
+    if (!it?.use) continue;
+    if (!(it.flags & itflags)) continue;
+    pers.selected_item = index;
+    pers.selected_item_time = sys.timeSeconds + SELECTED_ITEM_TIME;
+    playerStats(ent)[STAT_SELECTED_ITEM_NAME] = ConfigStringIndex.Items + index;
+    return;
+  }
+  pers.selected_item = ItemId.IT_NULL;
+}
+
+/** SelectPrevItem: SelectNextItem the other way. */
+export function SelectPrevItem(ent: Entity, itflags: number, sys: EntitySystem): void {
+  const client = ent.client!;
+  const pers = client.pers;
+  for (let i = ItemId.IT_NULL + 1; i <= ItemId.IT_TOTAL; i++) {
+    const index = ((pers.selected_item ?? 0) + ItemId.IT_TOTAL - i) % ItemId.IT_TOTAL;
     if (!itemCount(ent, index)) continue;
     const it = ITEMLIST[index];
     if (!it?.use) continue;

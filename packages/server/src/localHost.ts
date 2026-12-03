@@ -150,15 +150,22 @@ export class LocalHost {
     return this.current?.game.entities.find((e) => e.classname === 'player');
   }
 
-  /** Console commands. Only `map <name>` for now. */
+  /**
+   * Console commands: `map <name>` loads a map; anything else is the player's, handed to the game's
+   * ClientCommand as the server hands a client's string command to it (`use shotgun`, `invnext`).
+   */
   command(line: string): void {
-    const [cmd, ...args] = line.trim().split(/\s+/);
+    const words = tokenizeCommand(line);
+    if (!words.length) return;
+    const [cmd, ...args] = words;
     if (cmd === 'map') {
       if (!args[0]) throw new Error('usage: map <mapname>');
       this.loadMap(args[0]);
       return;
     }
-    throw new Error(`Unknown command: ${cmd}`);
+    const player = this.player;
+    if (!this.current || !player) throw new Error(`Unknown command: ${cmd}`);
+    this.current.game.clientCommand(player, words);
   }
 
   /** SV_SpawnServer for a single-player game. */
@@ -442,4 +449,27 @@ export class LocalHost {
     const p = this.player;
     return p ? { x: p.origin.x, y: p.origin.y, z: p.origin.z + p.mins.z } : undefined;
   }
+}
+
+/**
+ * Cmd_TokenizeString / COM_Parse: words split on whitespace, a quoted string is one word (without
+ * its quotes), and `//` ends the line.
+ */
+export function tokenizeCommand(line: string): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    while (i < line.length && line.charCodeAt(i) <= 32) i++;
+    if (i >= line.length || line.startsWith('//', i)) break;
+    if (line[i] === '"') {
+      const end = line.indexOf('"', i + 1);
+      words.push(line.slice(i + 1, end < 0 ? line.length : end));
+      i = end < 0 ? line.length : end + 1;
+      continue;
+    }
+    const start = i;
+    while (i < line.length && line.charCodeAt(i) > 32) i++;
+    words.push(line.slice(start, i));
+  }
+  return words;
 }
