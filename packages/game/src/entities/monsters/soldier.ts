@@ -17,7 +17,7 @@ import { DamageMod } from '../../combat/damageMods.js';
 import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
-import { monster_fire_blueblaster, monster_fire_dabeam, monster_fire_ionripper } from './attack.js';
+import { dabeam_update, monster_fire_blueblaster, monster_fire_dabeam, monster_fire_ionripper } from './attack.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import {
   DEFAULT_BULLET_HSPREAD,
@@ -386,6 +386,7 @@ function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem)
     laser.origin = start;
     laser.movedir = dir;
     sys.linkentity(laser);
+    dabeam_update(laser, false, sys);
   }, sys);
 }
 

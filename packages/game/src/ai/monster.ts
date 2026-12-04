@@ -7,9 +7,9 @@ import { M_CheckDodge, M_ProcessPain } from './monsterPain.js';
 
 /** HACKFLAG_ATTACK_PLAYER (rtest) */
 const HACKFLAG_ATTACK_PLAYER = 1;
-/** IT_ITEM_POWER_SCREEN, IT_ITEM_POWER_SHIELD: compared against monsterinfo.power_armor_type. */
-const POWER_SCREEN = 1;
-const POWER_SHIELD = 2;
+import { ItemId } from '../items/itemlist.js';
+const POWER_SCREEN = ItemId.IT_ITEM_POWER_SCREEN;
+const POWER_SHIELD = ItemId.IT_ITEM_POWER_SHIELD;
 import { getClipMask } from '../physics/pusher.js';
 import { AIFlags } from './constants.js';
 import { M_CatagorizePosition, M_CheckGround, M_WorldEffects } from './monsterStart.js';

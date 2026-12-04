@@ -313,6 +313,15 @@ export function flattenTree(
     return { first, count: nodeFaces.length };
   }
 
+  // Leaf 0 is a solid leaf that no node points at, as qbsp's BeginBSPFile makes it: the collision
+  // model (CM_LoadMap) refuses a map whose leaf 0 is not CONTENTS_SOLID
+  leafs.push({
+    contents: CONTENTS_SOLID, cluster: -1, area: 0, mins: [0, 0, 0], maxs: [0, 0, 0],
+    firstLeafFace: 0, numLeafFaces: 0, firstLeafBrush: 0, numLeafBrushes: 0,
+  });
+  leafFacesList.push([]);
+  leafBrushesList.push([]);
+
   // Recursive flattening
   // Returns node index (positive) or -(leaf index + 1) (negative)
   function walk(element: TreeElement): number {

@@ -641,7 +641,8 @@ export class SceneCheck {
     const idCount = rd.particles.length;
     const n = play.particles.length;
     if (Math.abs(idCount - n) > Math.max(8, 0.3 * Math.max(idCount, n))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
-    else if (idCount && n) {
+    // (the colour only once there are enough to average: each client draws its own rand() & 7 shade)
+    else if (idCount >= 16 && n >= 16) {
       const meanOf = (ps: readonly { color: number }[]) => {
         const sum = [0, 0, 0];
         for (const p of ps) paletteRgb(Math.trunc(p.color)).forEach((x, k) => (sum[k] += x));

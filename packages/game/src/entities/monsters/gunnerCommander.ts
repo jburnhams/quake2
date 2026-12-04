@@ -1,3 +1,4 @@
+import { ItemId } from '../../items/itemlist.js';
 import { M_walkmove } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
 import {
@@ -1003,8 +1004,8 @@ export function SP_monster_guncmdr(self: Entity, context: SpawnContext): void {
     self.monsterinfo.setskin = (s) => guncmdr_setskin(s, context.entities);
 
     // Power Armor
-    self.monsterinfo.power_armor_power = 200;
-    self.monsterinfo.power_armor_type = 1; // Power Shield
+    if (!('power_armor_power' in context.keyValues)) self.monsterinfo.power_armor_power = 200;
+    if (!('power_armor_type' in context.keyValues)) self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SHIELD;
 
     context.entities.linkentity(self);
 

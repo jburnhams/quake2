@@ -3,6 +3,7 @@
  * oracle/rerelease/host.cpp, and the TS game on the same map driven by the same scripted player,
  * each dumped tick by tick in the host's shape.
  */
+import { arenaBsp, arenaFile, isArena } from './arena';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -160,7 +161,7 @@ const suffix = (opts: RunOptions) => opts.tag ? `-${opts.tag}` : `${opts.deathma
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
-  const { file } = extractMap(`maps/${map}.bsp`, pakFor(map));
+  const file = isArena(map) ? arenaFile(map) : extractMap(`maps/${map}.bsp`, pakFor(map)).file;
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
   const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
@@ -324,7 +325,7 @@ export class TsGame {
     const buf = readFileSync(pakFor(map));
     const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     const events = () => this.events;
-    const host = new LocalHost({ readFile: (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch,
+    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch,
       entityString: (raw) => {
         let s = opts.nomonsters ? withoutMonsters(raw) : raw;
         if (opts.hunt) s = hunting(s);

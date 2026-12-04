@@ -38,6 +38,7 @@ import { GIB_METALLIC, throwGibs } from '../gibs.js';
 import {
   monster_fire_blaster,
   monster_fire_dabeam,
+  dabeam_update,
   monster_fire_hit,
 } from './attack.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -412,6 +413,7 @@ function guardian_fire_update(laser: Entity, context: EntitySystem): void {
     laser.origin = start;
     laser.movedir = dir;
     context.linkentity(laser);
+    dabeam_update(laser, false, context);
 }
 
 function guardian_laser_fire(self: Entity, context: EntitySystem): void {

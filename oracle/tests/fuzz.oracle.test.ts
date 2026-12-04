@@ -3,7 +3,8 @@
  * /play's effects against id's client, on seeded random play.
  *
  * 1. Repros: every shrunk case in fuzz-cases/ (one per bug the fuzzer found and was fixed) no longer
- *    shows the difference it was saved for (its `# key` line).
+ *    shows the difference it was saved for (its `# key` line). A monster's arena case (`arena-<monster>`,
+ *    a room built for it, see arena.ts) has `# key *`: it shows no difference but its `# allow` keys.
  * 2. The corpus: fuzz-corpus/ holds cases made once from fixed seeds (the inputs are made by playing
  *    the TS game, so a fix to the game would change freshly made ones). Each is replayed through both
  *    games and may show only the differences fuzz-baseline.json lists for it: a new kind of difference
@@ -38,10 +39,15 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
   for (const file of repros) {
     it(`no longer shows the difference repro ${file} was saved for`, () => {
       const path = join(CASES_DIR, file);
-      const key = readFileSync(path, 'utf8').split('\n').find((l) => l.startsWith('# key '))?.slice('# key '.length);
+      const lines = readFileSync(path, 'utf8').split('\n');
+      const key = lines.find((l) => l.startsWith('# key '))?.slice('# key '.length);
       expect(key, `${file} has no "# key" line`).toBeTruthy();
+      // `# key *` (a monster's arena case): no difference at all, but those `# allow` names
+      const allow = lines.find((l) => l.startsWith('# allow '))?.slice('# allow '.length).split(' ') ?? [];
       const fc = readCase(path);
-      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, everything).differences.filter((d) => d.key === key);
+      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, everything).differences.filter((d) =>
+        key === '*' ? !allow.includes(d.key) : d.key === key,
+      );
       expect(shown.map((d) => d.row)).toEqual([]);
     }, 300_000);
   }

@@ -246,7 +246,9 @@ describe('flattenTree', () => {
 
     // Root is node 0
     expect(result.nodes.length).toBe(1);
-    expect(result.leafs.length).toBe(2);
+    // leaf 0 is qbsp's solid leaf that no node points at; the tree's leafs follow it
+    expect(result.leafs.length).toBe(3);
+    expect(result.leafs[0]!.contents).toBe(CONTENTS_SOLID);
 
     const node = result.nodes[0];
     expect(node.planeIndex).toBe(1);
@@ -254,9 +256,9 @@ describe('flattenTree', () => {
     // leafA is index 0 -> encoded as -(0+1) = -1
     // leafB is index 1 -> encoded as -(1+1) = -2
     // Order depends on traversal. walk(root) calls walk(children[0]) then walk(children[1]).
-    // So leafA is index 0, leafB is index 1.
-    expect(node.children[0]).toBe(-1);
-    expect(node.children[1]).toBe(-2);
+    // So leafA is index 1, leafB is index 2.
+    expect(node.children[0]).toBe(-2);
+    expect(node.children[1]).toBe(-3);
 
     // Faces
     expect(node.numFaces).toBe(1);

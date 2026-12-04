@@ -354,6 +354,22 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   quad facing the view with the frame's origin on the entity, alpha tested at 1, blended below),
   `prepareModels` loads sprites and their frames' pictures, and the scene check compares each
   sprite's frame (`e->frame %= numframes`) and alpha. Baseline 307 rows to 305.
+- Monster arenas (2026-12-04). A monster the demo maps do not have could not be fuzzed, so a case
+  whose map is `arena-<monster>` (several joined by `+`) now plays in a room bsp-tools builds for it
+  (`tests/arena.ts`: the player at one end, the monsters facing him at the other), handed to both
+  games as `maps/<name>.bsp`. id's loader refused it (leaf 0 must be solid, as qbsp's BeginBSPFile
+  makes it), so bsp-tools' `flattenTree` now writes that leaf. An arena case has `# key *`: it
+  shows no difference but those on its `# allow` line. The first, `fuzz-cases/arena-brain.txt`,
+  found the brain wholly unlike m_brain.cpp (it threw on its first tentacle), so it is ported
+  whole: the eye lasers through xatrix's monster_fire_dabeam and dabeam_update (a beam entity
+  re-aimed each frame by its postthink, now piercing as pierce_trace does), the tongue, tentacles
+  and claws, and the chest's power screen. T_Damage had no power armor for monsters at all:
+  `combat/damage.ts` now ports CheckPowerArmor for both (the screen faces where the entity faces,
+  shows TE_SCREEN_SPARKS for screen and shield, lights up for 200 ms, and a monster's running out
+  plays misc/mon_power2.wav with TE_POWER_SPLASH), and `power_armor_type` holds item ids as the C's
+  does (a power screen was 1, which is not IT_ITEM_POWER_SCREEN). /play read a laser's whole skin
+  as its spark colour, where the wire sends a byte. The scene check compares particle colour only
+  with 16 or more alive, since each client shades its own with rand().
 - Open (each a key in the baseline): HUD stats; monster sight and turning drift on demo3 from a
   moved start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
   In /play: temp entity 57 (TE_BFG_ZAP), which id's 3.21 client cannot read. A blaster bolt that lives between two 10 Hz server frames
