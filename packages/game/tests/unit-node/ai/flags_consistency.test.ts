@@ -65,6 +65,7 @@ describe('AI Flags Consistency', () => {
     expect(EntityAiFlags.Stand).toBe(AiConstantsFlags.PursueTemp); // Aliased
     expect(EntityAiFlags.GoodGuy).toBe(AiConstantsFlags.GoodGuy);
     expect(EntityAiFlags.BrtMove).toBe(AiConstantsFlags.Brutal); // Aliased
-    expect(EntityAiFlags.DoNotCount).toBe(AiConstantsFlags.NoStep); // Aliased
+    // AI_DO_NOT_COUNT is its own bit (21): it was an alias of NoStep, so targets and medics' spawns set the wrong flag
+    expect(EntityAiFlags.DoNotCount).toBe(AiConstantsFlags.DoNotCount);
   });
 });

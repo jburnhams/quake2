@@ -10,6 +10,8 @@
  *    games and may show only the differences fuzz-baseline.json lists for it: a new kind of difference
  *    fails, and one that has gone (a fix) asks for the baseline to be cut. `FUZZ_UPDATE=1` rewrites
  *    the baseline (and `FUZZ_UPDATE=corpus` remakes the corpus first); say why in the commit.
+ *    The corpus has two kinds: `seed-N` plays the demo maps, `rand-N` plays a random map made from its seed
+ *    (arena.ts randomMapEntities: the map is fuzzed too, with random items, barrels, monsters and spawn keys).
  * 3. Fresh cases (`FUZZ_CASES=n`, from `FUZZ_SEED`, default the date): made and replayed now, each
  *    difference shrunk to a repro in oracle/build/fuzz/repros/ with a summary in summary.md. It reports
  *    and does not fail unless `FUZZ_STRICT=1`: until the port matches, every case differs somewhere.
@@ -19,7 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
-import { caseText, FUZZ_DIR, generateCase, readCase, runCase, shrinkCase, type FuzzCase } from './fuzz';
+import { caseText, FUZZ_DIR, FUZZ_MAPS, generateCase, readCase, runCase, shrinkCase, type FuzzCase } from './fuzz';
 import type { Difference } from './compare';
 
 const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
@@ -31,6 +33,14 @@ const BASELINE = join(__dirname, 'fuzz-baseline.json');
 /** The corpus: this many cases of this many ticks, from seeds 1, 2, ... on all three demo maps. */
 const CORPUS_CASES = 12;
 const CORPUS_TICKS = 600;
+/** And this many on random maps (named rand-1...), made from the seeds 101, 102, ... */
+const RAND_CASES = 8;
+const makeCorpus = (kind: 'seed' | 'rand') => {
+  for (let n = 1; n <= (kind === 'seed' ? CORPUS_CASES : RAND_CASES); n++) {
+    const fc = kind === 'seed' ? generateCase(n, { ticks: CORPUS_TICKS, commands: true }) : generateCase(100 + n, { ticks: CORPUS_TICKS, commands: true, maps: ['rand'] });
+    writeFileSync(join(CORPUS_DIR, `${kind}-${n}.txt`), caseText(fc));
+  }
+};
 
 const everything = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
 
@@ -52,16 +62,19 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
     }, 300_000);
   }
 
-  it.skipIf(!fullPak)(`replays the ${CORPUS_CASES}-case corpus with no difference the baseline does not list`, () => {
+  it.skipIf(!fullPak)(`replays the ${CORPUS_CASES + RAND_CASES}-case corpus with no difference the baseline does not list`, () => {
     if (process.env.FUZZ_UPDATE === 'corpus') {
       rmSync(CORPUS_DIR, { recursive: true, force: true });
       mkdirSync(CORPUS_DIR, { recursive: true });
-      for (let seed = 1; seed <= CORPUS_CASES; seed++) {
-        writeFileSync(join(CORPUS_DIR, `seed-${seed}.txt`), caseText(generateCase(seed, { ticks: CORPUS_TICKS, commands: true })));
-      }
+      makeCorpus('seed');
+      makeCorpus('rand');
+    } else if (process.env.FUZZ_UPDATE === 'rand') {
+      // only the random-map cases (the demo-map ones stay as they were made)
+      for (const f of readdirSync(CORPUS_DIR)) if (f.startsWith('rand-')) rmSync(join(CORPUS_DIR, f));
+      makeCorpus('rand');
     }
     const baseline: Record<string, string[]> = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
-    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt')).sort((a, b) => parseInt(a.slice(5)) - parseInt(b.slice(5)));
+    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const found: Record<string, string[]> = {};
     const fresh: string[] = [];
     const gone: string[] = [];
@@ -96,7 +109,8 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
     const cases: FuzzCase[] = [];
     for (let i = 0; i < freshCases; i++) {
       const seed = base + i;
-      const fc = generateCase(seed, { ticks, commands: true });
+      // the demo maps and random ones, about as often as each other
+      const fc = generateCase(seed, { ticks, commands: true, maps: [...FUZZ_MAPS, ...FUZZ_MAPS.map(() => 'rand')] });
       cases.push(fc);
       for (const d of runCase(fc, `fresh-${seed}`, everything).differences) {
         const k = byKey.get(d.key);

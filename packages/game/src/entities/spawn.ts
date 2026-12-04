@@ -62,13 +62,28 @@ function parseValue(type: FieldLookupEntry['type'], value: string): unknown {
     case 'vec3':
       return parseVec3(value);
     case 'string':
-      return value;
+      return edNewString(value);
     case 'entity':
     case 'callback':
       return undefined;
     default:
       return value;
   }
+}
+
+/**
+ * ED_NewString: a map's "\\n" is a newline. Any other backslash stays one and swallows the
+ * character after it (the loop steps past it), which id's code does and a map relies on only by luck.
+ */
+export function edNewString(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '\\' && i < value.length - 1) {
+      i++;
+      out += value[i] === 'n' ? '\n' : '\\';
+    } else out += value[i];
+  }
+  return out;
 }
 
 /** ED_LoadColor: "r g b [a]" (0..1 floats, or 0..255) packed as RGBA in an int32, else atoi. */

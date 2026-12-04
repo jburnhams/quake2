@@ -246,7 +246,7 @@ function berserk_jump_takeoff(self: Entity, sys: EntitySystem): void {
   self.velocity = { ...fscale(forward, fwd_speed), z: 450 };
   self.groundentity = null;
   self.monsterinfo.aiflags |= AIFlags.Ducked;
-  self.monsterinfo.attack_finished = sys.timeSeconds + 3;
+  self.monsterinfo.attack_finished = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
   self.touch = (e) => berserk_jump_touch(e, sys);
   berserk_high_gravity(self, sys);
 }

@@ -420,7 +420,8 @@ function fire_proboscis(self: Entity, start: Vec3, dir: Vec3, speed: number, sys
     if (mod === DamageMod.CRUSH) proboscis_reset(e, sys);
   };
   // the physics has moved the tip to the trace's end when it touches something
-  tip.touch = (e, other, plane) => proboscis_touch(e, other, { startsolid: false, endpos: { ...e.origin }, plane: plane ?? null }, sys);
+  tip.touch = (e, other, plane, _surf, _touching, trace) =>
+    proboscis_touch(e, other, { startsolid: trace?.startsolid ?? false, endpos: { ...(trace?.endpos ?? e.origin) }, plane: plane ?? null }, sys);
   tip.think = proboscis_think;
   tip.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame
   tip.svflags |= ServerFlags.Projectile;

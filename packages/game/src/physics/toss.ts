@@ -44,8 +44,8 @@ const WATER_FEET = 1;
 export function G_Impact(e1: Entity, trace: GameTraceResult, sys: EntitySystem): void {
   const e2 = (trace.ent as Entity | null) ?? sys.world;
   const surf = trace.surfaceFlags ? { name: '', flags: trace.surfaceFlags, value: 0 } : null;
-  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, trace.plane, surf, false);
-  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, trace.plane, surf, true);
+  if (e1.touch && (e1.solid !== Solid.Not || e1.flags & EntityFlags.AlwaysTouch)) e1.touch(e1, e2, trace.plane, surf, false, trace);
+  if (e2.touch && (e2.solid !== Solid.Not || e2.flags & EntityFlags.AlwaysTouch)) e2.touch(e2, e1, trace.plane, surf, true, trace);
 }
 
 /** SV_PushEntity: move the entity by push, clipped, touching what it hits and the triggers it ends in. */

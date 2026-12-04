@@ -87,9 +87,13 @@ function applyKnockback(
   dir: Vec3,
   knockback: number,
   dflags: number,
+  time: number,
 ): Vec3 {
+  // FL_ALIVE_KNOCKBACK_ONLY: a monster that has died is pushed only by the shot that killed it
+  const e = targ as unknown as Entity;
+  const aliveOnly = ((targ.flags ?? 0) & EntityFlags.AliveKnockbackOnly) !== 0 && (!e.deadflag || e.dead_time !== time);
   const hasNoKnockback =
-    hasAnyDamageFlag(dflags, DamageFlags.NO_KNOCKBACK) || ((targ.flags ?? 0) & EntityDamageFlags.NO_KNOCKBACK) !== 0;
+    hasAnyDamageFlag(dflags, DamageFlags.NO_KNOCKBACK) || ((targ.flags ?? 0) & EntityDamageFlags.NO_KNOCKBACK) !== 0 || aliveOnly;
   if (hasNoKnockback || knockback === 0) {
     return { x: 0, y: 0, z: 0 };
   }
@@ -336,13 +340,15 @@ export function T_Damage(
   const protectedByGod =
     !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION) && (((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 || invincible) && modifiedDamage > 0;
 
-  const knocked = applyKnockback(targ, attacker, dir, modifiedKnockback, dflags);
+  const knocked = applyKnockback(targ, attacker, dir, modifiedKnockback, dflags, time);
 
   // god mode and invulnerability take nothing, and count it all as saved by armor
   let take: number, psave: number, asave: number, remainingArmor: number | undefined;
   // SpawnDamage's temp entity for what struck something that does not bleed (and armor's saves)
   const teSparks = hasAnyDamageFlag(dflags, DamageFlags.BULLET) ? TempEntity.BULLET_SPARKS : TempEntity.SPARKS;
-  const spawnDamage = (type: TempEntity) => multicast?.(point, MulticastType.Pvs, ServerCommand.temp_entity, type, point, normal);
+  // gi.multicast: a caller that passes no sender (the oracle's scripted damage) sends through the game's own
+  const send = multicast ?? (sys ? (origin: Vec3, type: MulticastType, event: ServerCommand, ...args: unknown[]) => sys.multicast(origin, type, event, ...args) : undefined);
+  const spawnDamage = (type: TempEntity) => send?.(point, MulticastType.Pvs, ServerCommand.temp_entity, type, point, normal);
   const godMode = ((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 && !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION);
   if (godMode) spawnDamage(teSparks); // T_Damage: god mode saves it all, and shows where it struck
   if (protectedByGod) {

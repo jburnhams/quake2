@@ -20,6 +20,7 @@ import { compareRuns, type CompareOptions, type Difference } from './compare';
 import { SceneCheck } from './scene';
 import { displayDifferences } from './display';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
+import { prng, type Rng } from './prng';
 import { routeCommand, routeCommands } from './route';
 import { runRerelease, runTsGame, TsGame, type Run, type RunOptions } from './rgame';
 
@@ -37,33 +38,18 @@ export interface FuzzCase {
 }
 
 export interface GenerateOptions {
-  /** Maps to choose from (default: demo1, and demo2 and demo3 with the full demo pak). */
+  /** Maps to choose from (default: demo1, and demo2 and demo3 with the full demo pak); 'rand' is a random map made from the case's seed (arena.ts). */
   maps?: string[];
   ticks?: number;
   /** Send client commands (weapnext, use, give...). */
   commands?: boolean;
 }
 
+export { prng };
+
 export const FUZZ_MAPS = existsSync(FULL_PAK_PATH) ? ['demo1', 'demo2', 'demo3'] : ['demo1'];
 
-/** mulberry32: small, seeded, and the same in every JS engine. */
-export function prng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    next,
-    int: (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1)),
-    pick: <T>(xs: readonly T[]): T => xs[Math.floor(next() * xs.length)]!,
-    chance: (p: number) => next() < p,
-  };
-}
-type Rng = ReturnType<typeof prng>;
+
 
 const PLAYER_MINS = { x: -16, y: -16, z: -24 };
 const PLAYER_MAXS = { x: 16, y: 16, z: 32 };
@@ -142,7 +128,8 @@ function line(cmd: { buttons: number; pitch: number; yaw: number; forward: numbe
 /** Makes a case from a seed by playing the TS game (see the file comment). */
 export function generateCase(seed: number, opts: GenerateOptions = {}): FuzzCase {
   const rng = prng(seed);
-  const map = rng.pick(opts.maps ?? FUZZ_MAPS);
+  const picked = rng.pick(opts.maps ?? FUZZ_MAPS);
+  const map = picked === 'rand' ? `rand-${seed}` : picked;
   const ticks = opts.ticks ?? 600;
   const hunt = rng.chance(0.25);
   const god = hunt || rng.chance(0.15);
