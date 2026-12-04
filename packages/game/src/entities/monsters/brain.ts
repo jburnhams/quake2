@@ -1,682 +1,590 @@
+/**
+ * The brain, ported whole from the rerelease m_brain.cpp: stand and idle, walk and run, the two
+ * claw swings and the chest tentacle (which pulls the claw attack after it when it hits), the Xatrix
+ * tongue and the eye lasers, ducks, pains and the two deaths. The chest is a power screen that drops
+ * while it is open. Every move, frame function and random draw is the C's, in the C's order.
+ */
+import { MASK_PROJECTILE, ServerCommand, TempEntity, ZERO_VEC3, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
+import { AIFlags, RANGE_NEAR } from '../../ai/constants.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import { Vec3, normalizeVec3, subtractVec3, addVec3, scaleVec3, ZERO_VEC3, angleVectors, vectorToAngles, ServerCommand, TempEntity } from '@quake2ts/shared';
-import { DamageMod } from '../../combat/damageMods.js';
-import { EntitySystem } from '../system.js';
-import { T_Damage, Damageable } from '../../combat/damage.js';
+import { PredictAim } from '../../ai/rogue.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
-import { monster_fire_dabeam, monster_fire_hit } from './attack.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { ItemId } from '../../items/itemlist.js';
 import { MulticastType } from '../../imports.js';
-import { range, Range } from '../../ai/targeting.js';
-import { RANGE_NEAR } from '../../ai/constants.js';
+import { fAngleVectors, fadd, flength, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { dabeam_update, monster_fire_dabeam } from './attack.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  MELEE_DISTANCE,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_MonsterDodge,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  fire_hit,
+  monster_dead,
+  monster_duck_down,
+  monster_duck_hold,
+  monster_duck_up,
+  monster_footstep,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
-const MELEE_DISTANCE = 80;
+/** m_brain.h: the frames this file names. */
+const FRAME = {
+  walk101: 0, walk111: 10, attak101: 53, attak118: 70, attak201: 71, attak217: 87,
+  pain101: 88, pain121: 108, pain201: 109, pain208: 116, pain301: 117, pain306: 122,
+  death101: 123, death118: 140, death201: 141, death205: 145, duck01: 146, duck08: 153,
+  stand01: 162, stand30: 191, stand31: 192, stand60: 221,
+} as const;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const MODEL_SCALE = 1;
+
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const CHAN_BODY = 4;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+const SPAWNFLAG_BRAIN_NO_LASERS = 8;
+
+const f = Math.fround;
+
+const sound = {
+  chest_open: 'brain/brnatck1.wav',
+  tentacles_extend: 'brain/brnatck2.wav',
+  tentacles_retract: 'brain/brnatck3.wav',
+  death: 'brain/brndeth1.wav',
+  idle1: 'brain/brnidle1.wav',
+  idle2: 'brain/brnidle2.wav',
+  idle3: 'brain/brnlens1.wav',
+  pain1: 'brain/brnpain1.wav',
+  pain2: 'brain/brnpain2.wav',
+  sight: 'brain/brnsght1.wav',
+  search: 'brain/brnsrch1.wav',
+  melee1: 'brain/melee1.wav',
+  melee2: 'brain/melee2.wav',
+  melee3: 'brain/melee3.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null });
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`brain move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+
+const runEnd: Think = (s, sys) => brain_run(s, sys);
+
+function brain_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+function brain_search(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+//
+// STAND
+//
+
+const brain_move_stand = move(FRAME.stand01, FRAME.stand30, ofDists(ai_stand, new Array(30).fill(0)), null);
+
+function brain_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, brain_move_stand, sys);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
+//
+// IDLE
+//
+
+const brain_move_idle = move(FRAME.stand31, FRAME.stand60, ofDists(ai_stand, new Array(30).fill(0)), (s, sys) => brain_stand(s, sys));
+
+function brain_idle(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_AUTO, sound.idle3, 1, ATTN_IDLE, 0);
+  M_SetAnimation(self, brain_move_idle, sys);
 }
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
+//
+// WALK
+//
+
+const brain_move_walk1 = move(
+  FRAME.walk101,
+  FRAME.walk111,
+  ofDists(ai_walk, [7, 2, 3, 3, 1, 0, 0, 9, -4, -1, 2], { 3: monster_footstep, 9: monster_footstep }),
+  null,
+);
+
+function brain_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, brain_move_walk1, sys);
 }
 
-// Forward declarations
-let stand_move: MonsterMove;
-let idle_move: MonsterMove;
-let walk1_move: MonsterMove;
-let run_move: MonsterMove;
-let attack1_move: MonsterMove;
-let attack2_move: MonsterMove;
-let attack3_move: MonsterMove;
-let attack4_move: MonsterMove;
-let pain1_move: MonsterMove;
-let pain2_move: MonsterMove;
-let pain3_move: MonsterMove;
-let death1_move: MonsterMove;
-let death2_move: MonsterMove;
-let duck_move: MonsterMove;
+const brain_move_pain3 = move(FRAME.pain301, FRAME.pain306, ofDists(ai_move, [-2, 2, 1, 3, 0, -4]), runEnd);
+const brain_move_pain2 = move(FRAME.pain201, FRAME.pain208, ofDists(ai_move, [-2, 0, 0, 0, 0, 3, 1, -2]), runEnd);
+const brain_move_pain1 = move(
+  FRAME.pain101,
+  FRAME.pain121,
+  ofDists(ai_move, [-6, -2, -6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 1, 7, 0, 3, -1], { 2: monster_footstep, 19: monster_footstep }),
+  runEnd,
+);
 
-function brain_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
+const brain_move_duck = move(
+  FRAME.duck01,
+  FRAME.duck08,
+  [
+    fr(ai_move),
+    fr(ai_move, -2, (s, sys) => {
+      monster_duck_down(s, sys);
+      monster_footstep(s);
+    }),
+    fr(ai_move, 17, monster_duck_hold),
+    fr(ai_move, -3),
+    fr(ai_move, -1, monster_duck_up),
+    fr(ai_move, -5),
+    fr(ai_move, -6),
+    fr(ai_move, -6, monster_footstep),
+  ],
+  runEnd,
+);
+
+function brain_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 0 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
 }
 
-function brain_idle(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'brain/brnlens1.wav', 1, 0, 0); // ATTN_IDLE = 0 ? usually 2 or 3
-  self.monsterinfo.current_move = idle_move;
+const deadEnd: Think = (s, sys) => brain_dead(s, sys);
+
+const brain_move_death2 = move(
+  FRAME.death201,
+  FRAME.death205,
+  [fr(ai_move), fr(ai_move, 0, monster_footstep), fr(ai_move, 0, brain_shrink), fr(ai_move, 9), fr(ai_move)],
+  deadEnd,
+);
+
+const brain_move_death1 = move(
+  FRAME.death101,
+  FRAME.death118,
+  ofDists(ai_move, [0, 0, -2, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {
+    1: monster_footstep,
+    3: (s, sys) => {
+      brain_shrink(s, sys);
+      monster_footstep(s);
+    },
+    7: monster_footstep,
+    15: monster_footstep,
+  }),
+  deadEnd,
+);
+
+//
+// MELEE
+//
+
+function brain_swing_right(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, sound.melee1, 1, ATTN_NORM, 0);
 }
 
-function brain_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk1_move;
-}
-
-function brain_run(self: Entity): void {
-  self.monsterinfo.power_armor_type = 1; // POWER_ARMOR_SCREEN
-  if (self.monsterinfo.aiflags & 4) { // AI_STAND_GROUND
-    self.monsterinfo.current_move = stand_move;
-  } else {
-    self.monsterinfo.current_move = run_move;
-  }
-}
-
-// Melee actions
-function brain_swing_right(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'brain/melee1.wav', 1, 1, 0);
-}
-
-function brain_hit_right(self: Entity, context: any): void {
+function brain_hit_right(self: Entity, sys: EntitySystem): void {
   const aim = { x: MELEE_DISTANCE, y: self.maxs.x, z: 8 };
-  if (monster_fire_hit(self, aim, 15 + context.rng.irandom(5), 40, context)) {
-    context.engine.sound?.(self, 0, 'brain/melee3.wav', 1, 1, 0);
-  } else {
-    self.monsterinfo.melee_debounce_time = context.timeSeconds + 3.0;
-  }
+  if (fire_hit(self, aim, sys.rng.irandomRange(15, 20), 40, sys)) sys.sound(self, CHAN_WEAPON, sound.melee3, 1, ATTN_NORM, 0);
+  else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
 }
 
-function brain_swing_left(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'brain/melee2.wav', 1, 1, 0);
+function brain_swing_left(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, sound.melee2, 1, ATTN_NORM, 0);
 }
 
-function brain_hit_left(self: Entity, context: any): void {
+function brain_hit_left(self: Entity, sys: EntitySystem): void {
   const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: 8 };
-  if (monster_fire_hit(self, aim, 15 + context.rng.irandom(5), 40, context)) {
-    context.engine.sound?.(self, 0, 'brain/melee3.wav', 1, 1, 0);
-  } else {
-    self.monsterinfo.melee_debounce_time = context.timeSeconds + 3.0;
-  }
+  if (fire_hit(self, aim, sys.rng.irandomRange(15, 20), 40, sys)) sys.sound(self, CHAN_WEAPON, sound.melee3, 1, ATTN_NORM, 0);
+  else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
 }
 
-function brain_chest_open(self: Entity, context: any): void {
+const brain_move_attack1 = move(
+  FRAME.attak101,
+  FRAME.attak118,
+  ofDists(ai_charge, [8, 3, 5, 0, -3, 0, -5, -7, 0, 6, 1, 2, -3, 6, -1, -3, 2, -11], {
+    3: monster_footstep,
+    4: brain_swing_right,
+    7: brain_hit_right,
+    9: brain_swing_left,
+    11: brain_hit_left,
+    17: monster_footstep,
+  }),
+  runEnd,
+);
+
+function brain_chest_open(self: Entity, sys: EntitySystem): void {
   self.count = 0;
-  self.monsterinfo.power_armor_type = 0; // NONE
-  context.engine.sound?.(self, 0, 'brain/brnatck1.wav', 1, 1, 0);
+  self.monsterinfo.power_armor_type = ItemId.IT_NULL;
+  sys.sound(self, CHAN_BODY, sound.chest_open, 1, ATTN_NORM, 0);
 }
 
-function brain_tentacle_attack(self: Entity, context: any): void {
+function brain_tentacle_attack(self: Entity, sys: EntitySystem): void {
   const aim = { x: MELEE_DISTANCE, y: 0, z: 8 };
-  if (monster_fire_hit(self, aim, 10 + context.rng.irandom(5), -600, context)) {
-    self.count = 1;
-  } else {
-    self.monsterinfo.melee_debounce_time = context.timeSeconds + 3.0;
-  }
-  context.engine.sound?.(self, 0, 'brain/brnatck3.wav', 1, 1, 0);
+  if (fire_hit(self, aim, sys.rng.irandomRange(10, 15), -600, sys)) self.count = 1;
+  else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
+  sys.sound(self, CHAN_WEAPON, sound.tentacles_retract, 1, ATTN_NORM, 0);
 }
 
-function brain_chest_closed(self: Entity): void {
-  self.monsterinfo.power_armor_type = 1; // POWER_ARMOR_SCREEN
+function brain_chest_closed(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
   if (self.count) {
     self.count = 0;
-    self.monsterinfo.current_move = attack1_move;
+    M_SetAnimation(self, brain_move_attack1, sys);
   }
 }
 
-function brain_melee(self: Entity, context: EntitySystem): void {
-  if (context.rng.frandom() <= 0.5) {
-    self.monsterinfo.current_move = attack1_move;
-  } else {
-    self.monsterinfo.current_move = attack2_move;
-  }
+const brain_move_attack2 = move(
+  FRAME.attak201,
+  FRAME.attak217,
+  ofDists(ai_charge, [5, -4, -4, -3, 0, 0, 13, 0, 2, 0, -9, 0, 4, 3, 2, -3, -6], {
+    4: brain_chest_open,
+    6: brain_tentacle_attack,
+    10: brain_chest_closed,
+  }),
+  runEnd,
+);
+
+function brain_melee(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() <= f(0.5)) M_SetAnimation(self, brain_move_attack1, sys);
+  else M_SetAnimation(self, brain_move_attack2, sys);
 }
 
-// Tongue attack
-function brain_tounge_attack(self: Entity, context: EntitySystem): void {
-  if (!self.enemy) return;
+// RAFAEL
+function brain_tounge_attack_ok(start: Vec3, end: Vec3): boolean {
+  // check for max distance
+  const dir = fsub(start, end);
+  if (flength(dir) > 512) return false;
 
-  // Logic from m_brain.cpp
-  const f = angleVectors(self.angles).forward;
-  const start = { ...self.origin };
-  start.z += 24; // offset
+  // check for min/max pitch
+  const angles = fvectoangles(dir);
+  let pitch = angles.x;
+  if (pitch < -180) pitch = f(pitch + 360);
+  if (Math.abs(pitch) > 30) return false;
 
-  const end = { ...self.enemy.origin };
-
-  // Trace
-  const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, 0x1 | 0x2 | 0x40000000 | 0x20000000);
-  if (tr.ent !== self.enemy) return;
-
-  context.engine.sound?.(self, 0, 'brain/brnatck3.wav', 1, 1, 0);
-
-  context.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.PARASITE_ATTACK, self, start, end);
-
-  const dir = subtractVec3(start, end);
-  T_Damage(self.enemy as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, self.enemy.origin, ZERO_VEC3, 5, 0, 0, DamageMod.BRAINTENTACLE, context.timeSeconds, undefined, undefined, context);
-
-  // Pull enemy
-  self.origin = { ...self.origin, z: self.origin.z + 1 }; // hack to trigger physics?
-  const forward = angleVectors(self.angles).forward;
-  self.enemy.velocity = scaleVec3(forward, -1200);
-}
-
-// Laser Attack
-const brain_reye: Vec3[] = [
-    { x: 0.746700, y: 0.238370, z: 34.167690 },
-    { x: -1.076390, y: 0.238370, z: 33.386372 },
-    { x: -1.335500, y: 5.334300, z: 32.177170 },
-    { x: -0.175360, y: 8.846370, z: 30.635479 },
-    { x: -2.757590, y: 7.804610, z: 30.150860 },
-    { x: -5.575090, y: 5.152840, z: 30.056160 },
-    { x: -7.017550, y: 3.262470, z: 30.552521 },
-    { x: -7.915740, y: 0.638800, z: 33.176189 },
-    { x: -3.915390, y: 8.285730, z: 33.976349 },
-    { x: -0.913540, y: 10.933030, z: 34.141811 },
-    { x: -0.369900, y: 8.923900, z: 34.189079 }
-];
-
-const brain_leye: Vec3[] = [
-    { x: -3.364710, y: 0.327750, z: 33.938381 },
-    { x: -5.140450, y: 0.493480, z: 32.659851 },
-    { x: -5.341980, y: 5.646980, z: 31.277901 },
-    { x: -4.134480, y: 9.277440, z: 29.925621 },
-    { x: -6.598340, y: 6.815090, z: 29.322620 },
-    { x: -8.610840, y: 2.529650, z: 29.251591 },
-    { x: -9.231360, y: 0.093280, z: 29.747959 },
-    { x: -11.004110, y: 1.936930, z: 32.395260 },
-    { x: -7.878310, y: 7.648190, z: 33.148151 },
-    { x: -4.947370, y: 11.430050, z: 33.313610 },
-    { x: -4.332820, y: 9.444570, z: 33.526340 }
-];
-
-function brain_right_eye_laser_update(beam: Entity, context: EntitySystem): void {
-    const self = beam.owner;
-    if (!self || !self.inUse || !self.enemy) return;
-
-    const { forward, right, up } = angleVectors(self.angles);
-
-    // Frame offset
-    let frameIdx = self.frame - 0; // FRAME_walk101 is 0
-    if (frameIdx < 0 || frameIdx >= brain_reye.length) frameIdx = 0;
-
-    const offset = brain_reye[frameIdx];
-
-    let start = addVec3(self.origin, scaleVec3(right, offset.x));
-    start = addVec3(start, scaleVec3(forward, offset.y));
-    start = addVec3(start, scaleVec3(up, offset.z));
-
-    // Target prediction logic omitted for brevity, just aim at enemy
-    const dir = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    beam.origin = start;
-    beam.movedir = dir;
-    context.linkentity(beam);
-}
-
-function brain_left_eye_laser_update(beam: Entity, context: EntitySystem): void {
-    const self = beam.owner;
-    if (!self || !self.inUse || !self.enemy) return;
-
-    const { forward, right, up } = angleVectors(self.angles);
-
-    // Frame offset
-    let frameIdx = self.frame - 0; // FRAME_walk101 is 0
-    if (frameIdx < 0 || frameIdx >= brain_leye.length) frameIdx = 0;
-
-    const offset = brain_leye[frameIdx];
-
-    let start = addVec3(self.origin, scaleVec3(right, offset.x));
-    start = addVec3(start, scaleVec3(forward, offset.y));
-    start = addVec3(start, scaleVec3(up, offset.z));
-
-    const dir = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    beam.origin = start;
-    beam.movedir = dir;
-    context.linkentity(beam);
-}
-
-function brain_laserbeam(self: Entity, context: EntitySystem): void {
-    monster_fire_dabeam(self, 1, false, brain_right_eye_laser_update, context);
-    monster_fire_dabeam(self, 1, true, brain_left_eye_laser_update, context);
-}
-
-function brain_laserbeam_reattack(self: Entity, context: EntitySystem): void {
-    if (context.rng.frandom() < 0.5) {
-       // if visible and alive, restart attack4 sequence (set frame to walk101 which is start of attack4)
-       if (self.enemy && self.enemy.health > 0) {
-           self.frame = 0; // FRAME_walk101
-       }
-    }
-}
-
-
-function brain_attack(self: Entity, context: EntitySystem): void {
-    const r = range(self, self.enemy!);
-    if (r <= RANGE_NEAR) {
-        if (context.rng.frandom() < 0.5) {
-            self.monsterinfo.current_move = attack3_move;
-        } else {
-             // Check spawnflag for no lasers?
-             self.monsterinfo.current_move = attack4_move;
-        }
-    } else {
-        self.monsterinfo.current_move = attack4_move;
-    }
-}
-
-
-function brain_sight(self: Entity, other: Entity): void {
-  // context.entities.sound?.(self, 2, 'brain/brnsght1.wav', 1, 1, 0); // Need context access or pass it
-}
-
-// Duck/Dodge
-function brain_duck_down(self: Entity): boolean {
-  if (self.monsterinfo.aiflags & 16) return true; // AI_DUCKED
-  self.monsterinfo.aiflags |= 16;
-  // self.maxs.z -= 32;
-  // gi.linkentity(self);
   return true;
 }
 
-function brain_duck_hold(self: Entity): void {
-}
+function brain_tounge_attack(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy!;
+  const { forward: fwd, right } = fAngleVectors(self.angles);
+  const offset = { x: 24, y: 0, z: 16 };
+  const start = M_ProjectFlashSource(self, offset, fwd, right);
 
-function brain_duck_up(self: Entity): void {
-  self.monsterinfo.aiflags &= ~16;
-  // self.maxs.z += 32;
-  // gi.linkentity(self);
-}
-
-function brain_dodge(self: Entity, attacker: Entity, eta: number, context: EntitySystem): void {
-  if (context.rng.frandom() > 0.25) return;
-  if (!self.enemy) self.enemy = attacker;
-  self.monsterinfo.pausetime = context.timeSeconds + eta + 0.5;
-  self.monsterinfo.current_move = duck_move;
-}
-
-
-// Frames
-
-// STAND
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0
-}));
-stand_move = {
-  firstframe: 162,
-  lastframe: 191,
-  frames: stand_frames,
-  endfunc: brain_stand
-};
-
-// IDLE
-const idle_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0
-}));
-idle_move = {
-  firstframe: 192,
-  lastframe: 221,
-  frames: idle_frames,
-  endfunc: brain_stand
-};
-
-// WALK1
-const walk1_frames: MonsterFrame[] = [
-  { ai: monster_ai_walk, dist: 7 },
-  { ai: monster_ai_walk, dist: 2 },
-  { ai: monster_ai_walk, dist: 3 },
-  { ai: monster_ai_walk, dist: 3 },
-  { ai: monster_ai_walk, dist: 1 },
-  { ai: monster_ai_walk, dist: 0 },
-  { ai: monster_ai_walk, dist: 0 },
-  { ai: monster_ai_walk, dist: 9 },
-  { ai: monster_ai_walk, dist: -4 },
-  { ai: monster_ai_walk, dist: -1 },
-  { ai: monster_ai_walk, dist: 2 },
-];
-walk1_move = {
-  firstframe: 0,
-  lastframe: 10,
-  frames: walk1_frames,
-  endfunc: null // Loops
-};
-
-// RUN
-const run_frames: MonsterFrame[] = [
-  { ai: monster_ai_run, dist: 9 },
-  { ai: monster_ai_run, dist: 2 },
-  { ai: monster_ai_run, dist: 3 },
-  { ai: monster_ai_run, dist: 3 },
-  { ai: monster_ai_run, dist: 1 },
-  { ai: monster_ai_run, dist: 0 },
-  { ai: monster_ai_run, dist: 0 },
-  { ai: monster_ai_run, dist: 10 },
-  { ai: monster_ai_run, dist: -4 },
-  { ai: monster_ai_run, dist: -1 },
-  { ai: monster_ai_run, dist: 2 },
-];
-run_move = {
-  firstframe: 0,
-  lastframe: 10,
-  frames: run_frames,
-  endfunc: null // Loops
-};
-
-// ATTACK1
-const attack1_frames: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 8 },
-  { ai: monster_ai_charge, dist: 3 },
-  { ai: monster_ai_charge, dist: 5 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: -3, think: brain_swing_right },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: -5 },
-  { ai: monster_ai_charge, dist: -7, think: brain_hit_right },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 6, think: brain_swing_left },
-  { ai: monster_ai_charge, dist: 1 },
-  { ai: monster_ai_charge, dist: 2, think: brain_hit_left },
-  { ai: monster_ai_charge, dist: -3 },
-  { ai: monster_ai_charge, dist: 6 },
-  { ai: monster_ai_charge, dist: -1 },
-  { ai: monster_ai_charge, dist: -3 },
-  { ai: monster_ai_charge, dist: 2 },
-  { ai: monster_ai_charge, dist: -11 },
-];
-attack1_move = {
-  firstframe: 53,
-  lastframe: 70,
-  frames: attack1_frames,
-  endfunc: brain_run
-};
-
-// ATTACK2
-const attack2_frames: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 5 },
-  { ai: monster_ai_charge, dist: -4 },
-  { ai: monster_ai_charge, dist: -4 },
-  { ai: monster_ai_charge, dist: -3 },
-  { ai: monster_ai_charge, dist: 0, think: brain_chest_open },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 13, think: brain_tentacle_attack },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 2 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: -9, think: brain_chest_closed },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 4 },
-  { ai: monster_ai_charge, dist: 3 },
-  { ai: monster_ai_charge, dist: 2 },
-  { ai: monster_ai_charge, dist: -3 },
-  { ai: monster_ai_charge, dist: -6 },
-];
-attack2_move = {
-  firstframe: 71,
-  lastframe: 87,
-  frames: attack2_frames,
-  endfunc: brain_run
-};
-
-// ATTACK3 (Tongue)
-const attack3_frames: MonsterFrame[] = [
-    { ai: monster_ai_charge, dist: 5 },
-    { ai: monster_ai_charge, dist: -4 },
-    { ai: monster_ai_charge, dist: -4 },
-    { ai: monster_ai_charge, dist: -3 },
-    { ai: monster_ai_charge, dist: 0, think: brain_chest_open },
-    { ai: monster_ai_charge, dist: 0, think: brain_tounge_attack },
-    { ai: monster_ai_charge, dist: 13 },
-    { ai: monster_ai_charge, dist: 0, think: brain_tentacle_attack },
-    { ai: monster_ai_charge, dist: 2 },
-    { ai: monster_ai_charge, dist: 0, think: brain_tounge_attack },
-    { ai: monster_ai_charge, dist: -9, think: brain_chest_closed },
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 4 },
-    { ai: monster_ai_charge, dist: 3 },
-    { ai: monster_ai_charge, dist: 2 },
-    { ai: monster_ai_charge, dist: -3 },
-    { ai: monster_ai_charge, dist: -6 },
-];
-attack3_move = { firstframe: 71, lastframe: 87, frames: attack3_frames, endfunc: brain_run };
-
-// ATTACK4 (Lasers)
-const attack4_frames: MonsterFrame[] = [
-    { ai: monster_ai_charge, dist: 9, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 2, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 3, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 3, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 1, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 0, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 0, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 10, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: -4, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: -1, think: brain_laserbeam },
-    { ai: monster_ai_charge, dist: 2, think: brain_laserbeam_reattack },
-];
-attack4_move = { firstframe: 0, lastframe: 10, frames: attack4_frames, endfunc: brain_run };
-
-
-// PAIN
-const pain1_frames: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: -6 },
-  { ai: monster_ai_move, dist: -2 },
-  { ai: monster_ai_move, dist: -6 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 2 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 2 },
-  { ai: monster_ai_move, dist: 1 },
-  { ai: monster_ai_move, dist: 7 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 3 },
-  { ai: monster_ai_move, dist: -1 },
-];
-pain1_move = {
-  firstframe: 88,
-  lastframe: 108,
-  frames: pain1_frames,
-  endfunc: brain_run
-};
-
-const pain2_frames: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: -2 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 3 },
-  { ai: monster_ai_move, dist: 1 },
-  { ai: monster_ai_move, dist: -2 },
-];
-pain2_move = {
-  firstframe: 109,
-  lastframe: 116,
-  frames: pain2_frames,
-  endfunc: brain_run
-};
-
-const pain3_frames: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: -2 },
-  { ai: monster_ai_move, dist: 2 },
-  { ai: monster_ai_move, dist: 1 },
-  { ai: monster_ai_move, dist: 3 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: -4 },
-];
-pain3_move = {
-  firstframe: 117,
-  lastframe: 122,
-  frames: pain3_frames,
-  endfunc: brain_run
-};
-
-// DEATH
-const death1_frames: MonsterFrame[] = Array.from({ length: 18 }, () => ({
-  ai: monster_ai_move,
-  dist: 0
-}));
-death1_move = {
-  firstframe: 123,
-  lastframe: 140,
-  frames: death1_frames,
-  endfunc: brain_dead
-};
-
-const death2_frames: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: 9 },
-  { ai: monster_ai_move, dist: 0 },
-];
-death2_move = {
-  firstframe: 141,
-  lastframe: 145,
-  frames: death2_frames,
-  endfunc: brain_dead
-};
-
-// DUCK
-const duck_frames: MonsterFrame[] = [
-  { ai: monster_ai_move, dist: 0 },
-  { ai: monster_ai_move, dist: -2, think: brain_duck_down },
-  { ai: monster_ai_move, dist: 17, think: brain_duck_hold },
-  { ai: monster_ai_move, dist: -3 },
-  { ai: monster_ai_move, dist: -1, think: brain_duck_up },
-  { ai: monster_ai_move, dist: -5 },
-  { ai: monster_ai_move, dist: -6 },
-  { ai: monster_ai_move, dist: -6 },
-];
-duck_move = {
-  firstframe: 146,
-  lastframe: 153,
-  frames: duck_frames,
-  endfunc: brain_run
-};
-
-function brain_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-  if (self.health < (self.max_health / 2)) {
-    self.skin = 1;
+  let end: Vec3 = { ...enemy.origin };
+  if (!brain_tounge_attack_ok(start, end)) {
+    end = { ...end, z: f(enemy.origin.z + enemy.maxs.z - 8) };
+    if (!brain_tounge_attack_ok(start, end)) {
+      end = { ...end, z: f(enemy.origin.z + enemy.mins.z + 8) };
+      if (!brain_tounge_attack_ok(start, end)) return;
+    }
   }
+  end = { ...enemy.origin };
 
-  if (context.timeSeconds < (self.pain_debounce_time || 0)) {
+  const tr = sys.trace(start, null, null, end, self, MASK_PROJECTILE);
+  if (tr.ent !== enemy) return;
+
+  const damage = 5;
+  sys.sound(self, CHAN_WEAPON, sound.tentacles_retract, 1, ATTN_NORM, 0);
+
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.PARASITE_ATTACK, self, start, end);
+
+  const dir = fsub(start, end);
+  T_Damage(
+    enemy as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, enemy.origin, ZERO_VEC3,
+    damage, 0, DamageFlags.NO_KNOCKBACK, DamageMod.BRAINTENTACLE, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+  );
+
+  // pull the enemy in
+  self.origin = { ...self.origin, z: f(self.origin.z + 1) };
+  const { forward } = fAngleVectors(self.angles);
+  enemy.velocity = fscale(forward, -1200);
+}
+
+// Brian right eye center
+const brain_reye: Vec3[] = [
+  { x: 0.7467, y: 0.23837, z: 34.16769 },
+  { x: -1.07639, y: 0.23837, z: 33.386372 },
+  { x: -1.3355, y: 5.3343, z: 32.17717 },
+  { x: -0.17536, y: 8.84637, z: 30.635479 },
+  { x: -2.75759, y: 7.80461, z: 30.15086 },
+  { x: -5.57509, y: 5.15284, z: 30.05616 },
+  { x: -7.01755, y: 3.26247, z: 30.552521 },
+  { x: -7.91574, y: 0.6388, z: 33.176189 },
+  { x: -3.91539, y: 8.28573, z: 33.976349 },
+  { x: -0.91354, y: 10.93303, z: 34.141811 },
+  { x: -0.3699, y: 8.9239, z: 34.189079 },
+].map((v) => ({ x: f(v.x), y: f(v.y), z: f(v.z) }));
+
+// Brain left eye center
+const brain_leye: Vec3[] = [
+  { x: -3.36471, y: 0.32775, z: 33.938381 },
+  { x: -5.14045, y: 0.49348, z: 32.659851 },
+  { x: -5.34198, y: 5.64698, z: 31.277901 },
+  { x: -4.13448, y: 9.27744, z: 29.925621 },
+  { x: -6.59834, y: 6.81509, z: 29.32262 },
+  { x: -8.61084, y: 2.52965, z: 29.251591 },
+  { x: -9.23136, y: 0.09328, z: 29.747959 },
+  { x: -11.00411, y: 1.93693, z: 32.39526 },
+  { x: -7.87831, y: 7.64819, z: 33.148151 },
+  { x: -4.94737, y: 11.43005, z: 33.31361 },
+  { x: -4.33282, y: 9.44457, z: 33.52634 },
+].map((v) => ({ x: f(v.x), y: f(v.y), z: f(v.z) }));
+
+/**
+ * The eye's place on this frame. The C indexes its table by s.frame - FRAME_walk101 without a check,
+ * so a beam still alive after a pain or duck reads past the table; that is undefined in C, and here
+ * it is the origin's height.
+ */
+function eye_start(self: Entity, table: Vec3[]): Vec3 {
+  const eye = table[self.frame - FRAME.walk101] ?? ZERO_VEC3;
+  const { forward, right, up } = fAngleVectors(self.angles);
+  let start = fadd(self.origin, fscale(right, eye.x));
+  start = fadd(start, fscale(forward, eye.y));
+  start = fadd(start, fscale(up, eye.z));
+  return start;
+}
+
+function brain_eye_laser_update(laser: Entity, table: Vec3[], update: boolean, sys: EntitySystem): void {
+  const self = laser.owner!;
+  const start = eye_start(self, table);
+  const offset = sys.rng.frandomRange(0.1, 0.2);
+  const dir = self.enemy ? PredictAim(sys, self, self.enemy, start, 0, false, offset).aimdir : { ...laser.movedir };
+  laser.origin = start;
+  laser.movedir = dir;
+  sys.linkentity(laser);
+  // only the left eye's update traces the beam again; the right's keeps last trace's end
+  if (update) dabeam_update(laser, false, sys);
+}
+
+function brain_right_eye_laser_update(laser: Entity, sys: EntitySystem): void {
+  brain_eye_laser_update(laser, brain_reye, false, sys);
+}
+
+function brain_left_eye_laser_update(laser: Entity, sys: EntitySystem): void {
+  brain_eye_laser_update(laser, brain_leye, true, sys);
+}
+
+function brain_laserbeam(self: Entity, sys: EntitySystem): void {
+  // dis is my right eye
+  monster_fire_dabeam(self, 1, false, brain_right_eye_laser_update, sys);
+  // dis is me left eye
+  monster_fire_dabeam(self, 1, true, brain_left_eye_laser_update, sys);
+}
+
+function brain_laserbeam_reattack(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < f(0.5))
+    if (visible(self, self.enemy!, sys))
+      if (self.enemy!.health > 0) self.frame = FRAME.walk101;
+}
+
+const brain_move_attack3 = move(
+  FRAME.attak201,
+  FRAME.attak217,
+  ofDists(ai_charge, [5, -4, -4, -3, 0, 0, 13, 0, 2, 0, -9, 0, 4, 3, 2, -3, -6], {
+    4: brain_chest_open,
+    5: brain_tounge_attack,
+    7: brain_tentacle_attack,
+    9: brain_tounge_attack,
+    10: brain_chest_closed,
+  }),
+  runEnd,
+);
+
+const brain_move_attack4 = move(
+  FRAME.walk101,
+  FRAME.walk111,
+  [
+    ...[9, 2, 3, 3, 1, 0, 0, 10, -4, -1].map((d) => fr(ai_charge, d, brain_laserbeam)),
+    fr(ai_charge, 2, brain_laserbeam_reattack),
+  ],
+  runEnd,
+);
+
+// RAFAEL
+function brain_attack(self: Entity, sys: EntitySystem): void {
+  const r = range_to(self, self.enemy!);
+  if (r <= RANGE_NEAR) {
+    if (sys.rng.frandom() < f(0.5)) M_SetAnimation(self, brain_move_attack3, sys);
+    else if (!(self.spawnflags & SPAWNFLAG_BRAIN_NO_LASERS)) M_SetAnimation(self, brain_move_attack4, sys);
+  } else if (!(self.spawnflags & SPAWNFLAG_BRAIN_NO_LASERS)) M_SetAnimation(self, brain_move_attack4, sys);
+}
+
+//
+// RUN
+//
+
+const brain_move_run = move(FRAME.walk101, FRAME.walk111, ofDists(ai_run, [9, 2, 3, 3, 1, 0, 0, 10, -4, -1, 2]), null);
+
+function brain_run(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, brain_move_stand, sys);
+  else M_SetAnimation(self, brain_move_run, sys);
+}
+
+function brain_pain(self: Entity, _other: Entity | null, _kick: number, _damage: number, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  const r = sys.rng.frandom();
+
+  if (r < f(0.33)) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+  else if (r < f(0.66)) sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+  else sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  if (r < f(0.33)) M_SetAnimation(self, brain_move_pain1, sys);
+  else if (r < f(0.66)) M_SetAnimation(self, brain_move_pain2, sys);
+  else M_SetAnimation(self, brain_move_pain3, sys);
+
+  // PMM - clear duck flag
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+}
+
+function brain_setskin(self: Entity): void {
+  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+}
+
+function brain_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  monster_dead(self, sys);
+}
+
+function brain_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+  self.effects = 0;
+  self.monsterinfo.power_armor_type = ItemId.IT_NULL;
+
+  // check for gib
+  if (M_CheckGib(self, mod)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+
+    self.skin = Math.trunc(self.skin / 2);
+
+    if (self.beam) {
+      sys.free(self.beam);
+      self.beam = null;
+    }
+    if (self.beam2) {
+      sys.free(self.beam2);
+      self.beam2 = null;
+    }
+
+    ThrowGibs(
+      self,
+      damage,
+      [
+        { count: 1, name: 'models/objects/gibs/bone/tris.md2' },
+        { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { count: 2, name: 'models/monsters/brain/gibs/arm.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/brain/gibs/boot.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/brain/gibs/pelvis.md2', type: GIB_SKINNED },
+        { name: 'models/monsters/brain/gibs/chest.md2', type: GIB_SKINNED },
+        { count: 2, name: 'models/monsters/brain/gibs/door.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/brain/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+      ],
+      sys,
+    );
+    self.deadflag = DeadFlag.Dead;
     return;
   }
 
-  self.pain_debounce_time = context.timeSeconds + 3;
+  if (self.deadflag) return;
 
-  const r = context.rng.frandom();
-  if (r < 0.33) {
-    context.engine.sound?.(self, 0, 'brain/brnpain1.wav', 1, 1, 0);
-    self.monsterinfo.current_move = pain1_move;
-  } else if (r < 0.66) {
-    context.engine.sound?.(self, 0, 'brain/brnpain2.wav', 1, 1, 0);
-    self.monsterinfo.current_move = pain2_move;
-  } else {
-    context.engine.sound?.(self, 0, 'brain/brnpain1.wav', 1, 1, 0);
-    self.monsterinfo.current_move = pain3_move;
-  }
+  // regular death
+  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+  if (sys.rng.frandom() <= f(0.5)) M_SetAnimation(self, brain_move_death1, sys);
+  else M_SetAnimation(self, brain_move_death2, sys);
 }
 
-function brain_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: any): void {
-  self.monsterinfo.power_armor_type = 0; // NONE
+function brain_duck(self: Entity, _eta: number, sys: EntitySystem): boolean {
+  M_SetAnimation(self, brain_move_duck, sys);
+  return true;
+}
 
-  if (self.health <= -150) { // gib_health
-    context.engine.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-    throwGibs(context.entities, self.origin, damage);
+function BrainPrecache(sys: EntitySystem): void {
+  for (const name of Object.values(sound)) sys.soundIndex(name);
+}
+
+/*QUAKED monster_brain (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight */
+export function SP_monster_brain(self: Entity, context: SpawnContext): void {
+  if (!M_AllowSpawn(self, context.entities)) {
     context.entities.free(self);
     return;
   }
+  const sys = context.entities;
+  BrainPrecache(sys);
 
-  if (self.deadflag === DeadFlag.Dead) return;
-
-  context.engine.sound?.(self, 0, 'brain/brndeth1.wav', 1, 1, 0);
-  self.deadflag = DeadFlag.Dead;
-  self.takedamage = true;
-
-  if (context.rng.frandom() <= 0.5) {
-    self.monsterinfo.current_move = death1_move;
-  } else {
-    self.monsterinfo.current_move = death2_move;
-  }
-}
-
-function brain_dead(self: Entity): void {
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: -8 };
-  self.movetype = MoveType.Toss;
-  self.nextthink = -1;
-  // linkentity handled by system
-}
-
-export function SP_monster_brain(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_brain';
-  self.model = 'models/monsters/brain/tris.md2';
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 32 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
+  self.model = 'models/monsters/brain/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+
+  sys.modelIndex('models/monsters/brain/gibs/arm.md2');
+  sys.modelIndex('models/monsters/brain/gibs/boot.md2');
+  sys.modelIndex('models/monsters/brain/gibs/chest.md2');
+  sys.modelIndex('models/monsters/brain/gibs/door.md2');
+  sys.modelIndex('models/monsters/brain/gibs/head.md2');
+  sys.modelIndex('models/monsters/brain/gibs/pelvis.md2');
+
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: 32 };
+
   self.health = 300 * context.health_multiplier;
-  self.max_health = self.health;
+  self.gib_health = -150;
   self.mass = 400;
-  self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => brain_pain(ent, other, kick, dmg, context.entities);
-  self.die = (ent, infl, att, dmg, pt) => brain_die(ent, infl, att, dmg, pt, context.entities);
+  self.pain = (s, other, kick, damage, mod) => brain_pain(s, other, kick, damage, mod, sys);
+  self.die = (s, inflictor, attacker, damage, point, mod) => brain_die(s, inflictor, attacker, damage, point, mod, sys);
 
-  self.monsterinfo.stand = brain_stand;
-  self.monsterinfo.walk = brain_walk;
-  self.monsterinfo.run = brain_run;
-  self.monsterinfo.dodge = (ent, attacker, eta) => brain_dodge(ent, attacker, eta, context.entities);
-  self.monsterinfo.duck = brain_duck_down; // Approximate interface
-  self.monsterinfo.unduck = brain_duck_up;
-  self.monsterinfo.attack = (ent) => brain_attack(ent, context.entities);
-  self.monsterinfo.melee = (ent) => brain_melee(ent, context.entities);
-  self.monsterinfo.sight = (s, o) => {
-      context.entities.sound?.(s, 2, 'brain/brnsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.search = (s) => {
-    if (context.entities.rng.frandom() < 0.5) {
-      context.entities.sound?.(s, 2, 'brain/brnidle2.wav', 1, 1, 0);
-    } else {
-      context.entities.sound?.(s, 2, 'brain/brnsrch1.wav', 1, 1, 0);
-    }
-  };
-  self.monsterinfo.idle = (s) => brain_idle(s, context.entities);
+  const mi = self.monsterinfo;
+  mi.stand = (s) => brain_stand(s, sys);
+  mi.walk = (s) => brain_walk(s, sys);
+  mi.run = (s) => brain_run(s, sys);
+  // PMM
+  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+  mi.duck = (s, eta) => brain_duck(s, eta, sys);
+  mi.unduck = (s) => monster_duck_up(s, sys);
+  // pmm
+  // RAFAEL
+  mi.attack = (s) => brain_attack(s, sys);
+  // RAFAEL
+  mi.melee = (s) => brain_melee(s, sys);
+  mi.sight = (s, other) => brain_sight(s, other, sys);
+  mi.search = (s) => brain_search(s, sys);
+  mi.idle = (s) => brain_idle(s, sys);
+  mi.setskin = brain_setskin;
 
-  self.monsterinfo.power_armor_type = 1; // POWER_ARMOR_SCREEN
-  self.monsterinfo.power_armor_power = 100;
+  if (!('power_armor_type' in context.keyValues)) mi.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
+  if (!('power_armor_power' in context.keyValues)) mi.power_armor_power = 100;
 
-  walkmonster_start(self, context.entities);
+  sys.linkentity(self);
 
-  brain_stand(self);
+  M_SetAnimation(self, brain_move_stand, sys);
+  mi.scale = MODEL_SCALE;
+
+  walkmonster_start(self, sys);
 }
 
 export function registerBrainSpawns(registry: SpawnRegistry): void {

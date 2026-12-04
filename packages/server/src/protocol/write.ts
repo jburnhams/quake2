@@ -244,7 +244,8 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.SPLASH:
         case TempEntity.POWER_SPLASH:
         case TempEntity.WIDOWSPLASH:
-            return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: args[0] as number, color: (args[3] as number) || 0 };
+            // count and colour are bytes on the wire (a laser passes its whole skinnum, 0xf2f2f0f0)
+            return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: (args[0] as number) & 0xff, color: ((args[3] as number) || 0) & 0xff };
         case TempEntity.PARASITE_ATTACK:
         case TempEntity.MEDIC_CABLE_ATTACK:
             return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: (args[0] as Entity | undefined)?.index ?? 0 };

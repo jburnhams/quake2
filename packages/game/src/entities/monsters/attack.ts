@@ -6,6 +6,10 @@ import { DamageMod } from '../../combat/damageMods.js';
 import type { EntitySystem } from '../system.js';
 import { createBlasterBolt, createGrenade, createRocket, createBfgBall, createIonRipper, createBlueBlaster, createFlechette, createHeatSeekingMissile } from '../projectiles.js';
 import { MulticastType } from '../../imports.js';
+import { PierceArgs, pierce_trace } from '../../combat/lead.js';
+import { EntityFlags } from '../enums.js';
+import { AIFlags } from '../../ai/constants.js';
+import { RenderFx } from '@quake2ts/shared';
 
 function getDamageScale(skill: number): number {
   if (skill >= 3) return 1.5;
@@ -287,129 +291,104 @@ export function monster_fire_heat(
   createHeatSeekingMissile(context, self, start, dir, adjustDamage(self, damage, context), speed, flashtype, turn_fraction);
 }
 
-// Laser Beam Logic
-function dabeam_update(self: Entity, context: EntitySystem): void {
+// RAFAEL: the "dabeam" eye and arm lasers (xatrix g_xatrix_monster.cpp), a beam entity re-aimed
+// every frame by its owner's update function (its postthink) and freed when the owner stops firing.
+class DabeamPierce extends PierceArgs {
+  constructor(
+    sys: EntitySystem,
+    readonly self: Entity,
+    readonly damage: boolean,
+  ) {
+    super(sys);
+  }
+
+  hit(): boolean {
+    const self = this.self;
+    const tr = this.tr;
+    const ent = tr.ent!;
+    if (this.damage) {
+      // hurt it if we can
+      if (self.dmg > 0 && ent.takedamage && !(ent.flags & EntityFlags.ImmuneLaser) && ent !== self.owner)
+        T_Damage(
+          ent as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, self.movedir, tr.endpos, ZERO_VEC3,
+          self.dmg, this.sys.skill, DamageFlags.ENERGY, DamageMod.TARGET_LASER, this.sys.timeSeconds, this.sys.multicast.bind(this.sys), undefined, this.sys,
+        );
+
+      if (self.dmg < 0) {
+        // healer ray: when player is at 100 health just undo health fix, keeping fx
+        if (ent.health < ent.max_health) ent.health = Math.min(ent.max_health, ent.health - self.dmg);
+      }
+    }
+
+    // if we hit something that's not a monster or player or is immune to lasers, we're done
+    if (!(ent.svflags & ServerFlags.Monster) && !ent.client) {
+      if (this.damage)
+        this.sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.LASER_SPARKS, 10, tr.endpos, tr.plane?.normal ?? ZERO_VEC3, self.skin);
+      return false;
+    }
+
+    return this.mark(ent);
+  }
+}
+
+/** dabeam_update: trace the beam out 2048 units through monsters and players; `damage` hurts what it crosses. */
+export function dabeam_update(self: Entity, damage: boolean, sys: EntitySystem): void {
   const start = { ...self.origin };
   const end = addVec3(start, scaleVec3(self.movedir, 2048));
 
-  // Simulating piercing logic:
-  // We trace, damage if monster/player, and continue if we hit a monster/player.
-  // If we hit world or non-living, we stop.
-
-  let currentStart = { ...start };
-  const MAX_PIERCE = 16;
-  const pierced: Entity[] = [];
-  const piercedSolidities: Solid[] = [];
-
+  const args = new DabeamPierce(sys, self, damage);
   try {
-      for (let i = 0; i < MAX_PIERCE; i++) {
-        const tr = context.trace(currentStart, end, ZERO_VEC3, ZERO_VEC3, self, CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_DEADMONSTER);
-
-        if (!tr.ent || tr.fraction >= 1.0) {
-            break;
-        }
-
-        if (self.dmg > 0 && tr.ent.takedamage && tr.ent !== self.owner) {
-             T_Damage(tr.ent as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, self.movedir, tr.endpos, ZERO_VEC3, self.dmg, 0, DamageFlags.ENERGY, DamageMod.TARGET_LASER, context.timeSeconds, undefined, undefined, context);
-        }
-
-        // Draw sparks if we hit something that isn't a monster/player
-        // (simplified check)
-        if (tr.ent && tr.ent.solid === Solid.Bsp) {
-             context.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.LASER_SPARKS, 10, tr.endpos, tr.plane?.normal || ZERO_VEC3, self.skin);
-
-             // Stop here
-             // Update self.origin to endpos for next frame?
-             // self.old_origin = addVec3(tr.endpos, scaleVec3(tr.plane?.normal || ZERO_VEC3, 1)); // C++ does this
-             // But 'dabeam_update' in C++ updates self.s.old_origin, which is visual interpolation?
-             // Here we just use it for whatever.
-             break;
-        }
-
-        // If we hit a monster/player, we pierce through
-        if (tr.ent && (tr.ent.takedamage || tr.ent.client)) {
-             pierced.push(tr.ent);
-             piercedSolidities.push(tr.ent.solid);
-             tr.ent.solid = Solid.Not;
-             currentStart = { ...tr.endpos };
-             continue;
-        }
-
-        break; // Hit something else (e.g. static entity that doesn't take damage)
-      }
+    pierce_trace(start, end, self, args, CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_DEADMONSTER, sys);
   } finally {
-      // Restore solids
-      for (let i = 0; i < pierced.length; i++) {
-          pierced[i].solid = piercedSolidities[i];
-      }
+    args.restore();
   }
 
-  context.linkentity(self);
+  const n = args.tr.plane?.normal ?? ZERO_VEC3;
+  self.old_origin = { x: args.tr.endpos.x + n.x, y: args.tr.endpos.y + n.y, z: args.tr.endpos.z + n.z };
+  sys.linkentity(self);
 }
 
-function beam_think(self: Entity, context: EntitySystem): void {
-  // Cleanup beam references on owner
+const SPAWNFLAG_DABEAM_SECONDARY = 1;
+
+function beam_think(self: Entity, sys: EntitySystem): void {
   if (self.owner) {
-    if (self.owner.beam === self) self.owner.beam = null;
-    if (self.owner.beam2 === self) self.owner.beam2 = null;
+    if (self.spawnflags & SPAWNFLAG_DABEAM_SECONDARY) self.owner.beam2 = null;
+    else self.owner.beam = null;
   }
-  context.free(self);
+  sys.free(self);
 }
 
+/** monster_fire_dabeam: start or keep the beam for another 200 ms, aim it with update_func and damage along it. */
 export function monster_fire_dabeam(
   self: Entity,
   damage: number,
   secondary: boolean,
-  update_func: (beam: Entity, context: EntitySystem) => void,
-  context: EntitySystem
+  update_func: (beam: Entity, sys: EntitySystem) => void,
+  sys: EntitySystem,
 ): void {
   let beam = secondary ? self.beam2 : self.beam;
 
-  if (!beam || !beam.inUse) {
-    beam = context.spawn();
-    beam.classname = 'laser_beam';
+  if (!beam) {
+    beam = sys.spawn();
     beam.movetype = MoveType.None;
     beam.solid = Solid.Not;
-    beam.renderfx |= 0x00000008; // RF_BEAM
-    beam.modelindex = 1; // MODELINDEX_WORLD ?
+    beam.renderfx |= RenderFx.Beam;
+    beam.modelindex = 1; // MODELINDEX_WORLD
     beam.owner = self;
     beam.dmg = damage;
-    beam.frame = 2; // Beam width?
-
-    // Check medic for color
-    // 0xf2f2f0f0 (red-ish/orange?) vs 0xf3f3f1f1
-    // Checking AI_MEDIC (0x40 in aiflags? need to verify flag value)
-    // Actually we can check classname or assume caller knows.
-    // For now, using default colors.
-    beam.skin = 0xf2f2f0f0;
-
-    beam.think = (ent, ctx) => {
-      // Execute postthink logic
-      if (ent.postthink) {
-        ent.postthink(ent, ctx);
-      }
-      // Check expiration
-      if (ctx.timeSeconds >= ent.timestamp) {
-         beam_think(ent, ctx);
-      } else {
-         ent.nextthink = ctx.timeSeconds + 0.1;
-      }
-    };
-    beam.postthink = (ent, ctx) => {
-      update_func(ent, ctx);
-      dabeam_update(ent, ctx);
-    };
-
+    beam.frame = 2;
+    beam.spawnflags = secondary ? SPAWNFLAG_DABEAM_SECONDARY : 0;
+    beam.skin = self.monsterinfo.aiflags & AIFlags.Medic ? 0xf3f3f1f1 | 0 : 0xf2f2f0f0 | 0;
+    beam.think = beam_think;
+    beam.sound = sys.soundIndex('misc/lasfly.wav');
+    beam.postthink = update_func;
     if (secondary) self.beam2 = beam;
     else self.beam = beam;
   }
 
-  beam.timestamp = context.timeSeconds + 0.2;
-  beam.nextthink = context.timeSeconds + 0.01; // Run think very soon to update
-
-  // Call update immediately
-  update_func(beam, context);
-  dabeam_update(beam, context);
+  beam.nextthink = sys.timeSeconds + 0.2;
+  update_func(beam, sys);
+  dabeam_update(beam, true, sys);
 }
 
 export function monster_fire_flechette(

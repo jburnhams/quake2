@@ -1,10 +1,12 @@
 import { playerStats, STAT_HIT_MARKER } from '../player/hud.js';
 import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, type Vec3 } from '@quake2ts/shared';
-import { applyPowerArmor, applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
+import { applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
 import { EntityFlags, MoveType, ServerFlags, type Entity } from '../entities/entity.js';
-import { fadd, fnormalized, fscale } from '../fvec.js';
+import { fAngleVectors, fadd, fdot, fnormalized, fscale, fsub } from '../fvec.js';
+import { ItemId } from '../items/itemlist.js';
+import { G_CheckPowerArmor } from '../player/commands.js';
 import { M_ReactToDamage } from '../ai/monsterPain.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ATTN_NORM, ServerCommand, SoundChannel, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
@@ -108,25 +110,113 @@ function applyKnockback(
   return delta;
 }
 
+/**
+ * CheckPowerArmor (rerelease g_combat.cpp): a client's switched-on screen or shield (cells from its
+ * inventory) or a monster's monsterinfo.power_armor_type (power_armor_power). The screen only stops
+ * what strikes its front; both show TE_SCREEN_SPARKS and light up for 200 ms. A monster whose power
+ * runs out says so (misc/mon_power2.wav and TE_POWER_SPLASH); a client's goes through G_CheckPowerArmor.
+ */
+function CheckPowerArmor(
+  targ: Damageable,
+  point: Vec3,
+  normal: Vec3,
+  damageIn: number,
+  dflags: number,
+  sys: EntitySystem | undefined,
+  spawnDamage: (type: TempEntity) => void,
+): number {
+  const ent = targ as unknown as Entity;
+  let damage = damageIn;
+  if (targ.health <= 0) return 0;
+  if (!damage) return 0;
+  if (hasAnyDamageFlag(dflags, DamageFlags.NO_ARMOR | DamageFlags.NO_POWER_ARMOR)) return 0;
+
+  let type: number;
+  let getPower: () => number;
+  let setPower: (v: number) => void;
+  const client = (ent as { client?: unknown }).client;
+  if (client) {
+    const pa = targ.powerArmor;
+    type = !pa ? ItemId.IT_NULL : pa.type === 'shield' ? ItemId.IT_ITEM_POWER_SHIELD : ItemId.IT_ITEM_POWER_SCREEN;
+    getPower = () => pa?.cellCount ?? 0;
+    setPower = (v) => {
+      if (pa) (pa as PowerArmorState).cellCount = v;
+    };
+  } else if ((ent.svflags ?? 0) & ServerFlags.Monster && ent.monsterinfo) {
+    const mi = ent.monsterinfo;
+    type = mi.power_armor_type ?? ItemId.IT_NULL;
+    getPower = () => mi.power_armor_power ?? 0;
+    setPower = (v) => {
+      mi.power_armor_power = v;
+    };
+  } else return 0;
+
+  if (type === ItemId.IT_NULL) return 0;
+  const power = getPower();
+  if (!power) return 0;
+
+  const f = Math.fround;
+  let damagePerCell: number;
+  if (type === ItemId.IT_ITEM_POWER_SCREEN) {
+    // only works if damage point is in front
+    const { forward } = fAngleVectors(ent.angles);
+    const vec = fnormalized(fsub(point, ent.origin));
+    const dot = fdot(vec, forward);
+    if (dot <= f(0.3)) return 0;
+    damagePerCell = 1;
+    damage = Math.trunc(damage / 3);
+  } else {
+    damagePerCell = 2; // 1 in CTF
+    damage = Math.trunc((2 * damage) / 3);
+  }
+
+  // Paril: fix small amounts of damage not being absorbed
+  damage = Math.max(1, damage);
+
+  let save = power * damagePerCell;
+  if (!save) return 0;
+
+  // [Paril-KEX] energy damage should do more to power armor, not ETF Rifle shots.
+  if (hasAnyDamageFlag(dflags, DamageFlags.ENERGY)) save = Math.max(1, Math.trunc(save / 2));
+
+  if (save > damage) save = damage;
+
+  let power_used = hasAnyDamageFlag(dflags, DamageFlags.ENERGY) ? Math.trunc(save / damagePerCell) * 2 : Math.trunc(save / damagePerCell);
+  power_used = Math.max(1, power_used);
+
+  spawnDamage(TempEntity.SCREEN_SPARKS);
+  if (sys) ent.powerarmor_time = Math.round((sys.timeSeconds + 0.2) * 1000) / 1000;
+
+  // Paril: adjustment so that power armor always uses damagePerCell even if it does only a single point of damage
+  const left = Math.max(0, power - Math.max(damagePerCell, power_used));
+  setPower(left);
+
+  // check power armor turn-off states
+  if (client) {
+    if (sys) G_CheckPowerArmor(ent, sys);
+  } else if (!left && sys) {
+    sys.sound(ent, SoundChannel.Auto, 'misc/mon_power2.wav', 1, ATTN_NORM, 0);
+    sys.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.POWER_SPLASH, ent, type === ItemId.IT_ITEM_POWER_SCREEN ? 1 : 0);
+  }
+
+  return save;
+}
+
 function applyProtection(
   targ: Damageable,
   point: Vec3,
   normal: Vec3,
   damage: number,
   dflags: number,
-): [number, number, number, number?, number?] {
+  sys: EntitySystem | undefined,
+  spawnDamage: (type: TempEntity) => void,
+): [number, number, number, number?] {
   let take = damage;
-  let psave = 0;
   let asave = 0;
-  let remainingCells: number | undefined;
   let remainingArmor: number | undefined;
 
-  if (targ.powerArmor) {
-    const result = applyPowerArmor(damage, dflags, point, normal, targ.powerArmor);
-    psave = result.saved;
-    remainingCells = result.remainingCells;
-    take -= psave;
-  }
+  const psave = CheckPowerArmor(targ, point, normal, take, dflags, sys, spawnDamage);
+  take -= psave;
 
   if (targ.regularArmor) {
     const result = applyRegularArmor(take, dflags, targ.regularArmor);
@@ -135,7 +225,7 @@ function applyProtection(
     take -= asave;
   }
 
-  return [Math.max(0, take), psave, asave, remainingCells, remainingArmor];
+  return [Math.max(0, take), psave, asave, remainingArmor];
 }
 
 function targetCenter(ent: DamageSource | Damageable): Vec3 {
@@ -249,7 +339,7 @@ export function T_Damage(
   const knocked = applyKnockback(targ, attacker, dir, modifiedKnockback, dflags);
 
   // god mode and invulnerability take nothing, and count it all as saved by armor
-  let take: number, psave: number, asave: number, remainingCells: number | undefined, remainingArmor: number | undefined;
+  let take: number, psave: number, asave: number, remainingArmor: number | undefined;
   // SpawnDamage's temp entity for what struck something that does not bleed (and armor's saves)
   const teSparks = hasAnyDamageFlag(dflags, DamageFlags.BULLET) ? TempEntity.BULLET_SPARKS : TempEntity.SPARKS;
   const spawnDamage = (type: TempEntity) => multicast?.(point, MulticastType.Pvs, ServerCommand.temp_entity, type, point, normal);
@@ -262,7 +352,7 @@ export function T_Damage(
     }
     [take, psave, asave] = [0, 0, modifiedDamage];
   } else {
-    [take, psave, asave, remainingCells, remainingArmor] = applyProtection(targ, point, normal, modifiedDamage, dflags);
+    [take, psave, asave, remainingArmor] = applyProtection(targ, point, normal, modifiedDamage, dflags, sys, spawnDamage);
   }
 
   // Freeze Shatter Override
@@ -277,20 +367,6 @@ export function T_Damage(
        // We will rely on die() to handle visual gibs.
   }
 
-  if (targ.powerArmor && remainingCells !== undefined) {
-    (targ.powerArmor as PowerArmorState).cellCount = remainingCells;
-
-    // Visual effect for power armor
-    if (psave > 0 && multicast) {
-        if (targ.powerArmor.type === 'screen') {
-            multicast(point, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SCREEN_SPARKS, point, normal);
-            // TE_SCREEN_SPARKS plays misc/power2.wav on client
-        } else if (targ.powerArmor.type === 'shield') {
-            multicast(point, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SHIELD_SPARKS, point, normal);
-             // TE_SHIELD_SPARKS plays misc/power2.wav on client
-        }
-    }
-  }
   if (targ.regularArmor) {
     (targ.regularArmor as RegularArmorState).armorCount = remainingArmor ?? targ.regularArmor.armorCount;
   }
@@ -384,7 +460,7 @@ export function T_Damage(
     }
   }
 
-  return { take: actualTake, psave, asave, knocked, killed, remainingCells, remainingArmor };
+  return { take: actualTake, psave, asave, knocked, killed, remainingCells: targ.powerArmor?.cellCount, remainingArmor };
 }
 
 export function T_RadiusDamage(
