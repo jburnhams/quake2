@@ -118,7 +118,7 @@ export function M_CatagorizePosition(self: Entity, inPoint: Vec3, sys: EntitySys
 
 function worldDamage(ent: Entity, damage: number, dflags: number, mod: DamageMod, sys: EntitySystem): void {
   const world = sys.world as unknown as Damageable;
-  T_Damage(ent as unknown as Damageable, world, world, ZERO, ent.origin, ZERO, damage, 0, dflags, mod, sys.timeSeconds, sys.multicast.bind(sys));
+  T_Damage(ent as unknown as Damageable, world, world, ZERO, ent.origin, ZERO, damage, 0, dflags, mod, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
 }
 
 /** M_WorldEffects: drowning, lava and slime, and the sounds of going in and out of water. */

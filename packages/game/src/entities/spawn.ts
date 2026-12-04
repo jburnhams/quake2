@@ -1,3 +1,4 @@
+import { ItemId } from '../items/itemlist.js';
 import { MASK_SOLID, RenderFx, type Vec3 } from '@quake2ts/shared';
 import { G_FixStuckObject } from '../ai/monsterStart.js';
 import {
@@ -99,6 +100,17 @@ export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void
     if (key.startsWith('_') || key === 'rgba') {
       // [Sam-KEX] _color (and the rgba field) set s.skinnum, for shadow lights
       if (key === '_color' || key === 'rgba') entity.skin = edLoadColor(rawValue);
+      continue;
+    }
+
+    // [Paril-KEX] customizable power armor stuff (g_spawn.cpp's fields into monsterinfo)
+    if (key === 'power_armor_power') {
+      entity.monsterinfo.power_armor_power = Number.parseInt(rawValue, 10) || 0;
+      continue;
+    }
+    if (key === 'power_armor_type') {
+      const type = Number.parseInt(rawValue, 10) || 0;
+      entity.monsterinfo.power_armor_type = type === 0 ? ItemId.IT_NULL : type === 1 ? ItemId.IT_ITEM_POWER_SCREEN : ItemId.IT_ITEM_POWER_SHIELD;
       continue;
     }
 

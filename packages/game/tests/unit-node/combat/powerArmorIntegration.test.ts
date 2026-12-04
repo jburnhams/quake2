@@ -1,3 +1,4 @@
+import { applyEntityKeyValues } from '../../../src/entities/spawn.js';
 import { EntityFlags } from '../../../src/entities/enums.js';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Entity, ServerFlags, Solid } from '../../../src/entities/entity.js';
@@ -216,5 +217,16 @@ describe('T_Damage power armor on monsters (CheckPowerArmor)', () => {
     it('none when the type is IT_NULL', () => {
         const { sys, m } = monster(0, 100);
         expect(hit(sys, m, { x: 50, y: 0, z: 0 }, 30)?.psave).toBe(0);
+    });
+});
+
+describe('power armor spawn keys', () => {
+    it('power_armor_type and power_armor_power set monsterinfo as g_spawn.cpp does', () => {
+        const e = new Entity(1);
+        applyEntityKeyValues(e, { power_armor_type: '2', power_armor_power: '75' });
+        expect(e.monsterinfo.power_armor_type).toBe(6);
+        expect(e.monsterinfo.power_armor_power).toBe(75);
+        applyEntityKeyValues(e, { power_armor_type: '0' });
+        expect(e.monsterinfo.power_armor_type).toBe(0);
     });
 });

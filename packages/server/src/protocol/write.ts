@@ -192,8 +192,13 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
             writer.writeDir(args[1] as Vec3);
             break;
 
-        case TempEntity.SPLASH:
         case TempEntity.POWER_SPLASH:
+            // the rerelease's: the entity whose power armor ran out, and 1 for a screen
+            writer.writeShort((args[0] as Entity | undefined)?.index ?? 0);
+            writer.writeByte(args[1] as number || 0);
+            break;
+
+        case TempEntity.SPLASH:
         case TempEntity.WIDOWSPLASH:
             // Format: [count, pos, dir, color]
             writer.writeByte(args[0] as number);
@@ -235,6 +240,10 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.LIGHTNING_BEAM:
         case TempEntity.LIGHTNING:
             return { pos: args[0] as Vec3, pos2: args[1] as Vec3 };
+        case TempEntity.POWER_SPLASH: {
+            const ent = args[0] as Entity | undefined;
+            return { pos: ent?.origin ?? { x: 0, y: 0, z: 0 }, ent: ent?.index ?? 0, cnt: (args[1] as number) & 0xff };
+        }
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
@@ -242,7 +251,6 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.HEATBEAM_STEAM:
         case TempEntity.STEAM:
         case TempEntity.SPLASH:
-        case TempEntity.POWER_SPLASH:
         case TempEntity.WIDOWSPLASH:
             // count and colour are bytes on the wire (a laser passes its whole skinnum, 0xf2f2f0f0)
             return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: (args[0] as number) & 0xff, color: ((args[3] as number) || 0) & 0xff };
