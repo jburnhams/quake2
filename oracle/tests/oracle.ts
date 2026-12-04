@@ -3,7 +3,7 @@
  * answers collision queries synchronously over a line protocol.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PakArchive } from '@quake2ts/engine';
 import type { Vec3 } from '@quake2ts/shared';
@@ -48,7 +48,11 @@ export function extractMap(mapPath: string, pakPath = PAK_PATH): { file: string;
   const bytes = pak.readFile(mapPath);
   mkdirSync(BUILD_DIR, { recursive: true });
   const file = join(BUILD_DIR, mapPath.replace(/[\\/]/g, '_'));
-  writeFileSync(file, bytes);
+  // test files run in parallel and share this file: write it whole or not at all (a reader of a
+  // half-written map failed CI with "wrong version number (0 should be 38)")
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, file);
   return { file, data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer };
 }
 

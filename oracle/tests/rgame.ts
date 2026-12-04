@@ -10,7 +10,7 @@ import { basename, join } from 'node:path';
 import { ConfigStringIndex, MAX_CONFIGSTRINGS } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
-import { DamageMod, EntityFlags, ITEMLIST, itemCount, T_Damage, type Damageable } from '@quake2ts/game';
+import { AIFlags, DamageMod, EntityFlags, type Entity, type EntitySystem, ITEMLIST, itemCount, T_Damage, type Damageable } from '@quake2ts/game';
 import type { UserCommand } from '@quake2ts/shared';
 import { BUILD_DIR, FULL_PAK_PATH, PAK_PATH, extractMap } from './oracle';
 import { readRoute, routeCommand, routeCommands } from './route';
@@ -86,6 +86,69 @@ export interface GameFields {
   weapon?: string;
   /** A client's inventory: item classname to count, items held only. */
   inv?: Record<string, number>;
+  /** The rest of the game's state (game_fields.cpp rg_fields "s"): see EdictState. */
+  s?: EdictState;
+}
+
+/**
+ * Per-edict game state beyond what the clients see: the edicts it is after (indexes, -1 for none),
+ * when it thinks next (level milliseconds, 0 for never), its counters and spawn keys, and, for a
+ * monster, mover or client, the state its own code keeps.
+ */
+export interface EdictState {
+  enemy: number;
+  oldenemy: number;
+  goal: number;
+  movetarget: number;
+  owner: number;
+  activator: number;
+  nextthink: number;
+  think: number;
+  count: number;
+  dmg: number;
+  spawnflags: number;
+  mass: number;
+  gravity: number;
+  speed: number;
+  wait: number;
+  delay: number;
+  painDebounce: number;
+  airFinished: number;
+  targetname: string;
+  target: string;
+  killtarget: string;
+  message: string;
+  /** The monster's AI flags by name, sorted and space-separated (see AI_FLAG_NAMES). */
+  aiflags?: string | number;
+  powerArmor?: [number, number];
+  /** A monster's monsterinfo timers and AI state, times in ms. */
+  mi?: { attack_state: number; attack_finished: number; pausetime: number; search_time: number; trail_time: number; idle_time: number; melee_debounce: number; last_sighting: S3; ideal_yaw: number };
+  moverState?: number;
+  client?: {
+    weaponstate: number;
+    quad: number;
+    invincible: number;
+    breather: number;
+    enviro: number;
+    silencer: number;
+    mgshots: number;
+    score: number;
+    killerYaw: number;
+  };
+}
+
+/** The level's counters (game_fields.cpp rg_level), once a tick. */
+export interface LevelState {
+  time: number;
+  killed_monsters: number;
+  total_monsters: number;
+  found_secrets: number;
+  total_secrets: number;
+  found_goals: number;
+  total_goals: number;
+  intermissiontime: number;
+  changemap: string;
+  exitintermission: number;
 }
 
 /**
@@ -104,6 +167,8 @@ export interface Tick {
   ev?: GameEvent[];
   /** How many 32-bit words the game's random engine has drawn since it was seeded. */
   rng?: number;
+  /** The level's counters and clock. */
+  lv?: LevelState;
 }
 
 /** A run: the ticks, and the configstrings once the player has begun (index to value). */
@@ -176,8 +241,9 @@ export function runRerelease(map: string, ticks: number, opts: RunOptions = {}):
     .map((j) => ({
       tick: j.tick,
       rng: j.rng,
+      lv: j.lv,
       ev: j.ev,
-      e: (j.e as Edict[]).map((e) => ({ ...e, modelNames: e.model.map((i) => (i ? (finalCs.get(CS_MODELS + i) ?? `?${i}`) : '')) })),
+      e: (j.e as Edict[]).map((e) => ({ ...e, g: e.g?.s?.aiflags !== undefined ? { ...e.g, s: { ...e.g.s, aiflags: aiFlagsC(e.g.s.aiflags as number) } } : e.g, modelNames: e.model.map((i) => (i ? (finalCs.get(CS_MODELS + i) ?? `?${i}`) : '')) })),
     }));
   return { ticks: ticksOut, configstrings };
 }
@@ -475,14 +541,122 @@ export class TsGame {
           watertype: ent.watertype ?? 0,
           flags: (ent.flags ?? 0) >>> 0,
           ...(c ? inventoryByClassname(c) : {}),
+          s: edictState(ent),
         },
       });
     });
     e.sort((a, b) => a.n - b.n);
     const ev = this.events;
     this.events = [];
-    return { tick: t, e, rng: host.map.game.random.draws, ev };
+    return { tick: t, e, rng: host.map.game.random.draws, lv: levelState(host.map.game.entities), ev };
   }
+}
+
+/**
+ * monster_ai_flags_t (g_local.h) bit by bit, with the name each has in the port's AIFlags. The port
+ * numbers its flags its own way (and keeps AI_STINKY, AI_STUNK and the bits above 31 in other fields),
+ * so the two games' flags are compared by name; a flag the port has no counterpart for (nav-node path
+ * finding, the 40 Hz tick rate) is left out of both.
+ */
+const AI_FLAG_NAMES: [bit: number, c: string, ts: keyof typeof AIFlags][] = [
+  [0, 'STAND_GROUND', 'StandGround'], [1, 'TEMP_STAND_GROUND', 'TempStandGround'], [2, 'SOUND_TARGET', 'SoundTarget'],
+  [3, 'LOST_SIGHT', 'LostSight'], [4, 'PURSUIT_LAST_SEEN', 'PursuitLastSeen'], [5, 'PURSUE_NEXT', 'PursueNext'],
+  [6, 'PURSUE_TEMP', 'PursueTemp'], [7, 'HOLD_FRAME', 'HoldFrame'], [8, 'GOOD_GUY', 'GoodGuy'], [9, 'BRUTAL', 'Brutal'],
+  [10, 'NOSTEP', 'NoStep'], [11, 'DUCKED', 'Ducked'], [12, 'COMBAT_POINT', 'CombatPoint'], [13, 'MEDIC', 'Medic'],
+  [14, 'RESURRECTING', 'Resurrecting'], [15, 'MANUAL_STEERING', 'ManualSteering'], [16, 'TARGET_ANGER', 'TargetAnger'],
+  [17, 'DODGING', 'Dodging'], [18, 'CHARGING', 'Charging'], [19, 'HINT_PATH', 'HintPath'], [20, 'IGNORE_SHOTS', 'IgnoreShots'],
+  [21, 'DO_NOT_COUNT', 'DoNotCount'], [22, 'SPAWNED_CARRIER', 'SpawnedCarrier'], [23, 'SPAWNED_MEDIC_C', 'SpawnedMedicC'],
+  [25, 'BLOCKED', 'Blocked'], [26, 'SPAWNED_ALIVE', 'SpawnedAlive'], [27, 'SPAWNED_DEAD', 'SpawnedDead'],
+  [33, 'ALTERNATE_FLY', 'AlternateFly'], [34, 'TEMP_MELEE_COMBAT', 'TempMeleeCombat'], [38, 'THIRD_EYE', 'ThirdEye'],
+];
+const aiNames = (has: (bit: number, ts: keyof typeof AIFlags) => boolean) =>
+  AI_FLAG_NAMES.filter(([bit, , ts]) => has(bit, ts)).map(([, c]) => c).join(' ');
+/** C's aiflags (a 64-bit number) as names. */
+export const aiFlagsC = (flags: number) => aiNames((bit) => Math.floor(flags / 2 ** bit) % 2 === 1);
+
+/** Seconds as the C's whole milliseconds; a time held forever (HOLD_FOREVER) as its largest value. */
+const ms = (seconds: number | undefined) => ((seconds ?? 0) >= 1e12 ? 9223372036854776000 : Math.round((seconds ?? 0) * 1000));
+const SVF_MONSTER = 4;
+const MOVETYPE_PUSH = 2;
+const MOVETYPE_STOP = 3;
+
+/** An edict's EdictState, read off the TS entity the way game_fields.cpp reads the C one. */
+function edictState(ent: Entity): EdictState {
+  const idx = (x: Entity | null | undefined) => x?.index ?? -1;
+  const s: EdictState = {
+    enemy: idx(ent.enemy),
+    oldenemy: idx(ent.oldenemy),
+    goal: idx(ent.goalentity),
+    movetarget: idx(ent.movetarget),
+    owner: idx(ent.owner),
+    activator: idx(ent.activator),
+    nextthink: ms(ent.nextthink),
+    think: ent.think ? 1 : 0,
+    count: ent.count ?? 0,
+    dmg: ent.dmg ?? 0,
+    spawnflags: ent.spawnflags >>> 0,
+    mass: ent.mass ?? 0,
+    gravity: ent.gravity ?? 0,
+    speed: ent.speed ?? 0,
+    wait: ent.wait ?? 0,
+    delay: ent.delay ?? 0,
+    painDebounce: ms(ent.pain_debounce_time),
+    airFinished: ms(ent.air_finished),
+    targetname: ent.targetname ?? '',
+    target: ent.target ?? '',
+    killtarget: ent.killtarget ?? '',
+    message: ent.message ?? '',
+  };
+  if ((ent.svflags ?? 0) & SVF_MONSTER) {
+    const flags = ent.monsterinfo?.aiflags ?? 0;
+    s.aiflags = aiNames((_bit, ts) => (flags & AIFlags[ts]) !== 0);
+    s.powerArmor = [ent.monsterinfo?.power_armor_type ?? 0, ent.monsterinfo?.power_armor_power ?? 0];
+    const mi = ent.monsterinfo;
+    s.mi = {
+      attack_state: mi?.attack_state ?? 0,
+      attack_finished: ms(mi?.attack_finished),
+      pausetime: ms(mi?.pausetime),
+      search_time: ms(mi?.search_time),
+      trail_time: ms(mi?.trail_time),
+      idle_time: ms(mi?.idle_time),
+      melee_debounce: ms(mi?.melee_debounce_time),
+      last_sighting: v(mi?.last_sighting),
+      ideal_yaw: ent.ideal_yaw ?? 0,
+    };
+  }
+  if (ent.movetype === MOVETYPE_PUSH || ent.movetype === MOVETYPE_STOP) s.moverState = ent.moveinfo?.state ?? 0;
+  const c = ent.client;
+  if (c) {
+    s.client = {
+      weaponstate: c.weaponstate ?? 0,
+      quad: ms(c.quad_time),
+      invincible: ms(c.invincible_time),
+      breather: ms(c.breather_time),
+      enviro: ms(c.enviro_time),
+      silencer: c.silencer_shots ?? 0,
+      mgshots: c.machinegun_shots ?? 0,
+      score: c.score ?? 0,
+      killerYaw: c.killer_yaw ?? 0,
+    };
+  }
+  return s;
+}
+
+/** The level's counters from the TS entity system. */
+function levelState(sys: EntitySystem): LevelState {
+  const l = sys.level as unknown as Record<string, number | string | boolean | null | undefined>;
+  return {
+    time: ms(sys.timeSeconds),
+    killed_monsters: (l.killed_monsters as number) ?? 0,
+    total_monsters: (l.total_monsters as number) ?? 0,
+    found_secrets: (l.found_secrets as number) ?? 0,
+    total_secrets: (l.total_secrets as number) ?? 0,
+    found_goals: (l.found_goals as number) ?? 0,
+    total_goals: (l.total_goals as number) ?? 0,
+    intermissiontime: ms(l.intermissiontime as number),
+    changemap: (l.changemap as string) ?? '',
+    exitintermission: l.exitintermission ? 1 : 0,
+  };
 }
 
 /** Runs the TS game for `ticks` ticks on `map` and dumps it after each. */

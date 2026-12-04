@@ -16,6 +16,7 @@ export * from './entities/templates.js';
 export * from './ai/index.js';
 export * from './ai/noise.js';
 export { visible as aiVisible, range_to } from './ai/g_ai.js';
+import { resetAiStatics } from './ai/g_ai.js';
 
 const ZERO_VEC3: Vec3 = { x: 0, y: 0, z: 0 } as const;
 
@@ -94,7 +95,7 @@ export { viewBlend } from './player/feedback.js';
 export { itemCount, setItemCount } from './player/hud.js';
 export { ITEMLIST, ItemId } from './items/itemlist.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
-import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
+import { resetViewStatics, ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 import { M_ProcessPain } from './ai/monsterPain.js';
 
@@ -216,6 +217,9 @@ export function createGame(
   engine: GameEngine,
   options: GameCreateOptions
 ): GameExports {
+  // the C's file statics start at zero with each process; a game made in a running one starts over the same way
+  resetAiStatics();
+  resetViewStatics();
   const gravity = options.gravity;
   const deathmatch = options.deathmatch ?? false;
   const coop = options.coop ?? false;

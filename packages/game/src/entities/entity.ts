@@ -107,6 +107,8 @@ export type ThinkCallback = (self: Entity, context: EntitySystem) => void;
 /** TOUCH: other_touching_self is true when other moved into self (G_Impact's second call, pmove's and the triggers' touches). */
 export type TouchCallback = (
   self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null, otherTouchingSelf?: boolean,
+  /** The trace that made the touch (the C's `const trace_t &tr`): where it ended, and whether it started inside. G_Impact passes it. */
+  trace?: { endpos: Vec3; startsolid: boolean } | null,
 ) => void;
 export type UseCallback = (self: Entity, other: Entity | null, activator?: Entity | null) => void;
 export type BlockedCallback = (self: Entity, other: Entity | null, context?: EntitySystem) => void;
@@ -729,6 +731,8 @@ export enum AiFlags {
   IgnoreShots = 1 << 17,
   AlternateFly = 1 << 18,
   Dodging = 1 << 19,
+  /** AI_DO_NOT_COUNT: the same bit as ai/constants.ts AIFlags (it was an alias of NoStep, so the level counted monsters it should not). */
+  DoNotCount = 1 << 21,
   SpawnedMedicC = 1 << 23,
 
   // Aliases for compatibility
@@ -738,7 +742,6 @@ export enum AiFlags {
   Stand = PursueTemp,
   FixTarget = HoldFrame,
   BrtMove = Brutal,
-  DoNotCount = NoStep,
   ManualTarget = ManualSteering,
 }
 

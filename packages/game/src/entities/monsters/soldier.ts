@@ -709,7 +709,7 @@ function soldier_attack(self: Entity, sys: EntitySystem): void {
     // turn on manual steering to signal both manual steering and blindfire
     mi.aiflags |= AIFlags.ManualSteering;
     M_SetAnimation(self, self.style === 1 ? soldierh_move_attack1 : soldier_move_attack1, sys);
-    mi.attack_finished = sys.timeSeconds + randomTime(sys, 1500, 2500);
+    mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 1500, 2500)) * 1000) / 1000;
     return;
   }
 

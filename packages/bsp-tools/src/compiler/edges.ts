@@ -14,7 +14,9 @@ export interface EdgesResult {
  * Generates the vertex list as well.
  */
 export function buildEdges(faces: CompileFace[]): EdgesResult {
-  const edges: BspEdge[] = [];
+  // Edge 0 is never used, as qbsp leaves it: a surfedge is the edge's index with a sign for its direction,
+  // so a reversed edge 0 would be -0, the same number as the forward one.
+  const edges: BspEdge[] = [{ vertices: [0, 0] }];
   const surfEdgesList: number[] = [];
   const vertices: Vec3[] = [];
   const vertexMap = new Map<string, number[]>(); // Hash -> [indices]

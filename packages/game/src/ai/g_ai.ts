@@ -41,6 +41,16 @@ let enemy_vis = false;
 let enemy_infront = false;
 let enemy_yaw = 0;
 
+/**
+ * A process's globals start at zero in the C. A second game in one process (a map change in the
+ * page, the fuzzer's next case) must start from zero too, or its first monster reads the last one's.
+ */
+export function resetAiStatics(): void {
+  enemy_vis = false;
+  enemy_infront = false;
+  enemy_yaw = 0;
+}
+
 /** For tests: what the last ai_checkattack found. */
 export function lastCheckAttack() {
   return { enemy_vis, enemy_infront, enemy_yaw };
@@ -352,7 +362,7 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   // [Paril-KEX] the first time we spot something, a grace period on firing
   if (!mi.trail_time) mi.attack_finished = Math.round((now + 0.6) * 1000) / 1000;
   // give easy/medium a little more reaction time
-  mi.attack_finished = (mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0);
+  mi.attack_finished = Math.round(((mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0)) * 1000) / 1000;
 
   mi.last_sighting = copy(enemy.origin);
   mi.saved_goal = copy(enemy.origin);
@@ -694,7 +704,8 @@ export function ai_run_missile(self: Entity, sys: EntitySystem): void {
   if (FacingIdeal(self)) {
     if (mi.attack) {
       mi.attack(self, sys);
-      mi.attack_finished = sys.timeSeconds + randomTime(sys, 1, 2);
+      // level times are whole milliseconds, or `now < attack_finished` flips on a rounding error
+      mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 1, 2)) * 1000) / 1000;
     }
     if (mi.attack_state === AttackState.Missile || mi.attack_state === AttackState.Blind) mi.attack_state = AttackState.Straight;
   }

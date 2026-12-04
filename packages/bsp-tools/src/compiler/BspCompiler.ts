@@ -77,7 +77,7 @@ export interface CompileResult {
   };
 }
 
-class TexInfoManager {
+export class TexInfoManager {
   private texInfos: BspTexInfo[] = [];
   private lookup = new Map<string, number>();
 
@@ -150,10 +150,50 @@ export class BspCompiler {
   private mapBrushes: MapBrush[] = [];
 
   constructor(
-    private options: CompilerOptions = {}
-  ) {}
+    private options: CompilerOptions = {},
+    shared?: { planeSet: PlaneSet; texInfoManager: TexInfoManager }
+  ) {
+    if (shared) {
+      this.planeSet = shared.planeSet;
+      this.texInfoManager = shared.texInfoManager;
+    }
+  }
 
+  /**
+   * Compiles the world, and each entity that has brushes (func_door, trigger_*, ...) as a submodel of
+   * its own, as qbsp does: its brushes make a tree of their own whose head node the entity's
+   * `model "*N"` names, model 0 being the world. Every submodel shares the world's planes and
+   * texinfos, and is compiled first so the plane list is complete when the world is.
+   */
   compile(
+    inputBrushes: BrushDef[],
+    inputEntities: EntityDef[]
+  ): CompileResult {
+    const subs: BspData[] = [];
+    const entities = inputEntities.map((e) => {
+      if (!e.brushes?.length) return e;
+      const sub = new BspCompiler(
+        { ...this.options, noLighting: true, noVis: true },
+        { planeSet: this.planeSet, texInfoManager: this.texInfoManager },
+      );
+      // As qbsp: a submodel's brushes are relative to the entity's origin, which the game adds back
+      // when it places the model, so brushes written in world space move by -origin.
+      const o = (e.properties.origin ?? '').trim().split(/\s+/).map(Number);
+      const shift = o.length === 3 && o.every(Number.isFinite) ? { x: o[0]!, y: o[1]!, z: o[2]! } : null;
+      const brushes = shift
+        ? e.brushes.map((b) => ({ ...b, sides: b.sides.map((side) => ({ ...side, plane: { normal: side.plane.normal, dist: side.plane.dist - dotVec3(side.plane.normal, shift) } })) }))
+        : e.brushes;
+      subs.push(sub.compileModel(brushes, []).bsp);
+      const { brushes: _brushes, ...rest } = e;
+      return { ...rest, properties: { ...e.properties, model: `*${subs.length}` } };
+    });
+    const world = this.compileModel(inputBrushes, entities);
+    if (!subs.length) return world;
+    const bsp = mergeSubmodels(world.bsp, subs);
+    return { bsp, stats: { ...world.stats, nodes: bsp.nodes.length, leafs: bsp.leafs.length, faces: bsp.faces.length, brushes: bsp.brushes.length, edges: bsp.edges.length, vertices: bsp.vertices.length } };
+  }
+
+  private compileModel(
     inputBrushes: BrushDef[],
     inputEntities: EntityDef[]
   ): CompileResult {
@@ -469,4 +509,72 @@ export class BspCompiler {
       this.mapBrushes.push(mapBrush);
     }
   }
+}
+
+/**
+ * Appends each submodel's tree to the world's lumps and lists it as model 1, 2, ... Leaf 0 (the
+ * solid leaf) stays shared; a submodel's other leaves come after the world's, with cluster -1 as
+ * qbsp gives them, since the world's visibility knows nothing of them.
+ */
+function mergeSubmodels(world: BspData, subs: BspData[]): BspData {
+  const vertices = [...world.vertices];
+  const edges = [...world.edges];
+  const surfEdges: number[] = Array.from(world.surfEdges);
+  const nodes = [...world.nodes];
+  const leafs = [...world.leafs];
+  const faces = [...world.faces];
+  const brushes = [...world.brushes];
+  const brushSides = [...world.brushSides];
+  const leafFaces = [...world.leafLists.leafFaces];
+  const leafBrushes = [...world.leafLists.leafBrushes];
+  const models = [...world.models];
+
+  for (const sub of subs) {
+    const vertexBase = vertices.length;
+    const edgeBase = edges.length - 1; // sub edge i (i >= 1) becomes edgeBase + i
+    const surfEdgeBase = surfEdges.length;
+    const nodeBase = nodes.length;
+    const leafBase = leafs.length - 1; // sub leaf l (l >= 1) becomes leafBase + l
+    const faceBase = faces.length;
+    const brushBase = brushes.length;
+    const sideBase = brushSides.length;
+    const leafAt = (l: number) => (l === 0 ? 0 : leafBase + l);
+
+    vertices.push(...sub.vertices);
+    for (let i = 1; i < sub.edges.length; i++) {
+      const [a, b] = sub.edges[i]!.vertices;
+      edges.push({ vertices: [a + vertexBase, b + vertexBase] });
+    }
+    for (const se of sub.surfEdges) surfEdges.push(se < 0 ? -(-se + edgeBase) : se + edgeBase);
+    for (const n of sub.nodes) {
+      const child = (c: number) => (c >= 0 ? c + nodeBase : -(leafAt(-c - 1) + 1));
+      nodes.push({ ...n, children: [child(n.children[0]), child(n.children[1])], firstFace: n.firstFace + faceBase });
+    }
+    sub.leafs.forEach((l, i) => {
+      if (i === 0) return;
+      // a brush model is drawn from its face range, so no leaf lists its faces
+      leafs.push({ ...l, cluster: -1, numLeafFaces: 0 });
+      leafFaces.push([]);
+      leafBrushes.push((sub.leafLists.leafBrushes[i] ?? []).map((b) => b + brushBase));
+    });
+    for (const f of sub.faces) faces.push({ ...f, firstEdge: f.firstEdge + surfEdgeBase, lightOffset: -1 });
+    for (const b of sub.brushes) brushes.push({ ...b, firstSide: b.firstSide + sideBase });
+    brushSides.push(...sub.brushSides);
+    const model = sub.models[0]!;
+    models.push({ ...model, headNode: nodeBase, firstFace: faceBase, numFaces: sub.faces.length });
+  }
+
+  return {
+    ...world,
+    vertices,
+    edges,
+    surfEdges: Int32Array.from(surfEdges),
+    nodes,
+    leafs,
+    faces,
+    brushes,
+    brushSides,
+    leafLists: { leafFaces, leafBrushes },
+    models,
+  };
 }

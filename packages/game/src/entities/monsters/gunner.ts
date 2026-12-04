@@ -326,12 +326,15 @@ function GunnerGrenade(self: Entity, sys: EntitySystem): void {
   // try search for best pitch
   const pitched = M_CalculatePitchToFire(sys, self, target, start, aim, 600, 2.5, false);
   if (pitched) {
+    // g++ evaluates a call's arguments right to left, so id's draws the up adjust first
+    const up_adjust = f(sys.rng.frandom() * 10);
     const right_adjust = f(sys.rng.crandomOpen() * 10);
-    monster_fire_grenade(self, start, pitched.aimDir, 50, 600, flash_number, right_adjust, f(sys.rng.frandom() * 10), sys);
+    monster_fire_grenade(self, start, pitched.aimDir, 50, 600, flash_number, right_adjust, up_adjust, sys);
   } else {
     // normal shot
+    const up_adjust = f(200 + f(sys.rng.crandomOpen() * 10));
     const right_adjust = f(sys.rng.crandomOpen() * 10);
-    monster_fire_grenade(self, start, aim, 50, 600, flash_number, right_adjust, f(200 + f(sys.rng.crandomOpen() * 10)), sys);
+    monster_fire_grenade(self, start, aim, 50, 600, flash_number, right_adjust, up_adjust, sys);
   }
 }
 

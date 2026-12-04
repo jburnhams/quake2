@@ -41,8 +41,8 @@ describe('Collision Physics', () => {
 
       // The implementation now passes null for surface if flags are 0 or constructed object if flags exist
       // Since surfaceFlags is 0, it passes null
-      expect(ent.touch).toHaveBeenCalledWith(ent, other, trace.plane, null, false);
-      expect(other.touch).toHaveBeenCalledWith(other, ent, trace.plane, null, true);
+      expect(ent.touch).toHaveBeenCalledWith(ent, other, trace.plane, null, false, trace);
+      expect(other.touch).toHaveBeenCalledWith(other, ent, trace.plane, null, true, trace);
     });
 
     it('should pass surface flags if present', () => {
@@ -58,8 +58,8 @@ describe('Collision Physics', () => {
 
       resolveImpact(ent, trace, system);
 
-      expect(ent.touch).toHaveBeenCalledWith(ent, other, trace.plane, { name: '', flags: 123, value: 0 }, false);
-      expect(other.touch).toHaveBeenCalledWith(other, ent, trace.plane, { name: '', flags: 123, value: 0 }, true);
+      expect(ent.touch).toHaveBeenCalledWith(ent, other, trace.plane, { name: '', flags: 123, value: 0 }, false, trace);
+      expect(other.touch).toHaveBeenCalledWith(other, ent, trace.plane, { name: '', flags: 123, value: 0 }, true, trace);
     });
 
     it('should do nothing if no entity hit', () => {

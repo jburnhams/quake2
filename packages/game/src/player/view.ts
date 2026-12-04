@@ -209,6 +209,11 @@ interface Frame {
  */
 let bobmove = 0;
 
+/** A new game starts the file statics over, as a new process does (see g_ai.ts resetAiStatics). */
+export function resetViewStatics(): void {
+  bobmove = 0;
+}
+
 /** SV_CalcRoll */
 function calcRoll(velocity: Vec3, fr: Frame): number {
   let side = dot(velocity, fr.right);

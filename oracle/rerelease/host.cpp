@@ -33,6 +33,7 @@ extern "C" const char *rg_classname(const void *e);
 extern "C" void rg_damage(void *e, const float *dir, const float *off, int damage, int knockback, int dflags);
 extern "C" void rg_god(void *e);
 extern "C" void rg_fields(const void *e, FILE *out);
+extern "C" void rg_level(FILE *out);
 
 /* damage=1: the world hurts the player at these ticks, between ClientThink and RunFrame
  * (oracle/tests/rgame.ts DAMAGE_SCRIPT, the same list). */
@@ -684,7 +685,9 @@ static void dump(int tick, const usercmd_t &cmd) {
 		rng_ref();
 		rng_draws++;
 	}
-	fprintf(out, "{\"t\":\"ents\",\"tick\":%d,\"num_edicts\":%u,\"rng\":%llu,\"e\":[", tick, ge->num_edicts, rng_draws);
+	fprintf(out, "{\"t\":\"ents\",\"tick\":%d,\"num_edicts\":%u,\"rng\":%llu,\"lv\":", tick, ge->num_edicts, rng_draws);
+	rg_level(out);
+	fprintf(out, ",\"e\":[");
 	bool first = true;
 	for (uint32_t n = 0; n < ge->num_edicts; n++) {
 		edict_t *e = EDICT(n);

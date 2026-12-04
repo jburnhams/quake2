@@ -230,9 +230,10 @@ sends, against id's client.
   and turn; and a muzzle flash on an entity outside the frame (id's client draws it where it last
   saw the entity) is left out of both.
 - Gates (`tests/fuzz.oracle.test.ts`): every repro in `tests/fuzz-cases/` no longer shows the
-  difference on its `# key` line; the twelve-case corpus in `tests/fuzz-corpus/` (made once, with
-  `FUZZ_UPDATE=corpus`, from seeds 1 to 12) shows no difference `tests/fuzz-baseline.json` does not
-  list for it. A fix that removes differences warns until the baseline is cut with `FUZZ_UPDATE=1`.
+  difference on its `# key` line; the corpus in `tests/fuzz-corpus/` (made once, with
+  `FUZZ_UPDATE=corpus`: `seed-1` to `seed-12` play the demo maps, `rand-1` to `rand-8` random maps,
+  made from seeds 101 to 108; `FUZZ_UPDATE=rand` remakes only the random ones) shows no difference
+  `tests/fuzz-baseline.json` does not list for it. A fix that removes differences warns until the baseline is cut with `FUZZ_UPDATE=1`.
   `FUZZ_CASES=n` (with `FUZZ_SEED`, `FUZZ_TICKS`, `FUZZ_SHRINK`) plays fresh cases, shrinks each
   case's first difference into `build/fuzz/repros/` and writes `build/fuzz/summary.md`; the nightly
   workflow (`.github/workflows/fuzz.yml`) runs 40 cases of 30 seconds and keeps both.
@@ -370,6 +371,33 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   does (a power screen was 1, which is not IT_ITEM_POWER_SCREEN). /play read a laser's whole skin
   as its spark colour, where the wire sends a byte. The scene check compares particle colour only
   with 16 or more alive, since each client shades its own with rand().
+- Map and game state (2026-12-04). Two more things are held to id's game. *State*: every edict's
+  `g.s` (`rg_fields`, `EdictState` in `tests/rgame.ts`) holds who it is after (`enemy`, `oldenemy`,
+  `goal`, `movetarget`, `owner`, `activator`), when it thinks next and whether it can (a client's
+  think is the port's own and left out), its counters (`count`, `dmg`, `mass`, `speed`, `wait`,
+  `delay`), its spawn keys (`spawnflags`, `targetname`, `target`, `killtarget`, `message`), a mover's
+  state, a monster's `aiflags` (compared by name: the port numbers them its own way) and
+  `monsterinfo` timers, and a client's weapon state, powerup timers and score; the host also dumps
+  the level's counters each tick (`lv`: clock, monsters killed and counted, secrets, goals, the
+  intermission), compared as `level.*`. *The map*: a case whose map is `rand-<n>` plays a map made
+  from its number (`tests/arena.ts` `randomMapEntities`: a room of random size, height and pillars,
+  the player's start, and 4 to 22 items, barrels, dead soldiers and monsters (the ports made whole
+  from the rerelease) with random spawn keys: `count`, `delay`, `wait`, `health`, `mass`,
+  spawnflags, power armour, a path of path_corners to walk). and up to three
+  movers (func_door, plat, wall, rotating, conveyor) with up to four buttons and triggers aimed
+  at them, which bsp-tools compiles as submodels. `generateCase(seed, { maps: ['rand'] })` makes one, and the nightly run mixes them
+  in. First findings, all fixed: a map's `\n` in a string stayed two characters (`target_help`'s
+  message; ED_NewString); the port's `AiFlags.DoNotCount` was NoStep's bit, so things that set it
+  were counted and a monster that stepped was not; a dying monster kept AI_SPAWNED_ALIVE and
+  AI_DO_NOT_COUNT (monster_death_use clears all but a few); times kept as sums of seconds
+  (`attack_finished`) fell a rounding error short of the C's whole milliseconds, so a monster
+  skipped one `frandom` the C drew and every draw after it was out of step; FL_ALIVE_KNOCKBACK_ONLY
+  was set but never read, so a corpse was thrown by every later hit; T_Damage given no sender sent
+  no blood (the scripted `!hurt`); the parasite's tip touched with its origin where the C's trace
+  ended, not where it stopped (touches now carry the trace). Left, each a key in the baseline: the
+  gunner's grenade leaves its muzzle a few units off (`grenade.g.velocity`); the player's trail
+  (`player_trail` is not ported: the TS game makes `player_noise` entities where the C has a trail
+  of them).
 - Open (each a key in the baseline): HUD stats; monster sight and turning drift on demo3 from a
   moved start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
   In /play: temp entity 57 (TE_BFG_ZAP), which id's 3.21 client cannot read. A blaster bolt that lives between two 10 Hz server frames

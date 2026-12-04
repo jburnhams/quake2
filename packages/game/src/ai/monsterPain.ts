@@ -37,7 +37,7 @@ export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
 function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
   self.flags &= ~(EntityFlags.Fly | EntityFlags.Swim);
-  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC | AIFlags.SpawnedAlive | AIFlags.SpawnedDead | AIFlags.DoNotCount;
+  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC; // and AI_DOUBLE_TROUBLE, AI_STINKY, AI_SPAWNED_WIDOW, kept elsewhere
 
   if (t.deathtarget) self.target = t.deathtarget;
   if (self.target) sys.useTargets(self, self.enemy);
