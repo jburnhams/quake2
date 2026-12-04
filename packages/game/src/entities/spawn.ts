@@ -375,7 +375,8 @@ export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: Spa
   // Brush entities name a submodel ("*3"). The original spawn functions call gi.setmodel,
   // which sets modelindex and copies the submodel's bounds; doing it here, before the spawn
   // function runs, gives doors and plats the size their movement is worked out from.
-  if (entity.model && entity.model.startsWith('*')) {
+  // (SP_trigger_counter never calls it: the counter has no bounds or model index of its own)
+  if (entity.model && entity.model.startsWith('*') && classname !== 'trigger_counter') {
     options.entities.setModel(entity, entity.model);
   }
 

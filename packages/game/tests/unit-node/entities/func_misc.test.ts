@@ -46,14 +46,28 @@ describe('func_misc', () => {
       expect(system.killBox).toHaveBeenCalledWith(entity);
   });
 
-  it('should initialize func_conveyor', () => {
+  it('should initialize func_conveyor like SP_func_conveyor', () => {
       const registry = new SpawnRegistry();
       registerFuncSpawns(registry);
-      const spawn = registry.get('func_conveyor');
-      const entity = { classname: 'func_conveyor' } as Entity;
-      spawn?.(entity, { entities: {} } as any);
+      const spawn = registry.get('func_conveyor')!;
+      const context = { entities: { linkentity: vi.fn() } } as any;
 
-      expect(entity.solid).toBe(Solid.Bsp);
-      expect(entity.movetype).toBe(MoveType.None);
+      // off by default: the speed (100 unless given) waits in count, and use switches it on and off
+      const off = { classname: 'func_conveyor', spawnflags: 0, speed: 0, count: 0 } as Entity;
+      spawn(off, context);
+      expect(off.solid).toBe(Solid.Bsp);
+      expect(context.entities.linkentity).toHaveBeenCalledWith(off);
+      expect([off.speed, off.count]).toEqual([0, 100]);
+      off.use!(off, null, null);
+      expect(off.speed).toBe(100);
+      expect(off.spawnflags & 1).toBe(1);
+      expect(off.count).toBe(0); // no TOGGLE flag: it works once
+
+      // START_ON keeps its speed; TOGGLE keeps its count for the next use
+      const on = { classname: 'func_conveyor', spawnflags: 1 | 2, speed: 40, count: 0 } as Entity;
+      spawn(on, context);
+      expect([on.speed, on.count]).toEqual([40, 0]);
+      on.use!(on, null, null);
+      expect(on.speed).toBe(0);
   });
 });

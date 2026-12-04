@@ -17,3 +17,4 @@ export * from './compiler/validation.js';
 export * from './compiler/portals.js';
 export * from './lighting/index.js';
 export * from './builder/arena.js';
+export { box } from './builder/primitives.js';

@@ -383,9 +383,9 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   from its number (`tests/arena.ts` `randomMapEntities`: a room of random size, height and pillars,
   the player's start, and 4 to 22 items, barrels, dead soldiers and monsters (the ports made whole
   from the rerelease) with random spawn keys: `count`, `delay`, `wait`, `health`, `mass`,
-  spawnflags, power armour, a path of path_corners to walk). bsp-tools builds point entities only
-  (its compiler ignores a brush entity's brushes), so a random map has no doors, plats or
-  triggers yet. `generateCase(seed, { maps: ['rand'] })` makes one, and the nightly run mixes them
+  spawnflags, power armour, a path of path_corners to walk). and up to three
+  movers (func_door, plat, wall, rotating, conveyor) with up to four buttons and triggers aimed
+  at them, which bsp-tools compiles as submodels. `generateCase(seed, { maps: ['rand'] })` makes one, and the nightly run mixes them
   in. First findings, all fixed: a map's `\n` in a string stayed two characters (`target_help`'s
   message; ED_NewString); the port's `AiFlags.DoNotCount` was NoStep's bit, so things that set it
   were counted and a monster that stepped was not; a dying monster kept AI_SPAWNED_ALIVE and

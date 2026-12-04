@@ -26,19 +26,11 @@ describe('buildEdges', () => {
     const result = buildEdges([face]);
 
     expect(result.vertices.length).toBe(4);
-    expect(result.edges.length).toBe(4);
+    expect(result.edges.length).toBe(5); // and edge 0, which is never used
     expect(result.surfEdges.length).toBe(4);
 
-    // Edges should be numbered 0, 1, 2, 3
-    // Assuming vertices added 0, 1, 2, 3
-    // Edge 0: v0-v1
-    // Edge 1: v1-v2
-    // Edge 2: v2-v3
-    // Edge 3: v3-v0
-    expect(result.surfEdges[0]).toBe(0);
-    expect(result.surfEdges[1]).toBe(1);
-    expect(result.surfEdges[2]).toBe(2);
-    expect(result.surfEdges[3]).toBe(3);
+    // Edges are numbered from 1: edge 0 is left unused, so a reversed edge is never -0
+    expect(Array.from(result.surfEdges)).toEqual([1, 2, 3, 4]);
   });
 
   it('shares edges between adjacent faces', () => {
@@ -86,7 +78,7 @@ describe('buildEdges', () => {
     //     (1,1)-(1,0) [Existing, reversed]
 
     // Total edges: 4 + 3 = 7 unique edges
-    expect(result.edges.length).toBe(7);
+    expect(result.edges.length).toBe(8); // 7 and edge 0
 
     // SurfEdges: 4 for F1, 4 for F2 = 8
     expect(result.surfEdges.length).toBe(8);

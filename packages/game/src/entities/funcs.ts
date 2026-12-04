@@ -978,10 +978,28 @@ const SPAWNFLAG_DOOR_ROTATING_SAFE_OPEN = 0x20000;
 // ============================================================================
 
 const func_conveyor: SpawnFunction = (entity, context) => {
-    entity.solid = Solid.Bsp;
-
     if (!entity.speed) entity.speed = 100;
-    entity.movetype = MoveType.None;
+
+    // SPAWNFLAG_CONVEYOR_START_ON is 1: off, the speed waits in count for func_conveyor_use
+    if (!(entity.spawnflags & 1)) {
+        entity.count = Math.trunc(entity.speed);
+        entity.speed = 0;
+    }
+
+    entity.use = (self) => {
+        if (self.spawnflags & 1) {
+            self.speed = 0;
+            self.spawnflags &= ~1;
+        } else {
+            self.speed = self.count;
+            self.spawnflags |= 1;
+        }
+        // SPAWNFLAG_CONVEYOR_TOGGLE is 2: without it the conveyor works once
+        if (!(self.spawnflags & 2)) self.count = 0;
+    };
+
+    entity.solid = Solid.Bsp;
+    context.entities.linkentity(entity);
 };
 
 

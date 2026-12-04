@@ -5,17 +5,17 @@
  * starts, and a mix of items, barrels, monsters and path corners with random spawn keys (spawnflags,
  * count, delay, wait, health, power armour, angles), all from the seed. The fuzzer then plays it as
  * it plays any map, and the dump compares what each game made of every key (the state in
- * rgame.ts EdictState: counters, timers, who is after whom) as well as where they ended up. bsp-tools
- * builds point entities only, so there are no doors or triggers yet (the compiler skips brush entities).
+ * rgame.ts EdictState: counters, timers, who is after whom) as well as where they ended up. Doors,
+ * plats, walls, buttons and triggers are brush entities, which bsp-tools compiles as submodels.
  *
  * Arenas are a room made by bsp-tools' buildArena with the player at one end and
  * monsters at the other, so a case can fight any monster the game has, not only the demo maps'.
  * The map's name says who is there: `arena-brain` is one monster_brain, `arena-brain+mutant` two.
  * Both games load the same compiled BSP (id's from a file, the TS game through its readFile).
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { arenaLayout, BspWriter, buildArena, type EntityDef } from '@quake2ts/bsp-tools';
+import { arenaLayout, box, BspWriter, buildArena, type EntityDef } from '@quake2ts/bsp-tools';
 import { prng, type Rng } from './prng';
 import { BUILD_DIR } from './oracle';
 
@@ -123,6 +123,77 @@ export function randomMapEntities(map: string): { entities: EntityDef[]; size: n
       entities.push(withKeys(rng.pick(MONSTERS), p, 40, keys));
     }
   }
+
+  // Brush entities: movers, then switches and triggers aimed at them. Each is a box of its own
+  // (bsp-tools compiles it as a submodel); the keys are the ones their spawn functions read.
+  const movers: string[] = [];
+  const brush = (classname: string, p: { x: number; y: number }, half: { x: number; y: number }, z0: number, z1: number, keys: Record<string, string>): EntityDef => ({
+    classname,
+    properties: { ...keys },
+    brushes: [box({ origin: { x: p.x, y: p.y, z: (z0 + z1) / 2 }, size: { x: half.x * 2, y: half.y * 2, z: z1 - z0 }, texture: 'e1u1/brwater' })],
+  });
+  const angle = () => String(rng.pick([0, 90, 180, 270, -1, -2]));
+  for (let n = rng.int(0, 3); n > 0; n--) {
+    const p = spot(160);
+    if (!p) continue;
+    const keys: Record<string, string> = {};
+    if (rng.chance(0.5)) keys.targetname = `m${named++}`;
+    if (rng.chance(0.3)) keys.speed = number(40, 400);
+    if (rng.chance(0.3)) keys.wait = number(-1, 8);
+    if (rng.chance(0.3)) keys.lip = number(0, 32);
+    if (rng.chance(0.2)) keys.dmg = number(1, 100);
+    if (rng.chance(0.2)) keys.accel = number(1, 200);
+    const kind = rng.next();
+    let ent: EntityDef;
+    if (kind < 0.4) {
+      if (rng.chance(0.2)) keys.health = number(1, 200);
+      if (rng.chance(0.3)) keys.spawnflags = String(rng.pick([1, 2, 4, 16, 32]));
+      ent = brush('func_door', p, rng.pick([{ x: 8, y: 64 }, { x: 64, y: 8 }]), 0, rng.pick([96, 128, 160]), { angle: angle(), ...keys });
+    } else if (kind < 0.55) {
+      if (rng.chance(0.3)) keys.height = number(32, 160);
+      ent = brush('func_plat', p, { x: 48, y: 48 }, 0, rng.pick([64, 96]), { ...keys });
+    } else if (kind < 0.7) {
+      if (rng.chance(0.3)) keys.spawnflags = String(rng.pick([1, 2, 4, 8]));
+      ent = brush('func_wall', p, { x: 32, y: 32 }, 0, 64, keys);
+    } else if (kind < 0.85) {
+      if (rng.chance(0.4)) keys.spawnflags = String(rng.pick([1, 2, 4, 8, 16, 32]));
+      ent = brush('func_rotating', p, { x: 32, y: 32 }, 0, 96, keys);
+    } else {
+      ent = brush('func_conveyor', p, { x: 64, y: 64 }, 0, 16, keys);
+    }
+    if (ent.properties.targetname) movers.push(ent.properties.targetname);
+    entities.push(ent);
+  }
+  // switches and triggers aimed at a mover (or at nothing)
+  for (let n = rng.int(0, 4); n > 0; n--) {
+    const p = spot(144);
+    if (!p) continue;
+    const keys: Record<string, string> = {};
+    if (movers.length && rng.chance(0.8)) keys.target = rng.pick(movers);
+    if (rng.chance(0.3)) keys.wait = number(-1, 10);
+    if (rng.chance(0.2)) keys.delay = number(1, 5);
+    if (rng.chance(0.2)) keys.message = 'fuzz';
+    if (rng.chance(0.2)) keys.sounds = number(1, 3);
+    const kind = rng.next();
+    if (kind < 0.25) {
+      if (rng.chance(0.3)) keys.speed = number(20, 200);
+      if (rng.chance(0.3)) keys.health = number(1, 100);
+      entities.push(brush('func_button', p, { x: 16, y: 16 }, 0, 32, { angle: angle(), ...keys }));
+    } else if (kind < 0.5) {
+      entities.push(brush('trigger_multiple', p, { x: 96, y: 96 }, 0, 64, keys));
+    } else if (kind < 0.65) {
+      entities.push(brush('trigger_once', p, { x: 96, y: 96 }, 0, 64, keys));
+    } else if (kind < 0.8) {
+      if (rng.chance(0.5)) keys.dmg = number(1, 50);
+      entities.push(brush('trigger_hurt', p, { x: 64, y: 64 }, 0, 64, keys));
+    } else if (kind < 0.9) {
+      if (rng.chance(0.6)) keys.speed = number(200, 1500);
+      entities.push(brush('trigger_push', p, { x: 80, y: 80 }, 0, 64, { angle: angle(), ...keys }));
+    } else {
+      if (rng.chance(0.5)) keys.count = number(1, 4);
+      entities.push(brush('trigger_counter', p, { x: 96, y: 96 }, 0, 64, keys));
+    }
+  }
   return { entities, size, height, pillars };
 }
 
@@ -153,6 +224,8 @@ export function arenaBsp(map: string): Uint8Array {
 export function arenaFile(map: string): string {
   mkdirSync(BUILD_DIR, { recursive: true });
   const file = join(BUILD_DIR, `maps_${map}.bsp`);
-  writeFileSync(file, arenaBsp(map));
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, arenaBsp(map));
+  renameSync(tmp, file); // parallel test files share it: whole or not at all
   return file;
 }
