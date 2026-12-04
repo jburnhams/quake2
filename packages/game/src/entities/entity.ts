@@ -235,6 +235,8 @@ export interface MonsterInfo {
   move_block_counter?: number;
   path_blocked_counter?: number;
   path_wait_time?: number;
+  /** AI_NO_PATH_FINDING: a path request found no nav data. */
+  no_path_finding?: boolean;
   random_change_time?: number;
   bad_move_time?: number;
   bump_time?: number;

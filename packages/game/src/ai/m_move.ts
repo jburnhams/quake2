@@ -6,7 +6,9 @@
  * than the waist, or go into slime or lava.
  *
  * Not ported: Rogue's bad areas (tesla mines, CheckForBadArea) and nav-node path finding
- * (M_NavPathToGoal; the port has no nav data), so M_MoveToPath never takes over.
+ * (M_NavPathToGoal; the port has no nav data, as id's host with no nav file), so M_MoveToPath
+ * never moves a monster itself, but keeps id's bookkeeping: a monster that would have taken a
+ * path stands still while attacking, and waits 10 s after a failed request.
  */
 import {
   CONTENTS_LAVA,
@@ -26,7 +28,8 @@ import { Entity, EntityFlags, ServerFlags, Solid } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
 import type { GameTraceResult } from '../imports.js';
 import { getClipMask } from '../physics/pusher.js';
-import { AIFlags, AttackState } from './constants.js';
+import { AIFlags, AttackState, RANGE_NEAR } from './constants.js';
+import { range_to, visible } from './g_ai.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
 import { SV_flystep } from './movement.js';
 import { G_TouchProjectiles } from '../physics/toss.js';
@@ -428,6 +431,48 @@ export function SV_CloseEnough(ent: Entity, goal: Entity, dist: number): boolean
 const boxesIntersect = (amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3) =>
   amin.x <= bmax.x && amax.x >= bmin.x && amin.y <= bmax.y && amax.y >= bmin.y && amin.z <= bmax.z && amax.z >= bmin.z;
 
+/**
+ * M_MoveToPath with no nav data: gi.GetPathToGoal fails with NoNavAvailable, so a request marks
+ * the monster as never pathing and the call ends in the error branch (10 s wait, false).
+ */
+function M_MoveToPath(self: Entity, sys: EntitySystem): boolean {
+  const mi = self.monsterinfo;
+  const now = sys.timeSeconds;
+  const enemy = self.enemy;
+  if (self.flags & EntityFlags.Stationary) return false;
+  if (mi.no_path_finding) return false;
+  if ((mi.path_wait_time ?? 0) > now) return false;
+  if (!enemy) return false;
+  const cl = enemy.client as { invisible_time?: number; invisibility_fade_time?: number } | undefined;
+  if (cl && (cl.invisible_time ?? 0) > now && (cl.invisibility_fade_time ?? 0) <= now) return false;
+  if ((mi.attack_state ?? 0) >= AttackState.Missile) return true;
+
+  let style = mi.combat_style ?? 0;
+  if (mi.aiflags & AIFlags.TempMeleeCombat) style = 1;
+  let request = false;
+  if (visible(self, enemy, sys, false)) {
+    if (self.flags & (EntityFlags.Swim | EntityFlags.Fly) || style === 3) return false;
+    if (style === 1) {
+      if (range_to(self, enemy) > 240 || Math.abs(self.origin.z - enemy.origin.z) > Math.max(self.maxs.z, -self.mins.z)) {
+        request = true;
+        mi.aiflags &= ~AIFlags.TempMeleeCombat;
+      } else {
+        mi.aiflags &= ~AIFlags.TempMeleeCombat;
+        return false;
+      }
+    } else if (style === 2) {
+      if (range_to(self, enemy) > RANGE_NEAR || Math.abs(self.origin.z - enemy.origin.z) > Math.max(self.maxs.z, -self.mins.z) * 2) request = true;
+      else return false;
+    }
+  } else request = true;
+  if (request) {
+    mi.aiflags |= AIFlags.Pathing;
+    mi.no_path_finding = true;
+  }
+  mi.path_wait_time = now + 10;
+  return false;
+}
+
 /** M_MoveToGoal: steps toward goalentity, going round what is in the way. */
 export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void {
   if (sys.aiMovementDisabled) {
@@ -439,7 +484,13 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
   if (!goal) return;
 
-  // [Paril-KEX] the C tries nav paths here (M_MoveToPath); the port has no nav data.
+  // [Paril-KEX] try paths if we can't see the enemy
+  if (!(ent.monsterinfo.aiflags & AIFlags.CombatPoint) && (ent.monsterinfo.attack_state ?? 0) < AttackState.Missile) {
+    if (M_MoveToPath(ent, sys)) {
+      ent.monsterinfo.path_blocked_counter = Math.max(0, (ent.monsterinfo.path_blocked_counter ?? 0) - 0.025);
+      return;
+    }
+  }
   ent.monsterinfo.aiflags &= ~AIFlags.Pathing;
 
   // [Paril-KEX] in some n64 maps the corners are too high; drop them to the monster's level.

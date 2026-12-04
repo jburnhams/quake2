@@ -40,8 +40,10 @@
   "monster_gunner.old_origin",
   "monster_gunner.origin",
   "monster_gunner.s.goal",
+  "monster_gunner.s.mi.bad_move",
   "monster_gunner.s.mi.ideal_yaw",
   "monster_gunner.s.mi.idle_time",
+  "monster_gunner.s.mi.random_change",
   "monster_gunner.s.movetarget",
   "monster_parasite.s.mi.idle_time",
   "monster_soldier_light.angles",
@@ -56,8 +58,10 @@
   "monster_soldier_light.s.aiflags",
   "monster_soldier_light.s.enemy",
   "monster_soldier_light.s.mi.attack_finished",
+  "monster_soldier_light.s.mi.bad_move",
   "monster_soldier_light.s.mi.ideal_yaw",
   "monster_soldier_light.s.mi.last_sighting",
+  "monster_soldier_light.s.mi.random_change",
   "monster_soldier_light.s.mi.trail_time",
   "monster_soldier_light.s.nextthink",
   "monster_soldier_light.skin",
@@ -72,12 +76,14 @@
   "scene.particles.count"
  ],
  "seed-1": [
+  "monster_soldier_light.s.mi.bad_move",
   "scene.particles.count"
  ],
  "seed-2": [
   "scene.particles.count"
  ],
  "seed-3": [
+  "monster_infantry.s.mi.bad_move",
   "scene.model.models/objects/debris2/tris.md2.angles",
   "scene.particles.count"
  ],
@@ -160,10 +166,12 @@
   "monster_berserk.s.gravity",
   "monster_berserk.s.mi.attack_finished",
   "monster_berserk.s.mi.attack_state",
+  "monster_berserk.s.mi.bad_move",
   "monster_berserk.s.mi.ideal_yaw",
   "monster_berserk.s.mi.idle_time",
   "monster_berserk.s.mi.last_sighting",
   "monster_berserk.s.mi.melee_debounce",
+  "monster_berserk.s.mi.random_change",
   "monster_berserk.s.mi.search_time",
   "monster_berserk.s.mi.trail_time",
   "monster_berserk.s.oldenemy",
@@ -180,8 +188,10 @@
   "monster_infantry.s.enemy",
   "monster_infantry.s.goal",
   "monster_infantry.s.mi.attack_finished",
+  "monster_infantry.s.mi.bad_move",
   "monster_infantry.s.mi.ideal_yaw",
   "monster_infantry.s.mi.last_sighting",
+  "monster_infantry.s.mi.random_change",
   "monster_infantry.s.mi.search_time",
   "monster_infantry.s.mi.trail_time",
   "monster_parasite.angles",
@@ -193,9 +203,11 @@
   "monster_parasite.s.enemy",
   "monster_parasite.s.goal",
   "monster_parasite.s.mi.attack_finished",
+  "monster_parasite.s.mi.bad_move",
   "monster_parasite.s.mi.ideal_yaw",
   "monster_parasite.s.mi.last_sighting",
   "monster_parasite.s.mi.pausetime",
+  "monster_parasite.s.mi.random_change",
   "monster_parasite.s.mi.trail_time",
   "monster_parasite.s.movetarget",
   "monster_soldier.event",
@@ -217,9 +229,11 @@
   "monster_soldier_light.s.enemy",
   "monster_soldier_light.s.goal",
   "monster_soldier_light.s.mi.attack_finished",
+  "monster_soldier_light.s.mi.bad_move",
   "monster_soldier_light.s.mi.ideal_yaw",
   "monster_soldier_light.s.mi.last_sighting",
   "monster_soldier_light.s.mi.pausetime",
+  "monster_soldier_light.s.mi.random_change",
   "monster_soldier_light.s.mi.search_time",
   "monster_soldier_light.s.mi.trail_time",
   "monster_soldier_light.s.movetarget",
@@ -292,7 +306,10 @@
   "rng",
   "scene.kex.te58"
  ],
- "seed-6": [],
+ "seed-6": [
+  "monster_infantry.s.mi.bad_move",
+  "monster_soldier_light.s.mi.bad_move"
+ ],
  "seed-7": [
   "scene.particles.count"
  ],
@@ -357,8 +374,10 @@
   "monster_soldier.s.enemy",
   "monster_soldier.s.goal",
   "monster_soldier.s.mi.attack_finished",
+  "monster_soldier.s.mi.bad_move",
   "monster_soldier.s.mi.ideal_yaw",
   "monster_soldier.s.mi.last_sighting",
+  "monster_soldier.s.mi.random_change",
   "monster_soldier.s.mi.trail_time",
   "monster_soldier.s.movetarget",
   "monster_soldier_light.angles",
@@ -371,8 +390,10 @@
   "monster_soldier_light.s.enemy",
   "monster_soldier_light.s.goal",
   "monster_soldier_light.s.mi.attack_finished",
+  "monster_soldier_light.s.mi.bad_move",
   "monster_soldier_light.s.mi.ideal_yaw",
   "monster_soldier_light.s.mi.last_sighting",
+  "monster_soldier_light.s.mi.random_change",
   "monster_soldier_light.s.mi.search_time",
   "monster_soldier_light.s.mi.trail_time",
   "monster_soldier_light.s.painDebounce",
@@ -444,5 +465,7 @@
   "scene.particles.count"
  ],
  "seed-11": [],
- "seed-12": []
+ "seed-12": [
+  "monster_soldier.s.mi.bad_move"
+ ]
 }

@@ -71,10 +71,10 @@ extern "C" void rg_fields(const void *p, FILE *out) {
 	if (e->svflags & SVF_MONSTER) {
 		const monsterinfo_t &mi = e->monsterinfo;
 		fprintf(out, ",\"aiflags\":%llu,\"powerArmor\":[%d,%d],\"mi\":{\"attack_state\":%d,\"attack_finished\":%lld,\"pausetime\":%lld,"
-			"\"search_time\":%lld,\"trail_time\":%lld,\"idle_time\":%lld,\"melee_debounce\":%lld,\"last_sighting\":[%.9g,%.9g,%.9g],\"ideal_yaw\":%.9g}",
+			"\"search_time\":%lld,\"trail_time\":%lld,\"idle_time\":%lld,\"melee_debounce\":%lld,\"random_change\":%lld,\"bad_move\":%lld,\"last_sighting\":[%.9g,%.9g,%.9g],\"ideal_yaw\":%.9g}",
 			(unsigned long long) mi.aiflags, (int) mi.power_armor_type, mi.power_armor_power, (int) mi.attack_state,
 			(long long) mi.attack_finished.milliseconds(), (long long) mi.pausetime.milliseconds(), (long long) mi.search_time.milliseconds(),
-			(long long) mi.trail_time.milliseconds(), (long long) mi.idle_time.milliseconds(), (long long) mi.melee_debounce_time.milliseconds(),
+			(long long) mi.trail_time.milliseconds(), (long long) mi.idle_time.milliseconds(), (long long) mi.melee_debounce_time.milliseconds(), (long long) mi.random_change_time.milliseconds(), (long long) mi.bad_move_time.milliseconds(),
 			(double) mi.last_sighting[0], (double) mi.last_sighting[1], (double) mi.last_sighting[2], (double) e->ideal_yaw);
 	}
 	if (e->movetype == MOVETYPE_PUSH || e->movetype == MOVETYPE_STOP) fprintf(out, ",\"moverState\":%d", (int) e->moveinfo.state);

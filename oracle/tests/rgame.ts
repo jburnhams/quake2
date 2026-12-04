@@ -122,7 +122,7 @@ export interface EdictState {
   aiflags?: string | number;
   powerArmor?: [number, number];
   /** A monster's monsterinfo timers and AI state, times in ms. */
-  mi?: { attack_state: number; attack_finished: number; pausetime: number; search_time: number; trail_time: number; idle_time: number; melee_debounce: number; last_sighting: S3; ideal_yaw: number };
+  mi?: { attack_state: number; attack_finished: number; pausetime: number; search_time: number; trail_time: number; idle_time: number; melee_debounce: number; random_change: number; bad_move: number; last_sighting: S3; ideal_yaw: number };
   moverState?: number;
   client?: {
     weaponstate: number;
@@ -620,6 +620,8 @@ function edictState(ent: Entity): EdictState {
       trail_time: ms(mi?.trail_time),
       idle_time: ms(mi?.idle_time),
       melee_debounce: ms(mi?.melee_debounce_time),
+      random_change: ms(mi?.random_change_time),
+      bad_move: ms(mi?.bad_move_time),
       last_sighting: v(mi?.last_sighting),
       ideal_yaw: ent.ideal_yaw ?? 0,
     };
