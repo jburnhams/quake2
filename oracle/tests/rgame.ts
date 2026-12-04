@@ -567,7 +567,7 @@ const AI_FLAG_NAMES: [bit: number, c: string, ts: keyof typeof AIFlags][] = [
   [17, 'DODGING', 'Dodging'], [18, 'CHARGING', 'Charging'], [19, 'HINT_PATH', 'HintPath'], [20, 'IGNORE_SHOTS', 'IgnoreShots'],
   [21, 'DO_NOT_COUNT', 'DoNotCount'], [22, 'SPAWNED_CARRIER', 'SpawnedCarrier'], [23, 'SPAWNED_MEDIC_C', 'SpawnedMedicC'],
   [25, 'BLOCKED', 'Blocked'], [26, 'SPAWNED_ALIVE', 'SpawnedAlive'], [27, 'SPAWNED_DEAD', 'SpawnedDead'],
-  [34, 'TEMP_MELEE_COMBAT', 'TempMeleeCombat'], [38, 'THIRD_EYE', 'ThirdEye'],
+  [33, 'ALTERNATE_FLY', 'AlternateFly'], [34, 'TEMP_MELEE_COMBAT', 'TempMeleeCombat'], [38, 'THIRD_EYE', 'ThirdEye'],
 ];
 const aiNames = (has: (bit: number, ts: keyof typeof AIFlags) => boolean) =>
   AI_FLAG_NAMES.filter(([bit, , ts]) => has(bit, ts)).map(([, c]) => c).join(' ');

@@ -99,22 +99,26 @@ export function randomMapEntities(map: string): { entities: EntityDef[]; size: n
       if (rng.chance(0.2)) keys.mass = number(50, 800);
       // a path to walk: one to three corners, each naming the next (the last stops or loops back)
       if (rng.chance(0.3)) {
-        const corners: EntityDef[] = [];
-        const first = `c${named++}`;
-        keys.target = first;
-        for (let c = 0, name = first; c < rng.int(1, 3); c++) {
+        const count = rng.int(1, 3);
+        const spots: { x: number; y: number }[] = [];
+        for (let c = 0; c < count; c++) {
           const q = spot(64);
           if (!q) break;
-          const next = `c${named++}`;
-          const last = c === 2 || rng.chance(0.3);
-          corners.push({
-            classname: 'path_corner',
-            properties: { origin: `${q.x} ${q.y} 24`, targetname: name, ...(last ? (rng.chance(0.5) ? { target: first } : {}) : { target: next }), ...(rng.chance(0.3) ? { wait: number(1, 5) } : {}) },
-          });
-          name = next;
-          if (last) break;
+          spots.push(q);
         }
-        entities.push(...corners);
+        if (spots.length) {
+          const names = spots.map(() => `c${named++}`);
+          keys.target = names[0];
+          spots.forEach((q, c) => {
+            const isLast = c === spots.length - 1;
+            // only a corner that exists is named; the last one stops or loops back to the first
+            const link: Record<string, string> = isLast ? (rng.chance(0.5) ? { target: names[0] } : {}) : { target: names[c + 1] };
+            entities.push({
+              classname: 'path_corner',
+              properties: { origin: `${q.x} ${q.y} 24`, targetname: names[c], ...link, ...(rng.chance(0.3) ? { wait: number(1, 5) } : {}) },
+            });
+          });
+        }
       }
       entities.push(withKeys(rng.pick(MONSTERS), p, 40, keys));
     }
