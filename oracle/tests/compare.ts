@@ -95,7 +95,7 @@ function stateDifferences(a: EdictState, b: EdictState, check: (field: string, x
     // the port numbers the attack states from AS_STRAIGHT (0), the rerelease from AS_NONE (0): both read as straight at spawn
     const cs = Math.max(0, a.mi.attack_state - 1);
     check('s.mi.attack_state', a.mi.attack_state, b.mi.attack_state, cs === b.mi.attack_state);
-    for (const k of ['attack_finished', 'pausetime', 'search_time', 'trail_time', 'idle_time', 'melee_debounce'] as const) check(`s.mi.${k}`, a.mi[k], b.mi[k], a.mi[k] === b.mi[k]);
+    for (const k of ['attack_finished', 'pausetime', 'search_time', 'trail_time', 'idle_time', 'melee_debounce', 'random_change', 'bad_move'] as const) check(`s.mi.${k}`, a.mi[k], b.mi[k], a.mi[k] === b.mi[k]);
     check('s.mi.last_sighting', a.mi.last_sighting, b.mi.last_sighting, near(a.mi.last_sighting, b.mi.last_sighting));
     check('s.mi.ideal_yaw', a.mi.ideal_yaw, b.mi.ideal_yaw, Math.abs(a.mi.ideal_yaw - b.mi.ideal_yaw) <= TOLERANCE);
   }
