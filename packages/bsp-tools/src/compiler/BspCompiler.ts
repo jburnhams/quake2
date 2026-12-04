@@ -178,7 +178,7 @@ export class BspCompiler {
       );
       // As qbsp: a submodel's brushes are relative to the entity's origin, which the game adds back
       // when it places the model, so brushes written in world space move by -origin.
-      const o = (e.properties.origin ?? '').split(/\s+/).map(Number);
+      const o = (e.properties.origin ?? '').trim().split(/\s+/).map(Number);
       const shift = o.length === 3 && o.every(Number.isFinite) ? { x: o[0]!, y: o[1]!, z: o[2]! } : null;
       const brushes = shift
         ? e.brushes.map((b) => ({ ...b, sides: b.sides.map((side) => ({ ...side, plane: { normal: side.plane.normal, dist: side.plane.dist - dotVec3(side.plane.normal, shift) } })) }))
