@@ -55,4 +55,13 @@ describe('brush entities', () => {
     }
     expect(BspWriter.write(bsp).byteLength).toBeGreaterThan(1000);
   });
+
+  it('puts a brush entity with an origin key at the origin once: its model is relative to it', () => {
+    const lift = { classname: 'func_plat', properties: { origin: '300 0 0' }, brushes: [box({ origin: { x: 300, y: 0, z: 32 }, size: { x: 64, y: 64, z: 16 }, texture: 'plat' })] };
+    const { bsp: b } = buildArena({ size: 1024, pillars: 0, entities: [{ classname: 'info_player_start', properties: { origin: '0 0 24' } }, lift] });
+    const m = b.models[1]!;
+    expect(m.mins.x).toBeLessThanOrEqual(-32);
+    expect(m.maxs.x).toBeLessThanOrEqual(40);
+    expect(m.maxs.z).toBeGreaterThan(32);
+  });
 });
