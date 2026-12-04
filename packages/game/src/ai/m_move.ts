@@ -524,7 +524,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
     }
     // We didn't make a step, so don't try this for a while, unless going to a path corner.
     if (goal.classname !== 'path_corner' && goal.classname !== 'point_combat') {
-      ent.monsterinfo.bad_move_time = now + 5;
+      ent.monsterinfo.bad_move_time = Math.round((now + 5) * 1000) / 1000; // whole milliseconds, as id's time type
       ent.monsterinfo.aiflags &= ~AIFlags.Charging;
     }
   }
@@ -544,7 +544,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
     SV_NewChaseDir(ent, goal.origin, dist, sys);
     ent.monsterinfo.move_block_counter = 0;
   } else {
-    ent.monsterinfo.bad_move_time = (ent.monsterinfo.bad_move_time ?? 0) - 0.25;
+    ent.monsterinfo.bad_move_time = Math.round(((ent.monsterinfo.bad_move_time ?? 0) - 0.25) * 1000) / 1000;
   }
 }
 

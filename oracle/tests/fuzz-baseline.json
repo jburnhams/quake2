@@ -76,14 +76,12 @@
   "scene.particles.count"
  ],
  "seed-1": [
-  "monster_soldier_light.s.mi.bad_move",
   "scene.particles.count"
  ],
  "seed-2": [
   "scene.particles.count"
  ],
  "seed-3": [
-  "monster_infantry.s.mi.bad_move",
   "scene.model.models/objects/debris2/tris.md2.angles",
   "scene.particles.count"
  ],
@@ -306,10 +304,7 @@
   "rng",
   "scene.kex.te58"
  ],
- "seed-6": [
-  "monster_infantry.s.mi.bad_move",
-  "monster_soldier_light.s.mi.bad_move"
- ],
+ "seed-6": [],
  "seed-7": [
   "scene.particles.count"
  ],
@@ -465,7 +460,5 @@
   "scene.particles.count"
  ],
  "seed-11": [],
- "seed-12": [
-  "monster_soldier.s.mi.bad_move"
- ]
+ "seed-12": []
 }
