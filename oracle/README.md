@@ -349,9 +349,13 @@ What it found on its first runs (2026-12-03), with the fix where there is one:
   check matched two lights in one place by distance alone and the machinegun's flash sound by name,
   which each client picks with its own rand(); both now match as id's are meant. Baseline 309 rows
   to 307.
+- Sprites in /play (2026-12-03). /play drew no `.sp2` models, so the BFG's ball and explosions
+  were missing. The engine now draws them as R_DrawSpriteModel does (`render/worldSprite.ts`: a
+  quad facing the view with the frame's origin on the entity, alpha tested at 1, blended below),
+  `prepareModels` loads sprites and their frames' pictures, and the scene check compares each
+  sprite's frame (`e->frame %= numframes`) and alpha. Baseline 307 rows to 305.
 - Open (each a key in the baseline): HUD stats; monster sight and turning drift on demo3 from a
   moved start; the player's KillBox at a start on a monster (`event.missing.mc svc3 te1` at tick 0).
-  In /play: the BFG sprites (/play draws no sprite models yet), and temp entity 57 (TE_BFG_ZAP),
-  which id's 3.21 client cannot read. A blaster bolt that lives between two 10 Hz server frames
+  In /play: temp entity 57 (TE_BFG_ZAP), which id's 3.21 client cannot read. A blaster bolt that lives between two 10 Hz server frames
   leaves a trail in /play (40 Hz) that id's client never sees (`scene.particles.count` once in the
   weapons case): a difference of frame rate, not of the port.

@@ -19,7 +19,7 @@
  * and colour, and the sounds each starts.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { aliasModelTransform, evaluateLightStyle, parseMd2, parsePcx, PakArchive, type Md2Model, type RenderableMd2 } from '@quake2ts/engine';
+import { aliasModelTransform, evaluateLightStyle, parseMd2, parsePcx, parseSprite, PakArchive, type Md2Model, type RenderableMd2 } from '@quake2ts/engine';
 import { BinaryWriter, ConfigStringIndex, ServerCommand, writeDeltaEntity, writePlayerState, type EntityState, type ProtocolPlayerState } from '@quake2ts/shared';
 import { viewBlend } from '@quake2ts/game';
 import { OriginalClient, type RefDef, type RefEntity } from '../../packages/client/src/cl/client';
@@ -218,7 +218,9 @@ export class SceneCheck {
     // /play's frame, as session.ts draws it: the models first loaded, then the frame
     for (const name of this.scene.newModels()) {
       const bytes = readPak(name);
-      if (bytes) this.scene.models.set(name, parseMd2(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer) as Md2Model);
+      const buffer = bytes?.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer | undefined;
+      if (buffer && name.endsWith('.sp2')) this.scene.sprites.set(name, parseSprite(buffer));
+      else if (buffer) this.scene.models.set(name, parseMd2(buffer) as Md2Model);
     }
     const frame = this.scene.build(nowMs / 1000, 0.025, nowMs, { pitch: 0, yaw: 0 });
     if (!this.serverFrameNow) return;
@@ -517,6 +519,8 @@ export class SceneCheck {
       // the entities sent, the effects' models (no id: an explosion, smoke) and the view weapon
       .filter((e): e is RenderableMd2 => e.type === 'md2' && (!!e.isViewModel || e.id === undefined || this.sent.has(order[e.id - 1] ?? -1)))
       .map((e) => ({ e, name: names.get(e.model) ?? '?', used: false }));
+    // sprites: the entities sent and the effects' (no id: the BFG's explosions)
+    const playSprites = play.sprites.filter((x) => x.id === undefined || this.sent.has(order[x.id - 1] ?? -1)).map((x) => ({ x, used: false }));
     const sentBrush = new Set<string>();
     this.game.host.map.game.entities.forEachEntity((ent) => {
       if (this.sent.has(ent.index) && ent.modelindex) sentBrush.add(this.game.host.modelName(ent.modelindex) ?? '');
@@ -546,6 +550,19 @@ export class SceneCheck {
           if (dist(e.origin, vec(b.origin)) > 0.25) add('scene.brush.origin', `brush model ${model}: id at ${fmt(e.origin)}, /play ${fmt(vec(b.origin))}`);
           if (e.frame !== (b.frame ?? 0)) add('scene.brush.frame', `brush model ${model}: id draws its textures' frame ${e.frame} (a button's lit texture, R_TextureAnimation); /play frame ${b.frame ?? 0}`);
         }
+        continue;
+      }
+      if (model.endsWith('.sp2')) {
+        const m = playSprites.filter((p) => !p.used && p.x.model === model).sort((a, b) => dist(vecOf3(a.x.origin), e.origin) - dist(vecOf3(b.x.origin), e.origin))[0];
+        if (!m || dist(vecOf3(m.x.origin), e.origin) > 2) {
+          add(`scene.sprite.missing.${model}`, `id draws ${model} (frame ${e.frame}) at ${fmt(e.origin)}; /play ${m ? `draws it at ${fmt(vecOf3(m.x.origin))}` : 'does not draw it'}`);
+          continue;
+        }
+        m.used = true;
+        const numFrames = this.scene.sprites.get(model)?.frames.length ?? 1;
+        if (e.frame % numFrames !== m.x.frame) add(`scene.sprite.${model}.frame`, `${model}: id draws frame ${e.frame % numFrames} (sent ${e.frame}), /play ${m.x.frame}`);
+        const alpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
+        if (Math.abs(alpha - m.x.alpha) > 0.05) add(`scene.sprite.${model}.alpha`, `${model}: id alpha ${alpha.toFixed(2)}, /play ${m.x.alpha.toFixed(2)}`);
         continue;
       }
       const candidates = playModels.filter((p) => !p.used && p.name === model && !!p.e.isViewModel === isWeapon(e));
@@ -585,6 +602,7 @@ export class SceneCheck {
       const alpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
       if (Math.abs(alpha - (p.e.alpha ?? 1)) > 0.05) add(`${key}.alpha`, `${model}: id alpha ${alpha.toFixed(2)}, /play ${p.e.alpha ?? 1}`);
     }
+    for (const p of playSprites) if (!p.used) add(`scene.sprite.extra.${p.x.model}`, `/play draws ${p.x.model} (frame ${p.x.frame}) at ${fmt(vecOf3(p.x.origin))}; id does not`);
     for (const b of beams) if (!b.used) add('scene.beam.extra', `/play draws a beam from ${fmt(b.b.start)} to ${fmt(b.b.end)}; id does not`);
     for (const p of playModels) if (!p.used) add(`scene.${p.e.isViewModel ? 'weapon' : 'model'}.extra.${p.name}`, `/play draws ${p.name} (frame ${p.e.blend.frame1}) at ${fmt((originOf(p.e)))}; id does not`);
     for (const b of play.brushModels) if (sentBrush.has(`*${b.model}`) && !rd.entities.some((e) => e.model === `*${b.model}`)) add('scene.brush.extra', `/play draws brush model *${b.model}; id does not`);
@@ -668,6 +686,8 @@ export class SceneCheck {
 /** The same sound, or one of a set each client picks from with its own rand(): a footstep, a spark. */
 // each picked by the client's own rand(): a footstep, a spark, the machinegun's flash (machgf1b..5b)
 const sameSound = (a: string, b: string) => a === b || ['player/step', 'world/spark', 'weapons/machgf'].some((p) => a.startsWith(p) && b.startsWith(p));
+
+const vecOf3 = (v: { x: number; y: number; z: number }): V3 => [v.x, v.y, v.z];
 
 function originOf(e: RenderableMd2): V3 {
   return [e.transform[12]!, e.transform[13]!, e.transform[14]!];

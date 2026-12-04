@@ -16,12 +16,16 @@ import {
   brushModelsFromEntities,
   frameBlend,
   modelEntitiesFromEntities,
+  spriteEntitiesFromEntities,
+  spriteFrame,
   viewWeaponEntity,
   type BrushModelInstance,
   type DLight,
   type Md2Model,
   type RenderableEntity,
   type SceneEntitySource,
+  type SceneSprite,
+  type SpriteModel,
 } from '@quake2ts/engine';
 import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
 import type { LocalHost } from '@quake2ts/server';
@@ -69,6 +73,8 @@ export interface SceneFrame {
   readonly particles: SceneParticle[];
   /** Lasers (R_DrawBeam): from origin to oldorigin, `diameter` across, a palette colour at an alpha. */
   readonly beams: SceneBeam[];
+  /** Sprites (R_DrawSpriteModel): the entities' (the BFG ball) and the effects' (its explosions). */
+  readonly sprites: SceneSprite[];
   /** Each light style's pattern (CS_LIGHTS), null where the game set none. */
   readonly lightStyles: readonly (string | null)[];
   /** The clock the renderer animates with (light styles, spinning items), in seconds. */
@@ -112,6 +118,8 @@ const BLUEHYPERBLASTER = 27;
 export class PlayScene {
   /** MD2s loaded so far by name, and every model name already asked for. */
   readonly models = new Map<string, Md2Model>();
+  /** Sprites (`.sp2`) loaded so far by name. */
+  readonly sprites = new Map<string, SpriteModel>();
   private readonly requested = new Set<string>();
   /** Blends each model from its last frame to its current one over the 100 ms animation step. */
   private readonly frameLerp = new FrameLerpTracker();
@@ -172,11 +180,11 @@ export class PlayScene {
     this.host.takeEntityEvents();
   }
 
-  /** The MD2 names the game (CS_MODELS grows as it precaches) and the effects have named since the last call, for the caller to load into `models`. */
+  /** The MD2 and sprite names the game (CS_MODELS grows as it precaches) and the effects have named since the last call, for the caller to load into `models` and `sprites`. */
   newModels(): string[] {
     const names: string[] = [];
     const want = (name: string) => {
-      if (!this.requested.has(name) && name.endsWith('.md2') && !names.includes(name)) names.push(name);
+      if (!this.requested.has(name) && (name.endsWith('.md2') || name.endsWith('.sp2')) && !names.includes(name)) names.push(name);
     };
     for (let i = 1; ; i++) {
       const name = this.host.modelName(i);
@@ -328,6 +336,7 @@ export class PlayScene {
     });
     const modelName = (i: number) => host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
+    const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
 
     // CL_AddPacketEntities: the trails and lights of a blaster bolt, a rocket, a grenade, a gib
     for (const n of withEffects) {
@@ -352,6 +361,8 @@ export class PlayScene {
     for (const e of this.added.models) {
       // CL_AddLasers, the parasite's and medic's cables: R_DrawBeam from origin to oldorigin
       if (e.flags & RF_BEAM) beams.push({ start: [...e.origin], end: [...e.oldorigin], diameter: e.frame, color: e.skinnum & 0xff, alpha: e.alpha });
+      const sprite = this.effectSprite(e);
+      if (sprite) sprites.push(sprite);
       const m = this.effectModel(e);
       if (m) drawn.push(m);
     }
@@ -375,6 +386,7 @@ export class PlayScene {
       dlights: this.added.lights,
       particles: this.added.particles,
       beams,
+      sprites,
       lightStyles,
       timeSeconds,
       impacts,
@@ -382,6 +394,13 @@ export class PlayScene {
     // advance local effects for next frame (CL_RunDLights)
     fx.runDlights();
     return frame;
+  }
+
+  /** A sprite the effects add (the BFG's explosions), as R_DrawSpriteModel draws it. */
+  private effectSprite(e: RefEntity): SceneSprite | undefined {
+    const sprite = e.model ? this.sprites.get(e.model) : undefined;
+    if (!e.model || !sprite) return undefined;
+    return spriteFrame(sprite, e.model, vec(e.origin), e.frame, e.flags & RF_TRANSLUCENT ? e.alpha : 1);
   }
 
   /** An explosion, smoke puff or flash the effects add, as the renderer draws an alias model. */

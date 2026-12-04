@@ -17,9 +17,7 @@
   "player.ps.stats[14]",
   "player_noise.old_origin",
   "player_noise.origin",
-  "scene.particles.count",
-  "scene.sprite.missing.sprites/s_bfg1.sp2",
-  "scene.sprite.missing.sprites/s_bfg3.sp2"
+  "scene.particles.count"
  ],
  "seed-5": [
   "bolt.angles",

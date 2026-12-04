@@ -309,6 +309,7 @@ export class GameSession {
       (prepared) => {
         this.renderer.uploadModels(this.world, prepared);
         for (const [name, model] of prepared.models) this.scene.models.set(name, model);
+        for (const [name, sprite] of prepared.sprites) this.scene.sprites.set(name, sprite);
       },
       () => undefined, // a model that fails to load is not drawn; the game goes on
     );
@@ -354,6 +355,7 @@ export class GameSession {
         deltaTime,
         dlights: frame.dlights,
         brushModels: frame.brushModels,
+        sprites: frame.sprites,
         beams: frame.beams.map((b) => ({
           start: { x: b.start[0], y: b.start[1], z: b.start[2] },
           end: { x: b.end[0], y: b.end[1], z: b.end[2] },
