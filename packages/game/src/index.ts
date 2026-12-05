@@ -537,7 +537,7 @@ export function createGame(
     });
 
     P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
-    if (client.landmark_free_fall && next.groundEntity) {
+    if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {
       client.landmark_free_fall = false;
       client.landmark_noise_time = Math.round((entities.timeSeconds + 0.1) * 1000) / 1000;
     }
