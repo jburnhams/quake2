@@ -820,8 +820,8 @@ export function createGame(
        // a player who comes back during an intermission goes straight to its view (respawn)
        if ((entities.level as IntermissionLevel).intermissiontime) MoveClientToIntermission(ent, entities);
 
-       // Telefrag check
-       // TODO: killBox(ent);
+       // PutClientInServer's KillBox: whoever stands where the player spawns is telefragged
+       entities.killBox(ent, true, DamageMod.TELEFRAG_SPAWN);
 
        // Update global state for SP compatibility
        origin = { ...ent.origin };
