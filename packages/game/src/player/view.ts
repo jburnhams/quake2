@@ -13,6 +13,7 @@
  * port's effects hold), power armor and the rogue spheres and tracker. Not ported: the CTF,
  * spectator, bot, fog, compass, mega health, coop and lag compensation parts.
  */
+import { PlayerNoise, PNOISE_SELF } from '../ai/noise.js';
 import { type Vec3 } from '@quake2ts/shared';
 import { PmFlag } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../combat/damage.js';
@@ -479,7 +480,7 @@ export function P_AssignClientSkinnum(ent: Entity): void {
 }
 
 /** P_FallingDamage: a landing hard enough kicks the view, and harder hurts. */
-export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: number, onLadder: boolean, sys: EntitySystem): void {
+export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: number, onLadder: boolean, sys: EntitySystem, origin: { x: number; y: number; z: number } = ent.origin): void {
   const client = ent.client;
   if (!client) return;
   // dead stuff can't crater
@@ -500,6 +501,7 @@ export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: nu
   if (client.landmark_free_fall) {
     delta = Math.min(30, delta);
     client.landmark_free_fall = false;
+    client.landmark_noise_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
   }
 
   if (delta < 15) {
@@ -533,7 +535,8 @@ export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: nu
   } else {
     ent.event = EV_FALLSHORT;
   }
-  // (falling damage noises alert monsters: PlayerNoise is the AI's slice)
+  // Paril: falling damage noises alert monsters
+  if (ent.health) PlayerNoise(ent, origin, PNOISE_SELF, sys);
 }
 
 /** G_PowerUpExpiring: a powerup's shell blinks in its last three seconds. */

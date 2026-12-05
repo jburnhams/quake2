@@ -536,7 +536,11 @@ export function createGame(
       pointcontents: (point) => pointcontents(point),
     });
 
-    P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities);
+    P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
+    if (client.landmark_free_fall && next.groundEntity) {
+      client.landmark_free_fall = false;
+      client.landmark_noise_time = Math.round((entities.timeSeconds + 0.1) * 1000) / 1000;
+    }
 
     // [Paril-KEX] save old position for G_TouchProjectiles
     const oldOrigin = { ...player.origin };
@@ -661,6 +665,8 @@ export function createGame(
        if (client.pers) client.pers.selected_item = itemOfWeapon(client.inventory.currentWeapon);
        // InitClientResp
        client.entertime = entities.timeSeconds;
+       // [Paril-KEX] PutClientInServer from ClientBegin: one (1) free fall ticket, no fall noise until landed
+       client.landmark_free_fall = true;
        // Initial spawn logic delegated to respawn (reusing code)
        this.respawn(player);
 
