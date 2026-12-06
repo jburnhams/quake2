@@ -206,7 +206,7 @@ function mutant_check_attack(self: Entity, context: EntitySystem): boolean {
 }
 
 function mutant_pain_func(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
         self.skin = 1;
     }
 

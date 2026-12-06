@@ -196,7 +196,7 @@ export function SP_monster_icarus(self: Entity, context: SpawnContext): void {
   self.viewheight = 18;
 
   self.pain = (self, other, kick, damage) => {
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
       self.monsterinfo.current_move = pain_move;
     }
 

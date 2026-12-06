@@ -321,7 +321,7 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
 
   self.pain = (self, other, kick, damage) => {
     // Skin change on damage
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
       self.skin = (self.skin || 0) | 1;
     } else {
       self.skin = (self.skin || 0) & ~1;

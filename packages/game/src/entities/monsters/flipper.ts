@@ -165,7 +165,7 @@ pain2_move = {
 };
 
 function flipper_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-  if (self.health < (self.max_health / 2)) {
+  if (self.health < (Math.trunc(self.max_health / 2))) {
     self.skin = 1;
   }
 
@@ -290,7 +290,7 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
       context.entities.sound?.(s, 0, 'flipper/flpsght1.wav', 1, 1, 0);
   };
   self.monsterinfo.setskin = (s) => {
-      if (s.health < s.max_health / 2) s.skin = 1;
+      if (s.health < Math.trunc(s.max_health / 2)) s.skin = 1;
       else s.skin = 0;
   }
 

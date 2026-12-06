@@ -629,7 +629,7 @@ function parasite_pain(self: Entity, _other: Entity | null, _kick: number, _dama
 }
 
 function parasite_setskin(self: Entity): void {
-  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
 /** QUAKED monster_parasite (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight NoJumping */

@@ -390,7 +390,7 @@ function berserk_pain(self: Entity, _other: Entity | null, _kick: number, damage
 }
 
 function berserk_setskin(self: Entity): void {
-  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
 function berserk_dead(self: Entity, sys: EntitySystem): void {

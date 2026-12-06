@@ -304,7 +304,7 @@ const pain3_frames: MonsterFrame[] = Array.from({ length: 21 }, () => ({ ai: mon
 pain3_move = { firstframe: 100, lastframe: 120, frames: pain3_frames, endfunc: chick_run };
 
 function chick_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-  if (self.health < (self.max_health / 2)) {
+  if (self.health < (Math.trunc(self.max_health / 2))) {
     self.skin |= 1;
   }
 

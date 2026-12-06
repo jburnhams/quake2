@@ -281,7 +281,7 @@ function soldier_pain(self: Entity, _other: Entity | null, _kick: number, _damag
 }
 
 function soldier_setskin(self: Entity): void {
-  if (self.health < self.max_health / 2) self.skin |= 1;
+  if (self.health < Math.trunc(self.max_health / 2)) self.skin |= 1;
   else self.skin &= ~1;
 }
 

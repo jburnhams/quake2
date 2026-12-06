@@ -256,7 +256,7 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
         return;
     }
 
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
       self.monsterinfo.current_move = pain_move;
     }
   };
