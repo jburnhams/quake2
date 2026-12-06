@@ -1,5 +1,8 @@
 import type { Vec3 } from '@quake2ts/shared';
 import { createRandomGenerator, scaleVec3, RandomGenerator } from '@quake2ts/shared';
+import { T_Damage, type Damageable } from '../combat/damage.js';
+import { DamageMod } from '../combat/damageMods.js';
+import { DamageFlags } from '../combat/damageFlags.js';
 import { SV_Physics_Toss } from '../physics/toss.js';
 import { physicsStep } from '../physics/step.js';
 import { GameImports, GameEngine, TraceFunction, PointContentsFunction, MulticastType } from '../imports.js';
@@ -767,28 +770,35 @@ export class EntitySystem {
     return matches[choice] ?? null;
   }
 
-  killBox(entity: Entity): void {
-    const targetBounds = computeBounds(entity);
-    // killBox typically only cares about damageable entities inside the box
-    // Using findInBox is much better than iterating all entities
-    const potentialVictims = this.findInBox(targetBounds.min, targetBounds.max);
+  /**
+   * G_KillBox (g_utils.cpp): whatever solid and damageable stands in the entity's box takes
+   * 100000 damage that nothing protects against (a telefrag). A noclipping entity (a spectator)
+   * kills nothing.
+   */
+  killBox(entity: Entity, fromSpawning = false, mod: DamageMod = DamageMod.TELEFRAG): void {
+    if (entity.movetype === MoveType.Noclip) return;
 
-    for (const other of potentialVictims) {
-      if (other === entity || other === this.pool.world) {
-        continue;
-      }
-      if (!other.inUse || other.freePending || other.solid === Solid.Not) {
-        continue;
-      }
-      if (other.svflags & ServerFlags.DeadMonster) {
-        continue;
-      }
-      if (!boundsIntersect(targetBounds, computeBounds(other))) {
-        continue;
-      }
-      other.health = 0;
-      other.deadflag = DeadFlag.Dead;
-      this.free(other);
+    for (const hit of this.findInBox(entity.absmin, entity.absmax)) {
+      if (hit === entity) continue;
+      if (!hit.inUse || !hit.takedamage || !hit.solid || hit.solid === Solid.Trigger || hit.solid === Solid.Bsp) continue;
+      // [Paril-KEX] players do not telefrag each other while spawning in a coop game where they do not collide
+      if (hit.client && fromSpawning && entity.client && this.coop) continue;
+      T_Damage(
+        hit as unknown as Damageable,
+        entity as unknown as Damageable,
+        entity as unknown as Damageable,
+        { x: 0, y: 0, z: 0 },
+        entity.origin,
+        { x: 0, y: 0, z: 0 },
+        100000,
+        0,
+        DamageFlags.NO_PROTECTION,
+        mod,
+        this.timeSeconds,
+        undefined,
+        undefined,
+        this,
+      );
     }
   }
 
