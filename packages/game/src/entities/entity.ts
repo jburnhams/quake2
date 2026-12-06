@@ -695,6 +695,26 @@ export class Entity {
     this.moveinfo = undefined;
     this.hackflags = 0;
 
+    // G_FreeEdict's memset also clears these, so a recycled slot starts clean (a parasite tip took the
+    // style of the proboscis that used the slot before and never flew)
+    this.old_frame = 0;
+    this.loop_attenuation = 0;
+    this.powerarmor_time = 0;
+    this.dead_time = 0;
+    this.map = undefined;
+    this.gib_health = undefined;
+    this.radius_dmg = 0;
+    this.dmg_radius = 0;
+    this.random = 0;
+    this.style = 0;
+    this.proboscus = null;
+    this.move_origin = copyVec3();
+    this.attenuation = 0;
+    this.volume = 0;
+    this.prethink = undefined;
+    this.plat2flags = 0;
+    this.fov = 0;
+
     this.combattarget = undefined;
     this.show_hostile = 0;
     this.light_level = 0;
