@@ -727,7 +727,7 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   self.takedamage = true;
 
   self.pain = (self, other, kick, damage) => {
-    if (self.health < (Math.trunc(self.max_health / 2))) {
+    if (self.health < (self.max_health / 2)) {
       self.monsterinfo.current_move = pain_move;
       // Pain sound logic
       if (context.entities.rng.frandom() < 0.5) {

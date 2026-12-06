@@ -202,7 +202,7 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
         return;
     }
 
-    if (self.health < (Math.trunc(self.max_health / 2))) {
+    if (self.health < (self.max_health / 2)) {
       self.monsterinfo.current_move = pain_move;
     }
 
