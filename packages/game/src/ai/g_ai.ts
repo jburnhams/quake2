@@ -726,7 +726,8 @@ export function ai_run_slide(self: Entity, distance: number, sys: EntitySystem):
   if (!(mi.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);
 
   // PMM - clamp maximum sideways move for non flyers to make them look less jerky
-  if (!(self.flags & EntityFlags.Fly)) distance = Math.min(distance, MAX_SIDESTEP / ((sys.frameTimeSeconds * 1000 || 25) / 10));
+  // gi.frame_time_ms is a uint32, so 25 / 10 is 2 and the cap is 4, not 3.2
+  if (!(self.flags & EntityFlags.Fly)) distance = Math.min(distance, MAX_SIDESTEP / Math.trunc(Math.round((sys.frameTimeSeconds || 0.025) * 1000) / 10));
   if (M_walkmove(self, self.ideal_yaw + ofs, distance, sys)) return;
   // PMM - if we're dodging, give up on it and go straight
   if (mi.aiflags & AIFlags.Dodging) {
