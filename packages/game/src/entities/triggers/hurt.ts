@@ -79,6 +79,7 @@ export function registerTriggerHurt(registry: SpawnRegistry): void {
   registry.register('trigger_hurt', (entity, context) => {
     initTrigger(entity, context.keyValues);
 
+    entity.noise_index = context.entities.soundIndex('world/electro.wav');
     entity.dmg = entity.dmg || 5;
     const touchHandler: TouchCallback = (self, other) => hurtTouch(self, other, context.entities);
     entity.touch = touchHandler;
