@@ -1,4 +1,7 @@
-import { Entity, Solid, ServerFlags, type TouchCallback } from '../entity.js';
+import { Entity, EntityFlags, Solid, ServerFlags, type TouchCallback } from '../entity.js';
+import { T_Damage, DamageFlags, DamageMod, type Damageable } from '../../combat/index.js';
+
+const ZERO = { x: 0, y: 0, z: 0 };
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { initTrigger } from './common.js';
@@ -16,27 +19,56 @@ const HURT_SPAWNFLAGS = {
 
 const HURT_INTERVAL = 0.1;
 
+/** hurt_touch (g_trigger.cpp). The Clip spawnflag (a gi.clip against the trigger's brush) is not ported. */
 function hurtTouch(self: Entity, other: Entity | null, entities: EntitySystem): void {
-  if (!other) {
+  if (!other || !other.takedamage) {
     return;
   }
-  if (!other.takedamage && other.classname !== 'grenade') {
+  if (
+    !(other.svflags & ServerFlags.Monster) &&
+    !(other.flags & EntityFlags.Damageable) &&
+    !other.client &&
+    other.classname !== 'misc_explobox'
+  ) {
     return;
   }
   if (self.spawnflags & HURT_SPAWNFLAGS.NoMonsters && (other.svflags & ServerFlags.Monster)) {
     return;
   }
-  if (self.spawnflags & HURT_SPAWNFLAGS.NoPlayers && (other.svflags & ServerFlags.Player)) {
+  if (self.spawnflags & HURT_SPAWNFLAGS.NoPlayers && other.client) {
     return;
   }
   if (self.timestamp > entities.timeSeconds) {
     return;
   }
 
-  self.timestamp = entities.timeSeconds + (self.spawnflags & HURT_SPAWNFLAGS.Slow ? 1 : HURT_INTERVAL);
+  const now = entities.timeSeconds;
+  self.timestamp = Math.round((now + (self.spawnflags & HURT_SPAWNFLAGS.Slow ? 1 : HURT_INTERVAL)) * 1000) / 1000;
 
-  const damage = self.dmg || 5;
-  other.health -= damage; // TODO: Use T_Damage properly
+  if (!(self.spawnflags & HURT_SPAWNFLAGS.Silent)) {
+    if (self.fly_sound_debounce_time < now) {
+      entities.sound(other, 0, 'world/electro.wav', 1, 1, 0); // CHAN_AUTO, ATTN_NORM
+      self.fly_sound_debounce_time = Math.round((now + 1) * 1000) / 1000;
+    }
+  }
+
+  const dflags = self.spawnflags & HURT_SPAWNFLAGS.NoProtection ? DamageFlags.NO_PROTECTION : DamageFlags.NONE;
+  T_Damage(
+    other as unknown as Damageable,
+    self as unknown as Damageable,
+    self as unknown as Damageable,
+    ZERO,
+    other.origin,
+    ZERO,
+    self.dmg,
+    self.dmg,
+    dflags,
+    DamageMod.TRIGGER_HURT,
+    now,
+    entities.multicast.bind(entities),
+    undefined,
+    entities,
+  );
 }
 
 function toggleSolid(self: Entity): void {
