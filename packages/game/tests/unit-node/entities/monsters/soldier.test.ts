@@ -109,9 +109,10 @@ describe('monster_soldier and its variants', () => {
     T_Damage(m as unknown as Damageable, p as unknown as Damageable, p as unknown as Damageable, { x: 1, y: 0, z: 0 }, m.origin,
       { x: 0, y: 0, z: 0 }, 5, 0, 0, DamageMod.BLASTER, entities.timeSeconds, entities.multicast.bind(entities), undefined, entities);
     void world;
-    expect(m.health).toBe(25);
+    // id doubles a player's first hit on a monster that has no enemy (the surprise bonus)
+    expect(m.health).toBe(20);
     expect(m.enemy).toBe(p);
-    expect(m.monsterinfo.damage_blood).toBe(5);
+    expect(m.monsterinfo.damage_blood).toBe(10);
     run(0.025);
     expect(m.monsterinfo.damage_blood).toBe(0);
     expect(m.monsterinfo.current_move).not.toBe(stand);
