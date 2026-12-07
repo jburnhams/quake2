@@ -74,6 +74,8 @@ function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: T
 export function registerTriggerPush(registry: SpawnRegistry): void {
   registry.register('trigger_push', (entity, context) => {
     initTrigger(entity, context.keyValues);
+    // SP_trigger_push precaches the wind sound unless it is silent; a missing index shifts every later one
+    if (!(entity.spawnflags & PUSH_SPAWNFLAGS.Silent)) context.entities.soundIndex('misc/windfly.wav');
 
     const touchHandler: TouchCallback = (self, other) => triggerPushTouch(self, other, context.entities);
     entity.touch = touchHandler;
