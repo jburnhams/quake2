@@ -64,7 +64,8 @@ export function applyRegularArmor(
     ? info.energyProtection
     : info.normalProtection;
 
-  let saved = Math.ceil(protection * damage);
+  // (id: ceilf of a float: 0.6f * 15 is 9.0000004, so it saves 10)
+  let saved = Math.ceil(Math.fround(Math.fround(protection) * damage));
   if (saved >= state.armorCount) {
     saved = state.armorCount;
   }
