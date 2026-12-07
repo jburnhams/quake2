@@ -14,9 +14,7 @@
   "scene.model.extra.models/monsters/parasite/segment/tris.md2"
  ],
  "seed-1": [],
- "seed-2": [
-  "scene.particles.count"
- ],
+ "seed-2": [],
  "seed-3": [
   "scene.model.models/objects/debris2/tris.md2.angles"
  ],
@@ -24,9 +22,7 @@
  "seed-5": [],
  "seed-6": [],
  "seed-7": [],
- "seed-8": [
-  "scene.particles.count"
- ],
+ "seed-8": [],
  "seed-9": [],
  "seed-10": [],
  "seed-11": [],

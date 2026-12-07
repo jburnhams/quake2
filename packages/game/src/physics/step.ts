@@ -42,7 +42,7 @@ type V3 = { x: number; y: number; z: number };
 const fdot3 = (a: V3, b: V3) => F(F(F(a.x * b.x) + F(a.y * b.y)) + F(a.z * b.z));
 /** PM_ClipVelocity */
 function pmClipVelocity(v: V3, normal: V3, overbounce: number): V3 {
-  const backoff = F(fdot3(v, normal) * overbounce);
+  const backoff = F(fdot3(v, normal) * F(overbounce)); // 1.01f, not the double 1.01
   const c = (x: number) => (x > -0.1 && x < 0.1 ? 0 : x);
   return { x: c(F(v.x - F(normal.x * backoff))), y: c(F(v.y - F(normal.y * backoff))), z: c(F(v.z - F(normal.z * backoff))) };
 }
