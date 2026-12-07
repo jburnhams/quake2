@@ -297,6 +297,8 @@ export interface MonsterInfo {
   quad_time?: number;
   double_time?: number;
   invincible_time?: number;
+  /** T_Damage's bonus for surprising a monster: the time it was last surprised (seconds, whole ms). */
+  surprise_time?: number;
   /** The damage queued this frame for M_ProcessPain. */
   damage_blood?: number;
   damage_knockback?: number;

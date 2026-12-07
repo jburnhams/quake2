@@ -317,6 +317,17 @@ export function T_Damage(
   // ai_damage_scale and g_damage_scale (whole numbers, as the C reads them with ->integer)
   if (sys) currentDamage *= ((targ as Entity).svflags ?? 0) & ServerFlags.Monster ? Math.trunc(sys.aiDamageScale ?? 1) : Math.trunc(sys.damageScale ?? 1);
 
+  // bonus damage for surprising a monster: a player's non-radius hit on one with no enemy (or
+  // one already surprised this frame) does double
+  {
+    const t = targ as Entity;
+    if (!hasAnyDamageFlag(dflags, DamageFlags.RADIUS) && (t.svflags ?? 0) & ServerFlags.Monster && t.monsterinfo
+      && (attacker as Entity | null)?.client && (!t.enemy || t.monsterinfo.surprise_time === Math.round(time * 1000) / 1000) && targ.health > 0) {
+      currentDamage *= 2;
+      t.monsterinfo.surprise_time = Math.round(time * 1000) / 1000;
+    }
+  }
+
   // Check for Environment Suit protection
   if (client && client.enviro_time && client.enviro_time > time) {
       if (mod === DamageMod.SLIME || mod === DamageMod.LAVA) {

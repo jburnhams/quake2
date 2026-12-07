@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { createTestContext, spawnEntity, createMonsterEntityFactory, createPlayerEntityFactory, TestContext } from '@quake2ts/test-utils';
-import { EntitySystem, T_Damage, DamageMod } from '@quake2ts/game';
+import { EntitySystem, T_Damage, DamageMod, DamageFlags } from '@quake2ts/game';
 import { M_ProcessPain } from '../../../src/ai/monsterPain.js';
 
 describe('Combat System Unit Tests', () => {
@@ -30,6 +30,8 @@ describe('Combat System Unit Tests', () => {
     const attacker = spawnEntity(entitySystem, createPlayerEntityFactory({
         origin: { x: 0, y: 0, z: 0 }
     }));
+    // an alert monster: one with no enemy takes double from a player's first hit (see the next test)
+    target.enemy = attacker;
 
     // Execute actual combat logic
     const dir = { x: 1, y: 0, z: 0 }; // Direction from attacker to target
@@ -68,5 +70,32 @@ describe('Combat System Unit Tests', () => {
     expect(target.health).toBeLessThanOrEqual(0);
     M_ProcessPain(target, entitySystem);
     expect(target.die).toHaveBeenCalled();
+  });
+
+  it('doubles a player\'s non-radius hit on a monster with no enemy (id\'s surprise bonus)', () => {
+    const makeTarget = () => spawnEntity(entitySystem, createMonsterEntityFactory('monster_soldier', {
+        health: 100,
+        takedamage: true,
+        origin: { x: 100, y: 0, z: 0 }
+    }));
+    const attacker = spawnEntity(entitySystem, createPlayerEntityFactory({ origin: { x: 0, y: 0, z: 0 } }));
+    const dir = { x: 1, y: 0, z: 0 };
+    const hit = (target: ReturnType<typeof makeTarget>, dflags = 0) =>
+        T_Damage(target, attacker, attacker, dir, dir, dir, 10, 0, dflags, DamageMod.BLASTER, 0, imports.multicast);
+
+    const unaware = makeTarget();
+    hit(unaware);
+    expect(unaware.health).toBe(80);
+
+    // a second hit in the same frame is doubled too (surprise_time is this frame); a later one is not
+    hit(unaware);
+    expect(unaware.health).toBe(60);
+    unaware.enemy = attacker;
+    T_Damage(unaware, attacker, attacker, dir, dir, dir, 10, 0, 0, DamageMod.BLASTER, 1, imports.multicast);
+    expect(unaware.health).toBe(50);
+
+    const splashed = makeTarget();
+    hit(splashed, DamageFlags.RADIUS);
+    expect(splashed.health).toBe(90);
   });
 });
