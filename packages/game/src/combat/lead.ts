@@ -17,12 +17,11 @@ import {
   SURF_SKY,
   ServerCommand,
   TempEntity,
-  angleVectors,
   normalizeVec3,
-  vectorToAngles,
   type Vec3,
 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from './damage.js';
+import { fAngleVectors, fvectoangles } from '../fvec.js';
 import { DamageFlags } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
 import { Entity, ServerFlags, Solid } from '../entities/entity.js';
@@ -36,6 +35,10 @@ import { PlayerNoise, PNOISE_IMPACT } from '../ai/noise.js';
 const MAX_PIERCE = 16;
 /** MAX_EDICTS: pierce_trace's runaway guard. */
 const MAX_EDICTS = 8192;
+
+/** `end = start + forward * 8192; end += right * r; end += up * u;` in float32, one rounding per operation. */
+const spreadEnd = (start: number, forward: number, right: number, up: number, r: number, u: number): number =>
+  f(f(f(start + f(forward * 8192)) + f(right * r)) + f(up * u));
 
 const SPLASH_UNKNOWN = 0;
 const SPLASH_BLUE_WATER = 2;
@@ -130,14 +133,14 @@ class FireLeadPierce extends PierceArgs {
         }
 
         // change bullet's course when it enters water
-        const dir = vectorToAngles({ x: state.end.x - s.x, y: state.end.y - s.y, z: state.end.z - s.z });
-        const { forward, right, up } = angleVectors(dir);
+        const dir = fvectoangles({ x: f(state.end.x - s.x), y: f(state.end.y - s.y), z: f(state.end.z - s.z) });
+        const { forward, right, up } = fAngleVectors(dir);
         const r = f(f(this.sys.rng.crandom() * this.hspread) * 2);
         const u = f(f(this.sys.rng.crandom() * this.vspread) * 2);
         state.end = {
-          x: this.waterStart.x + forward.x * 8192 + right.x * r + up.x * u,
-          y: this.waterStart.y + forward.y * 8192 + right.y * r + up.y * u,
-          z: this.waterStart.z + forward.z * 8192 + right.z * r + up.z * u,
+          x: spreadEnd(this.waterStart.x, forward.x, right.x, up.x, r, u),
+          y: spreadEnd(this.waterStart.y, forward.y, right.y, up.y, r, u),
+          z: spreadEnd(this.waterStart.z, forward.z, right.z, up.z, r, u),
         };
       }
 
@@ -194,13 +197,13 @@ function fire_lead(
     // we're clear, so do the second pierce
     if (args.tr.fraction === 1) {
       args.restore();
-      const { forward, right, up } = angleVectors(vectorToAngles(aimdir));
+      const { forward, right, up } = fAngleVectors(fvectoangles(aimdir));
       const r = f(sys.rng.crandom() * hspread);
       const u = f(sys.rng.crandom() * vspread);
       const end = {
-        x: start.x + forward.x * 8192 + right.x * r + up.x * u,
-        y: start.y + forward.y * 8192 + right.y * r + up.y * u,
-        z: start.z + forward.z * 8192 + right.z * r + up.z * u,
+        x: spreadEnd(start.x, forward.x, right.x, up.x, r, u),
+        y: spreadEnd(start.y, forward.y, right.y, up.y, r, u),
+        z: spreadEnd(start.z, forward.z, right.z, up.z, r, u),
       };
       pierce_trace(args.tr.endpos, end, self, args, args.mask, sys);
     }
