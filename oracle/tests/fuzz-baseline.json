@@ -2,23 +2,10 @@
  "rand-1": [
   "scene.particles.count"
  ],
- "rand-2": [
-  "player.ps.stats[14]",
-  "player.s.client.score",
-  "player.s.enemy"
- ],
+ "rand-2": [],
  "rand-3": [],
  "rand-4": [
-  "scene.kex.te58",
-  "scene.sound.extra.tank/tnkatk2a.wav",
-  "scene.sound.extra.tank/tnkatk2b.wav",
-  "scene.sound.extra.tank/tnkatk2c.wav",
-  "scene.sound.extra.tank/tnkatk2d.wav",
-  "scene.sound.extra.tank/tnkatk2e.wav",
-  "scene.sound.missing.tank/tnkatk2b.wav",
-  "scene.sound.missing.tank/tnkatk2c.wav",
-  "scene.sound.missing.tank/tnkatk2d.wav",
-  "scene.sound.missing.tank/tnkatk2e.wav"
+  "scene.kex.te58"
  ],
  "rand-5": [
   "scene.particles.colour",
@@ -45,9 +32,6 @@
   "scene.particles.count"
  ],
  "seed-4": [
-  "player.ps.stats[14]",
-  "player.s.client.score",
-  "player.s.enemy",
   "scene.particles.count"
  ],
  "seed-5": [],

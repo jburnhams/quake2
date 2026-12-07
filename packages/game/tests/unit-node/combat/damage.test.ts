@@ -87,10 +87,10 @@ describe('Combat System Unit Tests', () => {
     hit(unaware);
     expect(unaware.health).toBe(80);
 
-    // a second hit in the same frame is doubled too (surprise_time is this frame); a later one is not
+    // once it has an enemy only surprise_time (this frame) still doubles a second hit; a later frame does not
+    unaware.enemy = attacker;
     hit(unaware);
     expect(unaware.health).toBe(60);
-    unaware.enemy = attacker;
     T_Damage(unaware, attacker, attacker, dir, dir, dir, 10, 0, 0, DamageMod.BLASTER, 1, imports.multicast);
     expect(unaware.health).toBe(50);
 

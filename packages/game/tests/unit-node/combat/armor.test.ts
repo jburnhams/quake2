@@ -15,9 +15,14 @@ describe('regular armor absorption', () => {
     expect(result).toEqual({ saved: 40, remainingArmor: 160 });
   });
 
+  it('rounds the saving as id does: ceilf of a float, so 0.6f * 25 saves 16', () => {
+    const result = applyRegularArmor(25, DamageFlags.NONE, createRegularArmorState(ArmorType.COMBAT, 100));
+    expect(result).toEqual({ saved: 16, remainingArmor: 84 });
+  });
+
   it('uses energy protection when DAMAGE_ENERGY is set', () => {
     const result = applyRegularArmor(50, DamageFlags.ENERGY, createRegularArmorState(ArmorType.BODY, 200));
-    expect(result).toEqual({ saved: 30, remainingArmor: 170 });
+    expect(result).toEqual({ saved: 31, remainingArmor: 169 }); // 0.6f * 50 is 30.000002 in float
   });
 
   it('returns only the available armor when protection exceeds stored amount', () => {

@@ -685,8 +685,10 @@ export class SceneCheck {
 }
 
 /** The same sound, or one of a set each client picks from with its own rand(): a footstep, a spark. */
-// each picked by the client's own rand(): a footstep, a spark, the machinegun's flash (machgf1b..5b)
-const sameSound = (a: string, b: string) => a === b || ['player/step', 'world/spark', 'weapons/machgf'].some((p) => a.startsWith(p) && b.startsWith(p));
+// each picked by the client's own rand(): a footstep, a spark, the machinegun's flash (machgf1b..5b),
+// a tank's machinegun flash (tnkatk2a..e, cl_fx.c's MZ2_TANK_MACHINEGUN_* case)
+const sameSound = (a: string, b: string) =>
+  a === b || ['player/step', 'world/spark', 'weapons/machgf', 'tank/tnkatk2'].some((p) => a.startsWith(p) && b.startsWith(p));
 
 const vecOf3 = (v: { x: number; y: number; z: number }): V3 => [v.x, v.y, v.z];
 
