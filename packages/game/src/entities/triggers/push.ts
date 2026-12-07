@@ -18,6 +18,7 @@ function triggerPushTouch(self: Entity, other: Entity | null, entities: EntitySy
     return;
   }
 
+  // id's trigger_push_touch: the wind sound and the fall-damage reset are for clients only
   if (other.classname === 'grenade' || other.health > 0) {
     const scale = (self.speed || 1000) * 10;
     other.velocity = {
@@ -26,13 +27,14 @@ function triggerPushTouch(self: Entity, other: Entity | null, entities: EntitySy
       z: self.movedir.z * scale,
     };
 
-    // Play wind sound if not silent
-    if (!(self.spawnflags & PUSH_SPAWNFLAGS.Silent)) {
-         // Debounce sound
-         if (!other.fly_sound_debounce_time || other.fly_sound_debounce_time < entities.timeSeconds) {
-             other.fly_sound_debounce_time = entities.timeSeconds + 1.5;
-             entities.sound(other, 0, 'misc/windfly.wav', 1, 1, 0);
-         }
+    if (other.classname !== 'grenade' && other.client) {
+      // don't take falling damage immediately from this
+      other.client.oldvelocity = { ...other.velocity };
+      other.client.oldgroundentity = other.groundentity;
+      if (!(self.spawnflags & PUSH_SPAWNFLAGS.Silent) && (!other.fly_sound_debounce_time || other.fly_sound_debounce_time < entities.timeSeconds)) {
+        other.fly_sound_debounce_time = entities.timeSeconds + 1.5;
+        entities.sound(other, 0, 'misc/windfly.wav', 1, 1, 0);
+      }
     }
   }
 
