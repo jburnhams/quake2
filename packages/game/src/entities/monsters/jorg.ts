@@ -181,7 +181,7 @@ function jorg_fire_bfg(self: Entity, context: EntitySystem): void {
 }
 
 function jorg_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
       self.skin = 1;
     }
 

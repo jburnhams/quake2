@@ -1011,7 +1011,7 @@ function carrier_attack_with_context(self: Entity, context: EntitySystem): void 
 }
 
 function carrier_setskin(self: Entity): void {
-  if (self.health < (self.max_health / 2)) {
+  if (self.health < (Math.trunc(self.max_health / 2))) {
     self.skin = 1;
   } else {
     self.skin = 0;

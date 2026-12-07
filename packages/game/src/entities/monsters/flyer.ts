@@ -274,7 +274,7 @@ function flyer_pain(self: Entity, _other: Entity | null, _kick: number, _damage:
 }
 
 function flyer_setskin(self: Entity): void {
-  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
 function flyer_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, _damage: number, _point: Vec3, _mod: DamageMod, sys: EntitySystem): void {

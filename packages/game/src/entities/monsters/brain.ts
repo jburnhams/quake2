@@ -461,7 +461,7 @@ function brain_pain(self: Entity, _other: Entity | null, _kick: number, _damage:
 }
 
 function brain_setskin(self: Entity): void {
-  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
 function brain_dead(self: Entity, sys: EntitySystem): void {

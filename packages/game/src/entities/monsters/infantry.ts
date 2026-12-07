@@ -202,7 +202,7 @@ function infantry_pain(self: Entity, other: Entity | null, _kick: number, _damag
 }
 
 function infantry_setskin(self: Entity): void {
-  self.skin = self.health < self.max_health / 2 ? 1 : 0;
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
 const aimangles: Vec3[] = [

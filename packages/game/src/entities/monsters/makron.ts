@@ -190,7 +190,7 @@ function makron_fire_hyperblaster(self: Entity, context: any): void {
 
 
 function makron_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
       self.skin = 1;
     }
 

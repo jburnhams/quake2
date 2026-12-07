@@ -233,7 +233,7 @@ const arachnid_move_pain2: MonsterMove = {
 };
 
 function arachnid_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem) {
-  if (self.health < (self.max_health / 2)) {
+  if (self.health < (Math.trunc(self.max_health / 2))) {
     self.skin = 1;
   }
 

@@ -256,8 +256,8 @@ function gekk_search(self: Entity, context: EntitySystem): void {
     if (self.health > self.max_health) self.health = self.max_health;
 
     // setskin logic
-    if (self.health < (self.max_health / 4)) self.skin = 2;
-    else if (self.health < (self.max_health / 2)) self.skin = 1;
+    if (self.health < (Math.trunc(self.max_health / 4))) self.skin = 2;
+    else if (self.health < (Math.trunc(self.max_health / 2))) self.skin = 1;
     else self.skin = 0;
 }
 

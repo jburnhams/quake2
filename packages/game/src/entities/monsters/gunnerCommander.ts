@@ -673,7 +673,7 @@ function guncmdr_die(self: Entity, inflictor: Entity | null, attacker: Entity | 
 }
 
 function guncmdr_setskin(self: Entity, context: EntitySystem): void {
-    if (self.health < (self.max_health / 2)) {
+    if (self.health < (Math.trunc(self.max_health / 2))) {
         self.skin |= 1;
     } else {
         self.skin &= ~1;

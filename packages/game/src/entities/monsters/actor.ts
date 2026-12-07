@@ -179,7 +179,7 @@ function actor_pain(self: Entity, other: Entity | null, kick: number, damage: nu
 }
 
 function actor_setskin(self: Entity, context: any) {
-    if (self.health < (self.max_health / 2))
+    if (self.health < (Math.trunc(self.max_health / 2)))
         self.skin = 1;
     else
         self.skin = 0;
