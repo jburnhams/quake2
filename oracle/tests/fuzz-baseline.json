@@ -1,53 +1,34 @@
 {
- "rand-1": [
-  "scene.particles.count"
- ],
+ "rand-1": [],
  "rand-2": [],
  "rand-3": [],
  "rand-4": [
   "scene.kex.te58"
  ],
- "rand-5": [
-  "scene.particles.colour",
-  "scene.particles.count"
- ],
- "rand-6": [
-  "scene.particles.count"
- ],
+ "rand-5": [],
+ "rand-6": [],
  "rand-7": [
   "scene.model.extra.models/monsters/parasite/segment/tris.md2"
  ],
  "rand-8": [
-  "scene.model.extra.models/monsters/parasite/segment/tris.md2",
-  "scene.particles.count"
+  "scene.model.extra.models/monsters/parasite/segment/tris.md2"
  ],
- "seed-1": [
-  "scene.particles.count"
- ],
+ "seed-1": [],
  "seed-2": [
   "scene.particles.count"
  ],
  "seed-3": [
-  "scene.model.models/objects/debris2/tris.md2.angles",
-  "scene.particles.count"
+  "scene.model.models/objects/debris2/tris.md2.angles"
  ],
- "seed-4": [
-  "scene.particles.count"
- ],
+ "seed-4": [],
  "seed-5": [],
  "seed-6": [],
- "seed-7": [
-  "scene.particles.count"
- ],
+ "seed-7": [],
  "seed-8": [
   "scene.particles.count"
  ],
- "seed-9": [
-  "scene.particles.count"
- ],
- "seed-10": [
-  "scene.particles.count"
- ],
+ "seed-9": [],
+ "seed-10": [],
  "seed-11": [],
  "seed-12": []
 }

@@ -108,6 +108,8 @@ const F = Math.fround;
 export class SceneCheck {
   private readonly client: OriginalClient;
   private readonly scene: PlayScene;
+  /** A second /play that draws only the server frames, 100 ms apart as id's client does: the particles are compared there, since trails and counts depend on the frame rate. */
+  private readonly scene10: PlayScene;
   private readonly out: Difference[] = [];
   private readonly seen = new Set<string>();
   private serverframe = 0;
@@ -124,6 +126,7 @@ export class SceneCheck {
   private framesCompared = 0;
   /** Whether the game frame being drawn is one the server sends (every fourth). */
   private serverFrameNow = false;
+  private frame10: ReturnType<PlayScene['build']> | undefined;
   /** Each entity's event in the game frames since the last server frame. */
   private events = new Map<number, number>();
 
@@ -147,13 +150,16 @@ export class SceneCheck {
     // and its entities' events arrive with the server frame they are sent in, every fourth game
     // frame, so both clients start each effect at the same cl.time
     const host = game.host;
+    const tap = { effects: [] as ReturnType<typeof host.takeEffects>, events: [] as ReturnType<typeof host.takeEntityEvents> };
     const held = { effects: [] as ReturnType<typeof host.takeEffects>, events: [] as ReturnType<typeof host.takeEntityEvents> };
     const batched = new Proxy(host, {
       get: (target, key) => {
         if (key === 'takeEffects' || key === 'takeEntityEvents') {
           return () => {
             const list = key === 'takeEffects' ? 'effects' : 'events';
-            held[list].push(...(key === 'takeEffects' ? target.takeEffects() : target.takeEntityEvents()) as never[]);
+            const fresh = (key === 'takeEffects' ? target.takeEffects() : target.takeEntityEvents()) as never[];
+            held[list].push(...fresh);
+            tap[list].push(...fresh);
             if (!this.serverFrameNow) return [];
             const taken = held[list];
             held[list] = [];
@@ -166,6 +172,24 @@ export class SceneCheck {
       },
     });
     this.scene = new PlayScene(batched, { audio });
+    // the same host for the 10 Hz scene, handing it what the first one took (once, on a server frame)
+    const batched10 = new Proxy(host, {
+      get: (target, key) => {
+        if (key === 'takeEffects' || key === 'takeEntityEvents') {
+          return () => {
+            if (!this.serverFrameNow) return [];
+            const list = key === 'takeEffects' ? 'effects' : 'events';
+            const taken = tap[list];
+            tap[list] = [];
+            return list === 'effects' ? (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity)) : taken;
+          };
+        }
+        if (key === 'takeSounds') return () => [];
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    this.scene10 = new PlayScene(batched10, { audio: { soundindex: () => 0, positioned_sound: () => 0, sound: () => 0 } as EffectAudio });
     this.clock = (ms) => (clock = ms);
   }
 
@@ -224,6 +248,13 @@ export class SceneCheck {
     }
     const frame = this.scene.build(nowMs / 1000, 0.025, nowMs, { pitch: 0, yaw: 0 });
     if (!this.serverFrameNow) return;
+    for (const name of this.scene10.newModels()) {
+      const bytes = readPak(name);
+      const buffer = bytes?.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer | undefined;
+      if (buffer && name.endsWith('.sp2')) this.scene10.sprites.set(name, parseSprite(buffer));
+      else if (buffer) this.scene10.models.set(name, parseMd2(buffer) as Md2Model);
+    }
+    this.frame10 = this.scene10.build(nowMs / 1000, 0.1, nowMs, { pitch: 0, yaw: 0 });
 
     const sentNow = this.pending;
     this.pending = { sounds: [], events: [] };
@@ -639,7 +670,8 @@ export class SceneCheck {
 
     // particles: how many are alive and their colour (id's are palette indices)
     const idCount = rd.particles.length;
-    const n = play.particles.length;
+    const playParticles = (this.frame10 ?? play).particles;
+    const n = playParticles.length;
     if (Math.abs(idCount - n) > Math.max(8, 0.3 * Math.max(idCount, n))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
     // (the colour only once there are enough to average: each client draws its own rand() & 7 shade)
     else if (idCount >= 16 && n >= 16) {
@@ -649,7 +681,7 @@ export class SceneCheck {
         return sum.map((x) => x / ps.length);
       };
       const a = meanOf(rd.particles);
-      const b = meanOf(play.particles);
+      const b = meanOf(playParticles);
       if (dist(a, b) > 0.2) add('scene.particles.colour', `particle colour: id ${hex(a)}, /play ${hex(b)}`);
     }
 
