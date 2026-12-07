@@ -46,6 +46,14 @@ export function ClientObituary(self: Entity, inflictor: Entity | null, attacker:
         attacker = null;
     }
 
+    // id's ClientObituary: a generic or self-inflicted death has no killer, so enemy is cleared
+    const noKiller: (DamageMod | undefined)[] = [
+        DamageMod.SUICIDE, DamageMod.FALLING, DamageMod.CRUSH, DamageMod.WATER, DamageMod.SLIME, DamageMod.LAVA,
+        DamageMod.EXPLOSIVE, DamageMod.BARREL, DamageMod.EXIT, DamageMod.TARGET_LASER, DamageMod.TARGET_BLASTER,
+        DamageMod.BOMB, DamageMod.SPLASH, DamageMod.TRIGGER_HURT, DamageMod.GEKK, DamageMod.BRAINTENTACLE,
+    ];
+    if (noKiller.includes(mod) || attacker === self) self.enemy = null;
+
     if (mod === DamageMod.SUICIDE) {
         message = `${friendlyName} suicides.`;
         if (self.client) self.client.score = (self.client.score || 0) - 1;

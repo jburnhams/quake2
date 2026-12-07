@@ -421,7 +421,7 @@ export function T_Damage(
     if (isMonster) queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
     // Killed: [Paril-KEX] monsters call die in their damage handler (M_ProcessPain)
     if (targ.health < -999) targ.health = -999;
-    if (ent.monsterinfo) ent.enemy = (attacker as Entity | null) ?? null;
+    ent.enemy = (attacker as Entity | null) ?? null; // Killed(): every victim, not only monsters
     if (!isMonster) {
       targ.die?.(targ, inflictor, attacker, actualTake, point, currentMod);
       ent.monsterinfo?.setskin?.(ent);
