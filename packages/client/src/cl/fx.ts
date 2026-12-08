@@ -602,13 +602,13 @@ export class ClientEffects {
     }
   }
 
-  /** CL_BlasterParticles: a blaster bolt hitting a wall. */
-  blasterParticles(org: Vec3, dir: Vec3): void {
+  /** CL_BlasterParticles: a blaster bolt hitting a wall (and CL_BlasterParticles2, the green and blue ones, with their colour). */
+  blasterParticles(org: Vec3, dir: Vec3, color = 0xe0): void {
     const { r } = this;
     for (let i = 0; i < 40; i++) {
       const p = this.alloc();
       if (!p) return;
-      p.color = f(0xe0 + (r.rand() & 7));
+      p.color = f(color + (r.rand() & 7));
       const dd = f(r.rand() & 15);
       for (let j = 0; j < 3; j++) {
         p.org[j] = f(f(org[j] + ((r.rand() & 7) - 4)) + f(dd * dir[j]));
@@ -1760,7 +1760,29 @@ export class ClientEffects {
         sound(pos, 'weapons/lashit.wav');
         break;
 
-      case t.TE_BLASTER2: case t.TE_FLECHETTE: case t.TE_LIGHTNING: case t.TE_DEBUGTRAIL: case t.TE_FLASHLIGHT:
+      case t.TE_BLASTER2: // green blaster hitting wall
+      case t.TE_FLECHETTE: // flechette
+        this.blasterParticles(pos, dir, type === t.TE_BLASTER2 ? 0xd0 : 0x6f);
+        ex = this.allocExplosion();
+        ex.ent.origin = [...pos];
+        ClientEffects.normalAngles(ex.ent, dir);
+        ex.type = Ex.misc;
+        ex.ent.flags = d.RF_FULLBRIGHT | d.RF_TRANSLUCENT;
+        ex.ent.skinnum = type === t.TE_BLASTER2 ? 1 : 2;
+        ex.start = f(host.servertime - 100);
+        ex.light = 150;
+        if (type === t.TE_BLASTER2) ex.lightcolor[1] = 1;
+        else {
+          ex.lightcolor[0] = f(0.19);
+          ex.lightcolor[1] = f(0.41);
+          ex.lightcolor[2] = f(0.75);
+        }
+        ex.ent.model = this.modExplode;
+        ex.frames = 4;
+        sound(pos, 'weapons/lashit.wav');
+        break;
+
+      case t.TE_LIGHTNING: case t.TE_DEBUGTRAIL: case t.TE_FLASHLIGHT:
       case t.TE_FORCEWALL: case t.TE_STEAM: case t.TE_CHAINFIST_SMOKE:
       case t.TE_TRACKER_EXPLOSION:
         this.colorFlash(pos, 0, 150, -1, -1, -1);
