@@ -54,8 +54,7 @@ export function vectoyaw(v: Vec3): number {
     if (v.y === 0) return 0;
     return v.y > 0 ? 90 : 270;
   }
-  // atan2 on floats is atan2f (a float), then the float multiply by 180.f / PIf
-  let yaw = Math.fround(Math.fround(Math.atan2(v.y, v.x)) * YAW_PER_RADIAN);
+  let yaw = Math.fround(Math.atan2(v.y, v.x) * YAW_PER_RADIAN);
   if (yaw < 0) yaw = Math.fround(yaw + 360);
   return yaw;
 }
