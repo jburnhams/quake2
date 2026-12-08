@@ -602,7 +602,8 @@ export class SceneCheck {
       const turned = (c: (typeof candidates)[number]) => {
         if (isWeapon(e) || c.e.id === undefined) return 0;
         const want = aliasModelTransform(vecOf(e.origin), vecOf(e.angles));
-        return Math.max(...Array.from({ length: 12 }, (_, i) => Math.abs(want[i]! - c.e.transform[i]!)));
+        // (a difference inside the wire's own rounding, the 0.05 the angles check allows, costs nothing)
+        return Math.max(0, ...Array.from({ length: 12 }, (_, i) => Math.abs(want[i]! - c.e.transform[i]!) - 0.05));
       };
       const crowded = candidates.filter((c) => dist(originOf(c.e), e.origin) <= 2).length > 1;
       const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0);
