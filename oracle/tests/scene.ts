@@ -598,7 +598,15 @@ export class SceneCheck {
       }
       const candidates = playModels.filter((p) => !p.used && p.name === model && !!p.e.isViewModel === isWeapon(e));
       // the nearest, and of two in one place (two puffs of smoke where shots landed) the one at the same frame
-      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5);
+      // (of two pieces in one place, debris from one gib, the one turned the same way)
+      const turned = (c: (typeof candidates)[number]) => {
+        if (isWeapon(e) || c.e.id === undefined) return 0;
+        const want = aliasModelTransform(vecOf(e.origin), vecOf(e.angles));
+        // (a difference inside the wire's own rounding, the 0.05 the angles check allows, costs nothing)
+        return Math.max(0, ...Array.from({ length: 12 }, (_, i) => Math.abs(want[i]! - c.e.transform[i]!) - 0.05));
+      };
+      const crowded = candidates.filter((c) => dist(originOf(c.e), e.origin) <= 2).length > 1;
+      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0);
       const p = candidates.sort((a, b) => score(a) - score(b))[0];
       const kind = isWeapon(e) ? 'weapon' : model.endsWith('.sp2') ? 'sprite' : 'model';
       if (!p || (!isWeapon(e) && dist((originOf(p.e)), e.origin) > 2)) {
