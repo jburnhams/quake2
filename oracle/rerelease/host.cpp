@@ -644,7 +644,9 @@ static void PF_Draw_StaticWorldText(gvec3_cref_t, gvec3_cref_t, const char *, co
 static void PF_Draw_Cylinder(gvec3_cref_t, const float, const float, const rgba_t &, const float, const bool) {}
 static void PF_Draw_Ray(gvec3_cref_t, gvec3_cref_t, const float, const float, const rgba_t &, const float, const bool) {}
 static void PF_Draw_Arrow(gvec3_cref_t, gvec3_cref_t, const float, const rgba_t &, const rgba_t &, const float, const bool) {}
-static void PF_ReportMatchDetails(bool) {}
+// the match report is a message of its own, never sent to a client: drop what it wrote, or the next
+// multicast would carry it as a prefix
+static void PF_ReportMatchDetails(bool) { writes.clear(); }
 static uint32_t PF_ServerFrame() { return server_frame; }
 static void PF_SendToClipBoard(const char *) {}
 

@@ -110,7 +110,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
     for (let i = 0; i < freshCases; i++) {
       const seed = base + i;
       // the demo maps and random ones, about as often as each other
-      const fc = generateCase(seed, { ticks, commands: true, maps: process.env.FUZZ_RAND_ONLY ? ['rand'] : [...FUZZ_MAPS, ...FUZZ_MAPS.map(() => 'rand')] });
+      const fc = generateCase(seed, { ticks, commands: true, demo: !!process.env.FUZZ_DEMO, maps: process.env.FUZZ_RAND_ONLY ? ['rand'] : [...FUZZ_MAPS, ...FUZZ_MAPS.map(() => 'rand')] });
       cases.push(fc);
       for (const d of runCase(fc, `fresh-${seed}`, everything).differences) {
         const k = byKey.get(d.key);
