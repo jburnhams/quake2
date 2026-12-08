@@ -12,6 +12,8 @@ import { Entity, EntityFlags, MoveType, ServerFlags, type PainCallback } from '.
 import type { EntitySystem } from '../entities/system.js';
 import type { DamageMod } from '../combat/damageMods.js';
 import { AIFlags } from './constants.js';
+import { findItemByClassname } from '../entities/items/spawnItem.js';
+import { Drop_Item } from '../player/commands.js';
 import { FoundTarget, visible } from './g_ai.js';
 
 const SPAWNFLAG_MONSTER_DEAD = 1 << 16;
@@ -38,6 +40,18 @@ function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
   self.flags &= ~(EntityFlags.Fly | EntityFlags.Swim);
   self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC; // and AI_DOUBLE_TROUBLE, AI_STINKY, AI_SPAWNED_WIDOW, kept elsewhere
+
+  if (self.item) {
+    const item = findItemByClassname(self.item);
+    if (item) {
+      const dropped = Drop_Item(self, item, sys);
+      if (self.itemtarget) {
+        dropped.target = self.itemtarget;
+        self.itemtarget = undefined;
+      }
+    }
+    self.item = undefined;
+  }
 
   if (t.deathtarget) self.target = t.deathtarget;
   if (self.target) sys.useTargets(self, self.enemy);

@@ -364,6 +364,9 @@ export class Entity {
   target?: string;
   targetname?: string;
   killtarget?: string;
+  deathtarget?: string;
+  healthtarget?: string;
+  itemtarget?: string;
   team?: string;
   message?: string;
   pathtarget?: string;
@@ -593,6 +596,9 @@ export class Entity {
     this.target = undefined;
     this.targetname = undefined;
     this.killtarget = undefined;
+    this.deathtarget = undefined;
+    this.healthtarget = undefined;
+    this.itemtarget = undefined;
     this.team = undefined;
     this.message = undefined;
     this.pathtarget = undefined;
@@ -775,6 +781,9 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'target', type: 'string', save: true },
   { name: 'targetname', type: 'string', save: true },
   { name: 'killtarget', type: 'string', save: true },
+  { name: 'deathtarget', type: 'string', save: true },
+  { name: 'healthtarget', type: 'string', save: true },
+  { name: 'itemtarget', type: 'string', save: true },
   { name: 'team', type: 'string', save: true },
   { name: 'message', type: 'string', save: true },
   { name: 'pathtarget', type: 'string', save: true },
