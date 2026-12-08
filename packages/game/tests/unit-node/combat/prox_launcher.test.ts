@@ -61,7 +61,7 @@ describe('Prox Launcher', () => {
         expect(createProxMine).not.toHaveBeenCalled();
     });
 
-    it('mine should stick to walls', () => {
+    it('mine lands on a wall, opens its field and arms (id: prox_land, prox_open)', () => {
         const { imports, engine } = createGameImportsAndEngine();
         const game = createGame(imports, engine, { gravity: { x: 0, y: 0, z: -800 } });
         game.init(0);
@@ -72,17 +72,20 @@ describe('Prox Launcher', () => {
 
         const mine = projectiles.createProxMine(game.entities, player, { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 600);
 
-        expect(mine.movetype).toBe(MoveType.Toss);
+        expect(mine.movetype).toBe(MoveType.Bounce);
+        expect(mine.classname).toBe('prox_mine');
+        expect(mine.dmg).toBe(90);
 
-        // Simulate touch with world
+        // touch with the world
         const plane = { normal: { x: -1, y: 0, z: 0 }, dist: 0, type: 0, signbits: 0, pad: [0, 0] };
-        if (mine.touch) {
-            mine.touch(mine, null, plane, null);
-        }
+        mine.touch!(mine, game.entities.world, plane, null);
 
         expect(mine.movetype).toBe(MoveType.None);
         expect(mine.solid).toBe(Solid.BoundingBox);
         expect(mine.takedamage).toBe(true);
-        expect(mine.nextthink).toBeGreaterThan(game.time);
+        expect(mine.health).toBe(20);
+        expect(mine.teamchain?.classname).toBe('prox_field');
+        expect(mine.teamchain?.maxs.x).toBe(96);
+        expect(mine.touch).toBeUndefined();
     });
 });

@@ -1,172 +1,311 @@
-// =================================================================
-// Quake II - Prox Mine
-// =================================================================
-
-import { Entity, Solid, MoveType, CollisionSurface } from '../entity.js';
-import { EntitySystem } from '../system.js';
-import { Vec3, ZERO_VEC3, copyVec3, scaleVec3, ServerCommand, TempEntity, normalizeVec3, dotVec3, addVec3, MASK_SHOT, CollisionPlane } from '@quake2ts/shared';
-import { T_RadiusDamage } from '../../combat/damage.js';
+/**
+ * The Prox Launcher's mine, ported from the rerelease g_rogue_newweap.cpp (fire_prox, prox_land,
+ * prox_open, prox_seek, Prox_Field_Touch, prox_die, Prox_Explode). The mine is lobbed like a grenade,
+ * sticks to the first wall it lands on, opens (frames 0-9), then seeks for 45 s (less when quad
+ * multiplied) and blows when a monster comes within its 96-unit trigger field. The CTF team check
+ * (CheckTeamDamage) is not ported: there are no teams outside CTF; FL_TRAP is past the port's
+ * 32-bit flags.
+ */
+import {
+  CONTENTS_LAVA,
+  CONTENTS_PLAYER,
+  CONTENTS_SLIME,
+  MASK_PROJECTILE,
+  SURF_SKY,
+  ServerCommand,
+  TempEntity,
+  angleVectors,
+  vectorToAngles,
+  type CollisionPlane,
+  type Vec3,
+} from '@quake2ts/shared';
+import { PlayerNoise, PNOISE_IMPACT } from '../../ai/noise.js';
+import { visible } from '../../ai/g_ai.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
+import { findradius, T_RadiusDamage } from '../../combat/radius.js';
+import { fadd, fscale, fsub } from '../../fvec.js';
 import { MulticastType } from '../../imports.js';
+import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface, EntityEffects } from '../entity.js';
+import { EntityFlags } from '../enums.js';
+import type { EntitySystem } from '../system.js';
 
-// Constants
-const PROX_MINE_DAMAGE = 90;
-const PROX_MINE_RADIUS = 190;
-const PROX_MINE_HEALTH = 1;
-const PROX_MINE_DELAY = 1000; // 1 second to arm
-const PROX_TRIGGER_RADIUS = 96;
-const MAX_PROX_MINES = 50; // Max mines per player (Rogue)
+const f = Math.fround;
+const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
+const CHAN_VOICE = 2;
+const CHAN_ITEM = 3;
+const ATTN_NORM = 1;
+const PROX_TIME_TO_LIVE = 45;
+const PROX_TIME_DELAY = 0.5;
+const PROX_BOUND_SIZE = 96;
+const PROX_DAMAGE_RADIUS = 192;
+const PROX_HEALTH = 20;
+const PROX_DAMAGE = 90;
+const MODELINDEX_WORLD = 1;
 
-export function createProxMine(
-    entities: EntitySystem,
-    owner: Entity,
-    start: Vec3,
-    dir: Vec3,
-    speed: number = 600
-): Entity {
-    // Limit check: Enforce MAX_PROX_MINES per player
-    const existingMines = entities.findByClassname('prox_mine').filter(e => e.owner === owner);
-    if (existingMines.length >= MAX_PROX_MINES) {
-        existingMines.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-        const oldest = existingMines[0];
-        if (oldest) {
-            entities.free(oldest);
-        }
+const at = (now: number, t: number) => Math.round((now + t) * 1000) / 1000;
+
+/** Prox_Explode: free the field, splash, explosion, free. */
+function Prox_Explode(ent: Entity, sys: EntitySystem): void {
+  // free the trigger field
+  if (ent.teamchain && ent.teamchain.owner === ent) sys.free(ent.teamchain);
+
+  let owner: Entity = ent;
+  if (ent.teammaster) {
+    owner = ent.teammaster;
+    PlayerNoise(owner, ent.origin, PNOISE_IMPACT, sys);
+  }
+
+  // play quad sound if appropriate
+  if (ent.dmg > PROX_DAMAGE) sys.sound(ent, CHAN_ITEM, 'items/damage3.wav', 1, ATTN_NORM, 0);
+
+  ent.takedamage = false;
+  T_RadiusDamage(ent, owner, ent.dmg, ent, PROX_DAMAGE_RADIUS, DamageFlags.NONE, DamageMod.PROX, sys);
+
+  const origin = fadd(ent.origin, fscale(ent.velocity, -0.02));
+  sys.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity,
+    ent.groundentity ? TempEntity.GRENADE_EXPLOSION : TempEntity.ROCKET_EXPLOSION, origin);
+  sys.free(ent);
+}
+
+/** `think = Prox_Explode` (the C compares the think pointer to know the mine is set to blow). */
+const blowing = new WeakSet<Entity>();
+function explodeIn(prox: Entity, delay: number, sys: EntitySystem): void {
+  blowing.add(prox);
+  prox.think = (e: Entity) => Prox_Explode(e, sys);
+  sys.scheduleThink(prox, at(sys.timeSeconds, delay));
+}
+
+/** prox_die: shot by something else, it blows; set off by another mine it waits a frame. */
+function prox_die(self: Entity, inflictor: Entity | null, sys: EntitySystem): void {
+  self.takedamage = false;
+  if (inflictor?.classname !== 'prox_mine') {
+    Prox_Explode(self, sys);
+  } else {
+    explodeIn(self, sys.frameTimeSeconds, sys);
+  }
+}
+
+/** Prox_Field_Touch: a monster (or, in deathmatch, a player) walking into the field sets the mine off. */
+function Prox_Field_Touch(ent: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other || (!(other.svflags & ServerFlags.Monster) && !other.client)) return;
+
+  // trigger the prox mine if it's still there, and still mine.
+  const prox = ent.owner;
+  if (!prox) return;
+
+  if (!sys.deathmatch && other.client) return;
+  if (other === prox) return; // don't set self off
+
+  if (blowing.has(prox)) return; // we're set to blow!
+
+  if (prox.teamchain === ent) {
+    sys.sound(ent, CHAN_VOICE, 'weapons/proxwarn.wav', 1, ATTN_NORM, 0);
+    explodeIn(prox, PROX_TIME_DELAY, sys);
+    return;
+  }
+
+  ent.solid = Solid.Not;
+  sys.free(ent);
+}
+
+/** prox_seek: wait, animating, until the mine's time is up. */
+function prox_seek(ent: Entity, sys: EntitySystem): void {
+  if (sys.timeSeconds > ent.wait) {
+    Prox_Explode(ent, sys);
+  } else {
+    ent.frame++;
+    if (ent.frame > 13) ent.frame = 9;
+    ent.think = (e: Entity) => prox_seek(e, sys);
+    sys.scheduleThink(ent, at(sys.timeSeconds, 0.1));
+  }
+}
+
+/** prox_open: the opening animation, then a look round for anything already inside the field. */
+function prox_open(ent: Entity, sys: EntitySystem): void {
+  if (ent.frame === 9) {
+    // end of opening animation: the owner may walk through it now
+    ent.sound = 0;
+    if (sys.deathmatch) ent.owner = null;
+
+    if (ent.teamchain) ent.teamchain.touch = (e, other) => Prox_Field_Touch(e, other, sys);
+    for (const search of findradius(ent.origin, PROX_DAMAGE_RADIUS + 10, sys)) {
+      if (!search.classname) continue; // tag token and other weird shit
+      const cn = search.classname;
+      if (
+        search !== ent &&
+        ((((search.svflags & ServerFlags.Monster) || (sys.deathmatch && (search.client || cn === 'prox_mine'))) && search.health > 0) ||
+          (sys.deathmatch && (cn.startsWith('info_player_') || cn === 'misc_teleporter_dest' || cn.startsWith('item_flag_')))) &&
+        visible(search, ent, sys)
+      ) {
+        sys.sound(ent, CHAN_VOICE, 'weapons/proxwarn.wav', 1, ATTN_NORM, 0);
+        Prox_Explode(ent, sys);
+        return;
+      }
     }
 
-    const mine = entities.spawn();
-    mine.classname = 'prox_mine';
-    mine.owner = owner;
+    switch (Math.trunc(ent.dmg / PROX_DAMAGE)) {
+      case 2: ent.wait = at(sys.timeSeconds, 30); break;
+      case 4: ent.wait = at(sys.timeSeconds, 15); break;
+      case 8: ent.wait = at(sys.timeSeconds, 10); break;
+      default: ent.wait = at(sys.timeSeconds, PROX_TIME_TO_LIVE); break;
+    }
 
-    mine.origin = copyVec3(start);
-    mine.velocity = scaleVec3(dir, speed);
+    ent.think = (e: Entity) => prox_seek(e, sys);
+    sys.scheduleThink(ent, at(sys.timeSeconds, 0.2));
+  } else {
+    if (ent.frame === 0) sys.sound(ent, CHAN_VOICE, 'weapons/proxopen.wav', 1, ATTN_NORM, 0);
+    ent.frame++;
+    ent.think = (e: Entity) => prox_open(e, sys);
+    sys.scheduleThink(ent, at(sys.timeSeconds, 0.1));
+  }
+}
 
-    mine.movetype = MoveType.Toss;
-    mine.solid = Solid.BoundingBox;
-    mine.clipmask = 0x20000000 | 0x00000001; // MASK_SHOT | MASK_SOLID
+/** prox_land: stick to a wall (or a mover's top), open; explode on anything that can be hurt. */
+function prox_land(ent: Entity, other: Entity | null, plane: CollisionPlane | null | undefined, surf: CollisionSurface | null | undefined, sys: EntitySystem): void {
+  let movetype = MoveType.None;
+  const world = sys.world;
+  const o = other ?? world;
 
-    mine.mins = { x: -4, y: -4, z: -4 };
-    mine.maxs = { x: 4, y: 4, z: 4 };
+  if (surf && surf.flags & SURF_SKY) {
+    sys.free(ent);
+    return;
+  }
 
-    mine.modelindex = entities.modelIndex("models/objects/grenade2/tris.md2");
+  const normal = plane?.normal;
+  if (normal) {
+    const landPoint = fadd(ent.origin, fscale(normal, -10));
+    if (sys.pointcontents(landPoint) & (CONTENTS_SLIME | CONTENTS_LAVA)) {
+      Prox_Explode(ent, sys);
+      return;
+    }
+  }
 
-    mine.movedir = { x: 0, y: 0, z: 1 };
+  const PROX_STOP_EPSILON = 0.1;
 
-    const proxMineExplode = (self: Entity) => {
-        // Prevent recursion if T_RadiusDamage damages the mine itself
-        self.takedamage = false;
-        self.health = 0;
-        self.deadflag = 2; // DeadFlag.Dead
+  if (!normal || (o.svflags & ServerFlags.Monster) || o.client || (o.flags & EntityFlags.Damageable)) {
+    if (o !== ent.teammaster) Prox_Explode(ent, sys);
+    return;
+  } else if (o !== world) {
+    // can we stop on this entity?
+    const stick_ok = o.movetype === MoveType.Push && normal.z > f(0.7);
+    const backoff = f(f(f(ent.velocity.x * normal.x) + f(ent.velocity.y * normal.y) + f(ent.velocity.z * normal.z)) * 1.5);
+    const outZ = f(ent.velocity.z - f(normal.z * backoff));
+    const out = Math.abs(outZ) < PROX_STOP_EPSILON ? 0 : outZ;
+    if (out > 60) return;
 
-        // console.log('DEBUG: proxMineExplode called');
-        const targets = Array.from(entities.findByRadius(self.origin, PROX_MINE_RADIUS));
-        // console.log('DEBUG: targets found:', targets.length);
-        T_RadiusDamage(
-            targets as any[],
-            self as any,
-            self.owner as any,
-            PROX_MINE_DAMAGE,
-            self as any,
-            PROX_MINE_RADIUS,
-            DamageFlags.NONE,
-            DamageMod.PROX,
-            entities.timeSeconds,
-            {},
-            entities.multicast.bind(entities)
-        );
+    movetype = MoveType.Bounce;
 
-        entities.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
-        entities.free(self);
-    };
+    if (stick_ok) {
+      ent.velocity = { ...ZERO };
+      ent.avelocity = { ...ZERO };
+    } else {
+      // no-stick. teflon time
+      if (normal.z > f(0.7)) Prox_Explode(ent, sys);
+      return;
+    }
+  } else if (o.modelindex !== MODELINDEX_WORLD && o.modelindex !== 0) {
+    return;
+  }
 
-    const proxMineThink = (self: Entity) => {
-        // console.log('DEBUG: proxMineThink running');
-        if (!self.owner) {
-            entities.free(self);
-            return;
-        }
+  const dir = { ...vectorToAngles(normal) };
 
-        // 1. Proximity Trigger
-        const nearby = entities.findByRadius(self.origin, PROX_TRIGGER_RADIUS);
-        let trigger = false;
+  if (sys.pointcontents(ent.origin) & (CONTENTS_LAVA | CONTENTS_SLIME)) {
+    Prox_Explode(ent, sys);
+    return;
+  }
 
-        for (const ent of nearby) {
-            if (!ent.takedamage) continue;
-            if (ent === self.owner) continue;
-            if (ent === self) continue; // Ignore self
+  ent.svflags &= ~ServerFlags.Projectile;
 
-            if (ent.health > 0) {
-                trigger = true;
-                break;
-            }
-        }
-        // console.log('DEBUG: Proximity check result:', trigger);
+  const field = sys.spawn();
+  field.origin = { ...ent.origin };
+  field.mins = { x: -PROX_BOUND_SIZE, y: -PROX_BOUND_SIZE, z: -PROX_BOUND_SIZE };
+  field.maxs = { x: PROX_BOUND_SIZE, y: PROX_BOUND_SIZE, z: PROX_BOUND_SIZE };
+  field.movetype = MoveType.None;
+  field.solid = Solid.Trigger;
+  field.owner = ent;
+  field.classname = 'prox_field';
+  field.teammaster = ent;
+  sys.linkentity(field);
 
-        // 2. Laser Tripwire Trigger
-        if (!trigger && self.movedir) {
-            // Beam extends 2048 units along movedir (normal)
-            const beamEnd = addVec3(self.origin, scaleVec3(self.movedir, 2048));
+  ent.velocity = { ...ZERO };
+  ent.avelocity = { ...ZERO };
+  // rotate to vertical
+  dir.x = f(dir.x + 90);
+  ent.angles = dir;
+  ent.takedamage = true;
+  ent.movetype = movetype; // either bounce or none, depending on whether we stuck to something
+  ent.die = (self, inflictor) => prox_die(self, inflictor, sys);
+  ent.teamchain = field;
+  ent.health = PROX_HEALTH;
+  ent.think = (e: Entity) => prox_open(e, sys);
+  sys.scheduleThink(ent, sys.timeSeconds);
+  ent.touch = undefined;
+  ent.solid = Solid.BoundingBox;
 
-            const trace = entities.trace(self.origin, null, null, beamEnd, self, MASK_SHOT);
-            // console.log('DEBUG: Trace result:', trace.ent ? 'hit' : 'miss', trace.ent?.classname);
+  sys.linkentity(ent);
+}
 
-            if (trace.ent && trace.ent.takedamage && trace.ent !== self.owner) {
-                trigger = true;
-                // console.log('DEBUG: Trace trigger!');
-            }
-        }
+/** Prox_Think: in flight, face the way it flies; blow when the time is up. */
+function Prox_Think(self: Entity, sys: EntitySystem): void {
+  if (self.timestamp <= sys.timeSeconds) {
+    Prox_Explode(self, sys);
+    return;
+  }
+  const v = self.velocity;
+  const a = vectorToAngles(v);
+  self.angles = { x: f(a.x - 90), y: a.y, z: a.z };
+  sys.scheduleThink(self, sys.timeSeconds);
+}
 
-        if (trigger) {
-            proxMineExplode(self);
-            return;
-        }
+/** fire_prox. */
+export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_multiplier: number, speed: number, sys: EntitySystem): Entity {
+  const dir = vectorToAngles(aimdir);
+  const { right, up } = angleVectors(dir);
 
-        self.nextthink = entities.timeSeconds + 0.1;
-        entities.scheduleThink(self, self.nextthink);
-    };
+  const prox = sys.spawn();
+  prox.origin = { ...start };
+  prox.velocity = fscale(aimdir, speed);
 
-    const proxMineTouch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (surf && (surf.flags & 4)) { // SURF_SKY
-            entities.free(self);
-            return;
-        }
+  const gravityAdjustment = f(sys.levelGravity / 800);
+  prox.velocity = fadd(prox.velocity, fscale(fscale(up, f(200 + f(sys.rng.crandom() * 10))), gravityAdjustment));
+  prox.velocity = fadd(prox.velocity, fscale(right, f(sys.rng.crandom() * 10)));
 
-        if (other && other.takedamage) {
-            if (other === self.owner) return; // Don't explode on owner
+  prox.angles = { x: f(dir.x - 90), y: dir.y, z: dir.z };
+  prox.movetype = MoveType.Bounce;
+  prox.solid = Solid.BoundingBox;
+  prox.svflags |= ServerFlags.Projectile;
+  prox.effects |= EntityEffects.Grenade;
+  prox.flags |= EntityFlags.Dodge;
+  prox.clipmask = MASK_PROJECTILE | CONTENTS_LAVA | CONTENTS_SLIME;
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (self.client && sys.coop) prox.clipmask &= ~CONTENTS_PLAYER;
 
-            proxMineExplode(self);
-            return;
-        }
+  prox.renderfx |= 0x8000; // RF_IR_VISIBLE
+  prox.mins = { x: -6, y: -6, z: -6 };
+  prox.maxs = { x: 6, y: 6, z: 6 };
+  prox.modelindex = sys.modelIndex('models/weapons/g_prox/tris.md2');
+  prox.owner = self;
+  prox.teammaster = self;
+  prox.touch = (e, other, plane, surf) => prox_land(e, other, plane, surf, sys);
+  prox.think = (e: Entity) => Prox_Think(e, sys);
+  sys.scheduleThink(prox, sys.timeSeconds);
+  prox.dmg = PROX_DAMAGE * prox_damage_multiplier;
+  prox.classname = 'prox_mine';
+  prox.flags |= EntityFlags.Damageable | EntityFlags.Mechanical;
 
-        if (self.movetype === MoveType.Toss) {
-            self.movetype = MoveType.None;
-            self.solid = Solid.BoundingBox;
-            self.velocity = ZERO_VEC3;
+  switch (prox_damage_multiplier) {
+    case 2: prox.timestamp = at(sys.timeSeconds, 30); break;
+    case 4: prox.timestamp = at(sys.timeSeconds, 15); break;
+    case 8: prox.timestamp = at(sys.timeSeconds, 10); break;
+    default: prox.timestamp = at(sys.timeSeconds, PROX_TIME_TO_LIVE); break;
+  }
 
-            if (plane && plane.normal) {
-                self.movedir = copyVec3(plane.normal);
-            } else {
-                 self.movedir = { x: 0, y: 0, z: 1 }; // Default Up
-            }
+  sys.linkentity(prox);
+  return prox;
+}
 
-            entities.sound(self, 0, "weapons/prox_land.wav", 1, 1, 0);
-
-            self.think = proxMineThink;
-            self.nextthink = entities.timeSeconds + (PROX_MINE_DELAY / 1000);
-            entities.scheduleThink(self, self.nextthink);
-
-            self.health = PROX_MINE_HEALTH;
-            self.takedamage = true;
-            self.die = (ent, inflictor, attacker, damage, point) => {
-                 proxMineExplode(ent);
-            };
-        }
-    };
-
-    mine.touch = proxMineTouch;
-
-    entities.linkentity(mine);
-
-    return mine;
+/** The pre-port entry point (combat/weapons/firing.ts): the C's fire_prox at damage multiplier 1. */
+export function createProxMine(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, speed: number = 600): Entity {
+  return fire_prox(owner, start, dir, 1, speed, sys);
 }

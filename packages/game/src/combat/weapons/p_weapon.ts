@@ -8,7 +8,7 @@
  * Not ported: lag compensation (G_LagCompensate is for deathmatch), CTF's strength and haste techs,
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
-import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_ETF_RIFLE, MZ_ETF_RIFLE_2, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
+import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_ETF_RIFLE, MZ_ETF_RIFLE_2, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_PROX, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
   MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
@@ -20,6 +20,7 @@ import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../
 import { fire_bfg } from '../../entities/bfg.js';
 import { fire_tracker } from '../../entities/tracker.js';
 import { fire_flechette } from '../../entities/flechette.js';
+import { fire_prox } from '../../entities/projectiles/prox.js';
 import { fire_ionripper, fire_plasma } from '../../entities/xatrix.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
@@ -756,6 +757,27 @@ export function weapon_etf_rifle_fire(ent: Entity, sys: EntitySystem): void {
   G_RemoveAmmo(ent, sys);
 
   attackAnimation(ent, randomBack(sys));
+}
+
+// ======================================================================
+// PROX LAUNCHER
+
+export function weapon_prox_fire(ent: Entity, sys: EntitySystem): void {
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't fire behind you
+  const v = ent.client!.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 8, y: 0, z: -8 }, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
+
+  fire_prox(ent, start, dir, fireState.damage_multiplier, 600, sys);
+
+  muzzleflash(ent, MZ_PROX, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_ProxLauncher(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 5, 16, 59, 64, [34, 51, 59], [6], (e) => weapon_prox_fire(e, sys), sys);
 }
 
 export function Weapon_ETF_Rifle(ent: Entity, sys: EntitySystem): void {
