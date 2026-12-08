@@ -14,7 +14,8 @@
  * Of the Rogue mission pack's effects in cl_newfx.c, the disruptor's (CL_TrackerTrail,
  * CL_Tracker_Shell, TE_TRACKER_EXPLOSION's CL_ColorFlash and CL_ColorExplosionParticles), the second
  * blaster's trail and the tag token's are ported, since the rerelease's base game has the disruptor.
- * The rest (heat beam, steam, widow and nuke effects, lightning, flechettes) and its sustained
+ * The heat beam (the player beams, CL_Heatbeam's rings, CL_ParticleSteamEffect, CL_BubbleTrail2) is ported
+ * too, for the Plasma Beam. The rest (steam, widow and nuke effects, lightning, flechettes) and its sustained
  * effects are not. They throw, so a demo that needs them fails loudly instead of drawing nothing.
  */
 import { ANORMS } from '@quake2ts/shared';
@@ -86,6 +87,8 @@ export interface FxHost {
   readonly vieworg: Vec3;
   /** cl_footsteps. */
   readonly footsteps: boolean;
+  /** cl.v_forward, v_right, v_up and the gun offset cl.frame lerps to (CL_AddViewWeapon's), for the heat beam's start. */
+  readonly view?: { forward: Vec3; right: Vec3; up: Vec3; gunoffset: Vec3; gunlerp: Vec3 };
   entity(n: number): FxEntity;
   addEntity(ent: RefEntity): void;
   addLight(org: Vec3, intensity: number, r: number, g: number, b: number): void;
@@ -187,6 +190,7 @@ export class ClientEffects {
   active: CParticle[] = [];
   private readonly explosions: Explosion[] = Array.from({ length: MAX_EXPLOSIONS }, emptyExplosion);
   private readonly beams: Beam[] = Array.from({ length: MAX_BEAMS }, emptyBeam);
+  private readonly playerbeams: Beam[] = Array.from({ length: MAX_BEAMS }, emptyBeam);
   private readonly lasers: Laser[] = Array.from({ length: MAX_LASERS }, () => ({ ent: zeroEntity(), endtime: 0 }));
   /** avelocities, a static that CL_ClearState leaves alone. */
   private readonly avelocities = new Array<number>(NUMVERTEXNORMALS * 3).fill(0);
@@ -204,6 +208,8 @@ export class ClientEffects {
   private modFlash: string | null = null;
   private modParasiteSegment: string | null = null;
   private modGrappleCable: string | null = null;
+  private modHeatbeam: string | null = null;
+  private modMonsterHeatbeam: string | null = null;
   private modExplo4: string | null = null;
   private modBfgExplo: string | null = null;
   private modPowerscreen: string | null = null;
@@ -217,6 +223,7 @@ export class ClientEffects {
     for (let i = 0; i < d.MAX_DLIGHTS; i++) this.dlights[i] = emptyDlight();
     for (let i = 0; i < MAX_EXPLOSIONS; i++) this.explosions[i] = emptyExplosion();
     for (let i = 0; i < MAX_BEAMS; i++) this.beams[i] = emptyBeam();
+    for (let i = 0; i < MAX_BEAMS; i++) this.playerbeams[i] = emptyBeam();
     for (let i = 0; i < MAX_LASERS; i++) this.lasers[i] = { ent: zeroEntity(), endtime: 0 };
   }
 
@@ -227,6 +234,8 @@ export class ClientEffects {
     this.modFlash = register('models/objects/flash/tris.md2');
     this.modParasiteSegment = register('models/monsters/parasite/segment/tris.md2');
     this.modGrappleCable = register('models/ctf/segment/tris.md2');
+    this.modHeatbeam = register('models/proj/beam/tris.md2');
+    this.modMonsterHeatbeam = register('models/proj/widowbeam/tris.md2');
     register('models/monsters/parasite/tip/tris.md2');
     this.modExplo4 = register('models/objects/r_explode/tris.md2');
     this.modBfgExplo = register('sprites/s_bfg2.sp2');
@@ -1282,6 +1291,230 @@ export class ClientEffects {
     return ent; // beam list overflow
   }
 
+  /** CL_BubbleTrail2: a trail of bubbles `dist` units apart (the second one the Rogue pack's, rising faster). */
+  bubbleTrail2(start: Vec3, end: Vec3, dist: number): void {
+    const { r } = this;
+    const move: Vec3 = [...start];
+    const vec = vectorSubtract(end, start);
+    const len = vectorNormalize(vec);
+    const dec = dist;
+    const step = vectorScale(vec, dec);
+    for (let i = 0; i < len; i += dec) {
+      const p = this.alloc();
+      if (!p) return;
+      p.accel = [0, 0, 0];
+      p.alpha = 1.0;
+      p.alphavel = f(-1.0 / (1 + r.frand() * 0.1));
+      p.color = f(4 + (r.rand() & 7));
+      for (let j = 0; j < 3; j++) {
+        p.org[j] = f(move[j] + f(r.crand() * 2));
+        p.vel[j] = f(r.crand() * 10);
+      }
+      p.org[2] = f(p.org[2] - 4);
+      p.vel[2] = f(p.vel[2] + 20);
+      for (let j = 0; j < 3; j++) move[j] = f(move[j] + step[j]);
+    }
+  }
+
+  /** CL_ParticleSteamEffect: puffs with velocity along `dir`, with some randomness thrown in. */
+  particleSteamEffect(org: Vec3, dir: Vec3, color: number, count: number, magnitude: number): void {
+    const { r } = this;
+    const { right, up } = makeNormalVectors(dir);
+    for (let i = 0; i < count; i++) {
+      const p = this.alloc();
+      if (!p) return;
+      p.color = f(color + (r.rand() & 7));
+      for (let j = 0; j < 3; j++) p.org[j] = f(org[j] + f(f(magnitude * 0.1) * r.crand()));
+      p.vel = vectorScale(dir, magnitude);
+      let dd = f(f(r.crand() * magnitude) / 3);
+      p.vel = vectorMA(p.vel, dd, right);
+      dd = f(f(r.crand() * magnitude) / 3);
+      p.vel = vectorMA(p.vel, dd, up);
+      p.accel = [0, 0, f(-this.gravity / 2)];
+      p.alpha = 1.0;
+      p.alphavel = f(-1.0 / (0.5 + r.frand() * 0.3));
+    }
+  }
+
+  /** CL_MonsterPlasma_Shell: a ball of green specks round a monster's beam muzzle. */
+  monsterPlasmaShell(origin: Vec3): void {
+    const { r } = this;
+    for (let i = 0; i < 40; i++) {
+      const p = this.alloc();
+      if (!p) return;
+      p.accel = [0, 0, 0];
+      p.alpha = 1.0;
+      p.alphavel = INSTANT_PARTICLE;
+      p.color = 0xe0;
+      const dir: Vec3 = [f(r.crand()), f(r.crand()), f(r.crand())];
+      vectorNormalize(dir);
+      p.org = vectorMA(origin, 10, dir);
+    }
+  }
+
+  /** CL_Heatbeam (the RINGS build): rings of specks turning down the beam from the gun, for the player's own. */
+  private heatbeam(start: Vec3, forward: Vec3): void {
+    const { host, r } = this;
+    const view = host.view!;
+    const end = vectorMA(start, 4096, forward);
+    const move: Vec3 = [...start];
+    const vec = vectorSubtract(end, start);
+    const len = vectorNormalize(vec);
+    const right = view.right;
+    const up = view.up;
+    // GL mode
+    const m1 = vectorMA(move, -0.5, right);
+    const m2 = vectorMA(m1, -0.5, up);
+    for (let j = 0; j < 3; j++) move[j] = m2[j]!;
+
+    const step = 32.0;
+    const ltime = f(host.time / 1000.0);
+    const startPt = f((ltime * 96.0) % step);
+    const m3 = vectorMA(move, startPt, vec);
+    for (let j = 0; j < 3; j++) move[j] = m3[j]!;
+    const stepVec = vectorScale(vec, step);
+    const rstep = f(Math.PI / 10.0);
+    for (let i = Math.trunc(startPt); i < len; i = Math.trunc(i + step)) {
+      if (i > step * 5) break; // don't bother after the 5th ring
+      for (let rot = 0; rot < f(Math.PI * 2); rot = f(rot + rstep)) {
+        const p = this.alloc();
+        if (!p) return;
+        p.accel = [0, 0, 0];
+        const variance = 0.5;
+        const c = f(Math.cos(rot) * variance);
+        const s = f(Math.sin(rot) * variance);
+        // trim it so it looks like it's starting at the origin
+        let dir: Vec3;
+        if (i < 10) {
+          dir = vectorScale(right, f(c * (i / 10.0)));
+          dir = vectorMA(dir, f(s * (i / 10.0)), up);
+        } else {
+          dir = vectorScale(right, c);
+          dir = vectorMA(dir, s, up);
+        }
+        p.alpha = 0.5;
+        p.alphavel = -1000.0;
+        p.color = f(223 - (r.rand() & 7));
+        for (let j = 0; j < 3; j++) {
+          p.org[j] = f(move[j] + f(dir[j] * 3));
+          p.vel[j] = 0;
+        }
+      }
+      for (let j = 0; j < 3; j++) move[j] = f(move[j] + stepVec[j]);
+    }
+  }
+
+  /** CL_ParsePlayerBeam: the heat beams, one per entity, in their own list. */
+  private parsePlayerBeam(heat: boolean, ent: number, start: Vec3, end: Vec3): void {
+    const time = this.host.time;
+    let model = this.modHeatbeam;
+    let offset: Vec3 = [2, 7, -3];
+    if (!heat) {
+      // the monster's beam is drawn with the player's model and no offset
+      model = this.modHeatbeam;
+      offset = [0, 0, 0];
+    }
+    const set = (b: Beam, life: number) => {
+      b.entity = ent;
+      b.model = model;
+      b.endtime = time + life;
+      b.start = [...start];
+      b.end = [...end];
+      b.offset = [...offset];
+    };
+    for (const b of this.playerbeams) if (b.entity === ent) { set(b, 200); return; }
+    for (const b of this.playerbeams) if (!b.model || b.endtime < time) { set(b, 100); return; }
+  }
+
+  /** CL_AddPlayerBeams (the heat beam's part): from the gun for the player, from the muzzle for the rest. */
+  private addPlayerBeams(): void {
+    const { host } = this;
+    for (const b of this.playerbeams) {
+      if (!b.model || b.endtime < host.time) continue;
+      const mine = b.entity === host.playernum + 1;
+      const view = host.view;
+      let org: Vec3;
+      let fwd: Vec3 = [0, 0, 0];
+      let rgt: Vec3 = [0, 0, 0];
+      let upv: Vec3 = [0, 0, 0];
+      if (mine && view) {
+        // set up gun position (code straight out of CL_AddViewWeapon)
+        for (let j = 0; j < 3; j++) b.start[j] = f(f(host.vieworg[j]! + view.gunoffset[j]!) + view.gunlerp[j]!);
+        org = vectorMA(b.start, b.offset[0]!, view.right);
+        org = vectorMA(org, b.offset[1]!, view.forward);
+        org = vectorMA(org, b.offset[2]!, view.up);
+        fwd = view.forward;
+        rgt = view.right;
+        upv = view.up;
+      } else {
+        org = [...b.start];
+      }
+
+      // calculate pitch and yaw
+      let dist = vectorSubtract(b.end, org);
+      if (mine && view) {
+        const len = vectorLength(dist);
+        dist = vectorScale(fwd, len);
+        dist = vectorMA(dist, b.offset[0]!, rgt);
+        dist = vectorMA(dist, b.offset[1]!, fwd);
+        dist = vectorMA(dist, b.offset[2]!, upv);
+      }
+
+      let yaw: number;
+      let pitch: number;
+      if (dist[1] === 0 && dist[0] === 0) {
+        yaw = 0;
+        pitch = dist[2] > 0 ? 90 : 270;
+      } else {
+        if (dist[0]) yaw = f(Math.atan2(dist[1], dist[0]) * 180 / Math.PI);
+        else if (dist[1] > 0) yaw = 90;
+        else yaw = 270;
+        if (yaw < 0) yaw = f(yaw + 360);
+        const forward = f(Math.sqrt(f(f(dist[0] * dist[0]) + f(dist[1] * dist[1]))));
+        pitch = f(Math.atan2(dist[2], forward) * -180.0 / Math.PI);
+        if (pitch < 0) pitch = f(pitch + 360.0);
+      }
+
+      let framenum: number;
+      if (!mine) {
+        framenum = 2;
+        const angles: Vec3 = [f(-pitch), f(yaw + 180.0), 0];
+        const v = angleVectors(angles);
+        // if it's a non-origin offset, it's a player, so use the hardcoded player offset
+        if (b.offset[0] || b.offset[1] || b.offset[2]) {
+          org = vectorMA(org, f(-b.offset[0]! + 1), v.right);
+          org = vectorMA(org, -b.offset[1]!, v.forward);
+          org = vectorMA(org, f(-b.offset[2]! - 10), v.up);
+        } else {
+          // if it's a monster, do the particle effect
+          this.monsterPlasmaShell(b.start);
+        }
+      } else {
+        framenum = 1;
+      }
+
+      // if it's the heatbeam, draw the particle effect
+      if (mine && view) this.heatbeam(org, dist);
+
+      // add new entities for the beams
+      let dd = vectorNormalize(dist);
+      const modelLength = 32.0;
+      const steps = f(Math.ceil(f(dd / modelLength)));
+      const len = f(f(dd - modelLength) / f(steps - 1));
+      while (dd > 0) {
+        const ent = zeroEntity();
+        ent.origin = [...org];
+        ent.model = b.model;
+        ent.flags = d.RF_FULLBRIGHT;
+        ent.angles = [f(-pitch), f(yaw + 180.0), f(host.time % 360)];
+        ent.frame = framenum;
+        host.addEntity(ent);
+        for (let j = 0; j < 3; j++) org[j] = f(org[j]! + f(dist[j]! * len));
+        dd = f(dd - modelLength);
+      }
+    }
+  }
+
   /** CL_ParseLaser: a BFG laser, one of four colours drawn at random. */
   private parseLaser(start: Vec3, end: Vec3, colors: number): void {
     for (const l of this.lasers) {
@@ -1504,9 +1737,31 @@ export class ClientEffects {
         this.teleportParticles(pos);
         break;
 
+      case t.TE_HEATBEAM:
+        this.parsePlayerBeam(true, m.ent ?? 0, pos, pos2);
+        break;
+
+      case t.TE_MONSTER_HEATBEAM:
+        this.parsePlayerBeam(false, m.ent ?? 0, pos, pos2);
+        break;
+
+      case t.TE_HEATBEAM_SPARKS:
+        this.particleSteamEffect(pos, dir, 8, 50, 60);
+        sound(pos, 'weapons/lashit.wav');
+        break;
+
+      case t.TE_HEATBEAM_STEAM:
+        this.particleSteamEffect(pos, dir, 0xe0, 20, 60);
+        sound(pos, 'weapons/lashit.wav');
+        break;
+
+      case t.TE_BUBBLETRAIL2:
+        this.bubbleTrail2(pos, pos2, 8);
+        sound(pos, 'weapons/lashit.wav');
+        break;
+
       case t.TE_BLASTER2: case t.TE_FLECHETTE: case t.TE_LIGHTNING: case t.TE_DEBUGTRAIL: case t.TE_FLASHLIGHT:
-      case t.TE_FORCEWALL: case t.TE_HEATBEAM: case t.TE_MONSTER_HEATBEAM: case t.TE_HEATBEAM_SPARKS:
-      case t.TE_HEATBEAM_STEAM: case t.TE_STEAM: case t.TE_BUBBLETRAIL2: case t.TE_CHAINFIST_SMOKE:
+      case t.TE_FORCEWALL: case t.TE_STEAM: case t.TE_CHAINFIST_SMOKE:
       case t.TE_TRACKER_EXPLOSION:
         this.colorFlash(pos, 0, 150, -1, -1, -1);
         this.colorExplosionParticles(pos, 0, 1);
@@ -1619,9 +1874,10 @@ export class ClientEffects {
     for (const l of this.lasers) if (l.endtime >= this.host.time) this.host.addEntity(l.ent);
   }
 
-  /** CL_AddTEnts. The player beams and sustains (both Rogue) never fill without the Rogue effects. */
+  /** CL_AddTEnts. The heat beams are the Rogue pack's player beams; its sustains never fill. */
   addTEnts(): void {
     this.addBeams();
+    this.addPlayerBeams();
     this.addExplosions();
     this.addLasers();
   }

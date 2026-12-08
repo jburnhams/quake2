@@ -8,7 +8,7 @@
  * Not ported: lag compensation (G_LagCompensate is for deathmatch), CTF's strength and haste techs,
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
-import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
+import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
   MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
@@ -28,7 +28,7 @@ import { G_CheckPowerArmor } from '../../player/commands.js';
 import { itemCount, itemOfWeapon, setItemCount } from '../../player/hud.js';
 import { angleVectorsF, MODELINDEX_PLAYER, P_AddWeaponKick } from '../../player/view.js';
 import { DamageMod } from '../damageMods.js';
-import { fire_bullet, fire_rail, fire_shotgun } from '../lead.js';
+import { fire_bullet, fire_heatbeam, fire_rail, fire_shotgun } from '../lead.js';
 import { Weapon_Generic, Weapon_PowerupSound, Weapon_Repeating, Weapon_SetFinished } from './animation.js';
 
 export { Weapon_PowerupSound };
@@ -705,6 +705,57 @@ export function weapon_phalanx_fire(ent: Entity, sys: EntitySystem): void {
 
 export function Weapon_Phalanx(ent: Entity, sys: EntitySystem): void {
   Weapon_Generic(ent, 5, 20, 58, 63, [29, 42, 55], [7, 8], (e) => weapon_phalanx_fire(e, sys), sys);
+}
+
+// ======================================================================
+// PLASMA BEAM (rogue p_rogue_weapon.cpp)
+
+/** Heatbeam_Fire: the beam fires every frame while attack is held and there is ammo; frames 8-11 loop. */
+export function Heatbeam_Fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  const firing = !!(client.buttons & BUTTON_ATTACK);
+  const item = weaponItem(ent);
+  const hasAmmo = ammoCount(ent) >= (item?.quantity ?? 0);
+
+  if (!firing || !hasAmmo) {
+    client.gun_frame = 13;
+    client.weapon_sound = 0;
+    client.gunskin = 0;
+    if (firing && !hasAmmo) NoAmmoWeaponChange(ent, sys);
+    return;
+  }
+
+  // start on frame 8
+  if (client.gun_frame > 12) client.gun_frame = 8;
+  else client.gun_frame++;
+  if (client.gun_frame === 12) client.gun_frame = 8;
+
+  // play weapon sound for firing
+  client.weapon_sound = sys.soundIndex('weapons/bfg__l1a.wav');
+  client.gunskin = 1;
+
+  let damage = 15;
+  let kick = sys.deathmatch ? 75 : 30; // really knock 'em around in deathmatch
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  if (client.kick) client.kick.time = 0;
+
+  const { start, dir } = projectSource(ent, client.v_angle ?? ent.angles, { x: 7, y: 2, z: -3 }, sys);
+  fire_heatbeam(ent, start, dir, damage, kick, sys);
+  Weapon_PowerupSound(ent, sys);
+
+  muzzleflash(ent, MZ_HEATBEAM, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+
+  attackAnimation(ent, randomBack(sys));
+}
+
+export function Weapon_Heatbeam(ent: Entity, sys: EntitySystem): void {
+  Weapon_Repeating(ent, 8, 12, 42, 47, [35], (e) => Heatbeam_Fire(e, sys), sys);
 }
 
 // ======================================================================

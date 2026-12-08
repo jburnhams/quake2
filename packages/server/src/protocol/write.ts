@@ -152,8 +152,6 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.HEATBEAM_SPARKS:
-        case TempEntity.HEATBEAM_STEAM:
         case TempEntity.STEAM:
             // Format: [count, pos, dir, color?]
             // Q2: writeByte(count), writePos(start), writeDir(normal), writeByte(skin/color)
@@ -163,12 +161,20 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
             writer.writeByte(args[3] as number || 0);
             break;
 
+        case TempEntity.HEATBEAM_SPARKS:
+        case TempEntity.HEATBEAM_STEAM:
+            // the game sends a position and a direction (the count and colour are the client's)
+            writer.writePos(args[0] as Vec3);
+            writer.writeDir(args[1] as Vec3);
+            break;
+
+        case TempEntity.HEATBEAM:
+        case TempEntity.MONSTER_HEATBEAM:
         case TempEntity.PARASITE_ATTACK:
         case TempEntity.MEDIC_CABLE_ATTACK:
             // Format: [entIndex, start, end]
             // args[0] is Entity usually
-            const ent = args[0] as Entity;
-            writer.writeShort(ent ? ent.index : 0);
+            writer.writeShort(entityIndex(args[0]));
             writer.writePos(args[1] as Vec3);
             writer.writePos(args[2] as Vec3);
             break;
@@ -213,6 +219,12 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
     }
 }
 
+/** An entity argument as the wire carries it: a live Entity's index, or the number a recorded event kept. */
+function entityIndex(arg: unknown): number {
+    if (typeof arg === 'number') return arg;
+    return (arg as Entity | undefined)?.index ?? 0;
+}
+
 /** A temp entity's points, as the client's effects read them (CL_ParseTEnt's pos, dir and pos2). */
 export interface TempEntityFields {
     readonly pos: Vec3;
@@ -247,16 +259,16 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.HEATBEAM_SPARKS:
-        case TempEntity.HEATBEAM_STEAM:
         case TempEntity.STEAM:
         case TempEntity.SPLASH:
         case TempEntity.WIDOWSPLASH:
             // count and colour are bytes on the wire (a laser passes its whole skinnum, 0xf2f2f0f0)
             return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: (args[0] as number) & 0xff, color: ((args[3] as number) || 0) & 0xff };
+        case TempEntity.HEATBEAM:
+        case TempEntity.MONSTER_HEATBEAM:
         case TempEntity.PARASITE_ATTACK:
         case TempEntity.MEDIC_CABLE_ATTACK:
-            return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: (args[0] as Entity | undefined)?.index ?? 0 };
+            return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: entityIndex(args[0]) };
         default: {
             const pos = args[0] as Vec3 | undefined;
             if (!pos || typeof pos !== 'object') return undefined;
