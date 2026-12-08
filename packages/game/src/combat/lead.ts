@@ -320,7 +320,7 @@ export function fire_rail(self: Entity, start: Vec3, aimdir: Vec3, damage: numbe
 
 /**
  * fire_heatbeam (g_rogue_newweap.cpp fire_beams): the Plasma Beam. One trace 8192 units out that
- * bends at water (halving the damage), hurts what it ends on, puffs steam on a wall, and sends the
+ * goes on along the same line through water (halving the damage), hurts what it ends on, puffs steam on a wall, and sends the
  * beam itself to everyone.
  */
 export function fire_heatbeam(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {

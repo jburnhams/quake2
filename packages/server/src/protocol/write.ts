@@ -174,8 +174,7 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.MEDIC_CABLE_ATTACK:
             // Format: [entIndex, start, end]
             // args[0] is Entity usually
-            const ent = args[0] as Entity;
-            writer.writeShort(ent ? ent.index : 0);
+            writer.writeShort(entityIndex(args[0]));
             writer.writePos(args[1] as Vec3);
             writer.writePos(args[2] as Vec3);
             break;
@@ -218,6 +217,12 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
             console.warn(`writeTempEntity: Unhandled TempEntity ${type}`);
             break;
     }
+}
+
+/** An entity argument as the wire carries it: a live Entity's index, or the number a recorded event kept. */
+function entityIndex(arg: unknown): number {
+    if (typeof arg === 'number') return arg;
+    return (arg as Entity | undefined)?.index ?? 0;
 }
 
 /** A temp entity's points, as the client's effects read them (CL_ParseTEnt's pos, dir and pos2). */
@@ -263,7 +268,7 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.MONSTER_HEATBEAM:
         case TempEntity.PARASITE_ATTACK:
         case TempEntity.MEDIC_CABLE_ATTACK:
-            return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: (args[0] as Entity | undefined)?.index ?? 0 };
+            return { pos: args[1] as Vec3, pos2: args[2] as Vec3, ent: entityIndex(args[0]) };
         default: {
             const pos = args[0] as Vec3 | undefined;
             if (!pos || typeof pos !== 'object') return undefined;
