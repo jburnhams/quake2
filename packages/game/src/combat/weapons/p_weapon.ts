@@ -8,7 +8,7 @@
  * Not ported: lag compensation (G_LagCompensate is for deathmatch), CTF's strength and haste techs,
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
-import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
+import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_ETF_RIFLE, MZ_ETF_RIFLE_2, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
   MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
@@ -19,6 +19,7 @@ import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak
 import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
 import { fire_bfg } from '../../entities/bfg.js';
 import { fire_tracker } from '../../entities/tracker.js';
+import { fire_flechette } from '../../entities/flechette.js';
 import { fire_ionripper, fire_plasma } from '../../entities/xatrix.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
@@ -705,6 +706,60 @@ export function weapon_phalanx_fire(ent: Entity, sys: EntitySystem): void {
 
 export function Weapon_Phalanx(ent: Entity, sys: EntitySystem): void {
   Weapon_Generic(ent, 5, 20, 58, 63, [29, 42, 55], [7, 8], (e) => weapon_phalanx_fire(e, sys), sys);
+}
+
+// ======================================================================
+// ETF RIFLE (rogue p_rogue_weapon.cpp)
+
+/** weapon_etf_rifle_fire: a flechette every other frame while attack is held, the two barrels' offsets alternating. */
+export function weapon_etf_rifle_fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  let damage = 10;
+  let kick = 3;
+
+  if (!(client.buttons & BUTTON_ATTACK)) {
+    client.gun_frame = 8;
+    return;
+  }
+
+  client.gun_frame = client.gun_frame === 6 ? 7 : 6;
+
+  // PGM - adjusted to use the quantity entry in the weapon structure.
+  if (ammoCount(ent) < (weaponItem(ent)?.quantity ?? 0)) {
+    client.gun_frame = 8;
+    NoAmmoWeaponChange(ent, sys);
+    return;
+  }
+
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    kick *= fireState.damage_multiplier;
+  }
+
+  const kickOrigin = { x: 0, y: 0, z: 0 };
+  const kickAngles = { x: 0, y: 0, z: 0 };
+  for (const axis of ['x', 'y', 'z'] as const) {
+    kickOrigin[axis] = f(sys.rng.crandom() * 0.85);
+    kickAngles[axis] = f(sys.rng.crandom() * 0.85);
+  }
+  P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
+
+  // get start / end positions
+  const offset = client.gun_frame === 6 ? { x: 15, y: 8, z: -8 } : { x: 15, y: 6, z: -8 };
+  const v = client.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: f(v.x + kickAngles.x), y: f(v.y + kickAngles.y), z: f(v.z + kickAngles.z) }, offset, sys);
+  fire_flechette(ent, start, dir, damage, 1150, kick, sys);
+  Weapon_PowerupSound(ent, sys);
+
+  muzzleflash(ent, client.gun_frame === 6 ? MZ_ETF_RIFLE : MZ_ETF_RIFLE_2, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+
+  attackAnimation(ent, randomBack(sys));
+}
+
+export function Weapon_ETF_Rifle(ent: Entity, sys: EntitySystem): void {
+  Weapon_Repeating(ent, 4, 7, 37, 41, [18, 28], (e) => weapon_etf_rifle_fire(e, sys), sys);
 }
 
 // ======================================================================
