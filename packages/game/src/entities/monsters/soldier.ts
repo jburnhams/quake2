@@ -7,7 +7,7 @@
  * count picks the weapon (0-1 blaster or ripper, 2-3 shotgun or hyperblaster, 4-5 machinegun or
  * laser), dmg is set while a shotgun guard needs to cock, and radius_dmg forces a refire.
  */
-import { EntityEffects, angleVectors, normalizeVec3, vectorToAngles, lengthVec3, type Vec3 } from '@quake2ts/shared';
+import { EntityEffects, normalizeVec3, vectorToAngles, lengthVec3, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_MELEE, RANGE_NEAR } from '../../ai/constants.js';
 import { vectoyaw } from '../../ai/m_move.js';
@@ -45,6 +45,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { fAngleVectors } from '../../fvec.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -299,7 +300,7 @@ const hyper_flash = nine('SOLDIER_HYPERGUN');
 function soldier_aim(self: Entity, flashIndex: number, flashNumber: number, angleLimited: boolean, spread: [number, number], sys: EntitySystem):
   | { start: Vec3; aim: Vec3 }
   | null {
-  let { forward, right } = angleVectors(self.angles);
+  let { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flashIndex]!, forward, right);
 
   if (flashNumber === 5 || flashNumber === 6) {
@@ -329,7 +330,7 @@ function soldier_aim(self: Entity, flashIndex: number, flashNumber: number, angl
     }
   }
   const dir = vectorToAngles(aim);
-  const v = angleVectors(dir);
+  const v = fAngleVectors(dir);
   forward = v.forward;
   right = v.right;
   const up = v.up;
@@ -374,7 +375,7 @@ function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem)
   self.radius_dmg = flashIndex;
   monster_fire_dabeam(self, 1, false, (laser: Entity) => {
     const owner = laser.owner!;
-    const { forward, right, up } = angleVectors(owner.angles);
+    const { forward, right, up } = fAngleVectors(owner.angles);
     const ofs = monster_flash_offset[owner.radius_dmg]!;
     const start = {
       x: owner.origin.x + forward.x * ofs.x + right.x * ofs.y + up.x * (ofs.z + 6),
@@ -775,7 +776,7 @@ function soldier_stand_up(self: Entity, sys: EntitySystem): void {
 function soldier_prone_shoot_ok(self: Entity): boolean {
   const enemy = self.enemy;
   if (!enemy || !enemy.inUse) return false;
-  const { forward } = angleVectors(self.angles);
+  const { forward } = fAngleVectors(self.angles);
   const diff = normalizeVec3({ x: enemy.origin.x - self.origin.x, y: enemy.origin.y - self.origin.y, z: 0 });
   return forward.x * diff.x + forward.y * diff.y + forward.z * diff.z >= Math.fround(0.8);
 }

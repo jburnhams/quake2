@@ -1,20 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  scaleVec3,
-  addVec3,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  ZERO_VEC3,
-  MASK_SHOT,
-  MASK_PROJECTILE,
-  CONTENTS_SLIME,
-  CONTENTS_LAVA,
-  ServerCommand,
-  TempEntity,
-  copyVec3,
-} from '@quake2ts/shared';
+import { scaleVec3, addVec3, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, MASK_SHOT, MASK_PROJECTILE, CONTENTS_SLIME, CONTENTS_LAVA, ServerCommand, TempEntity, copyVec3 } from '@quake2ts/shared';
 import { MulticastType } from '../../imports.js';
 import {
   ai_charge,
@@ -50,6 +35,7 @@ import {
 import { visible, rangeTo } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
 import { PredictAim } from '../../ai/rogue.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MODEL_SCALE = 1.0;
@@ -164,7 +150,7 @@ function shambler_lightning_update(self: Entity, context: EntitySystem): void {
         return;
     }
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
     lightning.origin = M_ProjectFlashSource(self, lightning_left_hand[frameIdx], forward, right);
     lightning.old_origin = M_ProjectFlashSource(self, lightning_right_hand[frameIdx], forward, right);
     context.linkentity(lightning);
@@ -303,7 +289,7 @@ function ShamblerCastLightning(self: Entity, context: EntitySystem): void {
     if (!self.enemy) return;
 
     const offset = FindShamblerOffset(self, context);
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
     const start = M_ProjectFlashSource(self, offset, forward, right);
 
     const precise = (self.spawnflags & SPAWNFLAG_SHAMBLER_PRECISE) !== 0;

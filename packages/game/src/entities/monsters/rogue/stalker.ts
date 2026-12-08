@@ -21,31 +21,7 @@ import {
   blocked_checkplat,
   BlockedJumpResult
 } from '../../../ai/index.js';
-import {
-  Vec3,
-  ZERO_VEC3,
-  addVec3,
-  scaleVec3,
-  subtractVec3,
-  normalizeVec3,
-  vectorToAngles,
-  angleVectors,
-  lengthVec3,
-  copyVec3,
-  MASK_MONSTERSOLID,
-  CONTENTS_SOLID,
-  MASK_WATER,
-  MASK_PROJECTILE,
-  DEG2RAD,
-  MASK_SHOT,
-  SoundChannel,
-  ATTN_NORM,
-  ATTN_IDLE,
-  ATTN_NONE,
-  ServerCommand,
-  dotVec3,
-  RenderFx
-} from '@quake2ts/shared';
+import { Vec3, ZERO_VEC3, addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, copyVec3, MASK_MONSTERSOLID, CONTENTS_SOLID, MASK_WATER, MASK_PROJECTILE, DEG2RAD, MASK_SHOT, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_NONE, ServerCommand, dotVec3, RenderFx } from '@quake2ts/shared';
 import { EntitySystem } from '../../system.js';
 import {
   M_SetAnimation,
@@ -63,6 +39,7 @@ import { DamageMod } from '../../../combat/damageMods.js';
 import { SpawnContext, SpawnRegistry } from '../../spawn.js';
 import { visible, infront } from '../../../ai/perception.js';
 import { MulticastType } from '../../../imports.js';
+import { fAngleVectors } from '../../../fvec.js';
 
 // --- STUBS and HELPERS ---
 
@@ -88,7 +65,7 @@ function monster_footstep(self: Entity, context: EntitySystem): void {
 function fire_hit(self: Entity, aim: Vec3, damage: number, kick: number, context: EntitySystem): boolean {
      if (!self.enemy) return false;
 
-    const { forward } = angleVectors(self.angles);
+    const { forward } = fAngleVectors(self.angles);
     const start = { ...self.origin };
     start.z += self.viewheight;
 
@@ -455,7 +432,7 @@ function stalker_do_pounce(self: Entity, dest: Vec3): boolean {
 function stalker_shoot_attack(self: Entity, context: EntitySystem): void {
     if (!has_valid_enemy(self)) return;
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 24, y: 0, z: 6 };
     const start = M_ProjectFlashSource(self, offset, forward, right);
 

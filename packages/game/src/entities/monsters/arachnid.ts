@@ -1,15 +1,4 @@
-import {
-  Vec3,
-  ServerCommand,
-  angleVectors,
-  subtractVec3,
-  normalizeVec3,
-  SoundChannel,
-  ATTN_NORM,
-  ATTN_IDLE,
-  ATTN_STATIC,
-  ATTN_NONE
-} from '@quake2ts/shared';
+import { Vec3, ServerCommand, subtractVec3, normalizeVec3, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_STATIC, ATTN_NONE } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
   Entity,
@@ -287,7 +276,7 @@ function arachnid_rail(self: Entity, context: EntitySystem) {
       break;
   }
 
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
 
   const start = M_ProjectFlashSource(self, {x: 0, y: 0, z: 0}, forward, right);
 
@@ -451,6 +440,7 @@ function arachnid_die(self: Entity, inflictor: Entity | null, attacker: Entity |
 
 // Spawn
 import { SpawnContext } from '../spawn.js';
+import { fAngleVectors } from '../../fvec.js';
 
 export function SP_monster_arachnid(self: Entity, context: SpawnContext) {
   if (!M_AllowSpawn(self, context.entities)) {

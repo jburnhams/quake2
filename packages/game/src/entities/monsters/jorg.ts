@@ -23,10 +23,11 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import { monster_fire_bullet_v2, monster_fire_bfg } from './attack.js';
 import { SP_monster_makron } from './makron.js';
-import { normalizeVec3, subtractVec3, Vec3, angleVectors, scaleVec3, addVec3, ZERO_VEC3, lengthVec3, vectorToYaw } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, scaleVec3, addVec3, ZERO_VEC3, lengthVec3, vectorToYaw } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { visible, rangeTo } from '../../ai/perception.js';
 import { PredictAim } from '../../ai/rogue.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -145,7 +146,7 @@ function jorg_reattack1(self: Entity, context: EntitySystem): void {
 }
 
 function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const start = { ...self.origin };
 
     const x = scaleVec3(forward, offset.x);

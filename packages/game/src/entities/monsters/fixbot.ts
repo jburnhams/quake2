@@ -1,19 +1,5 @@
 import { flymonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  addVec3,
-  scaleVec3,
-  subtractVec3,
-  normalizeVec3,
-  vectorToAngles,
-  lengthVec3,
-  Vec3,
-  ZERO_VEC3,
-  copyVec3,
-  vectorToYaw,
-  ServerCommand,
-  TempEntity
-} from '@quake2ts/shared';
+import { addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, Vec3, ZERO_VEC3, copyVec3, vectorToYaw, ServerCommand, TempEntity } from '@quake2ts/shared';
 import { MulticastType } from '../../imports.js';
 import {
   ai_charge,
@@ -44,6 +30,7 @@ import { M_CheckBottom } from '../../ai/movement.js';
 import { EntitySystem } from '../system.js';
 import { createBlasterBolt } from '../projectiles.js';
 import { monster_fire_blaster } from './attack.js';
+import { fAngleVectors } from '../../fvec.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -179,7 +166,7 @@ function fixbot_fire_blaster_func(self: Entity, context: EntitySystem): void {
         return;
     }
 
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const start = addVec3(self.origin, addVec3(scaleVec3(vectors.forward, 0), addVec3(scaleVec3(vectors.right, 0), scaleVec3(vectors.up, 0)))); // Offset needed
     // M_ProjectFlashSource(self, monster_flash_offset[MZ2_HOVER_BLASTER_1], forward, right);
 

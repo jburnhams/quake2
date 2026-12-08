@@ -1,16 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  addVec3,
-  scaleVec3,
-  subtractVec3,
-  normalizeVec3,
-  vectorToAngles,
-  lengthVec3,
-  Vec3,
-  ZERO_VEC3,
-  copyVec3
-} from '@quake2ts/shared';
+import { addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, Vec3, ZERO_VEC3, copyVec3 } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -37,6 +26,7 @@ import { DamageFlags } from '../../combat/damageFlags.js';
 import { M_CheckBottom } from '../../ai/movement.js';
 import { EntitySystem } from '../system.js';
 import { createBlasterBolt } from '../projectiles.js';
+import { fAngleVectors } from '../../fvec.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -297,7 +287,7 @@ function fire_loogie(self: Entity, start: Vec3, dir: Vec3, damage: number, speed
 function loogie_fire(self: Entity, context: EntitySystem): void {
     if (!self.enemy || self.enemy.health <= 0) return;
 
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const forward = vectors.forward;
     const right = vectors.right;
     const up = vectors.up;
@@ -337,7 +327,7 @@ function gekk_jump_touch(self: Entity, other: Entity | null, plane?: any, surf?:
 }
 
 function gekk_jump_takeoff(self: Entity, context: EntitySystem): void {
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const forward = vectors.forward;
 
     context.engine.sound?.(self, 0, 'gek/gk_sght1.wav', 1, 1, 0);

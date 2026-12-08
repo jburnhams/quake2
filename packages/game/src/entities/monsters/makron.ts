@@ -20,10 +20,11 @@ import {
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster, monster_fire_railgun, monster_fire_bfg } from './attack.js';
-import { normalizeVec3, subtractVec3, Vec3, angleVectors, scaleVec3, addVec3, ZERO_VEC3, lengthVec3, vectorToAngles } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, scaleVec3, addVec3, ZERO_VEC3, lengthVec3, vectorToAngles } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { visible, rangeTo } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -101,7 +102,7 @@ function makron_attack(self: Entity, context: EntitySystem): void {
 }
 
 function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const start = { ...self.origin };
 
     const x = scaleVec3(forward, offset.x);
@@ -178,10 +179,10 @@ function makron_fire_hyperblaster(self: Entity, context: any): void {
              enemyAngles.y -= 40 - 5 * (relFrame - 12);
         }
 
-        const forward = angleVectors(enemyAngles).forward;
+        const forward = fAngleVectors(enemyAngles).forward;
         dir = forward;
     } else {
-        const { forward } = angleVectors(self.angles);
+        const { forward } = fAngleVectors(self.angles);
         dir = forward;
     }
 
@@ -236,7 +237,7 @@ function makron_torso(ent: Entity, context: any): void {
     ent.movetype = MoveType.Toss;
     // ent.effects = EF_GIB;
 
-    const { forward, up } = angleVectors(ent.angles);
+    const { forward, up } = fAngleVectors(ent.angles);
 
     // ent->velocity += (up * 120);
     // ent->velocity += (forward * -120);

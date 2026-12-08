@@ -1,4 +1,4 @@
-import { angleVectors, addVec3, scaleVec3, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, vectorToAngles, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SHOT, distance } from '@quake2ts/shared';
+import { addVec3, scaleVec3, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, vectorToAngles, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SHOT, distance } from '@quake2ts/shared';
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { T_Damage, Damageable, DamageApplicationResult } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
@@ -10,6 +10,7 @@ import { PierceArgs, pierce_trace } from '../../combat/lead.js';
 import { EntityFlags } from '../enums.js';
 import { AIFlags } from '../../ai/constants.js';
 import { RenderFx } from '@quake2ts/shared';
+import { fAngleVectors } from '../../fvec.js';
 
 function getDamageScale(skill: number): number {
   if (skill >= 3) return 1.5;
@@ -54,7 +55,7 @@ export function monster_fire_bullet_v2(
 
   if (scaledHSpread > 0 || scaledVSpread > 0) {
     const angles = vectorToAngles(dir);
-    const { right, up } = angleVectors(angles);
+    const { right, up } = fAngleVectors(angles);
 
     const r = context.rng.crandom() * scaledHSpread;
     const u = context.rng.crandom() * scaledVSpread;
@@ -241,7 +242,7 @@ export function monster_fire_hit(
     if (!self.enemy) return false;
 
     // 1. Get the direction the monster is facing
-    const { forward } = angleVectors(self.angles);
+    const { forward } = fAngleVectors(self.angles);
 
     // 2. Calculate start position (adjust for viewheight)
     const start = { ...self.origin };

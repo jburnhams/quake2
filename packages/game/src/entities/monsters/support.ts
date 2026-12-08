@@ -6,19 +6,7 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import {
-  CONTENTS_DEADMONSTER,
-  EntityEffects,
-  MASK_PROJECTILE,
-  MASK_SOLID,
-  MASK_WATER,
-  RenderFx,
-  ServerCommand,
-  angleVectors,
-  closestPointToBox,
-  normalizeVec3,
-  type Vec3,
-} from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, closestPointToBox, normalizeVec3, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -29,6 +17,7 @@ import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
+import { fAngleVectors } from '../../fvec.js';
 
 /** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
 const EV_OTHER_FOOTSTEP = 8;
@@ -142,7 +131,7 @@ export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem, 
   const enemy = self.enemy;
   if (!enemy) return false;
 
-  const { forward: f, right: r } = angleVectors({ x: self.angles.x, y: self.ideal_yaw, z: 0 });
+  const { forward: f, right: r } = fAngleVectors({ x: self.angles.x, y: self.ideal_yaw, z: 0 });
   const start = M_ProjectFlashSource(self, offset, f, r);
   if (out) out.start = start;
   const mi = self.monsterinfo;
@@ -256,7 +245,7 @@ export function M_MonsterDodge(
         return;
       }
       if (tr) {
-        const { right } = angleVectors(self.angles);
+        const { right } = fAngleVectors(self.angles);
         const diff = { x: tr.endpos.x - self.origin.x, y: tr.endpos.y - self.origin.y, z: tr.endpos.z - self.origin.z };
         mi.lefty = right.x * diff.x + right.y * diff.y + right.z * diff.z < 0 ? 0 : 1;
       } else {
@@ -504,7 +493,7 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
     if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
   }
 
-  const { forward, right, up } = angleVectors(self.angles);
+  const { forward, right, up } = fAngleVectors(self.angles);
   point = {
     x: self.origin.x + forward.x * range + right.x * aim.y + up.x * aim.z,
     y: self.origin.y + forward.y * range + right.y * aim.y + up.y * aim.z,

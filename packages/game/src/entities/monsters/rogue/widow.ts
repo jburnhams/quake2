@@ -18,20 +18,7 @@ import {
   monster_think,
   PredictAim,
 } from '../../../ai/index.js';
-import {
-  Vec3,
-  SoundChannel,
-  ATTN_NORM,
-  ATTN_IDLE,
-  ATTN_NONE,
-  angleVectors,
-  lengthVec3,
-  subtractVec3,
-  MASK_SHOT,
-  DEG2RAD,
-  addVec3,
-  scaleVec3
-} from '@quake2ts/shared';
+import { Vec3, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_NONE, lengthVec3, subtractVec3, MASK_SHOT, DEG2RAD, addVec3, scaleVec3 } from '@quake2ts/shared';
 import { EntitySystem } from '../../system.js';
 import {
   M_SetAnimation,
@@ -48,6 +35,7 @@ import { rangeTo, visible } from '../../../ai/perception.js';
 import { monster_fire_blaster, monster_fire_railgun } from '../attack.js';
 import { SP_monster_stalker } from './stalker.js';
 import { SP_monster_flyer } from '../flyer.js';
+import { fAngleVectors } from '../../../fvec.js';
 
 // Constants
 const MODEL_SCALE = 1.0;
@@ -189,7 +177,7 @@ function widow_reattack_blaster(self: Entity, context: EntitySystem): void {
 function widow_blaster(self: Entity, context: EntitySystem): void {
     if (!self.enemy) return;
 
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const offset = { x: 20, y: 0, z: 30 };
     const start = M_ProjectFlashSource(self, offset, forward, right);
 
@@ -202,7 +190,7 @@ function widow_blaster(self: Entity, context: EntitySystem): void {
 function widow_rail(self: Entity, context: EntitySystem): void {
     if (!self.enemy) return;
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 20, y: 0, z: 30 };
     const start = M_ProjectFlashSource(self, offset, forward, right);
 
@@ -260,7 +248,7 @@ function widow_spawn_check(self: Entity, context: EntitySystem): void {
 
 function WidowSpawn(self: Entity, context: EntitySystem): void {
     // Determine spawn point (simple version)
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 50, y: 0, z: 0 };
     const start = M_ProjectFlashSource(self, offset, forward, right);
 

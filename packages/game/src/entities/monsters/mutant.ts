@@ -1,15 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  addVec3,
-  scaleVec3,
-  subtractVec3,
-  normalizeVec3,
-  vectorToAngles,
-  lengthVec3,
-  Vec3,
-  ZERO_VEC3,
-} from '@quake2ts/shared';
+import { addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -35,6 +25,7 @@ import type { EntitySystem } from '../system.js';
 import { T_Damage, Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { M_CheckBottom } from '../../ai/movement.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -171,7 +162,7 @@ function mutant_jump_touch(self: Entity, other: Entity | null, plane?: any, surf
 }
 
 function mutant_jump_takeoff(self: Entity, context: EntitySystem): void {
-    const forward = angleVectors(self.angles).forward;
+    const forward = fAngleVectors(self.angles).forward;
 
     self.movetype = MoveType.Toss;
     self.touch = mutant_jump_touch;

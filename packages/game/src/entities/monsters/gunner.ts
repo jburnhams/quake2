@@ -5,14 +5,14 @@
  * duck that may lob a grenade, sidesteps, jumps and the death. Every move, frame function and
  * random draw is the C's, in the C's order.
  */
-import { angleVectors, type Vec3 } from '@quake2ts/shared';
+import { type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_NEAR } from '../../ai/constants.js';
 import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
 import { BlockedJumpResult, M_CalculatePitchToFire, PredictAim, blocked_checkjump, blocked_checkplat, monster_jump_finished } from '../../ai/rogue.js';
 import type { DamageMod } from '../../combat/damageMods.js';
-import { fadd, flength, fnormalized, fscale, fsub } from '../../fvec.js';
+import { fadd, flength, fnormalized, fscale, fsub, fAngleVectors } from '../../fvec.js';
 import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
@@ -232,7 +232,7 @@ function GunnerFire(self: Entity, sys: EntitySystem): void {
   if (!enemy || !enemy.inUse) return; // PGM
 
   const flash_number = MZ2.GUNNER_MACHINEGUN_1 + (self.frame - FRAME.attak216);
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
   const aim = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
   monster_fire_bullet(self, start, aim, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash_number, sys);
@@ -303,7 +303,7 @@ function GunnerGrenade(self: Entity, sys: EntitySystem): void {
     target = enemy.origin;
   }
 
-  const { forward, right, up } = angleVectors(self.angles); // PGM
+  const { forward, right, up } = fAngleVectors(self.angles); // PGM
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
 
   // PGM
@@ -429,13 +429,13 @@ function gunner_refire_chain(self: Entity, sys: EntitySystem): void {
 
 // PGM
 function gunner_jump_now(self: Entity): void {
-  const { forward, up } = angleVectors(self.angles);
+  const { forward, up } = fAngleVectors(self.angles);
   self.velocity = fadd(self.velocity, fscale(forward, 100));
   self.velocity = fadd(self.velocity, fscale(up, 300));
 }
 
 function gunner_jump2_now(self: Entity): void {
-  const { forward, up } = angleVectors(self.angles);
+  const { forward, up } = fAngleVectors(self.angles);
   self.velocity = fadd(self.velocity, fscale(forward, 150));
   self.velocity = fadd(self.velocity, fscale(up, 400));
 }
