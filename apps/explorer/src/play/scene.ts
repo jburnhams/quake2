@@ -29,7 +29,7 @@ import {
 } from '@quake2ts/engine';
 import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
 import type { LocalHost } from '@quake2ts/server';
-import { ConfigStringIndex, MAX_LIGHTSTYLES } from '@quake2ts/shared';
+import { ConfigStringIndex, MAX_LIGHTSTYLES, Original } from '@quake2ts/shared';
 import { viewBlend } from '@quake2ts/game';
 import type { EffectAudio } from './audio';
 import { FramePvs } from './pvs';
@@ -136,6 +136,8 @@ export class PlayScene {
   private now = 0;
   private frametime = 0;
   private eye: V3 = [0, 0, 0];
+  /** cl.v_forward, v_right, v_up and the gun offset, for the heat beam. */
+  private viewAxes?: { forward: V3; right: V3; up: V3; gunoffset: V3; gunlerp: V3 };
   private added: { models: RefEntity[]; lights: DLight[]; particles: SceneParticle[] } = { models: [], lights: [], particles: [] };
   private readonly audio?: EffectAudio;
 
@@ -153,6 +155,7 @@ export class PlayScene {
       lerpfrac: 1,
       get playernum() { return (host.player?.index ?? 1) - 1; },
       get vieworg() { return scene.eye; },
+      get view() { return scene.viewAxes; },
       footsteps: true,
       entity: (n) => this.centity(n),
       addEntity: (e) => void this.added.models.push({ ...e, origin: [...e.origin], oldorigin: [...e.oldorigin], angles: [...e.angles] }),
@@ -278,6 +281,11 @@ export class PlayScene {
     this.now = nowMs;
     this.frametime = deltaTime;
     this.eye = v3(origin);
+    {
+      const axes = Original.angleVectors([angles.x, angles.y, angles.z]);
+      const go = ps?.gunoffset ?? ZERO;
+      this.viewAxes = { forward: axes.forward as V3, right: axes.right as V3, up: axes.up as V3, gunoffset: [go.x, go.y, go.z], gunlerp: [0, 0, 0] };
+    }
     this.added = { models: [], lights: [], particles: [] };
     const fx = this.fx;
     // Run an effect as id's client would; one the 3.21 client does not have (the rerelease's own,

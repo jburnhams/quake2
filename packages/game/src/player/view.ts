@@ -47,7 +47,8 @@ import {
   FRAME_stand40,
 } from '../entities/player_anim.js';
 import type { EntitySystem } from '../entities/system.js';
-import type { WeaponId } from '../inventory/playerInventory.js';
+import { WeaponId } from '../inventory/playerInventory.js';
+import { WeaponStateEnum } from '../combat/weapons/state.js';
 import { ITEMLIST } from '../items/itemlist.js';
 import { P_DamageFeedback, SV_CalcBlend } from './feedback.js';
 import { G_PlayerNotifyGoal, G_SetClientSound, G_SetStats, itemOfWeapon } from './hud.js';
@@ -321,8 +322,9 @@ function calcViewOffset(ent: Entity, fr: Frame, sys: EntitySystem): void {
 function calcGunOffset(ent: Entity, fr: Frame): void {
   const client = ent.client!;
   const ps = client.ps!;
-  // (the heat beam and the grapple don't bob while firing: neither is in the port's weapon list yet)
-  if (client.inventory.currentWeapon) {
+  // ROGUE - heatbeam shouldn't bob so the beam looks right (the grapple's skip is not ported: it is not in the weapon list)
+  const heatbeamFiring = client.inventory.currentWeapon === WeaponId.PlasmaBeam && client.weaponstate === WeaponStateEnum.WEAPON_FIRING;
+  if (client.inventory.currentWeapon && !heatbeamFiring) {
     // gun angles from bobbing
     const sway = f(fr.xyspeed * fr.bobfracsin);
     const g = { x: f(sway * f(0.005)), y: f(sway * f(0.01)), z: f(sway * f(0.005)) };

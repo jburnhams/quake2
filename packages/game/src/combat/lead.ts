@@ -318,6 +318,79 @@ export function fire_rail(self: Entity, start: Vec3, aimdir: Vec3, damage: numbe
   if (self.client) PlayerNoise(self, trEnd, PNOISE_IMPACT, sys);
 }
 
+/**
+ * fire_heatbeam (g_rogue_newweap.cpp fire_beams): the Plasma Beam. One trace 8192 units out that
+ * bends at water (halving the damage), hurts what it ends on, puffs steam on a wall, and sends the
+ * beam itself to everyone.
+ */
+export function fire_heatbeam(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {
+  let mask = MASK_PROJECTILE | MASK_WATER;
+  // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
+  if (self.client && sys.coop) mask &= ~CONTENTS_PLAYER;
+  let water = false;
+  let underwater = false;
+  let waterStart: Vec3 = { x: 0, y: 0, z: 0 };
+
+  const { forward } = fAngleVectors(fvectoangles(aimdir));
+  const end = { x: f(start.x + f(forward.x * 8192)), y: f(start.y + f(forward.y * 8192)), z: f(start.z + f(forward.z * 8192)) };
+
+  if (sys.pointcontents(start) & MASK_WATER) {
+    underwater = true;
+    waterStart = { ...start };
+    mask &= ~MASK_WATER;
+  }
+
+  let tr = sys.trace(start, null, null, end, self, mask);
+
+  // see if we hit water
+  if (tr.contents & MASK_WATER) {
+    water = true;
+    waterStart = { ...tr.endpos };
+    if (start.x !== tr.endpos.x || start.y !== tr.endpos.y || start.z !== tr.endpos.z) {
+      sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.HEATBEAM_SPARKS, waterStart, tr.plane?.normal ?? { x: 0, y: 0, z: 0 });
+    }
+    // re-trace ignoring water this time
+    tr = sys.trace(waterStart, null, null, end, self, mask & ~MASK_WATER);
+  }
+  const endpoint = { ...tr.endpos };
+
+  // halve the damage if target underwater
+  if (water) damage = Math.trunc(damage / 2);
+
+  // send gun puff / flash
+  if (!(tr.surfaceFlags & SURF_SKY) && tr.fraction < 1) {
+    if (tr.ent && tr.ent.takedamage) {
+      T_Damage(
+        tr.ent as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, aimdir, tr.endpos,
+        tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, damage, kick, DamageFlags.ENERGY, DamageMod.HEATBEAM, sys.timeSeconds,
+        sys.multicast.bind(sys), undefined, sys,
+      );
+    } else if (!water) {
+      // the truncated steam entry
+      sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.HEATBEAM_STEAM, tr.endpos, tr.plane?.normal ?? { x: 0, y: 0, z: 0 });
+      if (self.client) PlayerNoise(self, tr.endpos, PNOISE_IMPACT, sys);
+    }
+  }
+
+  // if went through water, determine where the end is and make a bubble trail
+  if (water || underwater) {
+    const dir = normalizeVec3({ x: tr.endpos.x - waterStart.x, y: tr.endpos.y - waterStart.y, z: tr.endpos.z - waterStart.z });
+    let pos = { x: tr.endpos.x + dir.x * -2, y: tr.endpos.y + dir.y * -2, z: tr.endpos.z + dir.z * -2 };
+    let endpos: Vec3;
+    if (sys.pointcontents(pos) & MASK_WATER) endpos = pos;
+    else {
+      tr = sys.trace(pos, null, null, waterStart, tr.ent && tr.ent !== sys.world ? tr.ent : null, MASK_WATER);
+      endpos = tr.endpos;
+    }
+    pos = { x: (waterStart.x + endpos.x) * 0.5, y: (waterStart.y + endpos.y) * 0.5, z: (waterStart.z + endpos.z) * 0.5 };
+    sys.multicast(pos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.BUBBLETRAIL2, waterStart, endpos);
+    tr = { ...tr, endpos };
+  }
+
+  const beamEnd = !underwater && !water ? tr.endpos : endpoint;
+  sys.multicast(self.origin, MulticastType.All, ServerCommand.temp_entity, TempEntity.HEATBEAM, self, start, beamEnd);
+}
+
 type SearchCallback = (viewer: Vec3, point: Vec3) => boolean;
 
 const midpoint = (a: Vec3, b: Vec3): Vec3 => ({ x: f(f(a.x + b.x) * 0.5), y: f(f(a.y + b.y) * 0.5), z: f(f(a.z + b.z) * 0.5) });

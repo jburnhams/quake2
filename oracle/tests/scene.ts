@@ -683,8 +683,12 @@ export class SceneCheck {
     }
 
     // particles: how many are alive and their colour (id's are palette indices)
-    const idCount = rd.particles.length;
-    const playParticles = (this.frame10 ?? play).particles;
+    // (the heat beam's rings live one client frame, drawn at 25 ms steps by id's client; its frame at a
+    // server instant comes before that message's beam does, so neither side's rings are compared)
+    const ring = (p: { color: number; alpha: number }) => p.alpha === 0.5 && p.color >= 216 && p.color <= 223;
+    const idParticles = rd.particles.filter((p) => !ring(p));
+    const idCount = idParticles.length;
+    const playParticles = (this.frame10 ?? play).particles.filter((p) => !ring(p));
     const n = playParticles.length;
     // (each client draws its own lifetimes with rand(), so a fading burst's counts differ by a third or so;
     // the count of the first second is left out: id's client parses the first frame's effects before cl.time
@@ -700,7 +704,7 @@ export class SceneCheck {
         for (const p of ps) paletteRgb(Math.trunc(p.color)).forEach((x, k) => (sum[k] += x));
         return sum.map((x) => x / ps.length);
       };
-      const a = meanOf(rd.particles);
+      const a = meanOf(idParticles);
       const b = meanOf(playParticles);
       if (dist(a, b) > 0.2) add('scene.particles.colour', `particle colour: id ${hex(a)}, /play ${hex(b)}`);
     }

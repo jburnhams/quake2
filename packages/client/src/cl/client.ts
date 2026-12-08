@@ -415,6 +415,16 @@ export class OriginalClient {
       get playernum() { return cl.playernum; },
       get vieworg() { return cl.refdef.vieworg; },
       get footsteps() { return cl.footsteps; },
+      get view() {
+        // CL_AddViewWeapon's lerped gun offset
+        const ps = cl.frame.playerstate;
+        let oldframe = cl.frames[(cl.frame.serverframe - 1) & d.UPDATE_MASK];
+        if (oldframe.serverframe !== cl.frame.serverframe - 1 || !oldframe.valid) oldframe = cl.frame;
+        const ops = oldframe.playerstate;
+        const gunlerp: Vec3 = [0, 0, 0];
+        for (let j = 0; j < 3; j++) gunlerp[j] = f(cl.lerpfrac * f(ps.gunoffset[j] - ops.gunoffset[j]));
+        return { forward: cl.v_forward, right: cl.v_right, up: cl.v_up, gunoffset: ops.gunoffset, gunlerp };
+      },
       entity: (n) => cl.entities[n],
       addEntity: (ent) => cl.addEntity(ent),
       addLight: (org, intensity, r, g, b) => cl.addLight(org, intensity, r, g, b),
