@@ -235,7 +235,19 @@ export class PlayScene {
   private centity(n: number): FxEntity {
     const current = this.state(n);
     let cent = this.centities.get(n);
-    if (!cent || cent.current.modelindex !== current.modelindex || cent.seen < this.builds - 1) {
+    // CL_DeltaEntity's new-entity test: a model change, or a move of more than 512 on any axis
+    // (a slot reused by another entity), also starts the trail afresh
+    const far = (i: number) =>
+      !!cent && Math.abs(Math.trunc(Math.fround(current.origin[i] - cent.current.origin[i]))) > 512;
+    if (
+      !cent ||
+      cent.current.modelindex !== current.modelindex ||
+      cent.current.modelindex2 !== current.modelindex2 ||
+      far(0) ||
+      far(1) ||
+      far(2) ||
+      cent.seen < this.builds - 1
+    ) {
       cent = { current, trailcount: 1024, fly_stoptime: 0, lerp_origin: [...current.old_origin], seen: this.builds };
       this.centities.set(n, cent);
     }
