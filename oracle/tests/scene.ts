@@ -673,11 +673,12 @@ export class SceneCheck {
     const playParticles = (this.frame10 ?? play).particles;
     const n = playParticles.length;
     // (each client draws its own lifetimes with rand(), so a fading burst's counts differ by a third or so;
-    // the first second is left out: id's client parses the first frame's effects before cl.time is the
-    // server's, so those particles are one frame older than the same effects in /play)
-    if (this.client.time <= 1000) {
-      // skipped
-    } else if (Math.abs(idCount - n) > Math.max(16, 0.4 * Math.max(idCount, n))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
+    // the count of the first second is left out: id's client parses the first frame's effects before cl.time
+    // is the server's, so those particles are one frame older than the same effects in /play)
+    // (a burst one side has none of is still reported: a missing effect, not a lifetime)
+    const early = this.client.time <= 1000;
+    const missing = (idCount === 0) !== (n === 0) && Math.max(idCount, n) >= 8;
+    if (!early && (missing || Math.abs(idCount - n) > Math.max(16, 0.4 * Math.max(idCount, n)))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
     // (the colour only once there are enough to average: each client draws its own rand() & 7 shade)
     else if (idCount >= 16 && n >= 16) {
       const meanOf = (ps: readonly { color: number }[]) => {
