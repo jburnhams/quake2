@@ -4,7 +4,7 @@
  * jumps and the three deaths (the second fires the gun as he falls). count is 1 while the gun is
  * cocked. Every move, frame function and random draw is the C's, in the C's order.
  */
-import { MASK_PROJECTILE, angleVectors, closestPointToBox, normalizeVec3, type Vec3 } from '@quake2ts/shared';
+import { MASK_PROJECTILE, closestPointToBox, normalizeVec3, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_MELEE, RANGE_NEAR } from '../../ai/constants.js';
 import { ai_check_move } from '../../ai/m_move.js';
@@ -47,6 +47,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { fAngleVectors } from '../../fvec.js';
 
 /** m_infantry.h: the frames this file names. */
 const FRAME = {
@@ -224,15 +225,15 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
     if (isRunAttack) flashNumber = MZ2.INFANTRY_MACHINEGUN_14 + (self.frame - MZ2.INFANTRY_MACHINEGUN_14);
     else if (self.frame === FRAME.attak416) flashNumber = MZ2.INFANTRY_MACHINEGUN_22;
     else flashNumber = MZ2.INFANTRY_MACHINEGUN_1;
-    const v = angleVectors(self.angles);
+    const v = fAngleVectors(self.angles);
     start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right);
     forward = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
   } else {
     flashNumber = MZ2.INFANTRY_MACHINEGUN_2 + (self.frame - FRAME.death211);
-    const v = angleVectors(self.angles);
+    const v = fAngleVectors(self.angles);
     start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right);
     const a = aimangles[flashNumber - MZ2.INFANTRY_MACHINEGUN_2]!;
-    forward = angleVectors({ x: self.angles.x - a.x, y: self.angles.y - a.y, z: self.angles.z - a.z }).forward;
+    forward = fAngleVectors({ x: self.angles.x - a.x, y: self.angles.y - a.y, z: self.angles.z - a.z }).forward;
   }
 
   monster_fire_bullet(self, start, forward, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flashNumber, sys);
@@ -528,7 +529,7 @@ function infantry_attack(self: Entity, sys: EntitySystem): void {
 // PGM
 
 function infantry_jump_now(self: Entity): void {
-  const { forward, up } = angleVectors(self.angles);
+  const { forward, up } = fAngleVectors(self.angles);
   self.velocity = {
     x: self.velocity.x + forward.x * 100 + up.x * 300,
     y: self.velocity.y + forward.y * 100 + up.y * 300,
@@ -537,7 +538,7 @@ function infantry_jump_now(self: Entity): void {
 }
 
 function infantry_jump2_now(self: Entity): void {
-  const { forward, up } = angleVectors(self.angles);
+  const { forward, up } = fAngleVectors(self.angles);
   self.velocity = {
     x: self.velocity.x + forward.x * 150 + up.x * 400,
     y: self.velocity.y + forward.y * 150 + up.y * 400,

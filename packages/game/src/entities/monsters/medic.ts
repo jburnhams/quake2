@@ -1,5 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, TempEntity, ServerCommand, angleVectors, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, TempEntity, ServerCommand, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -29,6 +29,7 @@ import { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_DEADMONSTER } from '@quake2ts/shared';
 import { SpawnGrow_Spawn } from '../spawngro.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MAX_REINFORCEMENTS = 5; // C++ constant implied by array size
@@ -163,7 +164,7 @@ function medic_cable_attack(self: Entity, context: EntitySystem): void {
   }
 
   // Calculate muzzle position (medic's weapon/hand)
-  const vectors = angleVectors(self.angles);
+  const vectors = fAngleVectors(self.angles);
   const f = vectors.forward;
   const r = vectors.right;
   const u = vectors.up;
@@ -401,7 +402,7 @@ function medic_start_spawn(self: Entity, context: EntitySystem): void {
 }
 
 function medic_determine_spawn(self: Entity, context: EntitySystem): void {
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const f = vectors.forward;
     const r = vectors.right;
 
@@ -472,7 +473,7 @@ function medic_determine_spawn(self: Entity, context: EntitySystem): void {
 }
 
 function medic_spawngrows(self: Entity, context: EntitySystem): void {
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const f = vectors.forward;
     const r = vectors.right;
 
@@ -519,7 +520,7 @@ function medic_spawngrows(self: Entity, context: EntitySystem): void {
 function medic_finish_spawn(self: Entity, context: EntitySystem): void {
     if (!self.monsterinfo.chosen_reinforcements) return;
 
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const f = vectors.forward;
     const r = vectors.right;
 

@@ -1,16 +1,7 @@
 import { ItemId } from '../../items/itemlist.js';
 import { M_walkmove } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  lengthVec3,
-  scaleVec3,
-  addVec3,
-  copyVec3
-} from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, lengthVec3, scaleVec3, addVec3, copyVec3 } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -50,6 +41,7 @@ import {
   monster_jump_finished,
   BlockedJumpResult
 } from '../../ai/rogue.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -225,7 +217,7 @@ function GunnerCmdrFire(self: Entity, context: EntitySystem): void {
         flash_number = MZ2_GUNCMDR_CHAINGUN_1;
     }
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
 
     const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right);
 
@@ -283,7 +275,7 @@ function GunnerCmdrGrenade(self: Entity, context: EntitySystem): void {
         target = self.enemy.origin;
     }
 
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right);
     let aim: Vec3;
 
@@ -447,14 +439,14 @@ function monster_duck_up(self: Entity, context: EntitySystem): void {
 }
 
 function guncmdr_jump_now(self: Entity, context: EntitySystem): void {
-    const { forward, up } = angleVectors(self.angles);
+    const { forward, up } = fAngleVectors(self.angles);
 
     self.velocity = addVec3(self.velocity, scaleVec3(forward, 100));
     self.velocity = addVec3(self.velocity, scaleVec3(up, 300));
 }
 
 function guncmdr_jump2_now(self: Entity, context: EntitySystem): void {
-    const { forward, up } = angleVectors(self.angles);
+    const { forward, up } = fAngleVectors(self.angles);
 
     self.velocity = addVec3(self.velocity, scaleVec3(forward, 150));
     self.velocity = addVec3(self.velocity, scaleVec3(up, 400));
@@ -502,7 +494,7 @@ function guncmdr_attack(self: Entity, context: EntitySystem): void {
     monster_done_dodge(self);
     const d = lengthVec3(subtractVec3(self.enemy!.origin, self.origin));
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
 
     const RANGE_GRENADE = 100;
     const RANGE_GRENADE_MORTAR = 525;
@@ -615,7 +607,7 @@ function guncmdr_pain(self: Entity, context: EntitySystem): void {
     }
 
     // Logic for directional pain
-    const { forward } = angleVectors(self.angles);
+    const { forward } = fAngleVectors(self.angles);
     let dot = -1;
     if (self.enemy) {
         const dif = normalizeVec3(subtractVec3(self.enemy.origin, self.origin));

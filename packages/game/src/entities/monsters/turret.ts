@@ -1,4 +1,4 @@
-import { angleVectors, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import {
     ai_charge,
     ai_run,
@@ -17,6 +17,7 @@ import {
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { monster_fire_blaster } from './attack.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -57,7 +58,7 @@ function turret_fire(self: Entity, context: any): void {
     if (!self.enemy) return;
 
     // Turret firing logic
-    const forward = angleVectors(self.angles).forward;
+    const forward = fAngleVectors(self.angles).forward;
     const start = {
         x: self.origin.x + forward.x * 8,
         y: self.origin.y + forward.y * 8,

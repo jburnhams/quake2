@@ -5,14 +5,14 @@
  * mass 100) flies straight at its enemy and explodes. Every move, frame function and random
  * draw is the C's, in the C's order.
  */
-import { ServerCommand, TempEntity, angleVectors, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
+import { ServerCommand, TempEntity, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_MELEE } from '../../ai/constants.js';
 import { flymonster_start } from '../../ai/monsterStart.js';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors } from '../../fvec.js';
 import { MulticastType } from '../../imports.js';
 import { Entity, EntityEffects, EntityFlags, MoveType, Solid, type CollisionSurface, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
@@ -143,7 +143,7 @@ const flyer_move_pain1 = move(FRAME.pain101, FRAME.pain109, all(ai_move, 9), run
 function flyer_fire(self: Entity, flash_number: number, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy || !enemy.inUse) return; // PGM
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
   const end = { ...enemy.origin, z: Math.fround(enemy.origin.z + enemy.viewheight) };
   const dir = fnormalized(fsub(end, start));

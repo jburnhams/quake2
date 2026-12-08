@@ -1,16 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  ZERO_VEC3,
-  lengthVec3,
-  addVec3,
-  scaleVec3,
-  MASK_SHOT,
-  vectorToAngles,
-} from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, addVec3, scaleVec3, MASK_SHOT, vectorToAngles } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -36,6 +25,7 @@ import { throwGibs } from '../gibs.js';
 import { EntitySystem } from '../system.js';
 import { T_Damage, Damageable } from '../../combat/damage.js';
 import { monster_fire_rocket, monster_fire_hit, monster_fire_heat } from './attack.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MELEE_DISTANCE = 80;
@@ -130,7 +120,7 @@ function chick_slash(self: Entity, context: EntitySystem): void {
 }
 
 function chick_rocket(self: Entity, context: EntitySystem): void {
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
 
   // Approximate offset for rocket launcher on shoulder
   // monster_flash_offset[MZ2_CHICK_ROCKET_1] = { 0, 20, 40 } roughly?

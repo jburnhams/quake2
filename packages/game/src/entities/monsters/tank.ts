@@ -5,14 +5,14 @@
  * and the death that drops its arm. Every move, frame function and random draw is the C's, in
  * the C's order.
  */
-import { MASK_PROJECTILE, angleVectors, type Vec3 } from '@quake2ts/shared';
+import { MASK_PROJECTILE, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState } from '../../ai/constants.js';
 import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
 import { PredictAim, blocked_checkplat } from '../../ai/rogue.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors } from '../../fvec.js';
 import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
@@ -228,7 +228,7 @@ function TankBlaster(self: Entity, sys: EntitySystem): void {
   else if (self.frame === FRAME.attak113) flash_number = MZ2.TANK_BLASTER_2;
   else flash_number = MZ2.TANK_BLASTER_3;
 
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
 
   let dir: Vec3;
@@ -260,7 +260,7 @@ function TankRocket(self: Entity, sys: EntitySystem): void {
   else if (self.frame === FRAME.attak327) flash_number = MZ2.TANK_ROCKET_2;
   else flash_number = MZ2.TANK_ROCKET_3;
 
-  const { forward, right } = angleVectors(self.angles);
+  const { forward, right } = fAngleVectors(self.angles);
   // [Paril-KEX] scale
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
 
@@ -319,7 +319,7 @@ function TankMachineGun(self: Entity, sys: EntitySystem): void {
 
   const flash_number = MZ2.TANK_MACHINEGUN_1 + (self.frame - FRAME.attak406);
 
-  const { forward: fwd, right } = angleVectors(self.angles);
+  const { forward: fwd, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, fwd, right);
 
   const vec = fvectoangles(fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start));

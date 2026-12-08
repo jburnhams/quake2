@@ -1,5 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, scaleVec3, addVec3, angleVectors } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, scaleVec3, addVec3 } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -23,6 +23,7 @@ import { rangeTo, RangeCategory, infront, visible } from '../../ai/perception.js
 import { monster_fire_bullet_v2, monster_fire_rocket, monster_fire_grenade, monster_fire_heat } from './attack.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { EntitySystem } from '../system.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -85,7 +86,7 @@ function supertank_run(self: Entity): void {
 }
 
 function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const start = { ...self.origin };
 
     // Project offset: forward * x + right * y + up * z

@@ -1,20 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import {
-  angleVectors,
-  scaleVec3,
-  addVec3,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  ZERO_VEC3,
-  MASK_SHOT,
-  CONTENTS_SOLID,
-  CONTENTS_MONSTER,
-  CONTENTS_PLAYER,
-  CONTENTS_DEADMONSTER,
-  ServerCommand,
-  TempEntity,
-} from '@quake2ts/shared';
+import { scaleVec3, addVec3, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, MASK_SHOT, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, ServerCommand, TempEntity } from '@quake2ts/shared';
 import { MulticastType } from '../../imports.js';
 import {
   ai_charge,
@@ -53,6 +38,7 @@ import {
 } from './common.js';
 import { visible, rangeTo } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MODEL_SCALE = 1.0;
@@ -273,7 +259,7 @@ function guardian_atk1_charge(self: Entity, context: EntitySystem): void {
 function guardian_fire_blaster_func(self: Entity, context: EntitySystem): void {
     if (!self.enemy) return;
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
 
     // Hardcoding an offset for now
     const start: MutableVec3 = addVec3(self.origin, scaleVec3(forward, 20));
@@ -391,7 +377,7 @@ function guardian_fire_update(laser: Entity, context: EntitySystem): void {
         return;
     }
 
-    const { forward, right } = angleVectors(self.angles);
+    const { forward, right } = fAngleVectors(self.angles);
 
     const offset = laser_positions[1 - (self.frame & 1)];
 

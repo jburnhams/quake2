@@ -20,10 +20,11 @@ import {
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_fire_rocket, monster_fire_bullet, monster_fire_blaster } from './attack.js';
-import { normalizeVec3, subtractVec3, Vec3, angleVectors, scaleVec3, addVec3, ZERO_VEC3, lengthVec3 } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, scaleVec3, addVec3, ZERO_VEC3, lengthVec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { rangeTo, infront, visible } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
+import { fAngleVectors } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -125,7 +126,7 @@ function boss2_reattack_mg(self: Entity, context: EntitySystem): void {
 }
 
 function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = angleVectors(self.angles);
+    const { forward, right, up } = fAngleVectors(self.angles);
     const start = { ...self.origin };
 
     const x = scaleVec3(forward, offset.x);

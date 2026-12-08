@@ -4,9 +4,10 @@ import { throwGibs } from '../gibs.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { monster_fire_bullet } from './attack.js';
-import { angleVectors, vectorToYaw as vectoyaw, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_STATIC, ATTN_NONE } from '@quake2ts/shared';
+import { vectorToYaw as vectoyaw, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_STATIC, ATTN_NONE } from '@quake2ts/shared';
 import { Vec3, subtractVec3 as subVec3, normalizeVec3, scaleVec3, addVec3, copyVec3, lengthVec3 } from '@quake2ts/shared';
 import { setMovedir } from '../utils.js';
+import { fAngleVectors } from '../../fvec.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -190,7 +191,7 @@ function actorMachineGun(self: Entity, context: any) {
     const flashOffset: Vec3 = { x: 0, y: 0, z: 0 }; // TODO: verify offset
 
     // AngleVectors(self.s.angles, forward, right, nullptr);
-    const vectors = angleVectors(self.angles);
+    const vectors = fAngleVectors(self.angles);
     const forward = vectors.forward;
 
     // start = G_ProjectSource(self->s.origin, monster_flash_offset[MZ2_ACTOR_MACHINEGUN_1], forward, right);
