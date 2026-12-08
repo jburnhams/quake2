@@ -264,6 +264,7 @@ export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_m
   const { right, up } = angleVectors(dir);
 
   const prox = sys.spawn();
+  blowing.delete(prox); // a freed slot is reused as the same object
   prox.origin = { ...start };
   prox.velocity = fscale(aimdir, speed);
 
