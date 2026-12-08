@@ -560,6 +560,9 @@ export class SceneCheck {
     const beams = play.beams.map((b) => ({ b, used: false }));
     for (const e of rd.entities) {
       const model = e.model ?? '';
+      // TE_WELDING_SPARKS's flash is "a better no draw flag" (cl_tent.c): RF_BEAM with a model and no
+      // oldorigin, a beam with no width that ref_gl draws as nothing
+      if (model && e.flags & d.RF_BEAM) continue;
       if (!model) {
         if (e.flags & d.RF_BEAM) {
           // the colour is one of four by each client's own rand(), so only where and how wide
@@ -642,8 +645,11 @@ export class SceneCheck {
       if (Math.abs(alpha - (p.e.alpha ?? 1)) > 0.05) add(`${key}.alpha`, `${model}: id alpha ${alpha.toFixed(2)}, /play ${p.e.alpha ?? 1}`);
     }
     for (const p of playSprites) if (!p.used) add(`scene.sprite.extra.${p.x.model}`, `/play draws ${p.x.model} (frame ${p.x.frame}) at ${fmt(vecOf3(p.x.origin))}; id does not`);
-    for (const b of beams) if (!b.used) add('scene.beam.extra', `/play draws a beam from ${fmt(b.b.start)} to ${fmt(b.b.end)}; id does not`);
-    for (const p of playModels) if (!p.used) add(`scene.${p.e.isViewModel ? 'weapon' : 'model'}.extra.${p.name}`, `/play draws ${p.name} (frame ${p.e.blend.frame1}) at ${fmt((originOf(p.e)))}; id does not`);
+    for (const b of beams) if (!b.used && dist(b.b.start, b.b.end) > 0.01) add('scene.beam.extra', `/play draws a beam from ${fmt(b.b.start)} to ${fmt(b.b.end)}; id does not`);
+    // the rerelease's parasite proboscis is an RF_BEAM entity with the segment model (proboscis_segment_draw):
+    // the rerelease's client stretches the model along it, which /play does, and a 3.21 client draws
+    // a RF_BEAM as a line whatever its model, so /play's segments have no id counterpart by design
+    for (const p of playModels) if (!p.used && p.name !== 'models/monsters/parasite/segment/tris.md2') add(`scene.${p.e.isViewModel ? 'weapon' : 'model'}.extra.${p.name}`, `/play draws ${p.name} (frame ${p.e.blend.frame1}) at ${fmt((originOf(p.e)))}; id does not`);
     for (const b of play.brushModels) if (sentBrush.has(`*${b.model}`) && !rd.entities.some((e) => e.model === `*${b.model}`)) add('scene.brush.extra', `/play draws brush model *${b.model}; id does not`);
 
     // dynamic lights, each id light matched to /play's nearest
