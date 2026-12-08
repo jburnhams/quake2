@@ -8,7 +8,7 @@
  * Not ported: lag compensation (G_LagCompensate is for deathmatch), CTF's strength and haste techs,
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
-import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_MACHINEGUN, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
+import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
   MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
@@ -19,6 +19,7 @@ import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak
 import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
 import { fire_bfg } from '../../entities/bfg.js';
 import { fire_tracker } from '../../entities/tracker.js';
+import { fire_ionripper, fire_plasma } from '../../entities/xatrix.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
 import { MulticastType } from '../../imports.js';
@@ -647,6 +648,63 @@ export function weapon_railgun_fire(ent: Entity, sys: EntitySystem): void {
 
 export function Weapon_Railgun(ent: Entity, sys: EntitySystem): void {
   Weapon_Generic(ent, 3, 18, 56, 61, [56], [4], (e) => weapon_railgun_fire(e, sys), sys);
+}
+
+// ======================================================================
+// ION RIPPER AND PHALANX (xatrix p_xatrix_weapon.cpp)
+
+/** weapon_ionripper_fire: a boomerang (50 damage, 30 in deathmatch) a degree off to either side at random. */
+export function weapon_ionripper_fire(ent: Entity, sys: EntitySystem): void {
+  let damage = sys.deathmatch ? 30 : 50;
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  const v = ent.client!.v_angle ?? ent.angles;
+  const tempang = { x: v.x, y: f(v.y + sys.rng.crandom()), z: v.z };
+  const { start, dir } = projectSource(ent, tempang, { x: 16, y: 7, z: -8 }, sys);
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -3), { x: -3, y: 0, z: 0 }, sys);
+  fire_ionripper(ent, start, dir, damage, 500, EntityEffects.IonRipper, sys);
+
+  muzzleflash(ent, MZ_IONRIPPER, sys);
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  G_RemoveAmmo(ent, sys);
+}
+
+export function Weapon_Ionripper(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 5, 7, 36, 39, [36], [6], (e) => weapon_ionripper_fire(e, sys), sys);
+}
+
+/** weapon_phalanx_fire: two plasma balls a shot, one a degree to each side; the second (frame 8) has a weak radius and uses the ammo. */
+export function weapon_phalanx_fire(ent: Entity, sys: EntitySystem): void {
+  let damage = sys.rng.irandomRange(70, 80);
+  let radius_damage = 120;
+  const damage_radius = 120;
+  if (fireState.is_quad) {
+    damage *= fireState.damage_multiplier;
+    radius_damage *= fireState.damage_multiplier;
+  }
+
+  const va = ent.client!.v_angle ?? ent.angles;
+  if (ent.client!.gun_frame === 8) {
+    const v = { x: va.x, y: f(va.y - 1.5), z: va.z };
+    const { start, dir } = projectSource(ent, v, { x: 0, y: 8, z: -8 }, sys);
+    radius_damage = 30;
+    fire_plasma(ent, start, dir, damage, 725, damage_radius, radius_damage, sys);
+    muzzleflash(ent, MZ_PHALANX2, sys);
+    G_RemoveAmmo(ent, sys);
+  } else {
+    const v = { x: va.x, y: f(va.y + 1.5), z: va.z };
+    const { start, dir } = projectSource(ent, v, { x: 0, y: 8, z: -8 }, sys);
+    fire_plasma(ent, start, dir, damage, 725, damage_radius, radius_damage, sys);
+    muzzleflash(ent, MZ_PHALANX, sys);
+    PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+  }
+
+  P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -2, y: 0, z: 0 }, sys);
+}
+
+export function Weapon_Phalanx(ent: Entity, sys: EntitySystem): void {
+  Weapon_Generic(ent, 5, 20, 58, 63, [29, 42, 55], [7, 8], (e) => weapon_phalanx_fire(e, sys), sys);
 }
 
 // ======================================================================
