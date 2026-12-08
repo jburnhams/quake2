@@ -454,11 +454,27 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     context.entities.linkentity(entity);
   });
 
+  // SP_target_explosion (g_target.cpp): after its delay an explosion, its radius damage (dmg, to
+  // dmg + 40 units) and its targets, which are used without the delay a second time.
   registry.register('target_explosion', (entity, { entities }) => {
-    entity.use = (self) => {
-        entities.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+    const explode = (self: Entity) => {
+      entities.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+      T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.EXPLOSIVE, entities);
+      const save = self.delay;
+      self.delay = 0;
+      entities.useTargets(self, self.activator);
+      self.delay = save;
     };
-    entity.svflags |= ServerFlags.NoClient;
+    entity.use = (self, _other, activator) => {
+      self.activator = activator ?? null;
+      if (!self.delay) {
+        explode(self);
+        return;
+      }
+      self.think = explode;
+      entities.scheduleThink(self, Math.round((entities.timeSeconds + self.delay) * 1000) / 1000);
+    };
+    entity.svflags = ServerFlags.NoClient;
   });
 
   registry.register('target_splash', (entity, context) => {
