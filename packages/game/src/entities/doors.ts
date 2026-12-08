@@ -290,6 +290,13 @@ function touchDoorTrigger(self: Entity, other: Entity | null, sys: EntitySystem)
 function calcMoveSpeed(self: Entity): void {
   if (self.flags & EntityFlags.TeamSlave) return; // only the team master does this
   // float32 throughout, as in C: a speed of 49.9999962 instead of 50 changes when a door arrives
+  // (spawn keys such as "speed" 10.6 are parsed as doubles; C holds floats)
+  for (let ent: Entity | null = self; ent; ent = ent.teamchain) {
+    const m = moveinfo(ent);
+    if (m.speed !== undefined) m.speed = f(m.speed);
+    if (m.accel !== undefined) m.accel = f(m.accel);
+    if (m.decel !== undefined) m.decel = f(m.decel);
+  }
   let min = f(Math.abs(moveinfo(self).distance ?? 0));
   for (let ent = self.teamchain; ent; ent = ent.teamchain) {
     const dist = f(Math.abs(moveinfo(ent).distance ?? 0));
