@@ -597,14 +597,14 @@ function medic_dead(self: Entity): void {
 
 
 // Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
+const stand_frames: MonsterFrame[] = Array.from({ length: 90 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
-  firstframe: 0,
-  lastframe: 29,
+  firstframe: 12,
+  lastframe: 101,
   frames: stand_frames,
   endfunc: medic_stand,
 };
@@ -758,10 +758,10 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   self.monsterinfo.walk = medic_walk;
   self.monsterinfo.run = medic_run;
   self.monsterinfo.attack = (ent) => medic_attack(ent, context.entities);
-
-  walkmonster_start(self, context.entities);
+  self.monsterinfo.aiflags |= AiFlags.IgnoreShots;
 
   medic_stand(self);
+  walkmonster_start(self, context.entities);
 }
 
 export function SP_monster_medic_commander(self: Entity, context: SpawnContext): void {
