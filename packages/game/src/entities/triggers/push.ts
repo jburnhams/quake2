@@ -1,3 +1,5 @@
+import { ServerCommand, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
+import { MulticastType } from '../../imports.js';
 import { Entity, MoveType, Solid, type TouchCallback } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
@@ -48,27 +50,51 @@ function toggleSolid(self: Entity): void {
 }
 
 function triggerPushInactive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
-  if (self.delay > entities.timeSeconds) {
+  if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
     return;
   }
 
   self.touch = touchHandler;
   self.think = (entity) => triggerPushActive(entity, entities, touchHandler);
-  self.delay = entities.timeSeconds + self.wait;
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
+  self.delay = Math.fround(self.nextthink + self.wait);
+}
+
+function triggerEffect(self: Entity, entities: EntitySystem): void {
+  const f = Math.fround;
+  const origin = {
+    x: f(f(self.absmin.x + self.absmax.x) * 0.5),
+    y: f(f(self.absmin.y + self.absmax.y) * 0.5),
+    z: f(f(self.absmin.z + self.absmax.z) * 0.5),
+  };
+  const step = f(self.speed * f(0.01));
+  for (let i = 0; i < 10; i++) {
+    origin.z = f(origin.z + f(step * f(i + entities.rng.frandom())));
+    entities.multicast(
+      self.origin,
+      MulticastType.Pvs,
+      ServerCommand.temp_entity,
+      TempEntity.TUNNEL_SPARKS,
+      1,
+      { ...origin },
+      ZERO_VEC3,
+      entities.rng.irandomRange(0x74, 0x7c),
+    );
+  }
 }
 
 function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
-  if (self.delay > entities.timeSeconds) {
+  if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
+    triggerEffect(self, entities);
     return;
   }
 
   self.touch = undefined;
   self.think = (entity) => triggerPushInactive(entity, entities, touchHandler);
-  self.delay = entities.timeSeconds + self.wait;
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
+  self.delay = Math.fround(self.nextthink + self.wait);
 }
 
 export function registerTriggerPush(registry: SpawnRegistry): void {

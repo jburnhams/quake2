@@ -414,6 +414,17 @@ function useTargetLight(self: Entity, other: Entity | null, activator: Entity | 
 }
 
 
+// Per-EntitySystem monotonic TE_STEAM id counter (matches C++ `static int nextid` in use_target_steam)
+const steamNextIds = new WeakMap<EntitySystem, number>();
+
+function nextSteamId(sys: EntitySystem): number {
+  let prev = steamNextIds.get(sys) ?? 0;
+  if (prev > 20000) prev = 0;
+  const next = prev + 1;
+  steamNextIds.set(sys, next);
+  return next;
+}
+
 /** use_target_steam (g_rogue_newtarg.cpp) */
 function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity | null, sys: EntitySystem): void {
   if (!self.wait) {
@@ -430,7 +441,9 @@ function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity |
   }
 
   // TempEntity.STEAM wire format: [nextId, count, pos, dir, color, magnitude, duration?]
-  const nextId = self.wait > 0 ? self.index : -1;
+  // Native use_target_steam always increments nextid before checking wait.
+  const id = nextSteamId(sys);
+  const nextId = self.wait > 0 ? id : -1;
   if (nextId !== -1) {
     sys.multicast(
       self.origin,

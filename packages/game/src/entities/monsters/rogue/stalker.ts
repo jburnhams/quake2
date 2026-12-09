@@ -101,16 +101,6 @@ function stalker_ai_move(self: Entity, dist: number, context: EntitySystem): voi
     ai_move(self, dist, context);
 }
 
-// --- INVISIBILITY ---
-
-function stalker_set_invisible(self: Entity): void {
-  self.renderfx |= RenderFx.Translucent;
-}
-
-function stalker_set_visible(self: Entity): void {
-  self.renderfx &= ~RenderFx.Translucent;
-}
-
 // --- CONSTANTS ---
 const MELEE_DISTANCE = 60;
 
@@ -148,7 +138,6 @@ function stalker_idle_noise(self: Entity, context: EntitySystem) {
 }
 
 function stalker_stand(self: Entity, context: EntitySystem): void {
-   stalker_set_invisible(self);
    if (context.rng.frandom() < 0.25)
         M_SetAnimation(self, stalker_move_stand, context);
     else
@@ -208,7 +197,6 @@ stalker_move_idle2 = {
 };
 
 function stalker_idle(self: Entity, context: EntitySystem): void {
-    stalker_set_invisible(self);
     if (context.rng.frandom() < 0.35)
         M_SetAnimation(self, stalker_move_idle, context);
     else
@@ -261,7 +249,6 @@ stalker_move_run = {
 };
 
 function stalker_run(self: Entity, context: EntitySystem): void {
-    stalker_set_invisible(self);
     if (self.monsterinfo.aiflags & AiFlags.StandGround)
         M_SetAnimation(self, stalker_move_stand, context);
     else
@@ -270,7 +257,6 @@ function stalker_run(self: Entity, context: EntitySystem): void {
 
 // WALK
 function stalker_walk(self: Entity, context: EntitySystem): void {
-    stalker_set_invisible(self);
     M_SetAnimation(self, stalker_move_walk, context);
 }
 
@@ -401,7 +387,6 @@ function stalker_pain(self: Entity, other: Entity | null, kick: number, damage: 
     context.engine.sound?.(self, 0, SOUND_PAIN, 1, ATTN_NORM, 0);
 
     if (M_ShouldReactToPain(self, context)) {
-        stalker_set_visible(self); // Become visible on pain? Logic says "when attacking", but usually pain also reveals.
         self.monsterinfo.current_move = stalker_move_pain;
     }
 }
@@ -465,7 +450,6 @@ stalker_move_shoot = {
 
 function stalker_attack_ranged(self: Entity, context: EntitySystem): void {
     if (!has_valid_enemy(self)) return;
-    stalker_set_visible(self);
     M_SetAnimation(self, stalker_move_shoot, context);
 }
 
@@ -512,7 +496,6 @@ stalker_move_swing_r = {
 
 function stalker_attack_melee(self: Entity, context: EntitySystem): void {
     if (!has_valid_enemy(self)) return;
-    stalker_set_visible(self);
     if (context.rng.frandom() < 0.5)
         M_SetAnimation(self, stalker_move_swing_l, context);
     else
@@ -611,6 +594,8 @@ function stalker_die(
   mod: DamageMod
 ): void {
   self.movetype = MoveType.Toss;
+  self.gravityVector = { x: 0, y: 0, z: -1 };
+  self.groundentity = null;
 
   const newAngles = { ...self.angles };
   newAngles.z = 0;
@@ -619,7 +604,6 @@ function stalker_die(
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
   self.monsterinfo.current_move = stalker_move_death;
-  stalker_set_visible(self);
 }
 
 // SPAWN
@@ -643,7 +627,14 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
 
     context.entities.modelIndex("models/objects/laser/tris.md2");
 
-    self.modelindex = context.entities.modelIndex("models/monsters/stalker/tris.md2");
+    self.model = "models/monsters/stalker/tris.md2";
+    context.entities.setModel(self, self.model);
+    context.entities.modelIndex("models/monsters/stalker/gibs/bodya.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/bodyb.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/claw.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/foot.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/head.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/leg.md2");
 
     self.mins = { x: -28, y: -28, z: -18 };
     self.maxs = { x: 28, y: 28, z: 18 };
@@ -673,17 +664,14 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
     self.monsterinfo.drop_height = 300;
     self.monsterinfo.can_jump = true;
 
+    self.gib_health = -50;
     context.entities.linkentity(self);
-
-    // Stalker starts invisible-ish (translucent)
-    stalker_set_invisible(self);
 
     M_SetAnimation(self, stalker_move_stand, context.entities);
 
     if (self.spawnflags & SPAWNFLAG_STALKER_ONROOF) {
-        const newAngles = { ...self.angles };
-        newAngles.z = 180;
-        self.angles = newAngles;
+        self.angles = { ...self.angles, z: 180 };
+        self.gravityVector = { x: 0, y: 0, z: 1 };
     }
 
     walkmonster_start(self, context.entities);

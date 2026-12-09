@@ -211,10 +211,7 @@ function insane_dead(self: Entity, context: any) {
 }
 
 function m(ai: any, dist: number = 0, think?: (self: Entity, context: any) => void): MonsterFrame {
-    return { ai: (s, d, c) => {
-        if (think) think(s, c);
-        ai(s, dist, c);
-    }, dist };
+    return { ai, dist, think };
 }
 
 // insane_move_stand_normal
@@ -324,11 +321,9 @@ insane_move_walk_normal = {
 insane_move_run_normal = {
     firstframe: FRAME_walk27, lastframe: FRAME_walk39,
     frames: frames_walk_normal.map(f => ({
-        ai: (s, d, c) => {
-            if (f.ai === frames_walk_normal[0].ai) insane_scream(s, c);
-            ai_run(s, d as number, c);
-        },
-        dist: f.dist
+        ai: ai_run,
+        dist: f.dist,
+        think: f.think,
     })),
     endfunc: insane_run
 };
@@ -352,11 +347,9 @@ insane_move_walk_insane = {
 insane_move_run_insane = {
     firstframe: FRAME_walk1, lastframe: FRAME_walk26,
     frames: frames_walk_insane.map(f => ({
-        ai: (s, d, c) => {
-            if (f.ai === frames_walk_insane[0].ai) insane_scream(s, c);
-            ai_run(s, d as number, c);
-        },
-        dist: f.dist
+        ai: ai_run,
+        dist: f.dist,
+        think: f.think,
     })),
     endfunc: insane_run
 };

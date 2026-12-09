@@ -800,6 +800,9 @@ const func_plat2: SpawnFunction = (entity, context) => {
         sound_middle: 'plats/pt1_mid.wav',
         sound_end: 'plats/pt1_end.wav'
     };
+    context.entities.soundIndex('plats/pt1_strt.wav');
+    context.entities.soundIndex('plats/pt1_mid.wav');
+    context.entities.soundIndex('plats/pt1_end.wav');
 
     // Manually add state to bypass type checking for now since local interface is incomplete
     (moveinfo as any).state = PlatState.Up; // STATE_TOP

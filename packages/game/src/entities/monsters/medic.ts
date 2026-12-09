@@ -22,6 +22,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { T_Damage } from '../../combat/damage.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
+import { monster_footstep } from './support.js';
 import { rangeTo, RangeCategory, infront, visible, TraceResult } from '../../ai/perception.js';
 import { checkGroundSpawnPoint, findSpawnPoint } from '../../ai/spawn_utils.js';
 import { monster_fire_blaster } from './attack.js';
@@ -39,12 +40,6 @@ const default_monster_slots_base = 3;
 
 // Wrappers for AI functions
 function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  if (self.classname === 'monster_medic') {
-    if (medic_find_dead(self, context as EntitySystem)) {
-        self.monsterinfo.current_move = run_move;
-        return;
-    }
-  }
   ai_stand(self, dist, context);
 }
 
@@ -253,8 +248,6 @@ function medic_find_dead(self: Entity, context: EntitySystem): boolean {
         return true;
     }
 
-    if (context.rng.frandom() > 0.2) return false;
-
     let best: Entity | null = null;
     let bestDist = 1024;
 
@@ -321,6 +314,7 @@ function medic_setup_reinforcements(self: Entity, str: string, context: EntitySy
 
         const tempEnt = context.spawn();
         tempEnt.classname = classname;
+        tempEnt.monsterinfo.aiflags |= AiFlags.DoNotCount;
         // Suppress linking
 
         const spawnContext: SpawnContext = {
@@ -596,10 +590,23 @@ function medic_dead(self: Entity): void {
 }
 
 
-// Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 90 }, () => ({
+function medic_idle(self: Entity, context: EntitySystem): void {
+  const isCommander = self.mass > 400;
+  context.sound?.(self, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
+
+  if (!self.oldenemy && medic_find_dead(self, context) && self.enemy) {
+    self.oldenemy = null;
+    self.enemy.monsterinfo.healer = self;
+    self.monsterinfo.aiflags |= AiFlags.Medic;
+    medic_run(self);
+  }
+}
+
+// Frame definitions (FRAME_wait1..FRAME_wait90 = 12..101)
+const stand_frames: MonsterFrame[] = Array.from({ length: 90 }, (_, i) => ({
   ai: monster_ai_stand,
   dist: 0,
+  think: i === 0 ? medic_idle : null,
 }));
 
 stand_move = {
@@ -609,16 +616,27 @@ stand_move = {
   endfunc: medic_stand,
 };
 
-const walk_frames: MonsterFrame[] = Array.from({ length: 40 }, () => ({
-  ai: monster_ai_walk,
-  dist: 3,
-}));
+// FRAME_walk1..FRAME_walk12 = 0..11
+const walk_frames: MonsterFrame[] = [
+  { ai: monster_ai_walk, dist: Math.fround(6.2) },
+  { ai: monster_ai_walk, dist: Math.fround(18.1), think: monster_footstep },
+  { ai: monster_ai_walk, dist: 1 },
+  { ai: monster_ai_walk, dist: 9 },
+  { ai: monster_ai_walk, dist: 10 },
+  { ai: monster_ai_walk, dist: 9 },
+  { ai: monster_ai_walk, dist: 11 },
+  { ai: monster_ai_walk, dist: Math.fround(11.6), think: monster_footstep },
+  { ai: monster_ai_walk, dist: 2 },
+  { ai: monster_ai_walk, dist: Math.fround(9.9) },
+  { ai: monster_ai_walk, dist: 14 },
+  { ai: monster_ai_walk, dist: Math.fround(9.3) },
+];
 
 walk_move = {
-  firstframe: 30,
-  lastframe: 69,
+  firstframe: 0,
+  lastframe: 11,
   frames: walk_frames,
-  endfunc: medic_walk,
+  endfunc: null,
 };
 
 const run_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({
@@ -783,7 +801,7 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
     sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsght.wav' : 'medic/medsght1.wav', 1, 1, 0);
   };
   self.monsterinfo.search = (ent) => {
-    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 1, 0);
+    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 2, 0);
   };
 
   medic_stand(self);

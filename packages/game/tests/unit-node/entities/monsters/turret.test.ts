@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { registerTurretSpawns } from '../../../../src/entities/monsters/turret.js';
-import { Entity, MoveType, Solid } from '../../../../src/entities/entity.js';
+import { Entity, EntityFlags, MoveType, Solid } from '../../../../src/entities/entity.js';
 import { SpawnRegistry } from '../../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../../src/entities/system.js';
 import { monster_fire_blaster } from '../../../../src/entities/monsters/attack.js';
@@ -77,5 +77,54 @@ describe('monster_turret', () => {
         0,
         sys
     );
+  });
+
+  it('wall unit spawns turretbase, counts total_monsters once, and activates on use without double-counting', () => {
+    registerTurretSpawns(spawnRegistry);
+    const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
+
+    const level = (sys.level ?? {}) as { total_monsters?: number };
+    level.total_monsters = 0;
+    (sys as any).level = level;
+
+    turret.spawnflags = 0x0080; // SPAWNFLAG_TURRET_WALL_UNIT
+    turret.targetname = 'wall_turret_1';
+    turret.angles = { x: 0, y: 180, z: 0 };
+
+    spawnFn(turret, context);
+
+    expect(turret.takedamage).toBe(false);
+    expect(turret.flags & EntityFlags.TeamMaster).toBeTruthy();
+    expect(turret.teammaster).toBe(turret);
+    expect(turret.teamchain).toBeTruthy();
+    expect(turret.teamchain!.flags & EntityFlags.TeamSlave).toBeTruthy();
+    expect(turret.teamchain!.model).toBe('models/monsters/turretbase/tris.md2');
+    expect(level.total_monsters).toBe(1);
+    expect(turret.use).toBeDefined();
+
+    // Activating the wall unit starts Move_Calc on both turret and base
+    turret.use!(turret, null, null);
+    expect(turret.movetype).toBe(MoveType.Push);
+    expect(turret.teamchain!.movetype).toBe(MoveType.Push);
+
+    // Completing the move wakes the turret without incrementing total_monsters a second time
+    const endfunc = (turret as any).moveinfo?.endfunc as ((e: Entity) => void) | undefined;
+    expect(endfunc).toBeDefined();
+    endfunc!(turret);
+    expect(turret.takedamage).toBe(true);
+    expect(turret.movetype).toBe(MoveType.None);
+    expect(level.total_monsters).toBe(1);
+  });
+
+  it('wall unit without targetname frees itself immediately', () => {
+    registerTurretSpawns(spawnRegistry);
+    const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
+    const freeSpy = vi.spyOn(context, 'free');
+
+    turret.spawnflags = 0x0080; // SPAWNFLAG_TURRET_WALL_UNIT
+    turret.targetname = undefined;
+
+    spawnFn(turret, context);
+    expect(freeSpy).toHaveBeenCalledWith(turret);
   });
 });
