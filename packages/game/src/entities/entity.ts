@@ -267,6 +267,8 @@ export interface MonsterInfo {
   attack_finished?: number;
   power_armor_type?: number;
   power_armor_power?: number;
+  armor_type?: number;
+  armor_power?: number;
   blind_fire_target?: Vec3;
   blind_fire_delay?: number;
   fly_thrusters?: boolean;

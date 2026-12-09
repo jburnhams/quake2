@@ -16,6 +16,7 @@ import {
   MonsterMove,
   MoveType,
   Reinforcement,
+  ServerFlags,
   Solid,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
@@ -249,7 +250,8 @@ function medic_find_dead(self: Entity, context: EntitySystem): boolean {
     }
 
     let best: Entity | null = null;
-    let bestDist = 1024;
+    let bestHealth = -Infinity;
+    const radius = (self.monsterinfo.aiflags & AiFlags.StandGround) ? 400 : 1024;
 
     const traceWrapper = (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, ignore: Entity | null, mask: number): TraceResult => {
         const res = context.trace(start, mins, maxs, end, ignore, mask);
@@ -259,21 +261,26 @@ function medic_find_dead(self: Entity, context: EntitySystem): boolean {
         };
     };
 
-    context.forEachEntity((ent) => {
-        if (ent === self) return;
-        if (ent.deadflag !== DeadFlag.Dead) return;
-        if (!ent.monsterinfo) return;
-        if (ent.classname === 'monster_medic') return;
-        if ((ent as any).bad_medic === self) return;
-
-        if (!visible(self, ent, traceWrapper)) return;
-
-        const dist = rangeTo(self, ent);
-        if (dist < bestDist) {
-            bestDist = dist;
-            best = ent;
+    for (const ent of context.findByRadius(self.origin, radius)) {
+        if (ent === self) continue;
+        if (!(ent.svflags & ServerFlags.Monster)) continue;
+        if (ent.monsterinfo.aiflags & AiFlags.GoodGuy) continue;
+        if (ent.deadflag !== DeadFlag.Dead) continue;
+        if (ent.health > 0 || ent.max_health <= 0) continue;
+        if (!ent.monsterinfo) continue;
+        if (ent.classname === 'monster_medic' || ent.classname === 'monster_medic_commander') continue;
+        if ((ent as any).bad_medic === self) continue;
+        if (ent.monsterinfo.healer && ent.monsterinfo.healer.inUse && ent.monsterinfo.healer.health > 0 &&
+            (ent.monsterinfo.healer.svflags & ServerFlags.Monster) && (ent.monsterinfo.healer.monsterinfo.aiflags & AiFlags.Medic)) {
+            continue;
         }
-    });
+        if (!visible(self, ent, traceWrapper)) continue;
+
+        if (!best || ent.max_health > bestHealth) {
+            best = ent;
+            bestHealth = ent.max_health;
+        }
+    }
 
     if (best) {
         self.enemy = best;

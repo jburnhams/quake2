@@ -356,7 +356,6 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.max_health = self.health;
   self.gib_health = -175;
   self.takedamage = true;
-  self.viewheight = 40; // Gladiator viewheight
 
   self.pain = (self, other, kick, damage) => {
     if (context.entities.rng.frandom() < 0.5) {

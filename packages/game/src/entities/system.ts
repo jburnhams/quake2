@@ -705,7 +705,11 @@ export class EntitySystem {
       return;
     }
     this.registerTarget(entity);
-    this.linkentity(entity); // Ensure it's in the spatial grid
+    // SP_object_repair (g_xatrix_func.cpp) intentionally sets solid=SOLID_BBOX so findradius()
+    // discovers it, but never calls gi.linkentity() so monster_fixbot does not collide with it.
+    if (entity.classname !== 'object_repair') {
+      this.linkentity(entity); // Ensure it's in the spatial grid
+    }
   }
 
   findByClassname(classname: string): Entity[] {
@@ -758,19 +762,20 @@ export class EntitySystem {
   }
 
   findByRadius(origin: Vec3, radius: number): Entity[] {
-    const mins = { x: origin.x - radius, y: origin.y - radius, z: origin.z - radius };
-    const maxs = { x: origin.x + radius, y: origin.y + radius, z: origin.z + radius };
-
-    // Use findInBox (which handles fallback)
-    const candidates = this.findInBox(mins, maxs);
+    // Matches C++ findradius (g_utils.cpp): iterates all active edicts with solid != SOLID_NOT
+    // (including unlinked entities like object_repair), measuring distance to bbox center.
     const matches: Entity[] = [];
-
-    for (const entity of candidates) {
-        const distance = lengthVec3(subtractVec3(origin, entity.origin));
-        if (distance <= radius) {
-          matches.push(entity);
-        }
-    }
+    this.forEachEntity((entity) => {
+      if (entity.solid === Solid.Not) {
+        return;
+      }
+      const dx = origin.x - (entity.origin.x + (entity.mins.x + entity.maxs.x) * 0.5);
+      const dy = origin.y - (entity.origin.y + (entity.mins.y + entity.maxs.y) * 0.5);
+      const dz = origin.z - (entity.origin.z + (entity.mins.z + entity.maxs.z) * 0.5);
+      if (Math.hypot(dx, dy, dz) <= radius) {
+        matches.push(entity);
+      }
+    });
     return matches;
   }
 

@@ -13,7 +13,8 @@ import {
   visible,
   infront,
 } from '../../ai/index.js';
-import { M_ChangeYaw, M_MoveToGoal, vectoyaw } from '../../ai/m_move.js';
+import { M_ChangeYaw, M_MoveToGoal, M_walkmove, vectoyaw } from '../../ai/m_move.js';
+import { M_ProjectFlashSource } from './support.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
   DeadFlag,
@@ -363,21 +364,39 @@ function fixbot_fire_laser(self: Entity, context: EntitySystem): void {
     }
 }
 
-function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
-    // Visuals and sounds
-    if (context.game.random.frandom() > 0.8) {
-        const r = context.game.random.frandom();
-        if (r < 0.33) context.engine.sound?.(self, 0, 'misc/welder1.wav', 1, 1, 0);
-        else if (r < 0.66) context.engine.sound?.(self, 0, 'misc/welder2.wav', 1, 1, 0);
-        else context.engine.sound?.(self, 0, 'misc/welder3.wav', 1, 1, 0);
+function ai_move2(self: Entity, dist: number, context: EntitySystem): void {
+    if (!self.goalentity) {
+        fixbot_stand(self);
+        return;
     }
-    if (self.enemy && self.enemy.classname === 'object_repair') {
-        self.enemy.health -= 10;
-        if (self.enemy.health <= 0) {
-            self.enemy = null;
-            self.monsterinfo.current_move = fixbot_move_weld_end;
-            fixbot_set_fly_parameters(self, false, false);
-        }
+    M_walkmove(self, self.angles.y, dist, context);
+    const v = subtractVec3(self.goalentity.origin, self.origin);
+    self.ideal_yaw = vectoyaw(v);
+    M_ChangeYaw(self, context);
+}
+
+function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
+    if (!self.enemy) return;
+
+    const { forward, right } = fAngleVectors(self.angles);
+    const start = M_ProjectFlashSource(self, { x: 24.0, y: Math.fround(-0.8), z: -10.0 }, forward, right);
+
+    context.multicast?.(
+        self.origin,
+        MulticastType.Pvs,
+        ServerCommand.temp_entity,
+        TempEntity.WELDING_SPARKS,
+        10,
+        start,
+        ZERO_VEC3,
+        context.rng.irandomRange(0xe0, 0xe8),
+    );
+
+    if (context.rng.frandom() > Math.fround(0.8)) {
+        const r = context.rng.frandom();
+        if (r < Math.fround(0.33)) context.sound?.(self, 2, 'misc/welder1.wav', 1, 2, 0);
+        else if (r < Math.fround(0.66)) context.sound?.(self, 2, 'misc/welder2.wav', 1, 2, 0);
+        else context.sound?.(self, 2, 'misc/welder3.wav', 1, 2, 0);
     }
 }
 
@@ -522,8 +541,8 @@ fixbot_move_laserattack = {
 };
 
 // WELD START
-const frames_weld_start: MonsterFrame[] = Array(10).fill({ ai: monster_ai_move, dist: 0 });
-frames_weld_start[9] = { ai: monster_ai_move, dist: 0, think: weldstate };
+const frames_weld_start: MonsterFrame[] = Array(10).fill({ ai: ai_move2, dist: 0 });
+frames_weld_start[9] = { ai: ai_move2, dist: 0, think: weldstate };
 fixbot_move_weld_start = {
     firstframe: 188, // FRAME_weldstart_01
     lastframe: 197,
@@ -532,8 +551,8 @@ fixbot_move_weld_start = {
 };
 
 // WELD
-const frames_weld: MonsterFrame[] = Array(7).fill({ ai: monster_ai_move, dist: 0, think: fixbot_fire_welder });
-frames_weld[6] = { ai: monster_ai_move, dist: 0, think: weldstate };
+const frames_weld: MonsterFrame[] = Array(7).fill({ ai: ai_move2, dist: 0, think: fixbot_fire_welder });
+frames_weld[6] = { ai: ai_move2, dist: 0, think: weldstate };
 fixbot_move_weld = {
     firstframe: 198, // FRAME_weldmiddle_01
     lastframe: 204,
@@ -542,8 +561,8 @@ fixbot_move_weld = {
 };
 
 // WELD END
-const frames_weld_end: MonsterFrame[] = Array(7).fill({ ai: monster_ai_move, dist: -2 });
-frames_weld_end[6] = { ai: monster_ai_move, dist: -2, think: weldstate };
+const frames_weld_end: MonsterFrame[] = Array(7).fill({ ai: ai_move2, dist: -2 });
+frames_weld_end[6] = { ai: ai_move2, dist: -2, think: weldstate };
 fixbot_move_weld_end = {
     firstframe: 205, // FRAME_weldend_01
     lastframe: 211,
