@@ -9,6 +9,8 @@
     { "path": "./packages/bsp-tools" },
     { "path": "./packages/engine" },
     { "path": "./packages/game" },
+    { "path": "./packages/mod-zaero" },
+    { "path": "./packages/mod-smd" },
     { "path": "./packages/cgame" },
     { "path": "./packages/client" },
     { "path": "./packages/server" },

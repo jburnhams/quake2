@@ -2,7 +2,9 @@
 // then what decoding found. WAL surface flags are named, since a level designer reads them by name.
 import * as React from 'react';
 import { ButtonLink, DataView, EmptyState, Inspector, InspectorSection, PropertyList, format, type Property } from 'strata-react';
+import { auditEntityLump } from '@quake2ts/game';
 import { useLibrary } from '../library/context';
+import { pluginsForGame } from '../play/plugins';
 import { KIND_NAMES, kindOf, type Decoded } from '../preview/decode';
 import { isEmptyFile, useDecodedFile } from '../preview/Preview';
 
@@ -48,7 +50,7 @@ export function flagNames(value: number, names: [number, string][]): string {
   return set.length ? set.join(', ') : 'None';
 }
 
-function decodedFacts(decoded: Decoded): Property[] {
+function decodedFacts(decoded: Decoded, gameId?: string): Property[] {
   switch (decoded.kind) {
     case 'image': {
       const facts: Property[] = [
@@ -59,13 +61,35 @@ function decodedFacts(decoded: Decoded): Property[] {
       if (decoded.contents !== undefined) facts.push({ term: 'Contents', value: flagNames(decoded.contents, CONTENTS) });
       return facts;
     }
-    case 'map':
-      return [
+    case 'map': {
+      const audit = auditEntityLump(decoded.map.entities.raw, { plugins: pluginsForGame(gameId) });
+      const facts: Property[] = [
         { term: 'BSP version', value: decoded.map.header.version },
         { term: 'Leaves', value: format.integer.format(decoded.map.leafs.length) },
         { term: 'Lightmap data', value: format.bytes(decoded.map.lightMaps.byteLength) },
         { term: 'Visibility', value: decoded.map.visibility ? `${format.integer.format(decoded.map.visibility.numClusters)} clusters` : 'None' },
+        {
+          term: 'Entities',
+          value:
+            audit.unsupported.length === 0 && audit.missingItems.length === 0
+              ? `${format.integer.format(audit.totalEntities)} (all supported)`
+              : `${format.integer.format(audit.supportedCount)} / ${format.integer.format(audit.totalEntities)} supported`,
+        },
       ];
+      if (audit.unsupported.length > 0) {
+        facts.push({
+          term: 'Unsupported entities',
+          value: audit.unsupported.map((e) => `${e.classname} (${e.count})`).join(', '),
+        });
+      }
+      if (audit.missingItems.length > 0) {
+        facts.push({
+          term: 'Missing key items',
+          value: audit.missingItems.map((e) => `${e.item} (${e.count})`).join(', '),
+        });
+      }
+      return facts;
+    }
     case 'md2':
       return [
         { term: 'Skin size', value: `${decoded.model.header.skinWidth} × ${decoded.model.header.skinHeight}`, unit: 'pixels' },
@@ -115,7 +139,7 @@ export function FileDetails({ path }: { path: string | null }) {
             />
           </InspectorSection>
           <InspectorSection id="contents" title="What is in it">
-            <DecodedFacts path={path} />
+            <DecodedFacts path={path} gameId={library.activeGame ?? undefined} />
           </InspectorSection>
           {path.toLowerCase().endsWith('.bsp') ? (
             <InspectorSection id="play" title="Play">
@@ -149,7 +173,7 @@ export function FileDetails({ path }: { path: string | null }) {
   );
 }
 
-function DecodedFacts({ path }: { path: string }) {
+function DecodedFacts({ path, gameId }: { path: string; gameId?: string }) {
   const load = useDecodedFile(path);
   return (
     <DataView
@@ -159,7 +183,7 @@ function DecodedFacts({ path }: { path: string }) {
       empty={<p className="type-body-sm text-muted-foreground">The file is empty.</p>}
     >
       {(decoded) => {
-        const items = decodedFacts(decoded);
+        const items = decodedFacts(decoded, gameId);
         return items.length ? <PropertyList items={items} /> : <p className="type-body-sm text-muted-foreground">Nothing more is known about this file.</p>;
       }}
     </DataView>

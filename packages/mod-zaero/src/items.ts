@@ -50,6 +50,15 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
 
   // Weapons
   {
+    classname: 'weapon_flaregun',
+    useName: 'Flare Gun',
+    worldModel: 'models/weapons/g_flare/tris.md2',
+    pickupSound: 'misc/w_pkup.wav',
+    icon: 'w_flare',
+    flags: ItemFlag.Weapon | ItemFlag.StayCoop,
+    precaches: 'models/objects/flare/tris.md2 weapons/flare/shoot.wav weapons/flare/flarehis.wav',
+  },
+  {
     classname: 'weapon_sniperrifle',
     useName: 'Sniper Rifle',
     worldModel: 'models/weapons/g_sniper/tris.md2',
