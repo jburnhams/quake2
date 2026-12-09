@@ -7,7 +7,7 @@
  * count picks the weapon (0-1 blaster or ripper, 2-3 shotgun or hyperblaster, 4-5 machinegun or
  * laser), dmg is set while a shotgun guard needs to cock, and radius_dmg forces a refire.
  */
-import { EntityEffects, normalizeVec3, vectorToAngles, lengthVec3, type Vec3 } from '@quake2ts/shared';
+import { EntityEffects, normalizeVec3, lengthVec3, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_MELEE, RANGE_NEAR } from '../../ai/constants.js';
 import { vectoyaw } from '../../ai/m_move.js';
@@ -45,7 +45,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fvectoangles, fsub, fma3, fnormalized, fdot } from '../../fvec.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -317,31 +317,28 @@ function soldier_aim(self: Entity, flashIndex: number, flashNumber: number, angl
 
   // PMM
   const target = self.monsterinfo.attack_state === AttackState.Blind ? self.monsterinfo.blind_fire_target! : enemy.origin;
-  let end = { x: target.x, y: target.y, z: target.z + enemy.viewheight };
-  let aim = { x: end.x - start.x, y: end.y - start.y, z: end.z - start.z };
+  // (id's vec3_t arithmetic is float: every step rounds)
+  let end = { x: Math.fround(target.x), y: Math.fround(target.y), z: Math.fround(target.z + enemy.viewheight) };
+  let aim = fsub(end, start);
   // PMM
   if (angleLimited) {
-    const n = normalizeVec3(aim);
-    if (n.x * forward.x + n.y * forward.y + n.z * forward.z < 0.5) {
+    const n = fnormalized(aim);
+    if (fdot(n, forward) < 0.5) {
       // ~25 degree angle
       if (sys.timeSeconds >= (self.monsterinfo.fire_wait ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
       else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
       return null;
     }
   }
-  const dir = vectorToAngles(aim);
+  const dir = fvectoangles(aim);
   const v = fAngleVectors(dir);
   forward = v.forward;
   right = v.right;
   const up = v.up;
   const r = Math.fround(sys.rng.crandom() * spread[0]);
   const u = Math.fround(sys.rng.crandom() * spread[1]);
-  end = {
-    x: start.x + forward.x * 8192 + right.x * r + up.x * u,
-    y: start.y + forward.y * 8192 + right.y * r + up.y * u,
-    z: start.z + forward.z * 8192 + right.z * r + up.z * u,
-  };
-  aim = normalizeVec3({ x: end.x - start.x, y: end.y - start.y, z: end.z - start.z });
+  end = fma3(fma3(fma3(start, forward, 8192), right, r), up, u);
+  aim = fnormalized(fsub(end, start));
   return { start, aim };
 }
 
