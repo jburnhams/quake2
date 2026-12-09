@@ -159,3 +159,17 @@ export function applyGameModPlugin(
   plugin.registerSpawns?.(registry, game);
   plugin.onInit?.(game);
 }
+
+export {
+  auditEntityLump,
+  classifyEntity,
+  mergeEntityAudits,
+  type AggregatedEntityAudit,
+  type AggregatedMissingKeyItem,
+  type AggregatedUnsupportedEntity,
+  type AuditEntityLumpOptions,
+  type EntityAuditReport,
+  type EntityCategory,
+  type MissingKeyItemEntry,
+  type UnsupportedEntityEntry,
+} from './audit.js';

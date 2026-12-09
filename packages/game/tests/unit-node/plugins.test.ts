@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  auditEntityLump,
   createGame,
   findItemByClassname,
   GamePluginRegistry,
   ItemFlag,
+  mergeEntityAudits,
   type GameEngine,
   type GameImports,
   type GameModPlugin,
@@ -103,5 +105,59 @@ describe('GameModPlugin system', () => {
     modded.shutdown();
     expect(onShutdown).toHaveBeenCalledTimes(1);
     expect(onShutdown).toHaveBeenCalledWith(modded);
+  });
+
+  it('audits entity lumps for unsupported classnames and missing trigger_key items, respecting plugins', () => {
+    const lump = `
+      { "classname" "worldspawn" }
+      { "classname" "func_group" }
+      { "classname" "info_player_start" }
+      { "classname" "monster_custom_boss" }
+      { "classname" "monster_custom_boss" }
+      { "classname" "trigger_key" "item" "key_custom_pass" "target" "door1" }
+    `;
+
+    const withoutPlugin = auditEntityLump(lump);
+    expect(withoutPlugin.totalEntities).toBe(5); // func_group excluded by default
+    expect(withoutPlugin.supportedCount).toBe(3);
+    expect(withoutPlugin.unsupportedCount).toBe(2);
+    expect(withoutPlugin.unsupported).toEqual([
+      { classname: 'monster_custom_boss', count: 2, category: 'monster' },
+    ]);
+    expect(withoutPlugin.missingItems).toEqual([
+      { item: 'key_custom_pass', count: 1 },
+    ]);
+
+    const plugin: GameModPlugin = {
+      id: 'custom',
+      name: 'Custom',
+      items: [
+        {
+          classname: 'key_custom_pass',
+          useName: 'Custom Pass',
+          worldModel: 'models/items/keys/pass/tris.md2',
+        },
+      ],
+      registerSpawns(registry) {
+        registry.register('monster_custom_boss', () => {});
+      },
+    };
+
+    const withPlugin = auditEntityLump(lump, { plugins: [plugin] });
+    expect(withPlugin.unsupported).toEqual([]);
+    expect(withPlugin.missingItems).toEqual([]);
+    expect(withPlugin.supportedCount).toBe(5);
+
+    const merged = mergeEntityAudits([
+      { map: 'map1', report: withoutPlugin },
+      { map: 'map2', report: withoutPlugin },
+    ]);
+    expect(merged.mapCount).toBe(2);
+    expect(merged.unsupported).toEqual([
+      { classname: 'monster_custom_boss', count: 4, category: 'monster', maps: ['map1', 'map2'] },
+    ]);
+    expect(merged.missingItems).toEqual([
+      { item: 'key_custom_pass', count: 2, maps: ['map1', 'map2'] },
+    ]);
   });
 });

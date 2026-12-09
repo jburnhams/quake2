@@ -44,6 +44,7 @@
     "test:browser": "pnpm -r --if-present test:browser",
     "test:webgpu": "pnpm -r --if-present test:webgpu",
     "test:webgl": "pnpm -r --if-present test:webgl",
+    "audit:entities": "node scripts/audit-entities.mjs",
     "prepublishOnly": "pnpm run build && pnpm run test"
   },
   "dependencies": {
