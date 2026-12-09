@@ -182,10 +182,13 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           onPress={() => {
             pendingTransition.current = null;
             setFinished(null);
-            const next = new URLSearchParams(searchParams);
-            next.set('start', 'random');
-            setSearchParams(next);
-            setRunNonce((n) => n + 1);
+            if (startParam !== 'random') {
+              const next = new URLSearchParams(searchParams);
+              next.set('start', 'random');
+              setSearchParams(next);
+            } else {
+              setRunNonce((n) => n + 1);
+            }
           }}
         >
           <Shuffle className="size-3.5" />

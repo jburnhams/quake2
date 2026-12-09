@@ -378,11 +378,16 @@ describe.skipIf(!process.env.ORACLE_RANDOM_START_FUZZ || !existsSync(RGAME_BIN))
           const cmds = generateFuzzTail(`25 0 0 ${pose.yaw.toFixed(2)} 0 0 0 0`, ticks, rand);
           mkdirSync(BUILD_DIR, { recursive: true });
           const routePath = join(BUILD_DIR, `random-start-${game}-${map}.txt`);
-          writeFileSync(
-            routePath,
-            `# map=${map} game=${game} seed=1 start=${startStr} god=1 hunt=0 nomonsters=0\n${cmds.join('\n')}\n`,
-            'utf8',
-          );
+          const routeHeader = JSON.stringify({
+            map,
+            game,
+            seed,
+            start: startStr,
+            god: true,
+            hunt: false,
+            nomonsters: false,
+          });
+          writeFileSync(routePath, `# fuzz ${routeHeader}\n${cmds.join('\n')}\n`, 'utf8');
 
           const opts = {
             pakPath,

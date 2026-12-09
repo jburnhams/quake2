@@ -28,7 +28,9 @@ import {
   LocalHost,
   applyStartPose,
   findRandomValidStart,
+  isValidStartPose,
   parseStartPose,
+  validateStartPosition,
   type StartPose,
 } from '@quake2ts/server';
 import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
@@ -224,20 +226,15 @@ export class GameSession {
       applyStartPose(host, findRandomValidStart(host));
     } else if (typeof options.start === 'string') {
       const parsed = parseStartPose(options.start);
-      if (parsed) applyStartPose(host, parsed);
-    } else if (options.start) {
-      applyStartPose(host, options.start);
+      if (parsed) {
+        const validOrigin = validateStartPosition(host.map.world, parsed.origin, host.player ?? null);
+        if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: parsed.yaw });
+      }
+    } else if (options.start && isValidStartPose(options.start)) {
+      const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
+      if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
     }
     return new GameSession(options, gl, renderer, world, host, palette);
-  }
-
-  /** Moves the player to a new random valid floor position on the current map. */
-  randomizeStart(): StartPose {
-    const pose = findRandomValidStart(this.host);
-    applyStartPose(this.host, pose);
-    this.yaw = pose.yaw;
-    this.pitch = 0;
-    return pose;
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -366,7 +363,8 @@ export class GameSession {
     this.attackPressed = false;
     const keys = this.pressed.size ? new Set([...this.keys, ...this.pressed]) : this.keys;
     this.pressed.clear();
-    return toUserCommand({ keys, attack, pitch: this.pitch, yaw: this.yaw });
+    const angles = this.host.look(this.pitch, this.yaw);
+    return toUserCommand({ keys, attack, pitch: angles.x, yaw: angles.y });
   }
 
   /** Starts loading any model the game has named since the last frame (CS_MODELS grows as it precaches). */

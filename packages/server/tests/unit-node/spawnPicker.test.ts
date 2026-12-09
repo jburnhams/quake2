@@ -37,6 +37,10 @@ describe('spawnPicker', () => {
       expect(parseStartPose('1,2')).toBeNull();
       expect(parseStartPose('1,NaN,3,0')).toBeNull();
       expect(parseStartPose('random')).toBeNull();
+      expect(parseStartPose('1,,3,4')).toBeNull();
+      expect(parseStartPose('1,2,,')).toBeNull();
+      expect(parseStartPose('1,2,3,4,5')).toBeNull();
+      expect(parseStartPose('1,2,3,4,garbage')).toBeNull();
     });
 
     it('formats with 1-decimal rounding and round-trips cleanly', () => {
@@ -83,7 +87,7 @@ describe('spawnPicker', () => {
       host.map.game.shutdown();
     });
 
-    it('applyStartPose teleports the player cleanly and survives stepping', () => {
+    it('applyStartPose teleports the player cleanly without double-counting yaw', () => {
       const host = new LocalHost({ readFile });
       host.command('map demo1');
 
@@ -97,20 +101,54 @@ describe('spawnPicker', () => {
       expect(player.angles.y).toBeCloseTo(pose.yaw, 3);
       expect(host.map.world.isLinked(player)).toBe(true);
 
-      for (let i = 0; i < 20; i++) {
+      const startOrigin = { ...player.origin };
+      for (let i = 0; i < 10; i++) {
         host.frame({
           msec: 25,
           buttons: 0,
-          angles: { x: 0, y: pose.yaw, z: 0 },
+          angles: host.look(0, pose.yaw),
           forwardmove: 200,
           sidemove: 0,
           upmove: 0,
         });
       }
-      expect(Number.isFinite(player.origin.x)).toBe(true);
-      expect(Number.isFinite(player.origin.y)).toBe(true);
-      expect(Number.isFinite(player.origin.z)).toBe(true);
+      // Verify view yaw matches pose.yaw (not 2 * pose.yaw)
+      const normAngle = (a: number) => ((((a % 360) + 540) % 360) - 180);
+      expect(Math.abs(normAngle((player.client?.v_angle.y ?? 0) - pose.yaw))).toBeLessThan(1);
+      // Verify forward movement went along pose.yaw
+      const dx = player.origin.x - startOrigin.x;
+      const dy = player.origin.y - startOrigin.y;
+      const rad = (pose.yaw * Math.PI) / 180;
+      expect(dx * Math.cos(rad) + dy * Math.sin(rad)).toBeGreaterThan(0);
       host.map.game.shutdown();
+    });
+
+    it('rejects a lava floor surface in validateStartPosition', () => {
+      const lavaWorld = {
+        trace: (start: { x: number; y: number; z: number }) => ({
+          fraction: 0.25,
+          endpos: { x: start.x, y: start.y, z: 0 },
+          startsolid: false,
+          allsolid: false,
+          contents: CONTENTS_LAVA,
+          plane: { normal: { x: 0, y: 0, z: 1 } },
+        }),
+        pointContents: () => 0,
+      };
+      expect(validateStartPosition(lavaWorld as never, { x: 0, y: 0, z: 64 })).toBeNull();
+
+      // Even if trace contents is 0, lava at the surface (z = standing.z - 25) must reject
+      const thinLavaWorld = {
+        trace: (start: { x: number; y: number; z: number }) => ({
+          fraction: 0.25,
+          endpos: { x: start.x, y: start.y, z: 24 },
+          startsolid: false,
+          allsolid: false,
+          plane: { normal: { x: 0, y: 0, z: 1 } },
+        }),
+        pointContents: (p: { z: number }) => (p.z <= 0 ? CONTENTS_LAVA : 0),
+      };
+      expect(validateStartPosition(thinLavaWorld as never, { x: 0, y: 0, z: 64 })).toBeNull();
     });
   });
 

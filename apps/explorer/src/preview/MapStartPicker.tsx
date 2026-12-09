@@ -11,13 +11,19 @@ import { Gamepad2, MapPin } from 'lucide-react';
 import { collisionModelFromBsp, type BspMap } from '@quake2ts/engine';
 import { findValidStartAtXY, formatStartPose, type StartPose } from '@quake2ts/server';
 
-interface Bounds2D {
+export interface Bounds2D {
   minX: number;
   maxX: number;
   minY: number;
   maxY: number;
   minZ: number;
   maxZ: number;
+}
+
+export interface FloorplanTransform {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
 }
 
 interface FloorPoly {
@@ -31,7 +37,11 @@ interface EntityDot {
   kind: 'spawn' | 'monster' | 'item';
 }
 
-function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[]; dots: EntityDot[] } {
+const SURF_SKY = 0x4;
+const SURF_WARP = 0x8;
+const NON_WALKABLE_SURF = SURF_SKY | SURF_WARP;
+
+export function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[]; dots: EntityDot[] } {
   const floors: FloorPoly[] = [];
   let minX = Infinity;
   let maxX = -Infinity;
@@ -40,9 +50,15 @@ function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[];
   let minZ = Infinity;
   let maxZ = -Infinity;
 
-  const { vertices, edges, surfEdges, faces, planes } = map;
-  for (let i = 0; i < faces.length; i++) {
+  const { vertices, edges, surfEdges, faces, planes, texInfo, models } = map;
+  const worldModel = models?.[0];
+  const startFace = worldModel ? worldModel.firstFace : 0;
+  const endFace = worldModel ? Math.min(faces.length, worldModel.firstFace + worldModel.numFaces) : faces.length;
+
+  for (let i = startFace; i < endFace; i++) {
     const face = faces[i]!;
+    const ti = texInfo?.[face.texInfo];
+    if (ti && (ti.flags & NON_WALKABLE_SURF) !== 0) continue;
     const plane = planes[face.planeIndex];
     if (!plane) continue;
     const nz = face.side ? -plane.normal[2] : plane.normal[2];
@@ -82,9 +98,17 @@ function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[];
     const [x, y] = raw.trim().split(/\s+/).map(Number);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const cls = ent.classname ?? '';
-    if (cls.startsWith('info_player_')) dots.push({ x: x!, y: y!, kind: 'spawn' });
-    else if (cls.startsWith('monster_')) dots.push({ x: x!, y: y!, kind: 'monster' });
-    else if (cls.startsWith('weapon_') || cls.startsWith('item_')) dots.push({ x: x!, y: y!, kind: 'item' });
+    let kind: EntityDot['kind'] | null = null;
+    if (cls.startsWith('info_player_')) kind = 'spawn';
+    else if (cls.startsWith('monster_')) kind = 'monster';
+    else if (cls.startsWith('weapon_') || cls.startsWith('item_')) kind = 'item';
+    if (kind) {
+      dots.push({ x: x!, y: y!, kind });
+      if (x! < minX) minX = x!;
+      if (x! > maxX) maxX = x!;
+      if (y! < minY) minY = y!;
+      if (y! > maxY) maxY = y!;
+    }
   }
 
   if (!Number.isFinite(minX)) {
@@ -92,6 +116,9 @@ function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[];
     maxX = 512;
     minY = -512;
     maxY = 512;
+    minZ = 0;
+    maxZ = 1;
+  } else if (!Number.isFinite(minZ)) {
     minZ = 0;
     maxZ = 1;
   }
@@ -102,6 +129,29 @@ function extractFloorplan(map: BspMap): { bounds: Bounds2D; floors: FloorPoly[];
 const CANVAS_W = 640;
 const CANVAS_H = 380;
 const PAD = 16;
+
+export function computeFloorplanTransform(
+  bounds: Bounds2D,
+  width = CANVAS_W,
+  height = CANVAS_H,
+  pad = PAD,
+): FloorplanTransform {
+  const spanX = Math.max(1, bounds.maxX - bounds.minX);
+  const spanY = Math.max(1, bounds.maxY - bounds.minY);
+  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY);
+  const offsetX = (width - spanX * scale) * 0.5 - bounds.minX * scale;
+  // Flip Y so north (+Y in Quake) is up on the canvas
+  const offsetY = (height + spanY * scale) * 0.5 + bounds.minY * scale;
+  return { scale, offsetX, offsetY };
+}
+
+export function worldToCanvasPoint(t: FloorplanTransform, wx: number, wy: number): [number, number] {
+  return [wx * t.scale + t.offsetX, t.offsetY - wy * t.scale];
+}
+
+export function canvasToWorldPoint(t: FloorplanTransform, cx: number, cy: number): [number, number] {
+  return [(cx - t.offsetX) / t.scale, (t.offsetY - cy) / t.scale];
+}
 
 export function MapStartPicker({
   map,
@@ -126,30 +176,15 @@ export function MapStartPicker({
     setStatusMsg('Click anywhere on the map to pick a starting spot.');
   }, [map]);
 
-  const transform = React.useMemo(() => {
-    const { minX, maxX, minY, maxY } = floorplan.bounds;
-    const spanX = Math.max(1, maxX - minX);
-    const spanY = Math.max(1, maxY - minY);
-    const scale = Math.min((CANVAS_W - PAD * 2) / spanX, (CANVAS_H - PAD * 2) / spanY);
-    const offsetX = (CANVAS_W - spanX * scale) * 0.5 - minX * scale;
-    // Flip Y so north (+Y in Quake) is up on the canvas
-    const offsetY = (CANVAS_H + spanY * scale) * 0.5 + minY * scale;
-    return { scale, offsetX, offsetY };
-  }, [floorplan.bounds]);
+  const transform = React.useMemo(() => computeFloorplanTransform(floorplan.bounds), [floorplan.bounds]);
 
   const worldToCanvas = React.useCallback(
-    (wx: number, wy: number): [number, number] => [
-      wx * transform.scale + transform.offsetX,
-      transform.offsetY - wy * transform.scale,
-    ],
+    (wx: number, wy: number): [number, number] => worldToCanvasPoint(transform, wx, wy),
     [transform],
   );
 
   const canvasToWorld = React.useCallback(
-    (cx: number, cy: number): [number, number] => [
-      (cx - transform.offsetX) / transform.scale,
-      (transform.offsetY - cy) / transform.scale,
-    ],
+    (cx: number, cy: number): [number, number] => canvasToWorldPoint(transform, cx, cy),
     [transform],
   );
 

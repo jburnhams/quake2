@@ -24,20 +24,34 @@ import type { World, WorldEntity } from './world.js';
 
 export const PLAYER_HULL_MINS: Vec3 = { x: -16, y: -16, z: -24 };
 export const PLAYER_HULL_MAXS: Vec3 = { x: 16, y: 16, z: 32 };
-const HAZARD_CONTENTS = CONTENTS_LAVA | CONTENTS_SLIME | CONTENTS_SOLID;
+const LIQUID_HAZARDS = CONTENTS_LAVA | CONTENTS_SLIME;
+const HAZARD_CONTENTS = LIQUID_HAZARDS | CONTENTS_SOLID;
+const DROP_MASK = MASK_PLAYERSOLID | LIQUID_HAZARDS;
 
 export interface StartPose {
   readonly origin: Vec3;
   readonly yaw: number;
 }
 
+/** Returns true if `pose` has finite coordinates and yaw. */
+export function isValidStartPose(pose: StartPose): boolean {
+  return (
+    Number.isFinite(pose.origin.x) &&
+    Number.isFinite(pose.origin.y) &&
+    Number.isFinite(pose.origin.z) &&
+    Number.isFinite(pose.yaw)
+  );
+}
+
 /** Parses `"x,y,z,yaw"` (or `"x,y,z"` with default yaw 0) into a `StartPose`. */
 export function parseStartPose(text: string): StartPose | null {
-  const parts = text.split(',').map((s) => Number(s.trim()));
-  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const raw = text.split(',').map((s) => s.trim());
+  if ((raw.length !== 3 && raw.length !== 4) || raw.some((s) => s === '')) return null;
+  const parts = raw.map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return null;
   return {
     origin: { x: parts[0]!, y: parts[1]!, z: parts[2]! },
-    yaw: parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3]! : 0,
+    yaw: parts.length === 4 ? parts[3]! : 0,
   };
 }
 
@@ -63,6 +77,7 @@ interface CollisionProbe {
     endpos: Vec3;
     startsolid: boolean;
     allsolid: boolean;
+    contents?: number;
     plane?: { normal: Vec3 } | null;
   };
   pointContents(p: Vec3): number;
@@ -92,27 +107,38 @@ function probeFromCollisionModel(model: CollisionModel): CollisionProbe {
   };
 }
 
-function validateWithProbe(probe: CollisionProbe, candidate: Vec3): Vec3 | null {
+function validateWithProbe(
+  probe: CollisionProbe,
+  candidate: Vec3,
+  mins: Vec3 = PLAYER_HULL_MINS,
+  maxs: Vec3 = PLAYER_HULL_MAXS,
+): Vec3 | null {
   // Try dropping from candidate (and slightly lifted if near the floor)
   for (const lift of [0, 16, 32]) {
     const start: Vec3 = { x: candidate.x, y: candidate.y, z: candidate.z + lift };
     const end: Vec3 = { x: candidate.x, y: candidate.y, z: candidate.z + lift - 512 };
-    const drop = probe.trace(start, PLAYER_HULL_MINS, PLAYER_HULL_MAXS, end, MASK_PLAYERSOLID);
+    const drop = probe.trace(start, mins, maxs, end, DROP_MASK);
     if (drop.startsolid || drop.allsolid || drop.fraction >= 1) continue;
+    if (drop.contents !== undefined && (drop.contents & LIQUID_HAZARDS) !== 0) continue;
     if (drop.plane && drop.plane.normal.z < 0.7) continue;
 
     const standing: Vec3 = { x: drop.endpos.x, y: drop.endpos.y, z: drop.endpos.z + 1 };
-    const check = probe.trace(standing, PLAYER_HULL_MINS, PLAYER_HULL_MAXS, standing, MASK_PLAYERSOLID);
+    const check = probe.trace(standing, mins, maxs, standing, DROP_MASK);
     if (check.startsolid || check.allsolid) continue;
 
-    // Reject lava, slime, or solid at feet/center/head
-    const feet: Vec3 = { x: standing.x, y: standing.y, z: standing.z + PLAYER_HULL_MINS.z + 4 };
-    const head: Vec3 = { x: standing.x, y: standing.y, z: standing.z + PLAYER_HULL_MAXS.z - 4 };
-    if (
-      (probe.pointContents(feet) & HAZARD_CONTENTS) !== 0 ||
-      (probe.pointContents(standing) & HAZARD_CONTENTS) !== 0 ||
-      (probe.pointContents(head) & HAZARD_CONTENTS) !== 0
-    ) {
+    // Reject lava, slime, or solid at surface, hull bottom corners, feet, center, or head
+    const bottomZ = standing.z + mins.z;
+    const samples: Vec3[] = [
+      { x: standing.x, y: standing.y, z: bottomZ - 1 },
+      { x: standing.x + mins.x, y: standing.y + mins.y, z: bottomZ },
+      { x: standing.x + maxs.x, y: standing.y + mins.y, z: bottomZ },
+      { x: standing.x + mins.x, y: standing.y + maxs.y, z: bottomZ },
+      { x: standing.x + maxs.x, y: standing.y + maxs.y, z: bottomZ },
+      { x: standing.x, y: standing.y, z: bottomZ + 4 },
+      standing,
+      { x: standing.x, y: standing.y, z: standing.z + maxs.z - 4 },
+    ];
+    if (samples.some((p) => (probe.pointContents(p) & HAZARD_CONTENTS) !== 0)) {
       continue;
     }
 
@@ -228,8 +254,10 @@ export function findRandomValidStart(
     candidates[j] = tmp;
   }
 
+  const hullMins = player?.mins ?? PLAYER_HULL_MINS;
+  const hullMaxs = player?.maxs ?? PLAYER_HULL_MAXS;
   for (const cand of candidates) {
-    const valid = validateWithProbe(probe, cand);
+    const valid = validateWithProbe(probe, cand, hullMins, hullMaxs);
     if (valid) {
       return {
         origin: valid,
@@ -307,14 +335,20 @@ export function findValidStartAtXY(
 /** Places `host.player` at `pose`, resets velocity, and re-links in the collision world. */
 export function applyStartPose(host: LocalHost, pose: StartPose): void {
   const player = host.player;
-  if (!player) return;
+  if (!player || !isValidStartPose(pose)) return;
   player.origin = { ...pose.origin };
   player.old_origin = { ...pose.origin };
   player.velocity = { x: 0, y: 0, z: 0 };
   player.angles = { x: 0, y: pose.yaw, z: 0 };
   if (player.client) {
+    const cmdAngles = player.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
+    player.client.delta_angles = {
+      x: -cmdAngles.x,
+      y: pose.yaw - cmdAngles.y,
+      z: -cmdAngles.z,
+    };
+    player.client.v_angle = { x: 0, y: pose.yaw, z: 0 };
     if (player.client.ps) player.client.ps.viewangles = { x: 0, y: pose.yaw, z: 0 };
-    player.client.delta_angles = { x: 0, y: pose.yaw, z: 0 };
   }
   host.map?.world.link(player);
 }
