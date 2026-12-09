@@ -13,6 +13,7 @@
  * CTF stats and the N64 goals.
  */
 import type { Entity } from '../entities/entity.js';
+import { EntityFlags } from '../entities/enums.js';
 import type { EntitySystem } from '../entities/system.js';
 import { WEAPON_ITEMS } from '../inventory/items.js';
 import { PowerupId, type WeaponId } from '../inventory/playerInventory.js';
@@ -309,10 +310,20 @@ export function G_SetStats(ent: Entity, sys: EntitySystem): void {
     setCompressedInteger(stats, STAT_AMMO_INFO_START, NUM_BITS_FOR_AMMO, ammoWheel.get(ammo.id)!, val);
   }
 
-  // armor (power armor is not the rerelease's yet: only regular armor shows)
+  // armor: a power armour that is on flashes with the other armour (PowerArmorType: shield before screen)
   const armor = client.inventory.armor;
   const armorIndex = armor && armor.armorType && armor.armorCount > 0 ? ARMOR_ITEM[armor.armorType]! : 0;
-  if (armorIndex) {
+  const powerType = !(ent.flags & EntityFlags.PowerArmor)
+    ? 0
+    : itemCount(ent, ItemId.IT_ITEM_POWER_SHIELD) > 0
+      ? ItemId.IT_ITEM_POWER_SHIELD
+      : itemCount(ent, ItemId.IT_ITEM_POWER_SCREEN) > 0
+        ? ItemId.IT_ITEM_POWER_SCREEN
+        : 0;
+  if (powerType && (!armorIndex || ms(now) % 3000 < 1500)) {
+    stats[STAT_ARMOR_ICON] = sys.imageIndex(powerType === ItemId.IT_ITEM_POWER_SHIELD ? 'i_powershield' : 'i_powerscreen');
+    stats[STAT_ARMOR] = itemCount(ent, ItemId.IT_AMMO_CELLS);
+  } else if (armorIndex) {
     stats[STAT_ARMOR_ICON] = sys.imageIndex(ITEMLIST[armorIndex]!.icon!);
     stats[STAT_ARMOR] = itemCount(ent, armorIndex);
   } else {
@@ -332,8 +343,11 @@ export function G_SetStats(ent: Entity, sys: EntitySystem): void {
     const powerup = poweruplist[p];
     if (!powerup) continue;
     let val: number;
-    if (powerup.id === ItemId.IT_ITEM_POWER_SCREEN || powerup.id === ItemId.IT_ITEM_POWER_SHIELD || powerup.id === ItemId.IT_ITEM_FLASHLIGHT) {
-      val = itemCount(ent, powerup.id) ? 1 : 0;
+    if (powerup.id === ItemId.IT_ITEM_POWER_SCREEN || powerup.id === ItemId.IT_ITEM_POWER_SHIELD) {
+      // 2 while the armour is switched on
+      val = !itemCount(ent, powerup.id) ? 0 : ent.flags & EntityFlags.PowerArmor ? 2 : 1;
+    } else if (powerup.id === ItemId.IT_ITEM_FLASHLIGHT) {
+      val = !itemCount(ent, powerup.id) ? 0 : ent.flags & EntityFlags.Flashlight ? 2 : 1;
     } else {
       val = Math.min(Math.max(itemCount(ent, powerup.id), 0), 3);
     }
