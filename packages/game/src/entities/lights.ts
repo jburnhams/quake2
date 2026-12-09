@@ -1,10 +1,13 @@
 // light, from g_misc.cpp. A light is for qrad3, which bakes it into the lightmaps, so in the game
 // it is nothing, unless it is targeted: then it has a style of its own (32 to 62, given by qrad3)
 // and switching it sets that style's configstring, so every face it lit goes dark or comes back.
-import { ConfigStringIndex, DEFAULT_LIGHT_STYLES, FIRST_SWITCHABLE_LIGHT_STYLE } from '@quake2ts/shared';
+import { ConfigStringIndex, DEFAULT_LIGHT_STYLES, FIRST_SWITCHABLE_LIGHT_STYLE, ServerCommand, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
 import type { Entity } from './entity.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
 import { MoveType, Solid } from './entity.js';
+import { EntityEffects } from './enums.js';
+import { MulticastType } from '../imports.js';
+import type { EntitySystem } from './system.js';
 
 /*QUAKED light (0 1 0) (-8 -8 -8) (8 8 8) START_OFF ALLOW_IN_DM
 Non-displayed light.
@@ -53,8 +56,98 @@ export function SP_light(self: Entity, context: SpawnContext): void {
   }
 }
 
+/*QUAKED rotating_light (0 .5 .8) (-8 -8 -8) (8 8 8) START_OFF ALARM
+"health"    if set, the light may be killed.
+*/
+export const SPAWNFLAG_ROTATING_LIGHT_START_OFF = 1;
+export const SPAWNFLAG_ROTATING_LIGHT_ALARM = 2;
+
+const CHAN_NO_PHS_ADD_VOICE = 8 | 2;
+const ATTN_STATIC = 3;
+
+function rotatingLightAlarm(self: Entity, sys: EntitySystem): void {
+  if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_START_OFF) {
+    self.think = undefined;
+    self.nextthink = 0;
+  } else {
+    sys.sound(self, CHAN_NO_PHS_ADD_VOICE, 'misc/alarm.wav', 1, ATTN_STATIC, 0);
+    sys.scheduleThink(self, sys.timeSeconds + 1.0);
+  }
+}
+
+function rotatingLightKilled(self: Entity, sys: EntitySystem): void {
+  sys.multicast(
+    self.origin,
+    MulticastType.Pvs,
+    ServerCommand.temp_entity,
+    TempEntity.WELDING_SPARKS,
+    30,
+    self.origin,
+    ZERO_VEC3,
+    sys.rng.irandomRange(0xe0, 0xe8),
+  );
+
+  self.effects &= ~EntityEffects.SpinningLights;
+  self.use = undefined;
+  self.think = (e) => sys.free(e);
+  sys.scheduleThink(self, sys.timeSeconds + 0.1);
+}
+
+function rotatingLightUse(self: Entity, sys: EntitySystem): void {
+  if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_START_OFF) {
+    self.spawnflags &= ~SPAWNFLAG_ROTATING_LIGHT_START_OFF;
+    self.effects |= EntityEffects.SpinningLights;
+
+    if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_ALARM) {
+      self.think = (e) => rotatingLightAlarm(e, sys);
+      sys.scheduleThink(self, sys.timeSeconds + 0.1);
+    }
+  } else {
+    self.spawnflags |= SPAWNFLAG_ROTATING_LIGHT_START_OFF;
+    self.effects &= ~EntityEffects.SpinningLights;
+  }
+}
+
+export function SP_rotating_light(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  self.movetype = MoveType.Stop;
+  self.solid = Solid.BoundingBox;
+
+  sys.setModel(self, 'models/objects/light/tris.md2');
+  self.frame = 0;
+
+  self.use = (ent) => rotatingLightUse(ent, sys);
+
+  if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_START_OFF) {
+    self.effects &= ~EntityEffects.SpinningLights;
+  } else {
+    self.effects |= EntityEffects.SpinningLights;
+  }
+
+  if (!self.speed) {
+    self.speed = 32;
+  }
+
+  if (!self.health) {
+    self.health = 10;
+  }
+  self.max_health = self.health;
+  self.die = (ent) => rotatingLightKilled(ent, sys);
+  self.takedamage = true;
+
+  if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_ALARM) {
+    self.moveinfo = {
+      ...self.moveinfo,
+      sound_start: sys.soundIndex('misc/alarm.wav'),
+    } as typeof self.moveinfo;
+  }
+
+  sys.linkentity(self);
+}
+
 export function registerLightSpawns(registry: SpawnRegistry) {
   registry.register('light', SP_light);
+  registry.register('rotating_light', SP_rotating_light);
 
   registry.register('light_mine1', (entity) => {
       entity.movetype = MoveType.None;

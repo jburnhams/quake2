@@ -13,6 +13,7 @@ import { vectoyaw } from '../ai/m_move.js';
 
 export const SPAWNFLAG_PATH_CORNER_TELEPORT = 1;
 export const SPAWNFLAG_POINT_COMBAT_HOLD = 1;
+export const SPAWNFLAG_HINT_ENDPOINT = 1;
 const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
 
 function useTargetsVia(self: Entity, target: string | undefined, activator: Entity, sys: EntitySystem): void {
@@ -97,6 +98,27 @@ export function point_combat_touch(self: Entity, other: Entity | null, sys: Enti
   }
 }
 
+/** hint_path_touch (rogue/g_rogue_newai.cpp) */
+export function hint_path_touch(self: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other || other.movetarget !== self) return;
+
+  const next = self.target ? G_PickTarget(self.target, sys) : null;
+  if (!next || (self.spawnflags & SPAWNFLAG_HINT_ENDPOINT && !self.target)) {
+    other.goalentity = other.enemy;
+    other.movetarget = null;
+    other.monsterinfo.aiflags &= ~AIFlags.HintPath;
+    return;
+  }
+
+  other.goalentity = other.movetarget = next;
+  const g = next.origin;
+  other.ideal_yaw = vectoyaw({ x: g.x - other.origin.x, y: g.y - other.origin.y, z: g.z - other.origin.z });
+
+  if (self.wait) {
+    other.nextthink = sys.timeSeconds + self.wait;
+  }
+}
+
 export function registerPathSpawns(registry: SpawnRegistry) {
   registry.register('path_corner', (entity, context) => {
     if (!entity.targetname) {
@@ -124,6 +146,25 @@ export function registerPathSpawns(registry: SpawnRegistry) {
     entity.mins = { x: -8, y: -8, z: -16 };
     entity.maxs = { x: 8, y: 8, z: 16 };
     entity.svflags = ServerFlags.NoClient;
+    sys.linkentity(entity);
+  });
+
+  registry.register('hint_path', (entity, context) => {
+    const sys = context.entities;
+    if (sys.deathmatch) {
+      context.free(entity);
+      return;
+    }
+    if (!entity.targetname && !entity.target) {
+      context.warn('hint_path: unlinked');
+      context.free(entity);
+      return;
+    }
+    entity.solid = Solid.Trigger;
+    entity.touch = (self, other) => hint_path_touch(self, other, sys);
+    entity.mins = { x: -8, y: -8, z: -8 };
+    entity.maxs = { x: 8, y: 8, z: 8 };
+    entity.svflags |= ServerFlags.NoClient;
     sys.linkentity(entity);
   });
 }

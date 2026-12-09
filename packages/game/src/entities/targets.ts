@@ -12,6 +12,8 @@ import { T_RadiusDamage } from '../combat/radius.js';
 import { EntitySystem } from './system.js';
 import { useTargetChangelevel } from '../player/intermission.js';
 import { registerTargetLaser } from './laser.js';
+import { FoundTarget } from '../ai/g_ai.js';
+import { AIFlags } from '../ai/constants.js';
 
 const ATTN_NONE = 0;
 const ATTN_NORM = 1;
@@ -411,6 +413,87 @@ function useTargetLight(self: Entity, other: Entity | null, activator: Entity | 
     }
 }
 
+
+/** use_target_steam (g_rogue_newtarg.cpp) */
+function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity | null, sys: EntitySystem): void {
+  if (!self.wait) {
+    self.wait = other ? other.wait * 1000 : 1000;
+  }
+
+  if (self.enemy) {
+    const point = {
+      x: (self.enemy.absmin.x + self.enemy.absmax.x) * 0.5,
+      y: (self.enemy.absmin.y + self.enemy.absmax.y) * 0.5,
+      z: (self.enemy.absmin.z + self.enemy.absmax.z) * 0.5,
+    };
+    self.movedir = normalizeVec3(subtractVec3(point, self.origin));
+  }
+
+  // TempEntity.STEAM wire format in @quake2ts/server: [count, pos, dir, color]
+  sys.multicast(
+    self.origin,
+    MulticastType.Pvs,
+    ServerCommand.temp_entity,
+    TempEntity.STEAM,
+    self.count & 0xff,
+    self.origin,
+    self.movedir,
+    self.sounds & 0xff,
+  );
+}
+
+function targetSteamStart(self: Entity, sys: EntitySystem, warn: (msg: string) => void): void {
+  self.use = (ent, other, activator) => useTargetSteam(ent, other ?? null, activator ?? null, sys);
+
+  if (self.target) {
+    const ent = sys.findByTargetName(self.target)[0] ?? null;
+    if (!ent) {
+      warn(`${self.classname}: target ${self.target} not found`);
+    }
+    self.enemy = ent;
+  } else {
+    self.movedir = setMovedir(self.angles);
+  }
+
+  if (!self.count) self.count = 32;
+  if (!self.style) self.style = 75;
+  if (!self.sounds) self.sounds = 8;
+  if (self.wait) self.wait *= 1000;
+
+  self.sounds &= 0xff;
+  self.count &= 0xff;
+  self.svflags = ServerFlags.NoClient;
+  sys.linkentity(self);
+}
+
+/** target_anger_use (g_rogue_newtarg.cpp) */
+function targetAngerUse(self: Entity, _other: Entity | null, _activator: Entity | null, sys: EntitySystem, warn: (msg: string) => void): void {
+  if (!self.killtarget || !self.target) return;
+  const target = sys.findByTargetName(self.killtarget)[0] ?? null;
+  if (!target) return;
+
+  // Make whatever a "good guy" so the monster will try to kill it!
+  if (!(target.svflags & ServerFlags.Monster)) {
+    target.monsterinfo.aiflags |= AIFlags.GoodGuy | AIFlags.DoNotCount;
+    target.svflags |= ServerFlags.Monster;
+    target.health = 300;
+  }
+
+  for (const t of sys.findByTargetName(self.target)) {
+    if (t === self) {
+      warn('WARNING: entity used itself.');
+    } else if (t.use) {
+      if (t.health <= 0) return;
+      t.enemy = target;
+      t.monsterinfo.aiflags |= AIFlags.TargetAnger;
+      FoundTarget(t, sys);
+    }
+    if (!self.inUse) {
+      warn('entity was removed while using targets');
+      return;
+    }
+  }
+}
 
 export function registerTargetSpawns(registry: SpawnRegistry) {
   registry.register('target_temp_entity', (entity, context) => {
@@ -876,5 +959,33 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       // if (level.is_n64) self.style += 10;
 
       context.entities.linkentity(entity);
+  });
+
+  registry.register('target_steam', (entity, context) => {
+    const sys = context.entities;
+    entity.style = Math.trunc(entity.speed);
+
+    if (entity.target) {
+      entity.think = (ent) => targetSteamStart(ent, sys, context.warn);
+      sys.scheduleThink(entity, sys.timeSeconds + 1.0);
+    } else {
+      targetSteamStart(entity, sys, context.warn);
+    }
+  });
+
+  registry.register('target_anger', (entity, context) => {
+    if (!entity.target) {
+      context.warn('target_anger without target!');
+      context.free(entity);
+      return;
+    }
+    if (!entity.killtarget) {
+      context.warn('target_anger without killtarget!');
+      context.free(entity);
+      return;
+    }
+
+    entity.use = (self, other, activator) => targetAngerUse(self, other ?? null, activator ?? null, context.entities, context.warn);
+    entity.svflags = ServerFlags.NoClient;
   });
 }
