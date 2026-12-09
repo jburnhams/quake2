@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
-import { LocalHost } from '@quake2ts/server';
+import { findRandomValidStart, formatStartPose, LocalHost } from '@quake2ts/server';
 import { BUILD_DIR, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { demoPointsFromBuffer, discoverRetailDemos, readRetailMapBytes, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
@@ -316,6 +316,91 @@ describe.skipIf(!process.env.ORACLE_DEMO_FUZZ || !existsSync(RGAME_BIN))(
               .join('\n');
             throw new Error(
               `${file} (seed=${seed} prefix=${prefixTicks} tail=${tailTicks}): ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`,
+            );
+          }
+          expect(diffs).toEqual([]);
+        },
+        120_000,
+      );
+    }
+  },
+);
+
+describe.skipIf(!process.env.ORACLE_RANDOM_START_FUZZ || !existsSync(RGAME_BIN))(
+  'rerelease C++ lockstep random-start + random-input fuzzing',
+  () => {
+    const seen = new Set<string>();
+    const maps: Array<{ game: string; map: string }> = [];
+    if (process.env.FUZZ_MAPS) {
+      for (const spec of process.env.FUZZ_MAPS.split(',').map((s) => s.trim()).filter(Boolean)) {
+        const [game, map] = spec.includes('/') ? spec.split('/', 2) : ['baseq2', spec];
+        if (game && map && !seen.has(`${game}/${map}`)) {
+          seen.add(`${game}/${map}`);
+          maps.push({ game, map });
+        }
+      }
+    } else {
+      for (const file of committedFiles) {
+        const { header } = parseRouteFile(join(DEMO_ROUTES_DIR, file));
+        if (!OFFICIAL_GAMES.has(header.game)) continue;
+        const key = `${header.game}/${header.map}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        maps.push({ game: header.game, map: header.map });
+      }
+    }
+
+    for (const { game, map } of maps) {
+      const pakPath = retailPakForMap(game, map);
+      it.skipIf(!pakPath)(
+        `random-start fuzz ${game}/${map}`,
+        () => {
+          const mapBytes = readRetailMap(game, map);
+          if (!mapBytes) throw new Error(`missing map bytes for ${game}/${map}`);
+
+          const seedEnv = process.env.FUZZ_SEED;
+          const seed =
+            seedEnv === 'random'
+              ? ((Date.now() ^ hashString(`${game}/${map}`)) >>> 0)
+              : seedEnv
+                ? (Number(seedEnv) ^ hashString(`${game}/${map}`)) >>> 0
+                : hashString(`${game}/${map}`);
+          const rand = mulberry32(seed);
+          const ticks = Number(process.env.FUZZ_TICKS ?? 200);
+
+          const mapPath = `maps/${map}.bsp`;
+          const host = new LocalHost({ readFile: (p) => (p === mapPath ? mapBytes : undefined) });
+          host.loadMap(map);
+          const pose = findRandomValidStart(host, { rand });
+          host.map.game.shutdown();
+
+          const startStr = formatStartPose(pose);
+          const cmds = generateFuzzTail(`25 0 0 ${pose.yaw.toFixed(2)} 0 0 0 0`, ticks, rand);
+          mkdirSync(BUILD_DIR, { recursive: true });
+          const routePath = join(BUILD_DIR, `random-start-${game}-${map}.txt`);
+          writeFileSync(
+            routePath,
+            `# map=${map} game=${game} seed=1 start=${startStr} god=1 hunt=0 nomonsters=0\n${cmds.join('\n')}\n`,
+            'utf8',
+          );
+
+          const opts = {
+            pakPath,
+            route: routePath,
+            god: true,
+            start: startStr,
+            tag: `randstart-${game}-${map}`,
+          };
+          const ref = runRerelease(map, ticks, opts);
+          const ts = runTsGame(map, ticks, opts);
+          const diffs = compareRuns(ref, ts, { game: true, events: true });
+          if (diffs.length > 0) {
+            const sample = diffs
+              .slice(0, 15)
+              .map((d) => `t=${d.tick} [${d.key}] ${d.row}`)
+              .join('\n');
+            throw new Error(
+              `${game}/${map} (seed=${seed} start=${startStr} ticks=${ticks}): ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`,
             );
           }
           expect(diffs).toEqual([]);

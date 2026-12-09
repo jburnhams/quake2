@@ -24,7 +24,13 @@ import {
   type Renderer,
   type WorldRenderState,
 } from '@quake2ts/engine';
-import { LocalHost } from '@quake2ts/server';
+import {
+  LocalHost,
+  applyStartPose,
+  findRandomValidStart,
+  parseStartPose,
+  type StartPose,
+} from '@quake2ts/server';
 import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
@@ -135,6 +141,8 @@ export type SessionOptions = {
   files: FileSource;
   map?: string;
   spawnpoint?: string;
+  /** Custom starting pose (`'random'`, `'x,y,z,yaw'`, or a `StartPose`). */
+  start?: 'random' | StartPose | string;
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -212,7 +220,24 @@ export class GameSession {
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
+    if (options.start === 'random') {
+      applyStartPose(host, findRandomValidStart(host));
+    } else if (typeof options.start === 'string') {
+      const parsed = parseStartPose(options.start);
+      if (parsed) applyStartPose(host, parsed);
+    } else if (options.start) {
+      applyStartPose(host, options.start);
+    }
     return new GameSession(options, gl, renderer, world, host, palette);
+  }
+
+  /** Moves the player to a new random valid floor position on the current map. */
+  randomizeStart(): StartPose {
+    const pose = findRandomValidStart(this.host);
+    applyStartPose(this.host, pose);
+    this.yaw = pose.yaw;
+    this.pitch = 0;
+    return pose;
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */

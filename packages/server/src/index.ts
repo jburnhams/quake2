@@ -8,3 +8,4 @@ export { type NetworkTransport } from './transport.js';
 export * from './server.js';
 export * from './world.js';
 export * from './localHost.js';
+export * from './spawnPicker.js';
