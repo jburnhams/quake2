@@ -2,7 +2,8 @@ import type { SpawnRegistry, SpawnFunction } from './spawn.js';
 import { MoveType, Solid, ServerFlags, Entity, EntityFlags, CollisionSurface, DeadFlag } from './entity.js';
 import { EntitySystem } from './system.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { ATTN_NORM, closestPointToBox, CollisionPlane, SoundChannel, Vec3 } from '@quake2ts/shared';
+import { ATTN_NORM, closestPointToBox, CollisionPlane, MASK_MONSTERSOLID, ServerCommand, SoundChannel, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
+import { MulticastType } from '../imports.js';
 import { AIFlags } from '../ai/constants.js';
 import { GIB_HEAD, ThrowGibs } from './monsters/support.js';
 import { EntityEffects } from './enums.js';
@@ -98,11 +99,71 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
     if (entity.spawnflags & SPAWNFLAGS_OBJECT_ANIMATED) {
         entity.effects |= EntityEffects.AnimAll;
     }
+    if (entity.spawnflags & SPAWNFLAGS_OBJECT_ANIMATED_FAST) {
+        entity.effects |= EntityEffects.AnimAllFast;
+    }
 
-    // entity.clipmask = MASK_MONSTERSOLID; // Not fully supported in TS types yet?
-    // entity.flags |= FL_NO_STANDING;
+    entity.clipmask = MASK_MONSTERSOLID;
+    entity.flags |= (1 << 29); // FL_NO_STANDING
 
     // linkentity done by system
+};
+
+/** SP_object_repair / func_object_repair (xatrix/g_xatrix_func.cpp) */
+function objectRepairFx(ent: Entity, sys: EntitySystem): void {
+    sys.scheduleThink(ent, sys.timeSeconds + ent.delay);
+    if (ent.health <= 100) {
+        ent.health += 1;
+    } else {
+        sys.multicast(
+            ent.origin,
+            MulticastType.Pvs,
+            ServerCommand.temp_entity,
+            TempEntity.WELDING_SPARKS,
+            10,
+            ent.origin,
+            ZERO_VEC3,
+            sys.rng.irandomRange(0xe0, 0xe8),
+        );
+    }
+}
+
+function objectRepairDead(ent: Entity, sys: EntitySystem): void {
+    sys.useTargets(ent, ent);
+    ent.think = (e) => objectRepairFx(e, sys);
+    sys.scheduleThink(ent, sys.timeSeconds + 0.1);
+}
+
+function objectRepairSparks(ent: Entity, sys: EntitySystem): void {
+    if (ent.health <= 0) {
+        ent.think = (e) => objectRepairDead(e, sys);
+        sys.scheduleThink(ent, sys.timeSeconds + 0.1);
+        return;
+    }
+    sys.scheduleThink(ent, sys.timeSeconds + ent.delay);
+    sys.multicast(
+        ent.origin,
+        MulticastType.Pvs,
+        ServerCommand.temp_entity,
+        TempEntity.WELDING_SPARKS,
+        10,
+        ent.origin,
+        ZERO_VEC3,
+        sys.rng.irandomRange(0xe0, 0xe8),
+    );
+}
+
+export const SP_object_repair: SpawnFunction = (ent, context) => {
+    const sys = context.entities;
+    ent.movetype = MoveType.None;
+    ent.solid = Solid.BoundingBox;
+    ent.classname = 'object_repair';
+    ent.mins = { x: -8, y: -8, z: 8 };
+    ent.maxs = { x: 8, y: 8, z: 8 };
+    ent.think = (e) => objectRepairSparks(e, sys);
+    sys.scheduleThink(ent, sys.timeSeconds + 1.0);
+    ent.health = 100;
+    if (!ent.delay) ent.delay = 1.0;
 };
 
 // ============================================================================
@@ -148,8 +209,14 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     // Simplified, full implementation in teleporter.c
   });
 
-  registry.register('misc_teleporter_dest', (entity) => {
-    // Simplified, just a destination marker
+  registry.register('misc_teleporter_dest', (entity, context) => {
+    const sys = context.entities;
+    sys.setModel(entity, 'models/objects/dmspot/tris.md2');
+    entity.skin = 0;
+    entity.solid = Solid.BoundingBox;
+    entity.mins = { x: -32, y: -32, z: -24 };
+    entity.maxs = { x: 32, y: 32, z: -16 };
+    sys.linkentity(entity);
   });
 
   // SP_misc_banner: the origin is the bottom of the banner, which waves through 16 frames at 10 Hz.
@@ -216,6 +283,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('func_object', SP_func_object);
+  registry.register('func_object_repair', SP_object_repair);
   registerMiscViper(registry);
   registerMiscViperBomb(registry);
   registerMiscViperMissile(registry);

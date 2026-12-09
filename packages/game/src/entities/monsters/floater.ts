@@ -8,6 +8,7 @@ import {
   monster_think,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
+import { AIFlags } from '../../ai/constants.js';
 import {
   DeadFlag,
   Entity,
@@ -103,15 +104,15 @@ function floater_dead(self: Entity): void {
 }
 
 // Frames
-// Stand
-const stand_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
+// Stand (FRAME_stand101..FRAME_stand152 = 144..195)
+const stand_frames: MonsterFrame[] = Array.from({ length: 52 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
-  firstframe: 0,
-  lastframe: 45,
+  firstframe: 144,
+  lastframe: 195,
   frames: stand_frames,
   endfunc: floater_stand,
 };
@@ -184,14 +185,24 @@ death_move = {
 
 
 export function SP_monster_floater(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   self.classname = 'monster_floater';
-  self.model = 'models/monsters/floater/tris.md2';
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 24 };
+  self.model = 'models/monsters/float/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/float/gibs/base.md2');
+  sys.modelIndex('models/monsters/float/gibs/gun.md2');
+  sys.modelIndex('models/monsters/float/gibs/jar.md2');
+  sys.modelIndex('models/monsters/float/gibs/piece.md2');
+  self.monsterinfo.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
+  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+
+  self.mins = { x: -24, y: -24, z: -24 };
+  self.maxs = { x: 24, y: 24, z: 48 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 200 * context.health_multiplier;
   self.max_health = self.health;
+  self.gib_health = -80;
   self.mass = 300;
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
@@ -232,9 +243,12 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   self.monsterinfo.run = floater_run;
   self.monsterinfo.attack = floater_attack;
 
-  flymonster_start(self, context.entities);
-
+  // Match C++ SP_monster_floater random stand1/stand2 draw
+  if (!(self.spawnflags & 8)) {
+    sys.rng.frandom();
+  }
   floater_stand(self);
+  flymonster_start(self, sys);
 }
 
 export function registerFloaterSpawns(registry: SpawnRegistry): void {

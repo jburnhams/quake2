@@ -59,8 +59,9 @@ const train_next = (self: Entity, context: EntitySystem) => {
 const func_train_find = (self: Entity, context: EntitySystem) => {
     const target = G_PickTarget(self.target, context);
     if (!target) return;
+    self.target = target.target;
     self.target_ent = target;
-    self.origin = { ...target.origin };
+    self.origin = subtractVec3(target.origin, self.mins);
 
     context.linkentity(self);
 }

@@ -23,6 +23,7 @@ import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs } from '../gibs.js';
 import { rangeTo, RangeCategory, infront } from '../../ai/perception.js';
 import { monster_fire_railgun } from './attack.js';
+import { ItemId } from '../../items/itemlist.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -143,15 +144,15 @@ function gladiator_dead(self: Entity): void {
   self.nextthink = -1;
 }
 
-// Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
+// Frame definitions (FRAME_stand1..FRAME_stand7 = 0..6)
+const stand_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
   firstframe: 0,
-  lastframe: 29,
+  lastframe: 6,
   frames: stand_frames,
   endfunc: gladiator_stand,
 };
@@ -232,15 +233,55 @@ death_move = {
 
 
 export function SP_monster_gladiator(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_gladiator';
+  const sys = context.entities;
+  const isGladb = self.classname === 'monster_gladb';
+  self.classname = isGladb ? 'monster_gladb' : 'monster_gladiator';
+
+  sys.soundIndex('gladiator/pain.wav');
+  sys.soundIndex('gladiator/gldpain2.wav');
+  sys.soundIndex('gladiator/glddeth2.wav');
+  sys.soundIndex('gladiator/death.wav');
+  sys.soundIndex('gladiator/melee1.wav');
+  sys.soundIndex('gladiator/melee2.wav');
+  sys.soundIndex('gladiator/melee3.wav');
+  sys.soundIndex('gladiator/gldidle1.wav');
+  sys.soundIndex('gladiator/gldsrch1.wav');
+  sys.soundIndex('gladiator/sight.wav');
+
   self.model = 'models/monsters/gladiatr/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/gladiatr/gibs/chest.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/head.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/larm.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/rarm.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/thigh.md2');
+
   self.mins = { x: -32, y: -32, z: -24 };
-  self.maxs = { x: 32, y: 32, z: 64 };
+  self.maxs = { x: 32, y: 32, z: 42 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 400 * context.health_multiplier;
+
+  if (isGladb) {
+    sys.soundIndex('weapons/plasshot.wav');
+    self.health = 250 * context.health_multiplier;
+    self.mass = 350;
+    if (!('power_armor_type' in context.keyValues)) {
+      self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SHIELD;
+    }
+    if (!('power_armor_power' in context.keyValues)) {
+      self.monsterinfo.power_armor_power = 250;
+    }
+    self.skin = 2;
+    self.style = 1;
+    self.monsterinfo.weapon_sound = sys.soundIndex('weapons/phaloop.wav');
+  } else {
+    sys.soundIndex('gladiator/railgun.wav');
+    self.health = 400 * context.health_multiplier;
+    self.mass = 400;
+    self.monsterinfo.weapon_sound = sys.soundIndex('weapons/rg_hum.wav');
+  }
   self.max_health = self.health;
-  self.mass = 400;
+  self.gib_health = -175;
   self.takedamage = true;
   self.viewheight = 40; // Gladiator viewheight
 
@@ -279,11 +320,11 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.monsterinfo.run = gladiator_run;
   self.monsterinfo.attack = gladiator_attack;
 
-  walkmonster_start(self, context.entities);
-
   gladiator_stand(self);
+  walkmonster_start(self, context.entities);
 }
 
 export function registerGladiatorSpawns(registry: SpawnRegistry): void {
   registry.register('monster_gladiator', SP_monster_gladiator);
+  registry.register('monster_gladb', SP_monster_gladiator);
 }
