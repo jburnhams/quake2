@@ -43,7 +43,7 @@ import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '.
 import type { Orbit } from '../orbit';
 import { worldFromMap, type LabWorld } from '../world';
 import { DemoAudio } from './sound';
-import { FRAME_SECONDS, readDemo, viewAt, type DemoTimeline } from './timeline';
+import { FRAME_SECONDS, effectsAt, readDemo, viewAt, type DemoTimeline } from './timeline';
 
 export const WATCH_PATH = '/watch';
 
@@ -213,17 +213,19 @@ function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCam
     held: { time: Number(moment) / 10, set: (t) => setMoment(String(Math.round(t * 10))) },
   });
   const view = React.useMemo(() => viewAt(demo, clock.time), [demo, clock.time]);
+  const effects = React.useMemo(() => effectsAt(demo, clock.time, view), [demo, clock.time, view]);
   React.useEffect(() => audio?.at(clock.time, clock.playing, view), [audio, clock.time, clock.playing, view]);
   const eyes = camera === 'eyes';
 
   const entities = React.useMemo<LabEntities>(
     () => ({
       models: demo.models,
-      sources: eyes ? view.entities : [...view.entities, ...view.player],
+      sources: eyes ? [...view.entities, ...effects.entities] : [...view.entities, ...view.player, ...effects.entities],
       modelName: demo.modelName,
-      weapon: eyes ? view.weapon : undefined,
+      // Lock the first-person weapon to the recorded player's actual eye & aim, not the viewer's free-look drag.
+      weapon: eyes && view.weapon ? { ...view.weapon, origin: view.eye, angles: view.angles } : undefined,
     }),
-    [demo, view, eyes],
+    [demo, view, effects, eyes],
   );
   const follow = React.useMemo<LabFollow>(
     () => (eyes ? { target: view.eye, yaw: view.angles.y, pitch: view.angles.x } : { target: view.origin, yaw: view.angles.y }),
@@ -258,6 +260,8 @@ function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCam
         standAt={eyes}
         follow={follow}
         entities={entities}
+        particles={effects.particles}
+        lights={effects.lights}
         lightStyles={lightStyles}
         timeSeconds={clock.time}
       />

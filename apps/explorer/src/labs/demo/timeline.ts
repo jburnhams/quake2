@@ -39,6 +39,9 @@ const CUSTOM_MODEL = 255;
  * an index of its own here, past the 256 configstring models, so modelName can tell them apart.
  */
 export const CUSTOM_WEAPON = 256;
+/** Client-precached explosion model (CL_RegisterTEntModels: models/objects/r_explode/tris.md2). */
+export const EXPLOSION_MODEL = 257;
+const EXPLOSION_MODEL_PATH = 'models/objects/r_explode/tris.md2';
 /** CL_CalcViewValues: a player state that moved more than 256 units on an axis was a teleport, drawn without a lerp. */
 const VIEW_SNAP = 256;
 /** EV_PLAYER_TELEPORT and EV_OTHER_TELEPORT: the entity is drawn where it landed, not lerped there. */
@@ -71,6 +74,11 @@ export interface DemoFrame {
   readonly player: ProtocolPlayerState;
 }
 
+/** A visual effect recorded in the demo (muzzle flash or temp entity), timed relative to frame 0. */
+export type DemoVisualEvent =
+  | { readonly kind: 'flash'; readonly time: number; readonly entity: number; readonly weapon: number; readonly monster: boolean }
+  | { readonly kind: 'tent'; readonly time: number; readonly type: number; readonly pos: Vec; readonly pos2?: Vec; readonly dir?: Vec };
+
 export interface DemoTimeline {
   readonly protocol: number;
   /** The level's name from svc_serverdata ("Installation"). */
@@ -90,6 +98,8 @@ export interface DemoTimeline {
   modelName(index: number): string | undefined;
   /** Every sound the recording starts, in time order. */
   readonly sounds: readonly DemoSound[];
+  /** Every visual effect (muzzle flash, explosion, spark, rail trail) in time order. */
+  readonly events: readonly DemoVisualEvent[];
   /** What a sound index (an entity's loop sound) names: "world/amb7.wav". */
   soundName(index: number): string | undefined;
 }
@@ -108,9 +118,21 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
   const read: FrameData[] = [];
   /** Sounds with the server frame they came with; the names are looked up once every configstring is in. */
   const heard: (Omit<DemoSound, 'time' | 'name'> & { serverFrame: number; name: string | number })[] = [];
+  const rawEvents: (
+    | { kind: 'flash'; serverFrame: number; entity: number; weapon: number; monster: boolean }
+    | { kind: 'tent'; serverFrame: number; type: number; pos: Vec; pos2?: Vec; dir?: Vec }
+  )[] = [];
   const hear = (sound: Omit<(typeof heard)[number], 'serverFrame'>) => {
     const frame = read.at(-1);
     if (frame) heard.push({ ...sound, serverFrame: frame.serverFrame });
+  };
+  const recordEvent = (
+    event:
+      | { kind: 'flash'; entity: number; weapon: number; monster: boolean }
+      | { kind: 'tent'; type: number; pos: Vec; pos2?: Vec; dir?: Vec },
+  ) => {
+    const frame = read.at(-1);
+    if (frame) rawEvents.push({ ...event, serverFrame: frame.serverFrame });
   };
   const ignore = () => {};
   const handler = new Proxy({} as NetworkMessageHandler, {
@@ -141,15 +163,24 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
             });
         case 'onMuzzleFlash':
           return (ent: number, weapon: number) => {
+            recordEvent({ kind: 'flash', entity: ent, weapon, monster: false });
             for (const s of muzzleFlashSounds(ent, weapon)) hear(s);
           };
         case 'onMuzzleFlash2':
           return (ent: number, flash: number) => {
+            recordEvent({ kind: 'flash', entity: ent, weapon: flash, monster: true });
             const sound = monsterFlashSound(flash);
             if (sound) hear({ ...sound, origin: null, entity: ent, channel: CHAN_WEAPON, volume: 1, timeofs: 0 });
           };
         case 'onTempEntity':
-          return (type: number, pos: Vec, pos2?: Vec) => {
+          return (type: number, pos: Vec, pos2?: Vec, dir?: Vec) => {
+            recordEvent({
+              kind: 'tent',
+              type,
+              pos: { ...pos },
+              ...(pos2 ? { pos2: { ...pos2 } } : {}),
+              ...(dir ? { dir: { ...dir } } : {}),
+            });
             const sound = tempEntitySound(type, pos, pos2);
             if (sound) hear(sound);
           };
@@ -178,7 +209,13 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
 
   const skin = parsePlayerSkin(strings.get(CS.playerSkins + playerNum));
   const modelName = (index: number) =>
-    index === CUSTOM_MODEL ? skin.model : index === CUSTOM_WEAPON ? skin.weapon : strings.get(CS.models + index) || undefined;
+    index === CUSTOM_MODEL
+      ? skin.model
+      : index === CUSTOM_WEAPON
+        ? skin.weapon
+        : index === EXPLOSION_MODEL
+          ? EXPLOSION_MODEL_PATH
+          : strings.get(CS.models + index) || undefined;
   const models = new Set<string>();
   for (let i = 1; i < CUSTOM_MODEL; i++) {
     const name = strings.get(CS.models + i);
@@ -186,6 +223,7 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
   }
   models.add(skin.model);
   models.add(skin.weapon);
+  models.add(EXPLOSION_MODEL_PATH);
   const lightStyles: [number, string][] = [];
   for (let i = 0; i < MAX_LIGHTSTYLES; i++) {
     const pattern = strings.get(CS.lights + i);
@@ -208,6 +246,12 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
         name: typeof name === 'string' ? name : strings.get(CS.sounds + name) ?? '',
       }))
       .filter((s) => s.name && s.time >= 0),
+    events: rawEvents
+      .map(({ serverFrame, ...rest }) => ({
+        ...rest,
+        time: (serverFrame - first) * FRAME_SECONDS,
+      }))
+      .filter((e) => e.time >= 0),
     soundName: (index) => strings.get(CS.sounds + index) || undefined,
   };
 }
@@ -393,3 +437,156 @@ export function lerpAngle(a: number, b: number, f: number): number {
   return a + d * f;
 }
 const lerpAngles = (a: Vec, b: Vec, f: number): Vec => ({ x: lerpAngle(a.x, b.x, f), y: lerpAngle(a.y, b.y, f), z: lerpAngle(a.z, b.z, f) });
+
+const EXPLOSION_TENTS = new Set([5, 6, 7, 8, 17, 18, 19, 28, 44, 45]);
+const SPARK_TENTS = new Set([0, 2, 4, 12, 13, 14, 30, 55]);
+
+export interface DemoEffectsFrame {
+  readonly entities: SceneEntitySource[];
+  readonly particles: { readonly origin: Vec; readonly colour: readonly [number, number, number, number] }[];
+  readonly lights: { readonly origin: Vec; readonly colour: Vec; readonly intensity: number }[];
+}
+
+function hash01(seed: number): number {
+  let x = (seed | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 0x100000000;
+}
+
+function forwardFromAngles(angles: Vec): Vec {
+  const pitch = (angles.x * Math.PI) / 180;
+  const yaw = (angles.y * Math.PI) / 180;
+  const cp = Math.cos(pitch);
+  return { x: cp * Math.cos(yaw), y: cp * Math.sin(yaw), z: -Math.sin(pitch) };
+}
+
+/**
+ * Deterministic visual effects (explosions, muzzle flashes, sparks, blood, rail trails and dynamic
+ * lights) active at `time`, so arbitrary seeking and scrubbing always show the exact moment's fire.
+ */
+export function effectsAt(demo: DemoTimeline, time: number, view: { frame: number; eye: Vec; angles: Vec }): DemoEffectsFrame {
+  const entities: SceneEntitySource[] = [];
+  const particles: DemoEffectsFrame['particles'] = [];
+  const lights: DemoEffectsFrame['lights'] = [];
+  const frameEntities = demo.frames[view.frame]?.entities;
+
+  for (let idx = 0; idx < demo.events.length; idx++) {
+    const ev = demo.events[idx]!;
+    const age = time - ev.time;
+    if (age < 0 || age > 0.7) continue;
+
+    if (ev.kind === 'flash') {
+      if (age > 0.14) continue;
+      let origin: Vec | null = null;
+      if (ev.entity === demo.viewer) {
+        const fwd = forwardFromAngles(view.angles);
+        origin = { x: view.eye.x + fwd.x * 26, y: view.eye.y + fwd.y * 26, z: view.eye.z + fwd.z * 26 - 4 };
+      } else {
+        const ent = frameEntities?.get(ev.entity);
+        if (ent) origin = { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + 16 };
+      }
+      if (!origin) continue;
+      const fade = 1 - age / 0.14;
+      lights.push({ origin, colour: { x: 1, y: 0.75, z: 0.3 }, intensity: 220 * fade });
+      for (let p = 0; p < 8; p++) {
+        const s = idx * 31 + p * 7;
+        const dx = (hash01(s) - 0.5) * 48;
+        const dy = (hash01(s + 1) - 0.5) * 48;
+        const dz = (hash01(s + 2) - 0.5) * 48;
+        particles.push({
+          origin: { x: origin.x + dx * age * 4, y: origin.y + dy * age * 4, z: origin.z + dz * age * 4 },
+          colour: [1, 0.78, 0.25, fade],
+        });
+      }
+      continue;
+    }
+
+    // Temp entities
+    if (EXPLOSION_TENTS.has(ev.type)) {
+      if (age > 0.6) continue;
+      const frac = age / 0.6;
+      const rawFrame = Math.min(14, age * 25);
+      const frame = Math.floor(rawFrame);
+      entities.push({
+        modelindex: EXPLOSION_MODEL,
+        origin: ev.pos,
+        angles: { x: 0, y: (idx * 73) % 360, z: 0 },
+        effects: 0,
+        skin: 0,
+        frame,
+        oldFrame: Math.max(0, frame - 1),
+        frameLerp: rawFrame - frame,
+      });
+      if (age < 0.5) {
+        lights.push({ origin: ev.pos, colour: { x: 1, y: 0.55, z: 0.15 }, intensity: 350 * (1 - age / 0.5) });
+      }
+      for (let p = 0; p < 36; p++) {
+        const s = idx * 101 + p * 13;
+        const vx = (hash01(s) - 0.5) * 320;
+        const vy = (hash01(s + 1) - 0.5) * 320;
+        const vz = (hash01(s + 2) - 0.35) * 320;
+        const alpha = Math.max(0, 1 - frac);
+        const hot = p < 20;
+        particles.push({
+          origin: {
+            x: ev.pos.x + vx * age,
+            y: ev.pos.y + vy * age,
+            z: ev.pos.z + vz * age - 120 * age * age,
+          },
+          colour: hot ? [1, 0.65 - frac * 0.45, 0.12, alpha] : [0.45, 0.42, 0.4, alpha * 0.75],
+        });
+      }
+    } else if (ev.type === 3 && ev.pos2) {
+      // TE_RAILTRAIL
+      if (age > 0.5) continue;
+      const alpha = 1 - age / 0.5;
+      const steps = 32;
+      for (let p = 0; p <= steps; p++) {
+        const k = p / steps;
+        particles.push({
+          origin: lerpVec(ev.pos, ev.pos2, k),
+          colour: [0.35, 0.75, 1, alpha],
+        });
+      }
+      if (age < 0.2) lights.push({ origin: ev.pos2, colour: { x: 0.35, y: 0.75, z: 1 }, intensity: 180 * (1 - age / 0.2) });
+    } else if (ev.type === 1) {
+      // TE_BLOOD
+      if (age > 0.35) continue;
+      const alpha = 1 - age / 0.35;
+      for (let p = 0; p < 12; p++) {
+        const s = idx * 53 + p * 11;
+        const vx = (hash01(s) - 0.5) * 140;
+        const vy = (hash01(s + 1) - 0.5) * 140;
+        const vz = (hash01(s + 2) - 0.2) * 140;
+        particles.push({
+          origin: { x: ev.pos.x + vx * age, y: ev.pos.y + vy * age, z: ev.pos.z + vz * age - 180 * age * age },
+          colour: [0.75, 0.08, 0.06, alpha],
+        });
+      }
+    } else if (SPARK_TENTS.has(ev.type)) {
+      if (age > 0.3) continue;
+      const alpha = 1 - age / 0.3;
+      const isBlue = ev.type === 13 || ev.type === 30;
+      for (let p = 0; p < 14; p++) {
+        const s = idx * 67 + p * 17;
+        const vx = (hash01(s) - 0.5) * 180;
+        const vy = (hash01(s + 1) - 0.5) * 180;
+        const vz = (hash01(s + 2) - 0.2) * 180;
+        particles.push({
+          origin: { x: ev.pos.x + vx * age, y: ev.pos.y + vy * age, z: ev.pos.z + vz * age - 200 * age * age },
+          colour: isBlue ? [0.4, 0.8, 1, alpha] : [1, 0.78, 0.25, alpha],
+        });
+      }
+      if (age < 0.12) {
+        lights.push({
+          origin: ev.pos,
+          colour: isBlue ? { x: 0.4, y: 0.8, z: 1 } : { x: 1, y: 0.75, z: 0.25 },
+          intensity: 140 * (1 - age / 0.12),
+        });
+      }
+    }
+  }
+
+  return { entities, particles, lights };
+}

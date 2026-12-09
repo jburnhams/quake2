@@ -58,13 +58,16 @@ export interface LabEntities {
   readonly sources: readonly SceneEntitySource[];
   /** What a modelindex names ("*3", "models/monsters/soldier/tris.md2"). */
   readonly modelName: (index: number) => string | undefined;
-  /** The first-person weapon, drawn at the camera. */
+  /** The first-person weapon, drawn at its world origin/angles (or the camera when omitted). */
   readonly weapon?: {
     readonly model: string;
     readonly frame: number;
     readonly oldFrame?: number;
     readonly frameLerp?: number;
-    /** Added to the camera's position and angles, as CL_AddViewWeapon adds gun_offset and gun_angles to the view's. */
+    /** World position and angles of the player holding the weapon (keeps the gun locked to their aim when the viewer looks round). */
+    readonly origin?: Vec;
+    readonly angles?: Vec;
+    /** Added to the position and angles, as CL_AddViewWeapon adds gun_offset and gun_angles to the view's. */
     readonly offset?: Vec;
     readonly angleOffset?: Vec;
   };
@@ -293,14 +296,14 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
       ? viewWeaponEntity({
           ...entities.weapon,
           origin: {
-            x: camera.position[0] + (entities.weapon.offset?.x ?? 0),
-            y: camera.position[1] + (entities.weapon.offset?.y ?? 0),
-            z: camera.position[2] + (entities.weapon.offset?.z ?? 0),
+            x: (entities.weapon.origin?.x ?? camera.position[0]) + (entities.weapon.offset?.x ?? 0),
+            y: (entities.weapon.origin?.y ?? camera.position[1]) + (entities.weapon.offset?.y ?? 0),
+            z: (entities.weapon.origin?.z ?? camera.position[2]) + (entities.weapon.offset?.z ?? 0),
           },
           angles: {
-            x: camera.angles[0] + (entities.weapon.angleOffset?.x ?? 0),
-            y: camera.angles[1] + (entities.weapon.angleOffset?.y ?? 0),
-            z: camera.angles[2] + (entities.weapon.angleOffset?.z ?? 0),
+            x: (entities.weapon.angles?.x ?? camera.angles[0]) + (entities.weapon.angleOffset?.x ?? 0),
+            y: (entities.weapon.angles?.y ?? camera.angles[1]) + (entities.weapon.angleOffset?.y ?? 0),
+            z: (entities.weapon.angles?.z ?? camera.angles[2]) + (entities.weapon.angleOffset?.z ?? 0),
           },
           models,
         })
