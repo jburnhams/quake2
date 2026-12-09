@@ -88,7 +88,8 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       for (const k of known) if (!keys.includes(k)) gone.push(`${name}: ${k}`);
     }
     if (process.env.FUZZ_UPDATE) {
-      writeFileSync(BASELINE, `${JSON.stringify(found, null, 1)}\n`);
+      // with FUZZ_ONLY only those cases were replayed: keep the rest of the baseline
+      writeFileSync(BASELINE, `${JSON.stringify(process.env.FUZZ_ONLY ? { ...baseline, ...found } : found, null, 1)}\n`);
       return;
     }
     if (gone.length) {

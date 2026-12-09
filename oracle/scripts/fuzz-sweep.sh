@@ -16,5 +16,7 @@ for ((w = 0; w < WORKERS; w++)); do
     npx vitest run -c oracle/vitest.config.ts oracle/tests/fuzz.oracle.test.ts -t fresh >"$OUT/w$w.log" 2>&1 &
   pids+=($!)
 done
-for p in "${pids[@]}"; do wait "$p" || echo "worker $p failed (see $OUT/w*.log)"; done
+failed=0
+for p in "${pids[@]}"; do wait "$p" || { echo "worker $p failed (see $OUT/w*.log)" >&2; failed=1; }; done
 node oracle/scripts/fuzz-sweep-report.mjs "$OUT" | tee "$OUT/report.md"
+exit $failed

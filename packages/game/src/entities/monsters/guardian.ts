@@ -389,9 +389,9 @@ function guardian_fire_update(laser: Entity, context: EntitySystem): void {
     const ry = context.rng.frandom();
     const rz = context.rng.frandom();
     target = {
-      x: Math.fround(target.x + Math.fround(rx * self.enemy.size.x)),
-      y: Math.fround(target.y + Math.fround(ry * self.enemy.size.y)),
-      z: Math.fround(target.z + Math.fround(rz * self.enemy.size.z)),
+      x: Math.fround(target.x + Math.fround(rx * Math.fround(self.enemy.size.x))),
+      y: Math.fround(target.y + Math.fround(ry * Math.fround(self.enemy.size.y))),
+      z: Math.fround(target.z + Math.fround(rz * Math.fround(self.enemy.size.z))),
     };
 
     const dir = fnormalized(fsub(target, start));

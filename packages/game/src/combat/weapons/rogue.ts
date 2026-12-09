@@ -98,7 +98,7 @@ export function fireIonRipper(game: GameExports, player: Entity, inventory: Play
     // Spread: tempang[YAW] += crandom();
     // We need to calculate start and forward here.
     const tempAng = { ...player.angles };
-    tempAng.y += game.random.crandom();
+    tempAng.y = Math.fround(tempAng.y + game.random.crandom()); // a vec3_t of floats
 
     const { forward } = fAngleVectors(tempAng);
     const { right, up } = fAngleVectors(player.angles); // Only yaw affected? No, P_ProjectSource uses full angles.

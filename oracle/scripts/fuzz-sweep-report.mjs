@@ -57,6 +57,6 @@ for (const [fam, rs] of [...roots.entries()].sort((a, b) => b[1].length - a[1].l
 }
 lines.push('## Every family (seeds hit, how many seeds it is the root of, earliest tick)', '', '| family | seeds | root in | earliest tick |', '|---|---|---|---|');
 const sorted = [...groups.entries()].sort((a, b) => (rootFam.get(b[0]) ?? 0) - (rootFam.get(a[0]) ?? 0) || new Set(b[1].rows.map((r) => r.seed)).size - new Set(a[1].rows.map((r) => r.seed)).size);
-for (const [fam, g] of sorted.slice(0, 40)) lines.push(`| \`${fam}\` | ${new Set(g.rows.map((r) => r.seed)).size} | ${rootFam.get(fam) ?? 0} | ${Math.min(...g.rows.map((r) => r.tick))} |`);
+for (const [fam, g] of sorted.slice(0, 40)) lines.push(`| \`${fam}\` | ${new Set(g.rows.map((r) => r.seed)).size} | ${rootFam.get(fam) ?? 0} | ${g.rows.reduce((m, r) => Math.min(m, r.tick), Infinity)} |`);
 if (sorted.length > 40) lines.push(`| … ${sorted.length - 40} more families | | | |`);
 console.log(lines.join('\n'));
