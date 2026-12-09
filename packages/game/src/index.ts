@@ -20,7 +20,7 @@ export { walkmonster_start, flymonster_start, swimmonster_start } from './ai/mon
 export { monster_fire_blaster, monster_fire_bullet, monster_fire_rocket, monster_fire_railgun, monster_fire_hit } from './entities/monsters/attack.js';
 export { throwGibs } from './entities/gibs.js';
 export { T_Damage, type Damageable } from './combat/damage.js';
-export { T_RadiusDamage } from './combat/radius.js';
+export { T_RadiusDamage as T_EntityRadiusDamage } from './combat/radius.js';
 export { DamageFlags } from './combat/damageFlags.js';
 export { DamageMod } from './combat/damageMods.js';
 export { FoundTarget } from './ai/g_ai.js';

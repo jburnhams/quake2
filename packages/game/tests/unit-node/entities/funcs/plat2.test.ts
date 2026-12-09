@@ -54,8 +54,9 @@ describe('func_plat2', () => {
 
     expect(ent.accel).toBe(5);
     expect(ent.decel).toBe(5);
-    expect(ent.wait).toBe(3);
-    expect(ent.lip).toBe(8);
+    // In C++ rerelease SP_func_plat2 (g_rogue_func.cpp), wait and lip are left at 0 by default
+    expect(ent.wait).toBe(0);
+    expect(ent.lip).toBe(0);
   });
 
   it('should create an internal trigger', () => {
@@ -104,7 +105,7 @@ describe('func_plat2', () => {
     expect(ent.moveinfo?.state).toBe(1);
 
     // Check origin is at pos2 (bottom)
-    // pos1 = 100. pos2 = 100 - (32 - 8) = 76.
-    expect(ent.origin.z).toBeCloseTo(76);
+    // pos1 = 100. pos2 = 100 - (32 - 0) = 68 (lip defaults to 0 in SP_func_plat2).
+    expect(ent.origin.z).toBeCloseTo(68);
   });
 });

@@ -19,6 +19,7 @@ import {
   MonsterFrame,
   MonsterMove,
   MoveType,
+  ServerFlags,
   Solid,
   EntityFlags,
 } from '../entity.js';
@@ -101,7 +102,7 @@ function fixbot_FindDeadMonster(self: Entity, context: EntitySystem): Entity | n
 
     for (const ent of candidates) {
         if (ent === self) continue;
-        if (!(ent.monsterinfo)) continue; // Must be monster
+        if (!(ent.svflags & ServerFlags.Monster)) continue; // Must be monster
         if (ent.monsterinfo.aiflags & AIFlags.GoodGuy) continue;
         // if (ent.monsterinfo.badMedic...) continue;
         // Check if already has healer?

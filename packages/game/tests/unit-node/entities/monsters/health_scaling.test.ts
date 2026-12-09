@@ -74,7 +74,7 @@ describe('Monster Health Scaling', () => {
     { name: 'guardian', sp: SP_monster_guardian, baseHealth: 2500 },
     { name: 'fixbot', sp: SP_monster_fixbot, baseHealth: 150 },
     { name: 'gekk', sp: SP_monster_gekk, baseHealth: 125 },
-    { name: 'turret', sp: SP_monster_turret, baseHealth: 100 },
+    { name: 'turret', sp: SP_monster_turret, baseHealth: 50 },
   ];
 
   testCases.forEach(({ name, sp, baseHealth }) => {

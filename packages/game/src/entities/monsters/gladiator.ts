@@ -9,6 +9,7 @@ import {
   monster_think,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
+import { monster_footstep } from './support.js';
 import {
   DeadFlag,
   Entity,
@@ -157,28 +158,48 @@ stand_move = {
   endfunc: gladiator_stand,
 };
 
-const walk_frames: MonsterFrame[] = Array.from({ length: 40 }, () => ({
-  ai: monster_ai_walk,
-  dist: 3,
-}));
+// FRAME_walk1..FRAME_walk16 = 7..22
+const walk_frames: MonsterFrame[] = [
+  { ai: monster_ai_walk, dist: 15 },
+  { ai: monster_ai_walk, dist: 7 },
+  { ai: monster_ai_walk, dist: 6 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 0 },
+  { ai: monster_ai_walk, dist: 2 },
+  { ai: monster_ai_walk, dist: 8 },
+  { ai: monster_ai_walk, dist: 12 },
+  { ai: monster_ai_walk, dist: 8 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 2 },
+  { ai: monster_ai_walk, dist: 1 },
+  { ai: monster_ai_walk, dist: 8 },
+];
 
 walk_move = {
-  firstframe: 30,
-  lastframe: 69,
+  firstframe: 7,
+  lastframe: 22,
   frames: walk_frames,
-  endfunc: gladiator_walk,
+  endfunc: null,
 };
 
-const run_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({
-  ai: monster_ai_run,
-  dist: 12,
-}));
+// FRAME_run1..FRAME_run6 = 23..28
+const run_frames: MonsterFrame[] = [
+  { ai: monster_ai_run, dist: 23 },
+  { ai: monster_ai_run, dist: 14 },
+  { ai: monster_ai_run, dist: 14, think: monster_footstep },
+  { ai: monster_ai_run, dist: 21 },
+  { ai: monster_ai_run, dist: 12 },
+  { ai: monster_ai_run, dist: 13, think: monster_footstep },
+];
 
 run_move = {
-  firstframe: 70,
-  lastframe: 89,
+  firstframe: 23,
+  lastframe: 28,
   frames: run_frames,
-  endfunc: gladiator_run,
+  endfunc: null,
 };
 
 const attack_melee_frames: MonsterFrame[] = Array.from({ length: 10 }, (_, i) => ({
@@ -319,6 +340,15 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.monsterinfo.walk = gladiator_walk;
   self.monsterinfo.run = gladiator_run;
   self.monsterinfo.attack = gladiator_attack;
+  self.monsterinfo.idle = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldidle1.wav', 1, 2, 0);
+  };
+  self.monsterinfo.sight = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/sight.wav', 1, 1, 0);
+  };
+  self.monsterinfo.search = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldsrch1.wav', 1, 1, 0);
+  };
 
   gladiator_stand(self);
   walkmonster_start(self, context.entities);
