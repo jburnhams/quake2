@@ -82,6 +82,17 @@ const randomTime = (sys: EntitySystem, min: number, max: number) => sys.rng.rand
 /** active_players(): the in-use client entities. */
 function activePlayers(sys: EntitySystem): Entity[] {
   const players: Entity[] = [];
+  const maxClients = sys.maxClients;
+  if (maxClients > 0) {
+    // Client entities always occupy reserved slots 1..maxClients; avoid scanning all map edicts.
+    for (let i = 1; i <= maxClients; i++) {
+      const e = sys.getByIndex(i);
+      if (e && e.inUse && !e.freePending && e.client && (e.svflags & ServerFlags.Player)) {
+        players.push(e);
+      }
+    }
+    return players;
+  }
   sys.forEachEntity((e) => {
     if (e.inUse && e.client && e.svflags & ServerFlags.Player) players.push(e);
   });

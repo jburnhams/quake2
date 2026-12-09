@@ -71,6 +71,23 @@ export class EntityPool implements Iterable<Entity> {
     return this.entities[index];
   }
 
+  /** Number of reserved client slots (edicts 1..maxClients). */
+  get maxClients(): number {
+    return this.reservedSlots;
+  }
+
+  /** Iterates every in-use entity in index order without allocating an iterator object. */
+  forEach(callback: (entity: Entity) => void): void {
+    const entities = this.entities;
+    const count = this.numEdicts;
+    for (let i = 0; i < count; i += 1) {
+      const entity = entities[i];
+      if (entity.inUse) {
+        callback(entity);
+      }
+    }
+  }
+
   [Symbol.iterator](): Iterator<Entity> {
     let i = 0;
     return {
