@@ -278,8 +278,8 @@ function weldstate(self: Entity): void {
 const frames_stand: MonsterFrame[] = Array(19).fill({ ai: monster_ai_move, dist: 0 });
 frames_stand[18] = { ai: monster_ai_move, dist: 0, think: fixbot_search }; // Add search to idle
 fixbot_move_stand = {
-    firstframe: 58, // FRAME_ambient_01
-    lastframe: 76,
+    firstframe: 121, // FRAME_ambient_01
+    lastframe: 139,
     frames: frames_stand,
     endfunc: null
 };
@@ -397,8 +397,16 @@ fixbot_move_paina = {
 
 
 export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
+    const sys = context.entities;
     self.classname = 'monster_fixbot';
+    sys.soundIndex('flyer/flypain1.wav');
+    sys.soundIndex('flyer/flydeth1.wav');
+    sys.soundIndex('misc/welder1.wav');
+    sys.soundIndex('misc/welder2.wav');
+    sys.soundIndex('misc/welder3.wav');
+
     self.model = 'models/monsters/fixbot/tris.md2';
+    sys.setModel(self, self.model);
     self.mins = { x: -32, y: -32, z: -24 };
     self.maxs = { x: 32, y: 32, z: 24 };
     self.movetype = MoveType.Step; // But flies
@@ -407,28 +415,21 @@ export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
     self.max_health = self.health;
     self.mass = 150;
 
-    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, context.entities);
-    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, context.entities);
+    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, sys);
+    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys);
 
     self.monsterinfo.stand = fixbot_stand;
     self.monsterinfo.walk = fixbot_walk;
     self.monsterinfo.run = fixbot_run;
     self.monsterinfo.attack = fixbot_start_attack;
-    // self.monsterinfo.search = (s) => fixbot_search(s, context.entities);
-    // Not standard property, but we can hook it or use idle?
-    // C code has monsterinfo.search = gekk_search; Wait, fixbot_search.
-    // I should check if `search` is on MonsterInfo interface.
-    // If not, I added it to `frames_stand`.
 
-    context.entities.linkentity(self);
+    sys.linkentity(self);
 
     self.monsterinfo.current_move = fixbot_move_stand;
+    self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 
-    // Flight handling
-    // flymonster_start(self);
-    // Mimic flymonster_start
-    flymonster_start(self, context.entities);
-    self.flags |= EntityFlags.Fly; // Not strictly FL_FLY but used for floating
+    flymonster_start(self, sys);
+    self.flags |= EntityFlags.Fly;
 }
 
 export function registerFixbotSpawns(registry: SpawnRegistry): void {
