@@ -17,7 +17,7 @@ import {
 } from '../../ai/index.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { M_ShouldReactToPain, monster_done_dodge } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash } from './support.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
@@ -168,6 +168,7 @@ function chick_rocket(self: Entity, context: EntitySystem): void {
     } else {
       monster_fire_rocket(self, start, fireDir, 50, rocketSpeed, MZ2.CHICK_ROCKET_1, context);
     }
+    monster_muzzleflash(self, start, MZ2.CHICK_ROCKET_1, context);
   };
 
   if (blindfire) {
@@ -396,8 +397,8 @@ function chick_pain(self: Entity, other: Entity | null, kick: number, damage: nu
     return;
   }
 
-  // Clear blindfire
-  self.monsterinfo.blindfire = false;
+  // Clear blindfire manual steering (keep monsterinfo.blindfire capability intact)
+  self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
 
   if (damage <= 10) self.monsterinfo.current_move = pain1_move;
   else if (damage <= 25) self.monsterinfo.current_move = pain2_move;
