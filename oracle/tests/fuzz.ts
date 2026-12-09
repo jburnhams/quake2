@@ -22,6 +22,7 @@ import { displayDifferences } from './display';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 import { prng, type Rng } from './prng';
 import { routeCommand, routeCommands } from './route';
+import { attractLoop, followDemo } from './demoroute';
 import { runRerelease, runTsGame, TsGame, type Run, type RunOptions } from './rgame';
 
 export interface FuzzCase {
@@ -43,6 +44,8 @@ export interface GenerateOptions {
   ticks?: number;
   /** Send client commands (weapnext, use, give...). */
   commands?: boolean;
+  /** A case on demo2 that follows the attract loop's player (demoroute.ts) between random behaviours. */
+  demo?: boolean;
 }
 
 export { prng };
@@ -83,7 +86,7 @@ const CLIENT_COMMANDS = [
   'drop shells', 'putaway', 'kill',
 ];
 
-type Behaviour = 'wander' | 'fight' | 'seek' | 'hurt' | 'command' | 'idle';
+type Behaviour = 'wander' | 'fight' | 'seek' | 'hurt' | 'command' | 'idle' | 'demo';
 
 /** Whether the player can see `to` (a shot from its eyes reaches it). */
 function visible(game: TsGame, from: Vec3, to: Entity): boolean {
@@ -129,14 +132,18 @@ function line(cmd: { buttons: number; pitch: number; yaw: number; forward: numbe
 export function generateCase(seed: number, opts: GenerateOptions = {}): FuzzCase {
   const rng = prng(seed);
   const picked = rng.pick(opts.maps ?? FUZZ_MAPS);
-  const map = picked === 'rand' ? `rand-${seed}` : picked;
+  const loop = opts.demo ? attractLoop() : undefined;
+  const map = loop ? 'demo2' : picked === 'rand' ? `rand-${seed}` : picked;
   const ticks = opts.ticks ?? 600;
   const hunt = rng.chance(0.25);
   const god = hunt || rng.chance(0.15);
   const nomonsters = !hunt && rng.chance(0.15);
   const base: RunOptions = { hunt, god, nomonsters };
   let start: string | undefined;
-  if (rng.chance(0.6)) {
+  if (loop) {
+    const p = loop[0]!;
+    start = `${Math.round(p.origin.x)},${Math.round(p.origin.y)},${Math.round(p.origin.z)},${Math.round(p.yaw)}`;
+  } else if (rng.chance(0.6)) {
     const spots = startSpots(new TsGame(map, base));
     if (spots.length) start = rng.pick(spots);
   }
@@ -156,11 +163,11 @@ export function generateCase(seed: number, opts: GenerateOptions = {}): FuzzCase
     if (left-- <= 0) {
       const hurt = (player.health ?? 0) < (player.max_health || 100);
       const weights: [Behaviour, number][] = [
-        ['wander', 3], ['fight', 3], ['seek', hurt ? 6 : 3], ['hurt', god ? 0 : 1.5], ['command', opts.commands ? 1.5 : 0], ['idle', 0.5],
+        ['wander', loop ? 1 : 3], ['fight', 3], ['seek', hurt ? 6 : 3], ['hurt', god ? 0 : 1.5], ['command', opts.commands ? 1.5 : 0], ['idle', loop ? 0 : 0.5], ['demo', loop ? 10 : 0],
       ];
       let r = rng.next() * weights.reduce((s, [, w]) => s + w, 0);
       behaviour = weights.find(([, w]) => (r -= w) < 0)?.[0] ?? 'wander';
-      left = rng.int(10, 120);
+      left = behaviour === 'demo' ? rng.int(100, 500) : rng.int(10, 120);
       target = undefined;
       if (behaviour === 'wander') {
         wander = { forward: rng.pick([400, 400, 200, 0, -200]), side: rng.pick([0, 0, 200, -200, 400, -400]), turn: (rng.next() - 0.5) * 12, jump: rng.chance(0.3) ? 0.08 : 0, crouch: rng.chance(0.2) ? 0.5 : 0 };
@@ -184,7 +191,14 @@ export function generateCase(seed: number, opts: GenerateOptions = {}): FuzzCase
     let forward = 0;
     let side = 0;
     let buttons = 0;
-    if (behaviour === 'wander') {
+    if (behaviour === 'demo' && loop) {
+      const c = followDemo(loop, t * 0.025, player.origin, !!player.groundentity);
+      forward = c.forward;
+      side = c.side;
+      buttons |= c.buttons;
+      view = { pitch: c.pitch, yaw: c.yaw };
+      if (rng.chance(0.04)) buttons |= 1;
+    } else if (behaviour === 'wander') {
       view.yaw += wander.turn;
       forward = wander.forward;
       side = wander.side;

@@ -223,6 +223,20 @@ export const pakFor = (map: string) => (map === 'demo1' || !existsSync(FULL_PAK_
 
 const suffix = (opts: RunOptions) => opts.tag ? `-${opts.tag}` : `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.hunt ? '-hunt' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}`;
 
+/** A file of one JSON value a line, read line by line (a long demo run is bigger than a string can be). */
+function readJsonLines(file: string): any[] {
+  const buf = readFileSync(file);
+  const out: any[] = [];
+  let start = 0;
+  while (start < buf.length) {
+    let end = buf.indexOf(10, start);
+    if (end < 0) end = buf.length;
+    if (end > start) out.push(JSON.parse(buf.toString('utf8', start, end)));
+    start = end + 1;
+  }
+  return out;
+}
+
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
@@ -230,7 +244,7 @@ export function runRerelease(map: string, ticks: number, opts: RunOptions = {}):
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
   const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
-  const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const lines = readJsonLines(out);
   // the configstrings once the player has begun, and the indexes precached during the run (the
   // host dumps them again at the end; an index, once given, never changes)
   const css = lines.filter((j) => j.t === 'cs').map((j) => j.cs as Record<string, string>);
