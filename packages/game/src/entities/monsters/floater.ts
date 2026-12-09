@@ -8,6 +8,7 @@ import {
   monster_think,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
+import { AIFlags } from '../../ai/constants.js';
 import {
   DeadFlag,
   Entity,
@@ -48,14 +49,22 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 
 // Forward declarations
 let stand_move: MonsterMove;
+let stand2_move: MonsterMove;
+let disguise_move: MonsterMove;
 let walk_move: MonsterMove;
 let run_move: MonsterMove;
 let attack_move: MonsterMove;
 let pain_move: MonsterMove;
 let death_move: MonsterMove;
 
-function floater_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
+function floater_stand(self: Entity, context?: any): void {
+  if (self.monsterinfo.current_move === disguise_move) {
+    self.monsterinfo.current_move = disguise_move;
+  } else if (context?.rng ? context.rng.frandom() <= 0.5 : true) {
+    self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = stand2_move;
+  }
 }
 
 function floater_walk(self: Entity): void {
@@ -103,17 +112,40 @@ function floater_dead(self: Entity): void {
 }
 
 // Frames
-// Stand
-const stand_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
+// Stand (FRAME_stand101..FRAME_stand152 = 144..195, FRAME_stand201..FRAME_stand252 = 196..247)
+const stand_frames: MonsterFrame[] = Array.from({ length: 52 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
-  firstframe: 0,
-  lastframe: 45,
+  firstframe: 144,
+  lastframe: 195,
   frames: stand_frames,
-  endfunc: floater_stand,
+  endfunc: null,
+};
+
+const stand2_frames: MonsterFrame[] = Array.from({ length: 52 }, () => ({
+  ai: monster_ai_stand,
+  dist: 0,
+}));
+
+stand2_move = {
+  firstframe: 196,
+  lastframe: 247,
+  frames: stand2_frames,
+  endfunc: null,
+};
+
+const disguise_frames: MonsterFrame[] = [
+  { ai: monster_ai_stand, dist: 0 },
+];
+
+disguise_move = {
+  firstframe: 0,
+  lastframe: 0,
+  frames: disguise_frames,
+  endfunc: null,
 };
 
 // Walk
@@ -184,14 +216,40 @@ death_move = {
 
 
 export function SP_monster_floater(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   self.classname = 'monster_floater';
-  self.model = 'models/monsters/floater/tris.md2';
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 24 };
+
+  sys.soundIndex('floater/fltatck2.wav');
+  sys.soundIndex('floater/fltatck3.wav');
+  sys.soundIndex('floater/fltdeth1.wav');
+  sys.soundIndex('floater/fltidle1.wav');
+  sys.soundIndex('floater/fltpain1.wav');
+  sys.soundIndex('floater/fltpain2.wav');
+  sys.soundIndex('floater/fltsght1.wav');
+  sys.soundIndex('floater/fltatck1.wav');
+
+  self.monsterinfo.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
+  self.monsterinfo.fly_thrusters = false;
+  self.monsterinfo.fly_acceleration = 10;
+  self.monsterinfo.fly_speed = 100;
+  self.monsterinfo.fly_min_distance = 20;
+  self.monsterinfo.fly_max_distance = 200;
+  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+
+  self.model = 'models/monsters/float/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/float/gibs/base.md2');
+  sys.modelIndex('models/monsters/float/gibs/gun.md2');
+  sys.modelIndex('models/monsters/float/gibs/jar.md2');
+  sys.modelIndex('models/monsters/float/gibs/piece.md2');
+
+  self.mins = { x: -24, y: -24, z: -24 };
+  self.maxs = { x: 24, y: 24, z: 48 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 200 * context.health_multiplier;
   self.max_health = self.health;
+  self.gib_health = -80;
   self.mass = 300;
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
@@ -227,14 +285,26 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
     floater_die(self);
   };
 
-  self.monsterinfo.stand = floater_stand;
+  self.monsterinfo.stand = (ent) => floater_stand(ent, sys);
   self.monsterinfo.walk = floater_walk;
   self.monsterinfo.run = floater_run;
   self.monsterinfo.attack = floater_attack;
+  self.monsterinfo.sight = (ent) => {
+    sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);
+  };
+  self.monsterinfo.idle = (ent) => {
+    sys.sound?.(ent, 2, 'floater/fltidle1.wav', 1, 2, 0);
+  };
 
-  flymonster_start(self, context.entities);
-
-  floater_stand(self);
+  // Match C++ SP_monster_floater initial stand animation
+  if (self.spawnflags & 8) {
+    self.monsterinfo.current_move = disguise_move;
+  } else if (sys.rng.frandom() <= 0.5) {
+    self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = stand2_move;
+  }
+  flymonster_start(self, sys);
 }
 
 export function registerFloaterSpawns(registry: SpawnRegistry): void {

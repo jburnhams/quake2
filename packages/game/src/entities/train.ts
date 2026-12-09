@@ -191,7 +191,7 @@ function trainResume(self: Entity, sys: EntitySystem): void {
 }
 
 /** func_train_find */
-function funcTrainFind(self: Entity, sys: EntitySystem): void {
+export function funcTrainFind(self: Entity, sys: EntitySystem): void {
   if (!self.target) return; // train_find: no target
   const corner = G_PickTarget(self.target, sys);
   if (!corner) return; // train_find: target not found
@@ -210,7 +210,7 @@ function funcTrainFind(self: Entity, sys: EntitySystem): void {
 }
 
 /** train_use */
-function trainUse(self: Entity, activator: Entity | null, sys: EntitySystem): void {
+export function trainUse(self: Entity, activator: Entity | null, sys: EntitySystem): void {
   self.activator = activator;
   if (self.spawnflags & SPAWNFLAG_TRAIN_START_ON) {
     if (!(self.spawnflags & SPAWNFLAG_TRAIN_TOGGLE)) return;

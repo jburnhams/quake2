@@ -597,14 +597,14 @@ function medic_dead(self: Entity): void {
 
 
 // Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
+const stand_frames: MonsterFrame[] = Array.from({ length: 90 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
-  firstframe: 0,
-  lastframe: 29,
+  firstframe: 12,
+  lastframe: 101,
   frames: stand_frames,
   endfunc: medic_stand,
 };
@@ -716,15 +716,33 @@ death_move = {
 
 
 export function SP_monster_medic(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_medic';
+  const sys = context.entities;
+  const isCommander = self.classname === 'monster_medic_commander';
+  self.classname = isCommander ? 'monster_medic_commander' : 'monster_medic';
   self.model = 'models/monsters/medic/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/medic/gibs/chest.md2');
+  sys.modelIndex('models/monsters/medic/gibs/gun.md2');
+  sys.modelIndex('models/monsters/medic/gibs/head.md2');
+  sys.modelIndex('models/monsters/medic/gibs/hook.md2');
+  sys.modelIndex('models/monsters/medic/gibs/leg.md2');
+
   self.mins = { x: -24, y: -24, z: -24 };
   self.maxs = { x: 24, y: 24, z: 32 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 300 * context.health_multiplier;
+  if (isCommander) {
+    self.health = 600 * context.health_multiplier;
+    self.gib_health = -130;
+    self.mass = 600;
+    self.yaw_speed = 40;
+    sys.modelIndex('models/items/spawngro3/tris.md2');
+  } else {
+    self.health = 300 * context.health_multiplier;
+    self.gib_health = -130;
+    self.mass = 400;
+  }
   self.max_health = self.health;
-  self.mass = 400;
   self.takedamage = true;
 
   self.pain = (self, other, kick, damage) => {
@@ -757,22 +775,54 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   self.monsterinfo.stand = medic_stand;
   self.monsterinfo.walk = medic_walk;
   self.monsterinfo.run = medic_run;
-  self.monsterinfo.attack = (ent) => medic_attack(ent, context.entities);
-
-  walkmonster_start(self, context.entities);
+  self.monsterinfo.attack = (ent) => medic_attack(ent, sys);
+  self.monsterinfo.idle = (ent) => {
+    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
+  };
+  self.monsterinfo.sight = (ent) => {
+    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsght.wav' : 'medic/medsght1.wav', 1, 1, 0);
+  };
+  self.monsterinfo.search = (ent) => {
+    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 1, 0);
+  };
 
   medic_stand(self);
+  walkmonster_start(self, sys);
+  self.monsterinfo.aiflags |= AiFlags.IgnoreShots;
+
+  if (isCommander) {
+    self.skin = 2;
+    sys.soundIndex('medic_commander/medidle.wav');
+    sys.soundIndex('medic_commander/medpain1.wav');
+    sys.soundIndex('medic_commander/medpain2.wav');
+    sys.soundIndex('medic_commander/meddeth.wav');
+    sys.soundIndex('medic_commander/medsght.wav');
+    sys.soundIndex('medic_commander/medsrch.wav');
+    sys.soundIndex('medic_commander/medatck2c.wav');
+    sys.soundIndex('medic_commander/medatck3a.wav');
+    sys.soundIndex('medic_commander/medatck4a.wav');
+    sys.soundIndex('medic_commander/medatck5a.wav');
+    sys.soundIndex('medic_commander/monsterspawn1.wav');
+    sys.soundIndex('tank/tnkatck3.wav');
+  } else {
+    sys.soundIndex('medic/idle.wav');
+    sys.soundIndex('medic/medpain1.wav');
+    sys.soundIndex('medic/medpain2.wav');
+    sys.soundIndex('medic/meddeth1.wav');
+    sys.soundIndex('medic/medsght1.wav');
+    sys.soundIndex('medic/medsrch1.wav');
+    sys.soundIndex('medic/medatck2.wav');
+    sys.soundIndex('medic/medatck3.wav');
+    sys.soundIndex('medic/medatck4.wav');
+    sys.soundIndex('medic/medatck5.wav');
+    sys.soundIndex('medic/medatck1.wav');
+    self.skin = 0;
+  }
 }
 
 export function SP_monster_medic_commander(self: Entity, context: SpawnContext): void {
-    SP_monster_medic(self, context);
     self.classname = 'monster_medic_commander';
-    self.health = 600 * context.health_multiplier;
-    self.max_health = self.health;
-    self.skin = 1; // Commander skin
-
-    // Commander doesn't heal, it spawns.
-    // Logic is handled in medic_attack and medic_run via classname check.
+    SP_monster_medic(self, context);
 
     // Setup reinforcements
     let reinforcements = default_reinforcements;
@@ -790,10 +840,6 @@ export function SP_monster_medic_commander(self: Entity, context: SpawnContext):
     if (self.monsterinfo.monster_slots && reinforcements) {
         medic_setup_reinforcements(self, reinforcements, context.entities);
     }
-
-    // Precache models?
-    // MedicCommanderCache();
-    context.entities.engine.modelIndex?.("models/items/spawngro3/tris.md2");
 }
 
 export function registerMedicSpawns(registry: SpawnRegistry): void {

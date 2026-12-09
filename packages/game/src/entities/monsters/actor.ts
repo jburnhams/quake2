@@ -89,7 +89,7 @@ let actor_move_attack: MonsterMove;
 function m(ai: any, dist: number = 0, think?: (self: Entity, context: any) => void): MonsterFrame {
     return { ai: (s, d, c) => {
         if (think) think(s, c);
-        ai(s, dist, MONSTER_TICK, c);
+        ai(s, dist, c);
     }, dist };
 }
 

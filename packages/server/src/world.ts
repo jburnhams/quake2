@@ -87,13 +87,13 @@ interface AreaNode<E> {
   axis: -1 | 0 | 1;
   dist: number;
   children: [AreaNode<E> | null, AreaNode<E> | null];
-  readonly solids: Set<E>;
-  readonly triggers: Set<E>;
+  readonly solids: E[];
+  readonly triggers: E[];
 }
 
 interface Link<E> {
   node: AreaNode<E>;
-  list: Set<E>;
+  list: E[];
   info: LinkInfo;
 }
 
@@ -111,6 +111,7 @@ export class World<E extends WorldEntity> {
   private readonly submodelHeadnode: (modelindex: number) => number | undefined;
   private readonly root: AreaNode<E>;
   private readonly links = new Map<E, Link<E>>();
+  private readonly traceScratch: E[] = [];
   private worldEntity: E | null = null;
 
   constructor(options: WorldOptions) {
@@ -127,7 +128,7 @@ export class World<E extends WorldEntity> {
 
   /** SV_CreateAreaNode. */
   private createAreaNode(depth: number, mins: Vec3, maxs: Vec3): AreaNode<E> {
-    const node: AreaNode<E> = { axis: -1, dist: 0, children: [null, null], solids: new Set(), triggers: new Set() };
+    const node: AreaNode<E> = { axis: -1, dist: 0, children: [null, null], solids: [], triggers: [] };
     if (depth === AREA_DEPTH) return node;
 
     const axis: 0 | 1 = maxs.x - mins.x > maxs.y - mins.y ? 0 : 1;
@@ -144,7 +145,8 @@ export class World<E extends WorldEntity> {
   unlink(ent: E): void {
     const link = this.links.get(ent);
     if (!link) return;
-    link.list.delete(ent);
+    const idx = link.list.indexOf(ent);
+    if (idx !== -1) link.list.splice(idx, 1);
     this.links.delete(ent);
   }
 
@@ -195,7 +197,7 @@ export class World<E extends WorldEntity> {
       else break; // crosses the split
     }
     const list = ent.solid === Solid.Trigger ? node.triggers : node.solids;
-    list.add(ent);
+    list.push(ent);
     this.links.set(ent, { node, list, info });
   }
 
@@ -226,24 +228,88 @@ export class World<E extends WorldEntity> {
   /** SV_AreaEdicts: linked entities of one kind whose boxes touch mins..maxs. */
   areaEdicts(mins: Vec3, maxs: Vec3, type: AreaType): E[] {
     const found: E[] = [];
-    const walk = (node: AreaNode<E>) => {
-      const list = type === AreaType.Solid ? node.solids : node.triggers;
-      for (const check of list) {
-        if (check.solid === Solid.Not) continue;
-        if (
-          check.absmin.x > maxs.x || check.absmin.y > maxs.y || check.absmin.z > maxs.z ||
-          check.absmax.x < mins.x || check.absmax.y < mins.y || check.absmax.z < mins.z
-        ) {
-          continue;
-        }
-        found.push(check);
-      }
-      if (node.axis === -1) return;
-      if (axisOf(maxs, node.axis) > node.dist) walk(node.children[0]!);
-      if (axisOf(mins, node.axis) < node.dist) walk(node.children[1]!);
-    };
-    walk(this.root);
+    this.collectAreaEdicts(this.root, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, type, found);
     return found;
+  }
+
+  /** Collects indices of both solid and trigger entities touching mins..maxs in a single pass. */
+  areaEdictIndices(mins: Vec3, maxs: Vec3): number[] {
+    const found: number[] = [];
+    this.collectAreaIndices(this.root, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, found);
+    return found;
+  }
+
+  private collectAreaIndices(
+    node: AreaNode<E>,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    found: number[],
+  ): void {
+    const solids = node.solids;
+    for (let i = 0; i < solids.length; i += 1) {
+      const check = solids[i]!;
+      if (check.solid === Solid.Not) continue;
+      if (
+        check.absmin.x > maxX || check.absmin.y > maxY || check.absmin.z > maxZ ||
+        check.absmax.x < minX || check.absmax.y < minY || check.absmax.z < minZ
+      ) {
+        continue;
+      }
+      found.push(check.index);
+    }
+    const triggers = node.triggers;
+    for (let i = 0; i < triggers.length; i += 1) {
+      const check = triggers[i]!;
+      if (check.solid === Solid.Not) continue;
+      if (
+        check.absmin.x > maxX || check.absmin.y > maxY || check.absmin.z > maxZ ||
+        check.absmax.x < minX || check.absmax.y < minY || check.absmax.z < minZ
+      ) {
+        continue;
+      }
+      found.push(check.index);
+    }
+    const axis = node.axis;
+    if (axis === -1) return;
+    const maxAxis = axis === 0 ? maxX : maxY;
+    const minAxis = axis === 0 ? minX : minY;
+    if (maxAxis > node.dist) this.collectAreaIndices(node.children[0]!, minX, minY, minZ, maxX, maxY, maxZ, found);
+    if (minAxis < node.dist) this.collectAreaIndices(node.children[1]!, minX, minY, minZ, maxX, maxY, maxZ, found);
+  }
+
+  private collectAreaEdicts(
+    node: AreaNode<E>,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    type: AreaType,
+    found: E[],
+  ): void {
+    const list = type === AreaType.Solid ? node.solids : node.triggers;
+    for (let i = 0; i < list.length; i += 1) {
+      const check = list[i]!;
+      if (check.solid === Solid.Not) continue;
+      if (
+        check.absmin.x > maxX || check.absmin.y > maxY || check.absmin.z > maxZ ||
+        check.absmax.x < minX || check.absmax.y < minY || check.absmax.z < minZ
+      ) {
+        continue;
+      }
+      found.push(check);
+    }
+    const axis = node.axis;
+    if (axis === -1) return;
+    const maxAxis = axis === 0 ? maxX : maxY;
+    const minAxis = axis === 0 ? minX : minY;
+    if (maxAxis > node.dist) this.collectAreaEdicts(node.children[0]!, minX, minY, minZ, maxX, maxY, maxZ, type, found);
+    if (minAxis < node.dist) this.collectAreaEdicts(node.children[1]!, minX, minY, minZ, maxX, maxY, maxZ, type, found);
   }
 
   /** SV_HullForEntity: the submodel for a brush entity, otherwise a box hull of its size. */
@@ -283,19 +349,19 @@ export class World<E extends WorldEntity> {
     if (best.fraction === 0) return best; // blocked by the world
 
     // SV_TraceBounds: the box the whole move sweeps, one unit larger.
-    const lo = vec(
-      Math.min(start.x, end.x) + boxMins.x - 1,
-      Math.min(start.y, end.y) + boxMins.y - 1,
-      Math.min(start.z, end.z) + boxMins.z - 1,
-    );
-    const hi = vec(
-      Math.max(start.x, end.x) + boxMaxs.x + 1,
-      Math.max(start.y, end.y) + boxMaxs.y + 1,
-      Math.max(start.z, end.z) + boxMaxs.z + 1,
-    );
+    const loX = Math.min(start.x, end.x) + boxMins.x - 1;
+    const loY = Math.min(start.y, end.y) + boxMins.y - 1;
+    const loZ = Math.min(start.z, end.z) + boxMins.z - 1;
+    const hiX = Math.max(start.x, end.x) + boxMaxs.x + 1;
+    const hiY = Math.max(start.y, end.y) + boxMaxs.y + 1;
+    const hiZ = Math.max(start.z, end.z) + boxMaxs.z + 1;
 
-    // SV_ClipMoveToEntities
-    for (const touch of this.areaEdicts(lo, hi, AreaType.Solid)) {
+    // SV_ClipMoveToEntities (reusing traceScratch to avoid per-trace array allocation)
+    const candidates = this.traceScratch;
+    candidates.length = 0;
+    this.collectAreaEdicts(this.root, loX, loY, loZ, hiX, hiY, hiZ, AreaType.Solid, candidates);
+    for (let i = 0; i < candidates.length; i += 1) {
+      const touch = candidates[i]!;
       if (touch.solid === Solid.Not) continue;
       if (touch === passent) continue;
       if (best.allsolid) return best;

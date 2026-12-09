@@ -105,9 +105,9 @@ function chick_fidget(self: Entity, context: EntitySystem): void {
 
 function ChickMoan(self: Entity, context: EntitySystem): void {
   if (context.rng.frandom() < 0.5) {
-     context.engine.sound?.(self, 2, 'chick/chkidle1.wav', 1, 0, 0);
+     context.engine.sound?.(self, 2, 'chick/chkidle1.wav', 1, 2, 0);
   } else {
-     context.engine.sound?.(self, 2, 'chick/chkidle2.wav', 1, 0, 0);
+     context.engine.sound?.(self, 2, 'chick/chkidle2.wav', 1, 2, 0);
   }
 }
 
@@ -239,8 +239,8 @@ const fidget_frames: MonsterFrame[] = Array.from({ length: 30 }, (_, i) => ({
   think: (i === 8) ? (s: Entity, c: EntitySystem) => ChickMoan(s, c) : null
 }));
 fidget_move = {
-  firstframe: 201,
-  lastframe: 230,
+  firstframe: 151, // FRAME_stand201
+  lastframe: 180,
   frames: fidget_frames,
   endfunc: chick_stand
 };
@@ -253,8 +253,8 @@ const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, (_, i) => ({
   think: (i === 29) ? chick_fidget : null
 }));
 stand_move = {
-  firstframe: 101, // FRAME_stand101
-  lastframe: 130,
+  firstframe: 121, // FRAME_stand101
+  lastframe: 150,
   frames: stand_frames,
   endfunc: chick_stand
 };
@@ -446,19 +446,44 @@ function chick_blocked(self: Entity, dist: number, context: EntitySystem): void 
 }
 
 export function SP_monster_chick(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   self.classname = 'monster_chick';
+
+  sys.soundIndex('chick/chkatck1.wav');
+  sys.soundIndex('chick/chkatck2.wav');
+  sys.soundIndex('chick/chkatck3.wav');
+  sys.soundIndex('chick/chkatck4.wav');
+  sys.soundIndex('chick/chkatck5.wav');
+  sys.soundIndex('chick/chkdeth1.wav');
+  sys.soundIndex('chick/chkdeth2.wav');
+  sys.soundIndex('chick/chkfall1.wav');
+  sys.soundIndex('chick/chkidle1.wav');
+  sys.soundIndex('chick/chkidle2.wav');
+  sys.soundIndex('chick/chkpain1.wav');
+  sys.soundIndex('chick/chkpain2.wav');
+  sys.soundIndex('chick/chkpain3.wav');
+  sys.soundIndex('chick/chksght1.wav');
+  sys.soundIndex('chick/chksrch1.wav');
+
   self.model = 'models/monsters/bitch/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/bitch/gibs/arm.md2');
+  sys.modelIndex('models/monsters/bitch/gibs/chest.md2');
+  sys.modelIndex('models/monsters/bitch/gibs/foot.md2');
+  sys.modelIndex('models/monsters/bitch/gibs/head.md2');
+  sys.modelIndex('models/monsters/bitch/gibs/tube.md2');
   self.mins = { x: -16, y: -16, z: 0 };
   self.maxs = { x: 16, y: 16, z: 56 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 175 * context.health_multiplier;
   self.max_health = self.health;
+  self.gib_health = -70;
   self.mass = 200;
   self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => chick_pain(ent, other, kick, dmg, context.entities);
-  self.die = (ent, infl, att, dmg, pt) => chick_die(ent, infl, att, dmg, pt, context.entities);
+  self.pain = (ent, other, kick, dmg) => chick_pain(ent, other, kick, dmg, sys);
+  self.die = (ent, infl, att, dmg, pt) => chick_die(ent, infl, att, dmg, pt, sys);
 
   self.monsterinfo.stand = chick_stand;
   self.monsterinfo.walk = chick_walk;
@@ -467,18 +492,24 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   self.monsterinfo.attack = chick_attack;
   self.monsterinfo.melee = chick_melee;
   self.monsterinfo.sight = (s, o) => {
-      context.entities.sound?.(s, 0, 'chick/chksght1.wav', 1, 1, 0);
+      sys.sound?.(s, 0, 'chick/chksght1.wav', 1, 1, 0);
   };
   self.monsterinfo.blocked = chick_blocked;
 
-  walkmonster_start(self, context.entities);
-
-  context.entities.linkentity(self);
+  sys.linkentity(self);
 
   chick_stand(self);
-  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
+  walkmonster_start(self, sys);
+}
+
+export function SP_monster_chick_heat(self: Entity, context: SpawnContext): void {
+  SP_monster_chick(self, context);
+  self.classname = 'monster_chick_heat';
+  self.skin = 2;
+  context.entities.soundIndex('weapons/railgr1a.wav');
 }
 
 export function registerChickSpawns(registry: SpawnRegistry): void {
   registry.register('monster_chick', SP_monster_chick);
+  registry.register('monster_chick_heat', SP_monster_chick_heat);
 }

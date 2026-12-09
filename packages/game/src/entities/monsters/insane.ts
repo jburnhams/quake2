@@ -86,12 +86,12 @@ const sound_screams = [
 ];
 
 function insane_fist(self: Entity, context: any) {
-    context.sound(self, 2, sound_fist, 1, 1, 0);
+    context.sound(self, 2, sound_fist, 1, 2, 0);
 }
 
 function insane_shake(self: Entity, context: any) {
     if ((self.spawnflags & SPAWNFLAG_INSANE_QUIET) === 0) {
-        context.sound(self, 2, sound_shake, 1, 1, 0);
+        context.sound(self, 2, sound_shake, 1, 2, 0);
     }
 }
 
@@ -99,7 +99,7 @@ function insane_moan(self: Entity, context: any) {
     if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
 
     if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
-        context.sound(self, 2, sound_moan, 1, 1, 0);
+        context.sound(self, 2, sound_moan, 1, 2, 0);
         self.monsterinfo.attack_finished = context.timeSeconds + 1 + context.rng.frandom() * 2;
     }
 }
@@ -109,7 +109,7 @@ function insane_scream(self: Entity, context: any) {
 
     if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
         const sound = sound_screams[Math.floor(context.rng.frandom() * sound_screams.length)];
-        context.sound(self, 2, sound, 1, 1, 0);
+        context.sound(self, 2, sound, 1, 2, 0);
         self.monsterinfo.attack_finished = context.timeSeconds + 1 + context.rng.frandom() * 2;
     }
 }
@@ -213,7 +213,7 @@ function insane_dead(self: Entity, context: any) {
 function m(ai: any, dist: number = 0, think?: (self: Entity, context: any) => void): MonsterFrame {
     return { ai: (s, d, c) => {
         if (think) think(s, c);
-        ai(s, dist, MONSTER_TICK, c);
+        ai(s, dist, c);
     }, dist };
 }
 
@@ -448,19 +448,31 @@ insane_move_struggle_cross = {
 
 
 export function SP_misc_insane(self: Entity, context: SpawnContext) {
-    if (context.entities.deathmatch) {
-        context.entities.free(self);
+    const sys = context.entities;
+    if (sys.deathmatch) {
+        sys.free(self);
         return;
     }
 
+    sys.soundIndex(sound_fist);
+    if (!(self.spawnflags & SPAWNFLAG_INSANE_QUIET)) {
+        sys.soundIndex(sound_shake);
+        sys.soundIndex(sound_moan);
+        for (const s of sound_screams) {
+            sys.soundIndex(s);
+        }
+    }
+
     self.model = 'models/monsters/insane/tris.md2';
+    sys.setModel(self, self.model);
     self.mins = { x: -16, y: -16, z: -24 };
     self.maxs = { x: 16, y: 16, z: 32 };
     self.movetype = MoveType.Step;
     self.solid = Solid.BoundingBox;
 
-    self.health = 100;
-    self.max_health = 100;
+    self.health = 100 * context.health_multiplier;
+    self.max_health = self.health;
+    self.gib_health = -50;
     self.mass = 300;
     self.takedamage = true;
 

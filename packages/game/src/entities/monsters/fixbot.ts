@@ -19,6 +19,7 @@ import {
   MonsterFrame,
   MonsterMove,
   MoveType,
+  ServerFlags,
   Solid,
   EntityFlags,
 } from '../entity.js';
@@ -74,24 +75,35 @@ let fixbot_move_paina: MonsterMove;
 const MZ2_HOVER_BLASTER_1 = 1; // Placeholder index
 
 function fixbot_set_fly_parameters(self: Entity, heal: boolean, weld: boolean): void {
-    // Mimic C implementation
-    // self.monsterinfo.fly_position_time = 0;
-    // self.monsterinfo.fly_acceleration = 5;
-    // self.monsterinfo.fly_speed = 110;
-    // self.monsterinfo.fly_buzzard = false;
+    self.monsterinfo.fly_position_time = 0;
+    self.monsterinfo.fly_acceleration = 5;
+    self.monsterinfo.fly_speed = 110;
+    self.monsterinfo.fly_buzzard = false;
+    self.monsterinfo.fly_thrusters = false;
 
     if (heal) {
-        // self.monsterinfo.fly_min_distance = 100;
-        // self.monsterinfo.fly_max_distance = 100;
-        // self.monsterinfo.fly_thrusters = true;
+        self.monsterinfo.fly_min_distance = 100;
+        self.monsterinfo.fly_max_distance = 100;
+        self.monsterinfo.fly_thrusters = true;
     } else if (weld) {
-        // self.monsterinfo.fly_min_distance = 24;
-        // self.monsterinfo.fly_max_distance = 24;
+        self.monsterinfo.fly_min_distance = 24;
+        self.monsterinfo.fly_max_distance = 24;
     } else {
         // timid bot
-        // self.monsterinfo.fly_min_distance = 300;
-        // self.monsterinfo.fly_max_distance = 500;
+        self.monsterinfo.fly_min_distance = 300;
+        self.monsterinfo.fly_max_distance = 500;
     }
+}
+
+function fixbot_FindRepairObject(self: Entity, context: EntitySystem): Entity | null {
+    const candidates = context.findByRadius(self.origin, 1024);
+    for (const ent of candidates) {
+        if (ent.classname !== 'object_repair') continue;
+        if (ent.health <= 0) continue;
+        if (!visible(self, ent, context.trace)) continue;
+        return ent;
+    }
+    return null;
 }
 
 function fixbot_FindDeadMonster(self: Entity, context: EntitySystem): Entity | null {
@@ -101,7 +113,7 @@ function fixbot_FindDeadMonster(self: Entity, context: EntitySystem): Entity | n
 
     for (const ent of candidates) {
         if (ent === self) continue;
-        if (!(ent.monsterinfo)) continue; // Must be monster
+        if (!(ent.svflags & ServerFlags.Monster)) continue; // Must be monster
         if (ent.monsterinfo.aiflags & AIFlags.GoodGuy) continue;
         // if (ent.monsterinfo.badMedic...) continue;
         // Check if already has healer?
@@ -131,14 +143,16 @@ function fixbot_search(self: Entity, context: EntitySystem): void {
     if (ent) {
         self.enemy = ent;
         self.monsterinfo.aiflags |= AIFlags.Medic;
-        // FoundTarget(self);
-        // We trigger run behavior
         fixbot_run(self);
         fixbot_set_fly_parameters(self, true, false);
     } else {
-        // Standard search sound or behavior
-        if (context.game.random.frandom() < 0.1) {
-             context.engine.sound?.(self, 0, 'flyer/flysght1.wav', 1, 1, 0);
+        const repair = fixbot_FindRepairObject(self, context);
+        if (repair) {
+            self.enemy = repair;
+            self.monsterinfo.current_move = fixbot_move_weld_start;
+            fixbot_set_fly_parameters(self, false, true);
+        } else if (context.game.random.frandom() < 0.1) {
+            context.engine.sound?.(self, 0, 'flyer/flysght1.wav', 1, 1, 0);
         }
     }
 }
@@ -220,6 +234,14 @@ function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
         else if (r < 0.66) context.engine.sound?.(self, 0, 'misc/welder2.wav', 1, 1, 0);
         else context.engine.sound?.(self, 0, 'misc/welder3.wav', 1, 1, 0);
     }
+    if (self.enemy && self.enemy.classname === 'object_repair') {
+        self.enemy.health -= 10;
+        if (self.enemy.health <= 0) {
+            self.enemy = null;
+            self.monsterinfo.current_move = fixbot_move_weld_end;
+            fixbot_set_fly_parameters(self, false, false);
+        }
+    }
 }
 
 function fixbot_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
@@ -278,8 +300,8 @@ function weldstate(self: Entity): void {
 const frames_stand: MonsterFrame[] = Array(19).fill({ ai: monster_ai_move, dist: 0 });
 frames_stand[18] = { ai: monster_ai_move, dist: 0, think: fixbot_search }; // Add search to idle
 fixbot_move_stand = {
-    firstframe: 58, // FRAME_ambient_01
-    lastframe: 76,
+    firstframe: 121, // FRAME_ambient_01
+    lastframe: 139,
     frames: frames_stand,
     endfunc: null
 };
@@ -397,8 +419,16 @@ fixbot_move_paina = {
 
 
 export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
+    const sys = context.entities;
     self.classname = 'monster_fixbot';
+    sys.soundIndex('flyer/flypain1.wav');
+    sys.soundIndex('flyer/flydeth1.wav');
+    sys.soundIndex('misc/welder1.wav');
+    sys.soundIndex('misc/welder2.wav');
+    sys.soundIndex('misc/welder3.wav');
+
     self.model = 'models/monsters/fixbot/tris.md2';
+    sys.setModel(self, self.model);
     self.mins = { x: -32, y: -32, z: -24 };
     self.maxs = { x: 32, y: 32, z: 24 };
     self.movetype = MoveType.Step; // But flies
@@ -407,28 +437,22 @@ export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
     self.max_health = self.health;
     self.mass = 150;
 
-    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, context.entities);
-    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, context.entities);
+    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, sys);
+    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys);
 
     self.monsterinfo.stand = fixbot_stand;
     self.monsterinfo.walk = fixbot_walk;
     self.monsterinfo.run = fixbot_run;
     self.monsterinfo.attack = fixbot_start_attack;
-    // self.monsterinfo.search = (s) => fixbot_search(s, context.entities);
-    // Not standard property, but we can hook it or use idle?
-    // C code has monsterinfo.search = gekk_search; Wait, fixbot_search.
-    // I should check if `search` is on MonsterInfo interface.
-    // If not, I added it to `frames_stand`.
 
-    context.entities.linkentity(self);
+    sys.linkentity(self);
 
     self.monsterinfo.current_move = fixbot_move_stand;
+    fixbot_set_fly_parameters(self, false, false);
+    self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 
-    // Flight handling
-    // flymonster_start(self);
-    // Mimic flymonster_start
-    flymonster_start(self, context.entities);
-    self.flags |= EntityFlags.Fly; // Not strictly FL_FLY but used for floating
+    flymonster_start(self, sys);
+    self.flags |= EntityFlags.Fly;
 }
 
 export function registerFixbotSpawns(registry: SpawnRegistry): void {

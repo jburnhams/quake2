@@ -676,13 +676,9 @@ function use_plat2(ent: Entity, other: Entity | null | undefined, activator: Ent
     // Or just spawn the trigger and keep track?
     // C code iterates all edicts.
 
-    // Optimization: find by classname 'plat_trigger' and check enemy
-    const triggers = context.findByClassname('plat_trigger');
-    for (const trigger of triggers) {
-        if (trigger.enemy === ent) {
-            plat2_operate(trigger, activator || other || ent, context);
-            return;
-        }
+    const trigger = context.find((e) => e.solid === Solid.Trigger && e.enemy === ent);
+    if (trigger) {
+        plat2_operate(trigger, activator || other || ent, context);
     }
 }
 
@@ -717,7 +713,6 @@ function plat_spawn_inside_trigger(ent: Entity, context: EntitySystem) {
     trigger.movetype = MoveType.None;
     trigger.solid = Solid.Trigger;
     trigger.enemy = ent;
-    trigger.classname = 'plat_trigger';
 
     const tmin = { ...ent.mins };
     const tmax = { ...ent.maxs };
@@ -729,7 +724,7 @@ function plat_spawn_inside_trigger(ent: Entity, context: EntitySystem) {
     tmax.z = ent.maxs.z + 8;
 
     // tmin[2] = tmax[2] - (ent->pos1[2] - ent->pos2[2] + st.lip);
-    const height = (ent.pos1.z - ent.pos2.z) + (ent.lip || 8);
+    const height = (ent.pos1.z - ent.pos2.z) + ent.lip;
     tmin.z = tmax.z - height;
 
     if (ent.spawnflags & 1) { // PLAT_LOW_TRIGGER
@@ -780,8 +775,6 @@ const func_plat2: SpawnFunction = (entity, context) => {
     }
 
     if (!entity.dmg) entity.dmg = 2;
-    if (!entity.wait) entity.wait = 3;
-    if (!entity.lip) entity.lip = 8;
 
     // pos1 top, pos2 bottom
     entity.pos1 = { ...entity.origin };

@@ -5,10 +5,13 @@
  * game's player toward where the demo's player was at that time (followDemo) and keeps the usercmds
  * it sent: the route is the loop's, as far as the TS game lets the player walk it.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PakArchive } from '@quake2ts/engine';
-import { FULL_PAK_PATH } from './oracle';
+import { LocalHost } from '@quake2ts/server';
+import { FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { readDemo, type DemoTimeline } from '../../apps/explorer/src/labs/demo/timeline';
+import { routeCommand } from './route';
 
 export const ATTRACT_DEMO = 'demos/q2demo1.dm2';
 
@@ -24,21 +27,202 @@ export interface DemoPoint {
 
 let loaded: DemoPoint[] | undefined;
 
-/** The attract loop's player, a point a frame. */
-export function attractLoop(): DemoPoint[] {
-  if (loaded) return loaded;
-  const buf = readFileSync(FULL_PAK_PATH);
-  const pak = PakArchive.fromArrayBuffer('pak0.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  const bytes = pak.readFile(ATTRACT_DEMO);
-  const demo: DemoTimeline = readDemo(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-  loaded = demo.frames.map((fr) => ({
+/** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 26, 31, 32, 34). */
+export function demoPointsFromBuffer(buffer: ArrayBuffer): {
+  protocol: number;
+  map: string;
+  mapPath: string;
+  duration: number;
+  points: DemoPoint[];
+} {
+  const demo: DemoTimeline = readDemo(buffer);
+  const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
+  const points: DemoPoint[] = demo.frames.map((fr) => ({
     time: fr.time,
     origin: { ...fr.player.origin },
     velocity: { ...fr.player.velocity },
     pitch: fr.player.viewangles.x,
     yaw: fr.player.viewangles.y,
   }));
+  return { protocol: demo.protocol, map, mapPath: demo.mapName, duration: demo.duration, points };
+}
+
+/** The attract loop's player, a point a frame. */
+export function attractLoop(): DemoPoint[] {
+  if (loaded) return loaded;
+  const buf = readFileSync(FULL_PAK_PATH);
+  const pak = PakArchive.fromArrayBuffer('pak0.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  const bytes = pak.readFile(ATTRACT_DEMO);
+  loaded = demoPointsFromBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).points;
   return loaded;
+}
+
+export interface RetailDemoSpec {
+  readonly id: string;
+  readonly game: string;
+  readonly demoPath: string;
+  readonly readDemoBytes: () => Uint8Array;
+  readonly readMapBytes: (mapPath: string) => Uint8Array | undefined;
+}
+
+const RETAIL_DEMO_PAKS: readonly [game: string, pak: string][] = [
+  ['baseq2', 'pak0.pak'],
+  ['xatrix', 'pak0.pak'],
+  ['rogue', 'pak0.pak'],
+  ['zaero', 'pak0.pak'],
+];
+
+const sharedPakCache = new Map<string, PakArchive>();
+
+function loadCachedPak(filePath: string): PakArchive | undefined {
+  if (!existsSync(filePath)) return undefined;
+  let pak = sharedPakCache.get(filePath);
+  if (!pak) {
+    const buf = readFileSync(filePath);
+    pak = PakArchive.fromArrayBuffer(filePath, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    sharedPakCache.set(filePath, pak);
+  }
+  return pak;
+}
+
+/**
+ * Resolve a map BSP from `RETAIL_GAMEDIR` using a single precedence order shared
+ * between route generation and replay: loose file in `<game>/<mapPath>`, then
+ * optional extra pak, then `<game>/pak0.pak`, then `baseq2/pak0.pak`.
+ */
+export function readRetailMapBytes(game: string, mapPath: string, extraPakPath?: string): Uint8Array | undefined {
+  const loosePath = join(RETAIL_GAMEDIR, game, mapPath);
+  if (existsSync(loosePath)) return new Uint8Array(readFileSync(loosePath));
+
+  const tryPak = (filePath: string): Uint8Array | undefined => {
+    const pak = loadCachedPak(filePath);
+    if (!pak) return undefined;
+    try {
+      return pak.readFile(mapPath);
+    } catch {
+      return undefined;
+    }
+  };
+
+  if (extraPakPath) {
+    const fromExtra = tryPak(extraPakPath);
+    if (fromExtra) return fromExtra;
+  }
+  const fromGamePak = tryPak(retailPakPath(game, 'pak0.pak'));
+  if (fromGamePak) return fromGamePak;
+  if (game !== 'baseq2') {
+    return tryPak(retailPakPath('baseq2', 'pak0.pak'));
+  }
+  return undefined;
+}
+
+/** Discovers all .dm2 demos in RETAIL_GAMEDIR (~/.local/share/quake2), both inside PAKs and loose (e.g. jugfull). */
+export function discoverRetailDemos(): RetailDemoSpec[] {
+  const specs: RetailDemoSpec[] = [];
+
+  for (const [game, pakName] of RETAIL_DEMO_PAKS) {
+    const pakPath = retailPakPath(game, pakName);
+    const pak = loadCachedPak(pakPath);
+    if (!pak) continue;
+    for (const entry of pak.listEntries()) {
+      if (!entry.name.toLowerCase().endsWith('.dm2')) continue;
+      const baseName = entry.name.replace(/^demos\//i, '').replace(/\.dm2$/i, '');
+      specs.push({
+        id: `${game}-${baseName}`,
+        game,
+        demoPath: entry.name,
+        readDemoBytes: () => pak.readFile(entry.name),
+        readMapBytes: (mapPath) => readRetailMapBytes(game, mapPath, pakPath),
+      });
+    }
+  }
+
+  // Loose demos (e.g. jugfull/demos/demo1.dm2, demo2.dm2)
+  const jugDemos = ['demos/demo1.dm2', 'demos/demo2.dm2'];
+  for (const rel of jugDemos) {
+    const full = join(RETAIL_GAMEDIR, 'jugfull', rel);
+    if (!existsSync(full)) continue;
+    const baseName = rel.replace(/^demos\//i, '').replace(/\.dm2$/i, '');
+    specs.push({
+      id: `jugfull-${baseName}`,
+      game: 'jugfull',
+      demoPath: rel,
+      readDemoBytes: () => new Uint8Array(readFileSync(full)),
+      readMapBytes: (mapPath) => readRetailMapBytes('jugfull', mapPath),
+    });
+  }
+
+  return specs;
+}
+
+export interface RecordedDemoRoute {
+  readonly id: string;
+  readonly game: string;
+  readonly map: string;
+  readonly protocol: number;
+  readonly start: string;
+  readonly lines: string[];
+  readonly medianError: number;
+  readonly maxError: number;
+}
+
+/**
+ * Generates 40 Hz usercmd route lines (in fuzz-case format) by steering a LocalHost player along
+ * a recorded demo's trajectory using `followDemo`.
+ */
+export function recordDemoUsercmds(opts: {
+  id: string;
+  game: string;
+  map: string;
+  protocol: number;
+  mapBytes: Uint8Array;
+  points: DemoPoint[];
+  maxTicks?: number;
+  god?: boolean;
+}): RecordedDemoRoute {
+  const { id, game, map, protocol, mapBytes, points } = opts;
+  const p0 = points[0]!;
+  const startOrigin = { x: Math.round(p0.origin.x), y: Math.round(p0.origin.y), z: Math.round(p0.origin.z) };
+  const startYaw = Math.round(p0.yaw);
+  const start = `${startOrigin.x},${startOrigin.y},${startOrigin.z},${startYaw}`;
+  const mapPath = `maps/${map}.bsp`;
+
+  const host = new LocalHost({
+    readFile: (p) => (p === mapPath ? mapBytes : undefined),
+  });
+  host.loadMap(map);
+  const player0 = host.player!;
+  player0.origin = { ...startOrigin };
+  player0.angles = { x: 0, y: startYaw, z: 0 };
+  if (opts.god !== false) player0.flags |= 0x00000010; // FL_GODMODE
+  host.map.world.link(player0);
+
+  const durationTicks = Math.max(1, Math.floor((points.at(-1)!.time || 0) / 0.025));
+  const ticks = Math.min(opts.maxTicks ?? durationTicks, durationTicks);
+  const lines: string[] = [];
+  const errors: number[] = [];
+
+  for (let t = 0; t < ticks; t++) {
+    const player = host.player!;
+    const time = t * 0.025;
+    const c = followDemo(points, time, player.origin, !!player.groundentity);
+    const look = host.look(c.pitch, c.yaw);
+    const line = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, 0].join(' ');
+    lines.push(line);
+    host.frame(routeCommand(line, t));
+    if ((t + 1) % 20 === 0) {
+      const target = demoAt(points, (t + 1) * 0.025);
+      const now = host.player!.origin;
+      errors.push(Math.hypot(now.x - target.origin.x, now.y - target.origin.y));
+    }
+  }
+
+  host.map.game.shutdown();
+  const sorted = [...errors].sort((a, b) => a - b);
+  const medianError = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const maxError = sorted[sorted.length - 1] ?? 0;
+
+  return { id, game, map, protocol, start, lines, medianError, maxError };
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

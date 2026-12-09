@@ -62,9 +62,9 @@ describe('monster_medic_commander reinforcement', () => {
       } as any;
       SP_monster_medic_commander(commander, spawnContext);
 
-      // Verify defaults
+      // Verify defaults (C++ rerelease SP_monster_medic sets skinnum = 2 for medic_commander)
       expect(commander.health).toBe(600);
-      expect(commander.skin).toBe(1);
+      expect(commander.skin).toBe(2);
 
       expect(commander.monsterinfo.monster_slots).toBe(5);
       expect(commander.monsterinfo.reinforcements).toBeDefined();

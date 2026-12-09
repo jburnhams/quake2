@@ -1,72 +1,23 @@
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
-import { normalizeVec3, scaleVec3, subtractVec3, addVec3, distance } from '@quake2ts/shared';
-import { G_PickTarget } from '../utils.js';
+import { scaleVec3 } from '@quake2ts/shared';
+import { funcTrainFind, trainUse } from '../train.js';
+import { moveinfo } from '../movers.js';
 
 // ============================================================================
 // MISC VIPER
 // ============================================================================
 
-const train_use = (self: Entity, other: Entity | null, activator: Entity | null | undefined, context: EntitySystem) => {
-    if (self.velocity.x !== 0 || self.velocity.y !== 0 || self.velocity.z !== 0) return;
-
-    // Resume
-    if (self.target_ent) {
-        // Need access to train_wait or logic from func_train
-        // Since we can't easily import train_wait from funcs.ts (it's internal), we need to duplicate or export it.
-        // For MVP, we'll reimplement basic train movement logic here or export it.
-        // Assuming we will refactor funcs.ts later to export train logic.
-
-        // Let's implement basic movement to target.
-        const next = self.target_ent;
-        const dist = distance(self.origin, next.origin);
-        // Viper uses moveinfo.speed
-        const speed = self.moveinfo?.speed || 300;
-        const time = dist / speed;
-        const dir = normalizeVec3(subtractVec3(next.origin, self.origin));
-        self.velocity = scaleVec3(dir, speed);
-        self.think = (ent) => train_next(ent, context);
-        context.scheduleThink(self, context.timeSeconds + time);
-    }
-}
-
-const train_next = (self: Entity, context: EntitySystem) => {
-    self.velocity = { x: 0, y: 0, z: 0 };
-    if (self.target_ent) {
-        self.origin = { ...self.target_ent.origin };
-        // Fire pathtarget
-        if (self.target_ent.pathtarget) {
-            context.useTargets(self.target_ent, self);
-        }
-
-        if (self.target_ent.target) {
-            const next = G_PickTarget(self.target_ent.target, context);
-            if (next) {
-                self.target_ent = next;
-
-                if (self.target_ent.wait) {
-                    self.think = (ent) => train_use(ent, null, null, context);
-                    context.scheduleThink(self, context.timeSeconds + self.target_ent.wait);
-                } else {
-                    train_use(self, null, null, context);
-                }
-            }
-        }
-    }
-}
-
-const func_train_find = (self: Entity, context: EntitySystem) => {
-    const target = G_PickTarget(self.target, context);
-    if (!target) return;
-    self.target_ent = target;
-    self.origin = { ...target.origin };
-
-    context.linkentity(self);
+function miscFlyerUse(self: Entity, activator: Entity | null | undefined, context: EntitySystem): void {
+    self.svflags &= ~ServerFlags.NoClient;
+    self.use = (ent, _other, act) => trainUse(ent, act ?? null, context);
+    trainUse(self, activator ?? null, context);
 }
 
 export function registerMiscViper(registry: SpawnRegistry) {
     registry.register('misc_viper', (entity: Entity, context: SpawnContext) => {
+        const sys = context.entities;
         if (!entity.target) {
             context.warn(`${entity.classname} without a target`);
             context.free(entity);
@@ -77,25 +28,21 @@ export function registerMiscViper(registry: SpawnRegistry) {
 
         entity.movetype = MoveType.Push;
         entity.solid = Solid.Not;
-        entity.modelindex = context.entities.modelIndex("models/ships/viper/tris.md2");
+        entity.modelindex = sys.modelIndex('models/ships/viper/tris.md2');
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
 
-        entity.think = (self) => func_train_find(self, context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1;
-
-        entity.use = (self, other, activator) => {
-            self.svflags &= ~ServerFlags.NoClient;
-            train_use(self, other, activator, context.entities);
-        };
+        entity.think = (self) => funcTrainFind(self, sys);
+        entity.nextthink = sys.timeSeconds + 0.1;
+        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
 
         entity.svflags |= ServerFlags.NoClient;
-        if (!entity.moveinfo) entity.moveinfo = {};
-        entity.moveinfo.speed = entity.speed;
-        entity.moveinfo.accel = entity.speed;
-        entity.moveinfo.decel = entity.speed;
+        const mi = moveinfo(entity);
+        mi.speed = entity.speed;
+        mi.accel = entity.speed;
+        mi.decel = entity.speed;
 
-        context.entities.linkentity(entity);
+        sys.linkentity(entity);
     });
 }
 
@@ -103,14 +50,9 @@ export function registerMiscViper(registry: SpawnRegistry) {
 // MISC STROGG SHIP
 // ============================================================================
 
-const misc_strogg_ship_use = (self: Entity, other: Entity | null, activator: Entity | null | undefined, context: EntitySystem) => {
-    self.svflags &= ~ServerFlags.NoClient;
-    self.use = (ent, oth, act) => train_use(ent, oth, act, context);
-    train_use(self, other, activator, context);
-}
-
 export function registerMiscStroggShip(registry: SpawnRegistry) {
     registry.register('misc_strogg_ship', (entity: Entity, context: SpawnContext) => {
+        const sys = context.entities;
         if (!entity.target) {
             context.warn(`${entity.classname} without a target`);
             context.free(entity);
@@ -121,22 +63,21 @@ export function registerMiscStroggShip(registry: SpawnRegistry) {
 
         entity.movetype = MoveType.Push;
         entity.solid = Solid.Not;
-        entity.modelindex = context.entities.modelIndex("models/ships/strogg1/tris.md2");
+        entity.modelindex = sys.modelIndex('models/ships/strogg1/tris.md2');
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
 
-        entity.think = (self) => func_train_find(self, context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1;
-
-        entity.use = (self, other, activator) => misc_strogg_ship_use(self, other, activator, context.entities);
+        entity.think = (self) => funcTrainFind(self, sys);
+        entity.nextthink = sys.timeSeconds + 0.1;
+        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
 
         entity.svflags |= ServerFlags.NoClient;
-        if (!entity.moveinfo) entity.moveinfo = {};
-        entity.moveinfo.speed = entity.speed;
-        entity.moveinfo.accel = entity.speed;
-        entity.moveinfo.decel = entity.speed;
+        const mi = moveinfo(entity);
+        mi.speed = entity.speed;
+        mi.accel = entity.speed;
+        mi.decel = entity.speed;
 
-        context.entities.linkentity(entity);
+        sys.linkentity(entity);
     });
 }
 

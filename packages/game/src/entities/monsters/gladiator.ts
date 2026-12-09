@@ -9,6 +9,7 @@ import {
   monster_think,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
+import { monster_footstep } from './support.js';
 import {
   DeadFlag,
   Entity,
@@ -23,6 +24,8 @@ import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs } from '../gibs.js';
 import { rangeTo, RangeCategory, infront } from '../../ai/perception.js';
 import { monster_fire_railgun } from './attack.js';
+import { fire_plasma } from '../xatrix.js';
+import { ItemId } from '../../items/itemlist.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -53,6 +56,7 @@ let walk_move: MonsterMove;
 let run_move: MonsterMove;
 let attack_melee_move: MonsterMove;
 let attack_gun_move: MonsterMove;
+let attack_gun_b_move: MonsterMove;
 let pain_move: MonsterMove;
 let death_move: MonsterMove;
 
@@ -86,6 +90,8 @@ function gladiator_attack(self: Entity): void {
 
   if (classifyRange(dist) === RangeCategory.Melee) {
       self.monsterinfo.current_move = attack_melee_move;
+  } else if (self.style === 1) {
+      self.monsterinfo.current_move = attack_gun_b_move;
   } else {
       self.monsterinfo.current_move = attack_gun_move;
   }
@@ -129,6 +135,35 @@ function gladiator_fire_railgun(self: Entity, context: any): void {
    monster_fire_railgun(self, start, forward, damage, kick, 0, context);
 }
 
+function gladb_fire_plasma(self: Entity, context: any): void {
+   if (!self.enemy) return;
+
+   const start: Vec3 = {
+       x: self.origin.x,
+       y: self.origin.y,
+       z: self.origin.z + (self.viewheight || 0),
+   };
+   const targetPos: Vec3 = {
+       x: self.enemy.origin.x,
+       y: self.enemy.origin.y,
+       z: self.enemy.origin.z + (self.enemy.viewheight || 0),
+   };
+   const forward = normalizeVec3(subtractVec3(targetPos, start));
+   // Match m_gladiator.cpp gladbGun: initial shot 35/45, follow-up shots halved
+   const isFollowUp = self.frame > 102;
+   const damage = isFollowUp ? 17 : 35;
+   const radiusDamage = isFollowUp ? 22 : 45;
+
+   context.sound?.(self, 1, 'weapons/plasshot.wav', 1, 1, 0);
+   fire_plasma(self, start, forward, damage, 725, radiusDamage, radiusDamage, context);
+}
+
+function gladb_fire_plasma_check(self: Entity, context: any): void {
+   if ((context.skill ?? 0) >= 3) {
+       gladb_fire_plasma(self, context);
+   }
+}
+
 
 function gladiator_pain(self: Entity): void {
   self.monsterinfo.current_move = pain_move;
@@ -143,41 +178,61 @@ function gladiator_dead(self: Entity): void {
   self.nextthink = -1;
 }
 
-// Frame definitions (approximated)
-const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
+// Frame definitions (FRAME_stand1..FRAME_stand7 = 0..6)
+const stand_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
   firstframe: 0,
-  lastframe: 29,
+  lastframe: 6,
   frames: stand_frames,
   endfunc: gladiator_stand,
 };
 
-const walk_frames: MonsterFrame[] = Array.from({ length: 40 }, () => ({
-  ai: monster_ai_walk,
-  dist: 3,
-}));
+// FRAME_walk1..FRAME_walk16 = 7..22
+const walk_frames: MonsterFrame[] = [
+  { ai: monster_ai_walk, dist: 15 },
+  { ai: monster_ai_walk, dist: 7 },
+  { ai: monster_ai_walk, dist: 6 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 0 },
+  { ai: monster_ai_walk, dist: 2 },
+  { ai: monster_ai_walk, dist: 8 },
+  { ai: monster_ai_walk, dist: 12 },
+  { ai: monster_ai_walk, dist: 8 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 2 },
+  { ai: monster_ai_walk, dist: 1 },
+  { ai: monster_ai_walk, dist: 8 },
+];
 
 walk_move = {
-  firstframe: 30,
-  lastframe: 69,
+  firstframe: 7,
+  lastframe: 22,
   frames: walk_frames,
-  endfunc: gladiator_walk,
+  endfunc: null,
 };
 
-const run_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({
-  ai: monster_ai_run,
-  dist: 12,
-}));
+// FRAME_run1..FRAME_run6 = 23..28
+const run_frames: MonsterFrame[] = [
+  { ai: monster_ai_run, dist: 23 },
+  { ai: monster_ai_run, dist: 14 },
+  { ai: monster_ai_run, dist: 14, think: monster_footstep },
+  { ai: monster_ai_run, dist: 21 },
+  { ai: monster_ai_run, dist: 12 },
+  { ai: monster_ai_run, dist: 13, think: monster_footstep },
+];
 
 run_move = {
-  firstframe: 70,
-  lastframe: 89,
+  firstframe: 23,
+  lastframe: 28,
   frames: run_frames,
-  endfunc: gladiator_run,
+  endfunc: null,
 };
 
 const attack_melee_frames: MonsterFrame[] = Array.from({ length: 10 }, (_, i) => ({
@@ -206,6 +261,25 @@ attack_gun_move = {
     endfunc: gladiator_run
 };
 
+const attack_gun_b_frames: MonsterFrame[] = [
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma_check },
+];
+
+attack_gun_b_move = {
+    firstframe: 100,
+    lastframe: 108,
+    frames: attack_gun_b_frames,
+    endfunc: gladiator_run,
+};
+
 const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
   ai: monster_ai_move,
   dist: 0,
@@ -232,15 +306,55 @@ death_move = {
 
 
 export function SP_monster_gladiator(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_gladiator';
+  const sys = context.entities;
+  const isGladb = self.classname === 'monster_gladb';
+  self.classname = isGladb ? 'monster_gladb' : 'monster_gladiator';
+
+  sys.soundIndex('gladiator/pain.wav');
+  sys.soundIndex('gladiator/gldpain2.wav');
+  sys.soundIndex('gladiator/glddeth2.wav');
+  sys.soundIndex('gladiator/death.wav');
+  sys.soundIndex('gladiator/melee1.wav');
+  sys.soundIndex('gladiator/melee2.wav');
+  sys.soundIndex('gladiator/melee3.wav');
+  sys.soundIndex('gladiator/gldidle1.wav');
+  sys.soundIndex('gladiator/gldsrch1.wav');
+  sys.soundIndex('gladiator/sight.wav');
+
   self.model = 'models/monsters/gladiatr/tris.md2';
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/gladiatr/gibs/chest.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/head.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/larm.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/rarm.md2');
+  sys.modelIndex('models/monsters/gladiatr/gibs/thigh.md2');
+
   self.mins = { x: -32, y: -32, z: -24 };
-  self.maxs = { x: 32, y: 32, z: 64 };
+  self.maxs = { x: 32, y: 32, z: 42 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 400 * context.health_multiplier;
+
+  if (isGladb) {
+    sys.soundIndex('weapons/plasshot.wav');
+    self.health = 250 * context.health_multiplier;
+    self.mass = 350;
+    if (!('power_armor_type' in context.keyValues)) {
+      self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SHIELD;
+    }
+    if (!('power_armor_power' in context.keyValues)) {
+      self.monsterinfo.power_armor_power = 250;
+    }
+    self.skin = 2;
+    self.style = 1;
+    self.monsterinfo.weapon_sound = sys.soundIndex('weapons/phaloop.wav');
+  } else {
+    sys.soundIndex('gladiator/railgun.wav');
+    self.health = 400 * context.health_multiplier;
+    self.mass = 400;
+    self.monsterinfo.weapon_sound = sys.soundIndex('weapons/rg_hum.wav');
+  }
   self.max_health = self.health;
-  self.mass = 400;
+  self.gib_health = -175;
   self.takedamage = true;
   self.viewheight = 40; // Gladiator viewheight
 
@@ -278,12 +392,21 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.monsterinfo.walk = gladiator_walk;
   self.monsterinfo.run = gladiator_run;
   self.monsterinfo.attack = gladiator_attack;
-
-  walkmonster_start(self, context.entities);
+  self.monsterinfo.idle = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldidle1.wav', 1, 2, 0);
+  };
+  self.monsterinfo.sight = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/sight.wav', 1, 1, 0);
+  };
+  self.monsterinfo.search = (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldsrch1.wav', 1, 1, 0);
+  };
 
   gladiator_stand(self);
+  walkmonster_start(self, context.entities);
 }
 
 export function registerGladiatorSpawns(registry: SpawnRegistry): void {
   registry.register('monster_gladiator', SP_monster_gladiator);
+  registry.register('monster_gladb', SP_monster_gladiator);
 }

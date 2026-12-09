@@ -88,9 +88,9 @@ export function registerTriggerPush(registry: SpawnRegistry): void {
       if (!entity.wait) {
         entity.wait = 10;
       }
-      entity.delay = context.entities.timeSeconds + entity.wait;
       entity.think = (self) => triggerPushActive(self, context.entities, touchHandler);
       context.entities.scheduleThink(entity, context.entities.timeSeconds + THINK_INTERVAL);
+      entity.delay = Math.fround(entity.nextthink + entity.wait);
     }
 
     if (entity.targetname) {

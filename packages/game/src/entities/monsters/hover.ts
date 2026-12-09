@@ -6,6 +6,7 @@ import {
   ai_stand,
   ai_walk,
   monster_think,
+  AIFlags,
 } from '../../ai/index.js';
 import {
   DeadFlag,
@@ -21,6 +22,7 @@ import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
 import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
+import { ItemId } from '../../items/itemlist.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -76,15 +78,16 @@ function hover_attack(self: Entity): void {
 function hover_fire(self: Entity, context: any): void {
     if (!self.enemy) return;
 
-    // Fire blaster
+    // Fire blaster (Daedalus fires blaster2)
     const start: Vec3 = {
         x: self.origin.x,
         y: self.origin.y,
         z: self.origin.z + self.viewheight,
     };
     const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
+    const mod = self.mass >= 225 ? DamageMod.BLASTER2 : DamageMod.BLASTER;
 
-    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, DamageMod.BLASTER);
+    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, mod);
 }
 
 function hover_pain(self: Entity): void {
@@ -101,43 +104,43 @@ function hover_dead(self: Entity): void {
 }
 
 // Frames
-// Stand
-const stand_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
+// Stand (FRAME_stand01..FRAME_stand30 = 0..29)
+const stand_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
   ai: monster_ai_stand,
   dist: 0,
 }));
 
 stand_move = {
   firstframe: 0,
-  lastframe: 45,
+  lastframe: 29,
   frames: stand_frames,
-  endfunc: hover_stand,
+  endfunc: null,
 };
 
-// Walk
-const walk_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
+// Walk (FRAME_forwrd01..FRAME_forwrd35 = 30..64)
+const walk_frames: MonsterFrame[] = Array.from({ length: 35 }, () => ({
   ai: monster_ai_walk,
-  dist: 5,
+  dist: 4,
 }));
 
 walk_move = {
-  firstframe: 0,
-  lastframe: 45,
+  firstframe: 30,
+  lastframe: 64,
   frames: walk_frames,
-  endfunc: hover_walk,
+  endfunc: null,
 };
 
-// Run
-const run_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
+// Run (FRAME_forwrd01..FRAME_forwrd35 = 30..64)
+const run_frames: MonsterFrame[] = Array.from({ length: 35 }, () => ({
   ai: monster_ai_run,
   dist: 10,
 }));
 
 run_move = {
-  firstframe: 0,
-  lastframe: 45,
+  firstframe: 30,
+  lastframe: 64,
   frames: run_frames,
-  endfunc: hover_run,
+  endfunc: null,
 };
 
 // Attack
@@ -182,26 +185,69 @@ death_move = {
 
 
 export function SP_monster_hover(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_hover';
+  const sys = context.entities;
+  const isDaedalus = self.classname === 'monster_daedalus';
+  self.classname = isDaedalus ? 'monster_daedalus' : 'monster_hover';
   self.model = 'models/monsters/hover/tris.md2';
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 24 };
+  sys.setModel(self, self.model);
+  sys.modelIndex('models/monsters/hover/gibs/chest.md2');
+  sys.modelIndex('models/monsters/hover/gibs/foot.md2');
+  sys.modelIndex('models/monsters/hover/gibs/head.md2');
+  sys.modelIndex('models/monsters/hover/gibs/ring.md2');
+
+  self.mins = { x: -24, y: -24, z: -24 };
+  self.maxs = { x: 24, y: 24, z: 32 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 240 * context.health_multiplier;
+  self.health = (isDaedalus ? 450 : 240) * context.health_multiplier;
   self.max_health = self.health;
-  self.mass = 200;
+  self.gib_health = -100;
+  self.mass = isDaedalus ? 225 : 150;
+  self.yaw_speed = isDaedalus ? 23 : 18;
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
   self.viewheight = 18;
 
+  if (isDaedalus) {
+    if (!('power_armor_type' in context.keyValues)) {
+      self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
+    }
+    if (!('power_armor_power' in context.keyValues)) {
+      self.monsterinfo.power_armor_power = 100;
+    }
+    self.monsterinfo.engine_sound = sys.soundIndex('daedalus/daedidle1.wav');
+    sys.soundIndex('daedalus/daedpain1.wav');
+    sys.soundIndex('daedalus/daedpain2.wav');
+    sys.soundIndex('daedalus/daeddeth1.wav');
+    sys.soundIndex('daedalus/daeddeth2.wav');
+    sys.soundIndex('daedalus/daedsght1.wav');
+    sys.soundIndex('daedalus/daedsrch1.wav');
+    sys.soundIndex('daedalus/daedsrch2.wav');
+    sys.soundIndex('tank/tnkatck3.wav');
+  } else {
+    sys.soundIndex('hover/hovpain1.wav');
+    sys.soundIndex('hover/hovpain2.wav');
+    sys.soundIndex('hover/hovdeth1.wav');
+    sys.soundIndex('hover/hovdeth2.wav');
+    sys.soundIndex('hover/hovsght1.wav');
+    sys.soundIndex('hover/hovsrch1.wav');
+    sys.soundIndex('hover/hovsrch2.wav');
+    sys.soundIndex('hover/hovatck1.wav');
+    self.monsterinfo.engine_sound = sys.soundIndex('hover/hovidle1.wav');
+  }
+
   self.pain = (self, other, kick, damage) => {
     if (self.health < (self.max_health / 2)) {
+      self.skin |= 1;
       self.monsterinfo.current_move = pain_move;
+    } else {
+      self.skin &= ~1;
     }
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    self.effects = 0;
+    self.monsterinfo.power_armor_type = ItemId.IT_NULL;
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
@@ -219,11 +265,22 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   self.monsterinfo.run = hover_run;
   self.monsterinfo.attack = hover_attack;
 
-  flymonster_start(self, context.entities);
-
   hover_stand(self);
+  flymonster_start(self, sys);
+
+  if (isDaedalus) {
+    self.skin = 2;
+  }
+
+  self.monsterinfo.fly_thrusters = false;
+  self.monsterinfo.fly_acceleration = 20;
+  self.monsterinfo.fly_speed = 120;
+  self.monsterinfo.fly_min_distance = 150;
+  self.monsterinfo.fly_max_distance = 350;
+  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 }
 
 export function registerHoverSpawns(registry: SpawnRegistry): void {
   registry.register('monster_hover', SP_monster_hover);
+  registry.register('monster_daedalus', SP_monster_hover);
 }

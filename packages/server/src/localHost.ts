@@ -21,6 +21,7 @@ import {
   type GameEngine,
   type GameExports,
   type GameImports,
+  type GameModPlugin,
   type GameStateSnapshot,
 } from '@quake2ts/game';
 import type { GameFrameResult } from '@quake2ts/engine';
@@ -49,6 +50,8 @@ export interface LocalHostOptions {
    */
   readonly instrument?: (imports: Partial<GameImports>, engine: GameEngine) => void;
   readonly onWarning?: (message: string) => void;
+  /** Optional mod plugins to activate for this host's game instance. */
+  readonly plugins?: readonly GameModPlugin[];
 }
 
 /**
@@ -220,8 +223,7 @@ export class LocalHost {
         }
       },
       // The game's findInBox wants every non-Solid.Not entity, triggers included.
-      areaEdicts: (mins, maxs) =>
-        [...world.areaEdicts(mins, maxs, AreaType.Solid), ...world.areaEdicts(mins, maxs, AreaType.Triggers)].map((e) => e.index),
+      areaEdicts: (mins, maxs) => world.areaEdictIndices(mins, maxs),
       configstring: (index, value) => this.configstrings.set(index, value),
       positioned_sound: (origin, ent, channel, soundindex, volume, attenuation, timeofs) =>
         this.startSound(ent, channel, this.sounds[soundindex] ?? '', volume, attenuation, timeofs, origin),
@@ -253,7 +255,12 @@ export class LocalHost {
     game = createGame(
       imports,
       engine,
-      { gravity: { x: 0, y: 0, z: -800 }, deathmatch: this.options.deathmatch ?? false, skill: this.options.skill ?? 1 },
+      {
+        gravity: { x: 0, y: 0, z: -800 },
+        deathmatch: this.options.deathmatch ?? false,
+        skill: this.options.skill ?? 1,
+        plugins: this.options.plugins,
+      },
     );
     // One client (maxclients 1), so the player is edict 1 and map entities follow it.
     game.entities.reserveClientSlots(1);
