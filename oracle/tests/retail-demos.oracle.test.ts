@@ -13,9 +13,11 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
-import { RETAIL_GAMEDIR, retailPakPath } from './oracle';
+import { BUILD_DIR, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { demoPointsFromBuffer, discoverRetailDemos, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
+import { compareRuns } from './compare';
+import { runRerelease, runTsGame } from './rgame';
 
 export const DEMO_ROUTES_DIR = resolve(__dirname, 'demo-routes');
 
@@ -55,6 +57,27 @@ function readRetailMap(game: string, map: string): Uint8Array | undefined {
   };
 
   return tryPak(game, 'pak0.pak') ?? (game !== 'baseq2' ? tryPak('baseq2', 'pak0.pak') : undefined);
+}
+
+function retailPakForMap(game: string, map: string): string | undefined {
+  const mapPath = `maps/${map}.bsp`;
+  for (const g of game === 'baseq2' ? ['baseq2'] : [game, 'baseq2']) {
+    const p = retailPakPath(g, 'pak0.pak');
+    if (!existsSync(p)) continue;
+    let pak = pakCache.get(p);
+    if (!pak) {
+      const buf = readFileSync(p);
+      pak = PakArchive.fromArrayBuffer(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+      pakCache.set(p, pak);
+    }
+    try {
+      pak.readFile(mapPath);
+      return p;
+    } catch {
+      // not in this pak
+    }
+  }
+  return undefined;
 }
 
 function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: string[] } {
@@ -164,3 +187,44 @@ describe('committed demo usercmd routes', () => {
     }, 60_000);
   }
 });
+
+const OFFICIAL_GAMES = new Set(['baseq2', 'rogue', 'xatrix', 'ctf']);
+const RGAME_BIN = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
+
+describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
+  'rerelease C++ lockstep on official retail/expansion demo routes',
+  () => {
+    for (const file of committedFiles) {
+      const filePath = join(DEMO_ROUTES_DIR, file);
+      const { header, lines } = parseRouteFile(filePath);
+      if (!OFFICIAL_GAMES.has(header.game)) continue;
+      const pakPath = retailPakForMap(header.game, header.map);
+
+      it.skipIf(!pakPath)(
+        `lockstep ${file} (${header.game}/${header.map}, ${lines.length} ticks)`,
+        () => {
+          const ticks = Number(process.env.LOCKSTEP_TICKS ?? lines.length);
+          const opts = {
+            pakPath,
+            route: filePath,
+            god: header.god,
+            start: header.start,
+            tag: `retail-${file.replace(/\.txt$/, '')}`,
+          };
+          const ref = runRerelease(header.map, ticks, opts);
+          const ts = runTsGame(header.map, ticks, opts);
+          const diffs = compareRuns(ref, ts, { game: true, events: true });
+          if (diffs.length > 0) {
+            const sample = diffs
+              .slice(0, 15)
+              .map((d) => `t=${d.tick} [${d.key}] ${d.row}`)
+              .join('\n');
+            throw new Error(`${file}: ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`);
+          }
+          expect(diffs).toEqual([]);
+        },
+        120_000,
+      );
+    }
+  },
+);

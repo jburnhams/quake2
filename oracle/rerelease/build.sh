@@ -13,7 +13,7 @@ src=$(sh "$here/../../scripts/fetch-id-source.sh" full rerelease)
 rr="$src/rerelease"
 obj="$out/rerelease"
 mkdir -p "$obj"
-CXXFLAGS="-std=c++17 -include $here/prelude.h -I/usr/include/jsoncpp -DKEX_Q2_GAME -DKEX_Q2GAME_EXPORTS -DNO_FMT_SOURCE \
+CXXFLAGS="-std=c++17 -fpermissive -include $here/prelude.h -I/usr/include/jsoncpp -DKEX_Q2_GAME -DKEX_Q2GAME_EXPORTS -DNO_FMT_SOURCE \
   -DKEX_Q2GAME_DYNAMIC -DNDEBUG -DFMT_HEADER_ONLY -D__declspec(x)= -O2 -w -fno-strict-aliasing -ffp-contract=off"
 export CXXFLAGS rr obj
 # Each game file compiles once; a newer source or flags change (the stamp) rebuilds it.
