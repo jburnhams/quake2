@@ -220,8 +220,7 @@ export class LocalHost {
         }
       },
       // The game's findInBox wants every non-Solid.Not entity, triggers included.
-      areaEdicts: (mins, maxs) =>
-        [...world.areaEdicts(mins, maxs, AreaType.Solid), ...world.areaEdicts(mins, maxs, AreaType.Triggers)].map((e) => e.index),
+      areaEdicts: (mins, maxs) => world.areaEdictIndices(mins, maxs),
       configstring: (index, value) => this.configstrings.set(index, value),
       positioned_sound: (origin, ent, channel, soundindex, volume, attenuation, timeofs) =>
         this.startSound(ent, channel, this.sounds[soundindex] ?? '', volume, attenuation, timeofs, origin),

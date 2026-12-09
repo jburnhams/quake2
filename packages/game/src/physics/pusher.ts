@@ -77,8 +77,8 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
   sys.linkentity(pusher);
 
   // See if any solid entities are inside the final position.
-  const capacity = sys.capacity;
-  for (let e = 1; e < capacity; e++) {
+  const limit = sys.numEdicts;
+  for (let e = 1; e < limit; e++) {
     const check = sys.getByIndex(e);
     if (!check || !check.inUse || check.freePending) continue;
     if (

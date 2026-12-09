@@ -422,11 +422,11 @@ export class EntitySystem {
   }
 
   forEachEntity(callback: (entity: Entity) => void): void {
-    for (const entity of this.pool) {
-      if (entity.inUse && !entity.freePending) {
+    this.pool.forEach((entity) => {
+      if (!entity.freePending) {
         callback(entity);
       }
-    }
+    });
   }
 
   find(predicate: (entity: Entity) => boolean): Entity | undefined {
@@ -624,6 +624,11 @@ export class EntitySystem {
 
   get capacity(): number {
     return this.pool.capacity;
+  }
+
+  /** globals.num_edicts: one past the highest entity slot ever handed out. */
+  get numEdicts(): number {
+    return this.pool.count;
   }
 
   /** Whether the entity is linked into the world (gi.linkentity and not since unlinked). */
