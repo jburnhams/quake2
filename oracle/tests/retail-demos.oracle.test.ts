@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
 import { BUILD_DIR, RETAIL_GAMEDIR, retailPakPath } from './oracle';
-import { demoPointsFromBuffer, discoverRetailDemos, recordDemoUsercmds } from './demoroute';
+import { demoPointsFromBuffer, discoverRetailDemos, readRetailMapBytes, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
 import { compareRuns } from './compare';
 import { runRerelease, runTsGame } from './rgame';
@@ -35,28 +35,7 @@ interface DemoRouteHeader {
 
 const pakCache = new Map<string, PakArchive>();
 function readRetailMap(game: string, map: string): Uint8Array | undefined {
-  const mapPath = `maps/${map}.bsp`;
-  // Check loose map file first (e.g. jugfull/maps/jug2.bsp or baseq2/maps/base64.bsp)
-  const loosePath = join(RETAIL_GAMEDIR, game, mapPath);
-  if (existsSync(loosePath)) return new Uint8Array(readFileSync(loosePath));
-
-  const tryPak = (g: string, pakName: string): Uint8Array | undefined => {
-    const p = retailPakPath(g, pakName);
-    if (!existsSync(p)) return undefined;
-    let pak = pakCache.get(p);
-    if (!pak) {
-      const buf = readFileSync(p);
-      pak = PakArchive.fromArrayBuffer(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-      pakCache.set(p, pak);
-    }
-    try {
-      return pak.readFile(mapPath);
-    } catch {
-      return undefined;
-    }
-  };
-
-  return tryPak(game, 'pak0.pak') ?? (game !== 'baseq2' ? tryPak('baseq2', 'pak0.pak') : undefined);
+  return readRetailMapBytes(game, `maps/${map}.bsp`);
 }
 
 function retailPakForMap(game: string, map: string): string | undefined {

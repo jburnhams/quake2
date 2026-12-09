@@ -229,6 +229,11 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   sys.soundIndex('floater/fltatck1.wav');
 
   self.monsterinfo.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
+  self.monsterinfo.fly_thrusters = false;
+  self.monsterinfo.fly_acceleration = 10;
+  self.monsterinfo.fly_speed = 100;
+  self.monsterinfo.fly_min_distance = 20;
+  self.monsterinfo.fly_max_distance = 200;
   self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 
   self.model = 'models/monsters/float/tris.md2';

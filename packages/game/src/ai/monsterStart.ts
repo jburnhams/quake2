@@ -464,6 +464,9 @@ function startGo(defaultYawSpeed: number) {
 const walkmonster_start_go = startGo(20);
 const flymonster_start_go = startGo(30);
 const swimmonster_start_go = startGo(30);
+const stationarymonster_start_go = startGo(20);
+
+const FL_STATIONARY = 1 << 18;
 
 /** walkmonster_start */
 export function walkmonster_start(self: Entity, sys: EntitySystem): void {
@@ -483,4 +486,12 @@ export function swimmonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= EntityFlags.Swim;
   self.think = (s) => swimmonster_start_go(s, sys);
   monster_start(self, sys);
+}
+
+/** stationarymonster_start */
+export function stationarymonster_start(self: Entity, sys: EntitySystem): void {
+  self.flags |= FL_STATIONARY;
+  self.think = (s) => stationarymonster_start_go(s, sys);
+  monster_start(self, sys);
+  self.viewheight = 0;
 }

@@ -4,8 +4,8 @@ import {
     ai_run,
     ai_stand,
     AIFlags,
-    monsterThinkFor,
 } from '../../ai/index.js';
+import { stationarymonster_start } from '../../ai/monsterStart.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
     DeadFlag,
@@ -100,10 +100,10 @@ const stand_frames: MonsterFrame[] = Array.from({ length: 1 }, () => ({
 }));
 
 stand_move = {
-    firstframe: 0,
-    lastframe: 0,
+    firstframe: 1,
+    lastframe: 1,
     frames: stand_frames,
-    endfunc: turret_stand,
+    endfunc: null,
 };
 
 const run_frames: MonsterFrame[] = Array.from({ length: 1 }, () => ({
@@ -190,7 +190,6 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     self.viewheight = 0;
     self.svflags |= ServerFlags.Monster;
     self.clipmask = MASK_MONSTERSOLID;
-    self.renderfx |= RenderFx.FrameLerp;
     self.flags |= EntityFlags.Mechanical;
     self.air_finished = sys.timeSeconds + 12;
 
@@ -266,11 +265,9 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     };
     self.monsterinfo.aiflags |= AIFlags.ManualSteering | AIFlags.IgnoreShots;
 
-    self.think = monsterThinkFor(sys);
     sys.linkentity(self);
-
     turret_stand(self);
-    self.nextthink = sys.timeSeconds + MONSTER_TICK;
+    stationarymonster_start(self, sys);
 }
 
 export function registerTurretSpawns(registry: SpawnRegistry): void {

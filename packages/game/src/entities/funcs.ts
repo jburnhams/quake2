@@ -676,13 +676,9 @@ function use_plat2(ent: Entity, other: Entity | null | undefined, activator: Ent
     // Or just spawn the trigger and keep track?
     // C code iterates all edicts.
 
-    // Optimization: find by classname 'plat_trigger' and check enemy
-    const triggers = context.findByClassname('plat_trigger');
-    for (const trigger of triggers) {
-        if (trigger.enemy === ent) {
-            plat2_operate(trigger, activator || other || ent, context);
-            return;
-        }
+    const trigger = context.find((e) => e.solid === Solid.Trigger && e.enemy === ent);
+    if (trigger) {
+        plat2_operate(trigger, activator || other || ent, context);
     }
 }
 

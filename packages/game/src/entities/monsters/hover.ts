@@ -272,6 +272,11 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
     self.skin = 2;
   }
 
+  self.monsterinfo.fly_thrusters = false;
+  self.monsterinfo.fly_acceleration = 20;
+  self.monsterinfo.fly_speed = 120;
+  self.monsterinfo.fly_min_distance = 150;
+  self.monsterinfo.fly_max_distance = 350;
   self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 }
 

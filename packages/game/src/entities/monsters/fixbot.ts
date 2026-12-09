@@ -75,24 +75,35 @@ let fixbot_move_paina: MonsterMove;
 const MZ2_HOVER_BLASTER_1 = 1; // Placeholder index
 
 function fixbot_set_fly_parameters(self: Entity, heal: boolean, weld: boolean): void {
-    // Mimic C implementation
-    // self.monsterinfo.fly_position_time = 0;
-    // self.monsterinfo.fly_acceleration = 5;
-    // self.monsterinfo.fly_speed = 110;
-    // self.monsterinfo.fly_buzzard = false;
+    self.monsterinfo.fly_position_time = 0;
+    self.monsterinfo.fly_acceleration = 5;
+    self.monsterinfo.fly_speed = 110;
+    self.monsterinfo.fly_buzzard = false;
+    self.monsterinfo.fly_thrusters = false;
 
     if (heal) {
-        // self.monsterinfo.fly_min_distance = 100;
-        // self.monsterinfo.fly_max_distance = 100;
-        // self.monsterinfo.fly_thrusters = true;
+        self.monsterinfo.fly_min_distance = 100;
+        self.monsterinfo.fly_max_distance = 100;
+        self.monsterinfo.fly_thrusters = true;
     } else if (weld) {
-        // self.monsterinfo.fly_min_distance = 24;
-        // self.monsterinfo.fly_max_distance = 24;
+        self.monsterinfo.fly_min_distance = 24;
+        self.monsterinfo.fly_max_distance = 24;
     } else {
         // timid bot
-        // self.monsterinfo.fly_min_distance = 300;
-        // self.monsterinfo.fly_max_distance = 500;
+        self.monsterinfo.fly_min_distance = 300;
+        self.monsterinfo.fly_max_distance = 500;
     }
+}
+
+function fixbot_FindRepairObject(self: Entity, context: EntitySystem): Entity | null {
+    const candidates = context.findByRadius(self.origin, 1024);
+    for (const ent of candidates) {
+        if (ent.classname !== 'object_repair') continue;
+        if (ent.health <= 0) continue;
+        if (!visible(self, ent, context.trace)) continue;
+        return ent;
+    }
+    return null;
 }
 
 function fixbot_FindDeadMonster(self: Entity, context: EntitySystem): Entity | null {
@@ -132,14 +143,16 @@ function fixbot_search(self: Entity, context: EntitySystem): void {
     if (ent) {
         self.enemy = ent;
         self.monsterinfo.aiflags |= AIFlags.Medic;
-        // FoundTarget(self);
-        // We trigger run behavior
         fixbot_run(self);
         fixbot_set_fly_parameters(self, true, false);
     } else {
-        // Standard search sound or behavior
-        if (context.game.random.frandom() < 0.1) {
-             context.engine.sound?.(self, 0, 'flyer/flysght1.wav', 1, 1, 0);
+        const repair = fixbot_FindRepairObject(self, context);
+        if (repair) {
+            self.enemy = repair;
+            self.monsterinfo.current_move = fixbot_move_weld_start;
+            fixbot_set_fly_parameters(self, false, true);
+        } else if (context.game.random.frandom() < 0.1) {
+            context.engine.sound?.(self, 0, 'flyer/flysght1.wav', 1, 1, 0);
         }
     }
 }
@@ -220,6 +233,14 @@ function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
         if (r < 0.33) context.engine.sound?.(self, 0, 'misc/welder1.wav', 1, 1, 0);
         else if (r < 0.66) context.engine.sound?.(self, 0, 'misc/welder2.wav', 1, 1, 0);
         else context.engine.sound?.(self, 0, 'misc/welder3.wav', 1, 1, 0);
+    }
+    if (self.enemy && self.enemy.classname === 'object_repair') {
+        self.enemy.health -= 10;
+        if (self.enemy.health <= 0) {
+            self.enemy = null;
+            self.monsterinfo.current_move = fixbot_move_weld_end;
+            fixbot_set_fly_parameters(self, false, false);
+        }
     }
 }
 
@@ -427,6 +448,7 @@ export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
     sys.linkentity(self);
 
     self.monsterinfo.current_move = fixbot_move_stand;
+    fixbot_set_fly_parameters(self, false, false);
     self.monsterinfo.aiflags |= AIFlags.AlternateFly;
 
     flymonster_start(self, sys);

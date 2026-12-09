@@ -89,6 +89,8 @@ export function SP_monster_sentrybot(self: Entity, context: SpawnContext): void 
   };
   const attack = (ent: Entity) => {
     ent.monsterinfo.current_move = attackMove;
+    ent.monsterinfo.nextframe = attackMove.firstframe;
+    ent.frame = attackMove.firstframe;
   };
   const dead = (ent: Entity) => {
     ent.deadflag = DeadFlag.Dead;

@@ -72,24 +72,58 @@ const RETAIL_DEMO_PAKS: readonly [game: string, pak: string][] = [
   ['zaero', 'pak0.pak'],
 ];
 
+const sharedPakCache = new Map<string, PakArchive>();
+
+function loadCachedPak(filePath: string): PakArchive | undefined {
+  if (!existsSync(filePath)) return undefined;
+  let pak = sharedPakCache.get(filePath);
+  if (!pak) {
+    const buf = readFileSync(filePath);
+    pak = PakArchive.fromArrayBuffer(filePath, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    sharedPakCache.set(filePath, pak);
+  }
+  return pak;
+}
+
+/**
+ * Resolve a map BSP from `RETAIL_GAMEDIR` using a single precedence order shared
+ * between route generation and replay: loose file in `<game>/<mapPath>`, then
+ * optional extra pak, then `<game>/pak0.pak`, then `baseq2/pak0.pak`.
+ */
+export function readRetailMapBytes(game: string, mapPath: string, extraPakPath?: string): Uint8Array | undefined {
+  const loosePath = join(RETAIL_GAMEDIR, game, mapPath);
+  if (existsSync(loosePath)) return new Uint8Array(readFileSync(loosePath));
+
+  const tryPak = (filePath: string): Uint8Array | undefined => {
+    const pak = loadCachedPak(filePath);
+    if (!pak) return undefined;
+    try {
+      return pak.readFile(mapPath);
+    } catch {
+      return undefined;
+    }
+  };
+
+  if (extraPakPath) {
+    const fromExtra = tryPak(extraPakPath);
+    if (fromExtra) return fromExtra;
+  }
+  const fromGamePak = tryPak(retailPakPath(game, 'pak0.pak'));
+  if (fromGamePak) return fromGamePak;
+  if (game !== 'baseq2') {
+    return tryPak(retailPakPath('baseq2', 'pak0.pak'));
+  }
+  return undefined;
+}
+
 /** Discovers all .dm2 demos in RETAIL_GAMEDIR (~/.local/share/quake2), both inside PAKs and loose (e.g. jugfull). */
 export function discoverRetailDemos(): RetailDemoSpec[] {
   const specs: RetailDemoSpec[] = [];
-  const pakCache = new Map<string, PakArchive>();
-  const getPak = (filePath: string) => {
-    let pak = pakCache.get(filePath);
-    if (!pak) {
-      const buf = readFileSync(filePath);
-      pak = PakArchive.fromArrayBuffer(filePath, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-      pakCache.set(filePath, pak);
-    }
-    return pak;
-  };
 
   for (const [game, pakName] of RETAIL_DEMO_PAKS) {
     const pakPath = retailPakPath(game, pakName);
-    if (!existsSync(pakPath)) continue;
-    const pak = getPak(pakPath);
+    const pak = loadCachedPak(pakPath);
+    if (!pak) continue;
     for (const entry of pak.listEntries()) {
       if (!entry.name.toLowerCase().endsWith('.dm2')) continue;
       const baseName = entry.name.replace(/^demos\//i, '').replace(/\.dm2$/i, '');
@@ -98,22 +132,7 @@ export function discoverRetailDemos(): RetailDemoSpec[] {
         game,
         demoPath: entry.name,
         readDemoBytes: () => pak.readFile(entry.name),
-        readMapBytes: (mapPath) => {
-          try {
-            return pak.readFile(mapPath);
-          } catch {
-            // Fall back to baseq2/pak0.pak for mod demos recorded on base maps.
-          }
-          const basePak = retailPakPath('baseq2', 'pak0.pak');
-          if (existsSync(basePak)) {
-            try {
-              return getPak(basePak).readFile(mapPath);
-            } catch {
-              return undefined;
-            }
-          }
-          return undefined;
-        },
+        readMapBytes: (mapPath) => readRetailMapBytes(game, mapPath, pakPath),
       });
     }
   }
@@ -129,11 +148,7 @@ export function discoverRetailDemos(): RetailDemoSpec[] {
       game: 'jugfull',
       demoPath: rel,
       readDemoBytes: () => new Uint8Array(readFileSync(full)),
-      readMapBytes: (mapPath) => {
-        const mapFile = join(RETAIL_GAMEDIR, 'jugfull', mapPath);
-        if (existsSync(mapFile)) return new Uint8Array(readFileSync(mapFile));
-        return undefined;
-      },
+      readMapBytes: (mapPath) => readRetailMapBytes('jugfull', mapPath),
     });
   }
 

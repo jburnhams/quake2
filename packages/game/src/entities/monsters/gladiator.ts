@@ -24,6 +24,7 @@ import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs } from '../gibs.js';
 import { rangeTo, RangeCategory, infront } from '../../ai/perception.js';
 import { monster_fire_railgun } from './attack.js';
+import { fire_plasma } from '../xatrix.js';
 import { ItemId } from '../../items/itemlist.js';
 
 const MONSTER_TICK = 0.1;
@@ -55,6 +56,7 @@ let walk_move: MonsterMove;
 let run_move: MonsterMove;
 let attack_melee_move: MonsterMove;
 let attack_gun_move: MonsterMove;
+let attack_gun_b_move: MonsterMove;
 let pain_move: MonsterMove;
 let death_move: MonsterMove;
 
@@ -88,6 +90,8 @@ function gladiator_attack(self: Entity): void {
 
   if (classifyRange(dist) === RangeCategory.Melee) {
       self.monsterinfo.current_move = attack_melee_move;
+  } else if (self.style === 1) {
+      self.monsterinfo.current_move = attack_gun_b_move;
   } else {
       self.monsterinfo.current_move = attack_gun_move;
   }
@@ -129,6 +133,35 @@ function gladiator_fire_railgun(self: Entity, context: any): void {
    const kick = 100;
 
    monster_fire_railgun(self, start, forward, damage, kick, 0, context);
+}
+
+function gladb_fire_plasma(self: Entity, context: any): void {
+   if (!self.enemy) return;
+
+   const start: Vec3 = {
+       x: self.origin.x,
+       y: self.origin.y,
+       z: self.origin.z + (self.viewheight || 0),
+   };
+   const targetPos: Vec3 = {
+       x: self.enemy.origin.x,
+       y: self.enemy.origin.y,
+       z: self.enemy.origin.z + (self.enemy.viewheight || 0),
+   };
+   const forward = normalizeVec3(subtractVec3(targetPos, start));
+   // Match m_gladiator.cpp gladbGun: initial shot 35/45, follow-up shots halved
+   const isFollowUp = self.frame > 102;
+   const damage = isFollowUp ? 17 : 35;
+   const radiusDamage = isFollowUp ? 22 : 45;
+
+   context.sound?.(self, 1, 'weapons/plasshot.wav', 1, 1, 0);
+   fire_plasma(self, start, forward, damage, 725, radiusDamage, radiusDamage, context);
+}
+
+function gladb_fire_plasma_check(self: Entity, context: any): void {
+   if ((context.skill ?? 0) >= 3) {
+       gladb_fire_plasma(self, context);
+   }
 }
 
 
@@ -226,6 +259,25 @@ attack_gun_move = {
     lastframe: 111,
     frames: attack_gun_frames,
     endfunc: gladiator_run
+};
+
+const attack_gun_b_frames: MonsterFrame[] = [
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladb_fire_plasma_check },
+];
+
+attack_gun_b_move = {
+    firstframe: 100,
+    lastframe: 108,
+    frames: attack_gun_b_frames,
+    endfunc: gladiator_run,
 };
 
 const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({

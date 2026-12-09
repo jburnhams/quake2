@@ -1,4 +1,27 @@
-import { ItemFlag, type ModItemDef } from '@quake2ts/game';
+import { ItemFlag, type Entity, type ModItemDef } from '@quake2ts/game';
+
+/** Grant a Zaero weapon/ammo/gadget into the player's mod inventory, respecting caps. */
+function grantZaeroItem(other: Entity, key: string, amount: number, cap: number): boolean {
+  if (!other.client) return false;
+  const inv = other.client.inventory as unknown as { modItems?: Map<string, number> };
+  if (!inv.modItems) inv.modItems = new Map();
+  const current = inv.modItems.get(key) ?? 0;
+  if (current >= cap) return false;
+  inv.modItems.set(key, Math.min(cap, current + amount));
+  return true;
+}
+
+function weaponPickup(weaponKey: string, ammoKey?: string, ammoAmount = 0, ammoCap = 50) {
+  return (_self: Entity, other: Entity): boolean => {
+    const gotWeapon = grantZaeroItem(other, weaponKey, 1, 1);
+    const gotAmmo = ammoKey && ammoAmount > 0 ? grantZaeroItem(other, ammoKey, ammoAmount, ammoCap) : false;
+    return gotWeapon || gotAmmo;
+  };
+}
+
+function ammoPickup(ammoKey: string, amount: number, cap: number) {
+  return (_self: Entity, other: Entity): boolean => grantZaeroItem(other, ammoKey, amount, cap);
+}
 
 /**
  * Custom keys, weapons, ammo, and powerups from Zaero (Team Evolve, g_items.c).
@@ -57,6 +80,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     icon: 'w_flare',
     flags: ItemFlag.Weapon | ItemFlag.StayCoop,
     precaches: 'models/objects/flare/tris.md2 weapons/flare/shoot.wav weapons/flare/flarehis.wav',
+    pickup: weaponPickup('weapon_flaregun', 'ammo_flares', 3, 25),
   },
   {
     classname: 'weapon_sniperrifle',
@@ -66,6 +90,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     icon: 'w_sniper',
     flags: ItemFlag.Weapon | ItemFlag.StayCoop,
     precaches: 'weapons/sniper/beep.wav weapons/sniper/fire.wav',
+    pickup: weaponPickup('weapon_sniperrifle'),
   },
   {
     classname: 'weapon_soniccannon',
@@ -75,6 +100,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     icon: 'w_sonic',
     flags: ItemFlag.Weapon | ItemFlag.StayCoop,
     precaches: 'weapons/sonic/sc_warm.wav weapons/sonic/sc_cool.wav weapons/sonic/sc_fire.wav',
+    pickup: weaponPickup('weapon_soniccannon'),
   },
 
   // Ammo & Gadgets
@@ -87,6 +113,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     quantity: 3,
     flags: ItemFlag.Ammo,
     precaches: 'models/objects/ired/tris.md2 weapons/ired/las_set.wav weapons/ired/las_arm.wav',
+    pickup: ammoPickup('ammo_ired', 3, 15),
   },
   {
     classname: 'ammo_empnuke',
@@ -96,6 +123,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     quantity: 1,
     flags: ItemFlag.Ammo,
     precaches: 'items/empnuke/emp_trg.wav',
+    pickup: ammoPickup('ammo_empnuke', 1, 5),
   },
   {
     classname: 'ammo_flares',
@@ -105,6 +133,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     icon: 'a_flares',
     quantity: 3,
     flags: ItemFlag.Ammo,
+    pickup: ammoPickup('ammo_flares', 3, 25),
   },
   {
     classname: 'ammo_plasmashield',
@@ -115,6 +144,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     quantity: 5,
     flags: ItemFlag.Ammo,
     precaches: 'items/plasmashield/psactive.wav',
+    pickup: ammoPickup('ammo_plasmashield', 5, 25),
   },
   {
     classname: 'ammo_a2k',
@@ -125,6 +155,7 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     quantity: 1,
     flags: ItemFlag.Ammo,
     precaches: 'weapons/a2k/countdn.wav weapons/a2k/ak_exp01.wav',
+    pickup: ammoPickup('ammo_a2k', 1, 5),
   },
   {
     classname: 'item_visor',
@@ -134,5 +165,6 @@ export const ZAERO_ITEMS: readonly ModItemDef[] = [
     icon: 'i_visor',
     flags: ItemFlag.Powerup,
     precaches: 'items/visor/act.wav items/visor/deact.wav',
+    pickup: ammoPickup('item_visor', 1, 5),
   },
 ];

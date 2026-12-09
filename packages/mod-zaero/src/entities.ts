@@ -167,6 +167,7 @@ function SP_misc_ired(self: Entity, context: SpawnContext): void {
   self.dmg = 150;
   self.dmg_radius = 200;
   self.die = (ent, _infl, attacker) => {
+    ent.takedamage = false;
     T_EntityRadiusDamage(ent, attacker ?? ent, ent.dmg, null, ent.dmg_radius, DamageFlags.RADIUS, DamageMod.EXPLOSIVE, sys);
     sys.free(ent);
   };

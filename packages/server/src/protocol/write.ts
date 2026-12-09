@@ -152,7 +152,6 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.STEAM:
             // Format: [count, pos, dir, color?]
             // Q2: writeByte(count), writePos(start), writeDir(normal), writeByte(skin/color)
             writer.writeByte(args[0] as number);
@@ -160,6 +159,22 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
             writer.writeDir(args[2] as Vec3);
             writer.writeByte(args[3] as number || 0);
             break;
+
+        case TempEntity.STEAM: {
+            // Format: [nextId, count, pos, dir, color, magnitude, duration?]
+            // Matches NetworkMessageParser TE_STEAM layout (id, count, pos, dir, color, magnitude, optional duration)
+            const nextId = (args[0] as number) ?? -1;
+            writer.writeShort(nextId);
+            writer.writeByte(((args[1] as number) ?? 32) & 0xff);
+            writer.writePos(args[2] as Vec3);
+            writer.writeDir(args[3] as Vec3);
+            writer.writeByte(((args[4] as number) ?? 8) & 0xff);
+            writer.writeShort((args[5] as number) ?? 75);
+            if (nextId !== -1) {
+                writer.writeLong((args[6] as number) ?? 1000);
+            }
+            break;
+        }
 
         case TempEntity.HEATBEAM_SPARKS:
         case TempEntity.HEATBEAM_STEAM:
@@ -259,11 +274,18 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
-        case TempEntity.STEAM:
         case TempEntity.SPLASH:
         case TempEntity.WIDOWSPLASH:
             // count and colour are bytes on the wire (a laser passes its whole skinnum, 0xf2f2f0f0)
             return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: (args[0] as number) & 0xff, color: ((args[3] as number) || 0) & 0xff };
+        case TempEntity.STEAM:
+            return {
+                ent: (args[0] as number) ?? -1,
+                cnt: ((args[1] as number) ?? 32) & 0xff,
+                pos: args[2] as Vec3,
+                dir: args[3] as Vec3,
+                color: ((args[4] as number) ?? 8) & 0xff,
+            };
         case TempEntity.HEATBEAM:
         case TempEntity.MONSTER_HEATBEAM:
         case TempEntity.PARASITE_ATTACK:

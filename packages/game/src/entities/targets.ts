@@ -429,17 +429,36 @@ function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity |
     self.movedir = normalizeVec3(subtractVec3(point, self.origin));
   }
 
-  // TempEntity.STEAM wire format in @quake2ts/server: [count, pos, dir, color]
-  sys.multicast(
-    self.origin,
-    MulticastType.Pvs,
-    ServerCommand.temp_entity,
-    TempEntity.STEAM,
-    self.count & 0xff,
-    self.origin,
-    self.movedir,
-    self.sounds & 0xff,
-  );
+  // TempEntity.STEAM wire format: [nextId, count, pos, dir, color, magnitude, duration?]
+  const nextId = self.wait > 0 ? self.index : -1;
+  if (nextId !== -1) {
+    sys.multicast(
+      self.origin,
+      MulticastType.Pvs,
+      ServerCommand.temp_entity,
+      TempEntity.STEAM,
+      nextId,
+      self.count & 0xff,
+      self.origin,
+      self.movedir,
+      self.sounds & 0xff,
+      self.style,
+      Math.trunc(self.wait),
+    );
+  } else {
+    sys.multicast(
+      self.origin,
+      MulticastType.Pvs,
+      ServerCommand.temp_entity,
+      TempEntity.STEAM,
+      -1,
+      self.count & 0xff,
+      self.origin,
+      self.movedir,
+      self.sounds & 0xff,
+      self.style,
+    );
+  }
 }
 
 function targetSteamStart(self: Entity, sys: EntitySystem, warn: (msg: string) => void): void {
@@ -453,6 +472,7 @@ function targetSteamStart(self: Entity, sys: EntitySystem, warn: (msg: string) =
     self.enemy = ent;
   } else {
     self.movedir = setMovedir(self.angles);
+    self.angles = { x: 0, y: 0, z: 0 };
   }
 
   if (!self.count) self.count = 32;

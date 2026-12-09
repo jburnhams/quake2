@@ -1,16 +1,18 @@
 import {
   Entity,
   EntityEffects,
+  funcTrainFind,
   MoveType,
   MulticastType,
   ServerFlags,
   setMovedir,
   Solid,
   throwGibs,
+  trainUse,
   type SpawnContext,
   type SpawnRegistry,
 } from '@quake2ts/game';
-import { ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
+import { EntityEvent, ServerCommand, TempEntity, ZERO_VEC3, type Vec3 } from '@quake2ts/shared';
 
 function parseVec3(raw: string | undefined): Vec3 | null {
   if (!raw) return null;
@@ -97,10 +99,24 @@ function SP_model_spawn(self: Entity, context: SpawnContext): void {
 
 /** SP_model_train (smd/g_mtrain.c) */
 function SP_model_train(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   SP_model_spawn(self, context);
   if (!self.inUse) return;
   self.movetype = MoveType.Push;
-  context.entities.linkentity(self);
+  if (!self.speed) self.speed = 100;
+  if (!self.dmg) self.dmg = 100;
+  self.moveinfo = {
+    ...(self.moveinfo ?? {}),
+    speed: self.speed,
+    accel: self.speed,
+    decel: self.speed,
+  } as any;
+  self.use = (ent, _other, activator) => trainUse(ent, activator ?? null, sys);
+  if (self.target) {
+    self.think = (ent) => funcTrainFind(ent, sys);
+    sys.scheduleThink(self, sys.timeSeconds + 0.1);
+  }
+  sys.linkentity(self);
 }
 
 /** SP_func_pushable (smd/g_func.c) */
@@ -237,6 +253,30 @@ function registerHiddenTarget(
   });
 }
 
+/** SP_trigger_teleporter (smd/g_trigger.c): teleports touching player to its target destination. */
+function SP_trigger_teleporter(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  self.solid = Solid.Trigger;
+  self.movetype = MoveType.None;
+  self.svflags |= ServerFlags.NoClient;
+  self.touch = (ent, other) => {
+    if (!other?.client || !ent.target) return;
+    const dest = sys.findByTargetName(ent.target)[0];
+    if (!dest) return;
+
+    other.event = EntityEvent.PlayerTeleport;
+    other.origin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
+    other.old_origin = { ...other.origin };
+    other.velocity = { ...ZERO_VEC3 };
+    other.angles = { ...dest.angles };
+    if (other.client.ps) {
+      other.client.ps.viewangles = { ...dest.angles };
+    }
+    sys.linkentity(other);
+  };
+  sys.linkentity(self);
+}
+
 /** SP_turret_base / SP_turret_breach / SP_model_turret */
 function SP_turret_part(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
@@ -262,7 +302,7 @@ export function registerSmdEntities(registry: SpawnRegistry): void {
   registry.register('trigger_medibot', SP_trigger_medibot);
   registry.register('trigger_transition', SP_trigger_volume);
   registry.register('trigger_bbox', SP_trigger_volume);
-  registry.register('trigger_teleporter', SP_trigger_volume);
+  registry.register('trigger_teleporter', SP_trigger_teleporter);
 
   // Targets
   registerHiddenTarget(registry, 'target_bmodel_spawner');

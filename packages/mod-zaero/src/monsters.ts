@@ -101,6 +101,8 @@ function registerSimpleWalkMonster(
   };
   const attack = (ent: Entity) => {
     ent.monsterinfo.current_move = attackMove;
+    ent.monsterinfo.nextframe = attackMove.firstframe;
+    ent.frame = attackMove.firstframe;
   };
   const dead = (ent: Entity) => {
     ent.deadflag = DeadFlag.Dead;
@@ -248,6 +250,47 @@ function spawnAutocannon(self: Entity, context: SpawnContext, onFloor: boolean):
     throwGibs(sys, ent.origin, damage);
     sys.free(ent);
   };
+
+  let active = !self.targetname;
+  let nextFireTime = 0;
+
+  const autocannonThink = (ent: Entity) => {
+    sys.scheduleThink(ent, sys.timeSeconds + 0.1);
+    if (!active || ent.health <= 0) return;
+
+    const target = sys.find((candidate) => {
+      if (!candidate.client || candidate.health <= 0) return false;
+      const dx = candidate.origin.x - ent.origin.x;
+      const dy = candidate.origin.y - ent.origin.y;
+      const dz = candidate.origin.z - ent.origin.z;
+      if (dx * dx + dy * dy + dz * dz > 1024 * 1024) return false;
+      const tr = sys.trace(ent.origin, null, null, candidate.origin, ent, 1);
+      return tr.fraction === 1 || tr.ent === candidate;
+    });
+
+    if (!target) return;
+    ent.enemy = target;
+    if (sys.timeSeconds >= nextFireTime) {
+      nextFireTime = sys.timeSeconds + 0.5;
+      const start = { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z + (onFloor ? 12 : -12) };
+      const targetPos = { x: target.origin.x, y: target.origin.y, z: target.origin.z + target.viewheight };
+      const dir = normalizeVec3(subtractVec3(targetPos, start));
+      sys.sound(ent, 1, 'objects/acannon/ac_act.wav', 1, 1, 0);
+      monster_fire_blaster(ent, start, dir, 15, 900, 0, 0, sys, DamageMod.BLASTER);
+    }
+  };
+
+  self.use = (ent) => {
+    active = !active;
+    if (active) {
+      sys.sound(ent, 2, 'objects/acannon/ac_act.wav', 1, 1, 0);
+      sys.scheduleThink(ent, sys.timeSeconds + 0.1);
+    }
+  };
+  self.think = autocannonThink;
+  if (active) {
+    sys.scheduleThink(self, sys.timeSeconds + 0.1);
+  }
   sys.linkentity(self);
 }
 

@@ -115,6 +115,18 @@ export function toItemDef(modItem: ModItemDef): ItemDef {
   };
 }
 
+const SPAWNFLAG_ITEM_DROPPED = 0x10000;
+const SPAWNFLAG_ITEM_DROPPED_PLAYER = 0x20000;
+const SPAWNFLAG_ITEM_TARGETS_USED = 0x40000;
+
+/**
+ * Normalize a key classname to the inventory key identity expected by `trigger_key`.
+ * Preserves literal classnames for custom mod keys while mapping built-in `key_*_key` overrides.
+ */
+function normalizeKeyId(classname: string): KeyId {
+  return classname.replace(/^(key_(?:blue|red|green|yellow))_key$/, '$1') as KeyId;
+}
+
 /**
  * Apply a {@link GameModPlugin}'s items and entity spawns to a running game instance.
  */
@@ -134,23 +146,39 @@ export function applyGameModPlugin(
       registry.register(modItem.classname, (entity, context) => {
         spawnItem(entity, def, context.entities, (self, other) => {
           if (!other?.client) return;
+          const es = context.entities;
           let pickedUp = false;
           if (modItem.pickup) {
-            pickedUp = modItem.pickup(self, other, context.entities);
+            pickedUp = modItem.pickup(self, other, es);
           } else if (isKey) {
-            (other.client.inventory.keys as Set<KeyId>).add(modItem.classname as KeyId);
+            const keys = other.client.inventory.keys as Set<KeyId>;
+            const keyId = normalizeKeyId(modItem.classname);
+            if (es.coop && keys.has(keyId)) return;
+            keys.add(keyId);
             pickedUp = true;
           } else {
-            pickedUp = true;
+            // Do not consume non-key items without a pickup handler granting their contents
+            return;
           }
           if (!pickedUp) return;
 
           if (def.pickup_sound) {
-            context.entities.sound(other, 3, def.pickup_sound, 1, 1, 0);
+            es.sound(other, 3, def.pickup_sound, 1, 1, 0);
           }
-          context.entities.engine.centerprintf?.(other, `Picked up ${modItem.useName}`);
-          context.entities.useTargets(self, other);
-          context.entities.free(self);
+          es.engine.centerprintf?.(other, `Picked up ${modItem.useName}`);
+
+          if (!(self.spawnflags & SPAWNFLAG_ITEM_TARGETS_USED)) {
+            es.useTargets(self, other);
+            self.spawnflags |= SPAWNFLAG_ITEM_TARGETS_USED;
+          }
+
+          const isDropped = !!(self.spawnflags & (SPAWNFLAG_ITEM_DROPPED | SPAWNFLAG_ITEM_DROPPED_PLAYER));
+          const shouldRemove = es.coop
+            ? isDropped || !(def.flags & ItemFlag.StayCoop)
+            : !es.deathmatch || isDropped;
+          if (shouldRemove) {
+            es.free(self);
+          }
         });
       });
     }
