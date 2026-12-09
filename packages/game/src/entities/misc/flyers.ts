@@ -79,6 +79,39 @@ export function registerMiscStroggShip(registry: SpawnRegistry) {
 
         sys.linkentity(entity);
     });
+
+    registry.register('misc_transport', (entity: Entity, context: SpawnContext) => {
+        const sys = context.entities;
+        if (!entity.target) {
+            context.warn(`${entity.classname} without a target`);
+            context.free(entity);
+            return;
+        }
+
+        if (!entity.speed) entity.speed = 300;
+
+        entity.movetype = MoveType.Push;
+        entity.solid = Solid.Not;
+        entity.modelindex = sys.modelIndex('models/objects/ship/tris.md2');
+        entity.mins = { x: -16, y: -16, z: 0 };
+        entity.maxs = { x: 16, y: 16, z: 32 };
+
+        entity.think = (self) => funcTrainFind(self, sys);
+        entity.nextthink = sys.timeSeconds + 0.1;
+        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
+
+        entity.svflags |= ServerFlags.NoClient;
+        const mi = moveinfo(entity);
+        mi.speed = entity.speed;
+        mi.accel = entity.speed;
+        mi.decel = entity.speed;
+
+        if (!(entity.spawnflags & 1)) { // SPAWNFLAG_TRAIN_START_ON
+            entity.spawnflags |= 1;
+        }
+
+        sys.linkentity(entity);
+    });
 }
 
 // ============================================================================

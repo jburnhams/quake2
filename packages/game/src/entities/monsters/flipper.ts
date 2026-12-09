@@ -5,6 +5,7 @@ import {
   ai_run,
   ai_stand,
   ai_walk,
+  AIFlags,
   monster_think,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
@@ -267,41 +268,52 @@ function flipper_set_fly_parameters(self: Entity): void {
 
 
 export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   self.classname = 'monster_flipper';
+
+  sys.soundIndex('flipper/flppain1.wav');
+  sys.soundIndex('flipper/flppain2.wav');
+  sys.soundIndex('flipper/flpdeth1.wav');
+  sys.soundIndex('flipper/flpatck1.wav');
+  sys.soundIndex('flipper/flpatck2.wav');
+  sys.soundIndex('flipper/flpidle1.wav');
+  sys.soundIndex('flipper/flpsrch1.wav');
+  sys.soundIndex('flipper/flpsght1.wav');
+
   self.model = 'models/monsters/flipper/tris.md2';
-  self.mins = { x: -16, y: -16, z: 0 };
-  self.maxs = { x: 16, y: 16, z: 32 };
+  sys.setModel(self, self.model);
+  self.mins = { x: -16, y: -16, z: -8 };
+  self.maxs = { x: 16, y: 16, z: 20 };
   self.movetype = MoveType.Step;
-  self.flags |= EntityFlags.Swim;
   self.solid = Solid.BoundingBox;
   self.health = 50 * context.health_multiplier;
   self.max_health = self.health;
+  self.gib_health = -30;
   self.mass = 100;
   self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => flipper_pain(ent, other, kick, dmg, context.entities);
-  self.die = (ent, infl, att, dmg, pt) => flipper_die(ent, infl, att, dmg, pt, context.entities);
+  self.pain = (ent, other, kick, dmg) => flipper_pain(ent, other, kick, dmg, sys);
+  self.die = (ent, infl, att, dmg, pt) => flipper_die(ent, infl, att, dmg, pt, sys);
 
   self.monsterinfo.stand = flipper_stand;
   self.monsterinfo.walk = flipper_walk;
   self.monsterinfo.run = flipper_start_run;
   self.monsterinfo.melee = flipper_melee;
   self.monsterinfo.sight = (s, o) => {
-      context.entities.sound?.(s, 0, 'flipper/flpsght1.wav', 1, 1, 0);
+      sys.sound?.(s, 2, 'flipper/flpsght1.wav', 1, 1, 0);
   };
   self.monsterinfo.setskin = (s) => {
       if (s.health < Math.trunc(s.max_health / 2)) s.skin = 1;
       else s.skin = 0;
-  }
+  };
 
-  swimmonster_start(self, context.entities);
-
-  flipper_set_fly_parameters(self);
-
-  context.entities.linkentity(self);
+  sys.linkentity(self);
 
   flipper_stand(self);
-  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
+  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  flipper_set_fly_parameters(self);
+
+  swimmonster_start(self, sys);
 }
 
 export function registerFlipperSpawns(registry: SpawnRegistry): void {

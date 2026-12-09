@@ -57,4 +57,18 @@ describe('monster_chick', () => {
     const deathFrames = [48, 60]; // death1, death2
     expect(deathFrames).toContain(frame);
   });
+
+  it('uses start_run (181) before run (191), enables blindfire, and plays sight on CHAN_VOICE', () => {
+    const ent = createMonsterEntityFactory('monster_chick');
+    SP_monster_chick(ent, context);
+
+    expect(ent.monsterinfo.blindfire).toBe(true);
+    ent.monsterinfo.run!(ent);
+    expect(ent.monsterinfo.current_move?.firstframe).toBe(181);
+    ent.monsterinfo.run!(ent);
+    expect(ent.monsterinfo.current_move?.firstframe).toBe(191);
+
+    ent.monsterinfo.sight!(ent, createPlayerEntityFactory());
+    expect(context.entities.sound).toHaveBeenCalledWith(ent, 2, 'chick/chksght1.wav', 1, 1, 0);
+  });
 });

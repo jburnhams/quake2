@@ -627,6 +627,11 @@ export class EntitySystem {
     return -this.gravity.z;
   }
 
+  /** Set level gravity from worldspawn's `gravity` key (sv_gravity). */
+  setGravity(g: number): void {
+    (this.gravity as { z: number }).z = -g;
+  }
+
   get frameTimeSeconds(): number {
     return this.currentDeltaSeconds || 0.025;
   }

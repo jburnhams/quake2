@@ -236,7 +236,7 @@ export function createGame(
   // the C's file statics start at zero with each process; a game made in a running one starts over the same way
   resetAiStatics();
   resetViewStatics();
-  const gravity = options.gravity;
+  const gravity = { ...options.gravity };
   const deathmatch = options.deathmatch ?? false;
   const coop = options.coop ?? false;
   const friendlyFire = options.friendlyFire ?? false;

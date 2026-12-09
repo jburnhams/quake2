@@ -83,6 +83,12 @@ export function SP_worldspawn(self: Entity, context: SpawnContext): void {
   self.solid = Solid.Bsp;
   self.modelindex = 1; // MODELINDEX_WORLD
   self.gravity = 1;
+  if (st.gravity !== undefined) {
+    const g = Number.parseFloat(st.gravity);
+    if (Number.isFinite(g) && g > 0) {
+      sys.setGravity(g);
+    }
+  }
 
   // set configstrings for items
   setItemNames(sys);
