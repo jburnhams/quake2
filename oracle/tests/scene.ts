@@ -659,6 +659,9 @@ export class SceneCheck {
       const score = (x: (typeof lights)[number]) => dist(x.origin, l.origin) + Math.abs(x.radius - l.intensity) / 100;
       const m = lights.filter((x) => !x.used).sort((a, b) => score(a) - score(b))[0];
       if (!m || dist(m.origin, l.origin) > 16) {
+        // a flash of the tick before this server frame: /play's 40 Hz build has let it die, id's client (and the
+        // 10 Hz build, which runs the frame's effects together) still shows it
+        if (this.frame10?.dlights.some((x) => dist(vec(x.origin), l.origin) <= 16 && dist([x.color.x, x.color.y, x.color.z], l.color) <= 0.2)) continue;
         if (this.overtime.some((o) => dist(o, l.origin) < 1)) continue;
         add(`scene.dlight.missing.${hex(l.color)}`, `id lights ${hex(l.color)} radius ${Math.round(l.intensity)} at ${fmt(l.origin)}; /play has no light there`);
         continue;
