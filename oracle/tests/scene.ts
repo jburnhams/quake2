@@ -654,6 +654,7 @@ export class SceneCheck {
 
     // dynamic lights, each id light matched to /play's nearest
     const lights = play.dlights.map((l) => ({ origin: vec(l.origin), colour: [l.color.x, l.color.y, l.color.z], radius: l.intensity, used: false }));
+    const claimed = new Set<object>();
     for (const l of rd.dlights) {
       // the nearest, and of two in one place (a muzzle flash and an explosion's light) the one nearer its radius
       const score = (x: (typeof lights)[number]) => dist(x.origin, l.origin) + Math.abs(x.radius - l.intensity) / 100;
@@ -661,7 +662,11 @@ export class SceneCheck {
       if (!m || dist(m.origin, l.origin) > 16) {
         // a flash of the tick before this server frame: /play's 40 Hz build has let it die, id's client (and the
         // 10 Hz build, which runs the frame's effects together) still shows it
-        if (this.frame10?.dlights.some((x) => dist(vec(x.origin), l.origin) <= 16 && dist([x.color.x, x.color.y, x.color.z], l.color) <= 0.2)) continue;
+        const twin = this.frame10?.dlights.find((x) => !claimed.has(x) && dist(vec(x.origin), l.origin) <= 16 && dist([x.color.x, x.color.y, x.color.z], l.color) <= 0.2);
+        if (twin) {
+          claimed.add(twin);
+          continue;
+        }
         if (this.overtime.some((o) => dist(o, l.origin) < 1)) continue;
         add(`scene.dlight.missing.${hex(l.color)}`, `id lights ${hex(l.color)} radius ${Math.round(l.intensity)} at ${fmt(l.origin)}; /play has no light there`);
         continue;

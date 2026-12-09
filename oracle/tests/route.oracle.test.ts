@@ -32,8 +32,11 @@ describe.skipIf(!existsSync(FULL_PAK_PATH))('the demo2 attract loop as usercmds'
       const look = game.host.look(c.pitch, c.yaw);
       const line = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, 0].join(' ');
       game.tick(routeCommand(line, t), []);
-      const d = demoAt(loop, t * 0.025);
-      if (t % 100 === 0) worst = Math.max(worst, Math.hypot(player.origin.x - d.origin.x, player.origin.y - d.origin.y));
+      if ((t + 1) % 100 === 0) {
+        const d = demoAt(loop, (t + 1) * 0.025);
+        const now = game.host.player!.origin;
+        worst = Math.max(worst, Math.hypot(now.x - d.origin.x, now.y - d.origin.y));
+      }
     }
     expect(worst).toBeLessThan(40);
   }, 120_000);
