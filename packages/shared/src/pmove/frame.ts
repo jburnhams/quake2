@@ -133,7 +133,7 @@ function recordTrace(touch: PmoveTraceResult[], tr: Tr) {
 
 /** PM_ClipVelocity: slide off the impacting plane. */
 function clipVelocity(inp: V, normal: V, overbounce: number): V {
-  const backoff = F(dot(inp, normal) * overbounce);
+  const backoff = F(dot(inp, normal) * F(overbounce)); // 1.01f: id's overbounce is a float
   const out: V = [0, 0, 0];
   for (let i = 0; i < 3; i++) {
     out[i] = F(inp[i] - F(normal[i] * backoff));

@@ -609,7 +609,10 @@ export class SceneCheck {
         return Math.max(0, ...Array.from({ length: 12 }, (_, i) => Math.abs(want[i]! - c.e.transform[i]!) - 0.05));
       };
       const crowded = candidates.filter((c) => dist(originOf(c.e), e.origin) <= 2).length > 1;
-      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0);
+      // (client-made explosions in one place: the one at the same fade, which is the same age)
+      const idAlpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
+      const aged = (c: (typeof candidates)[number]) => (c.e.id === undefined && model.includes('/r_explode') ? 10 * Math.abs(idAlpha - (c.e.alpha ?? 1)) : 0);
+      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame || (c.e.id === undefined && model.includes('/r_explode') && c.e.blend.frame1 % 15 === e.frame % 15) ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0) + aged(c);
       const p = candidates.sort((a, b) => score(a) - score(b))[0];
       const kind = isWeapon(e) ? 'weapon' : model.endsWith('.sp2') ? 'sprite' : 'model';
       if (!p || (!isWeapon(e) && dist((originOf(p.e)), e.origin) > 2)) {
@@ -630,7 +633,8 @@ export class SceneCheck {
       const same = run(p.e.blend.frame1) === run(idFrame) || (oldFrameOnly && (p.e.blend.noSuchFrame || p.e.blend.frame1 === e.frame));
       if (!same) add(`${key}.frame`, `${model}: id draws frame ${idFrame}${idFrame !== e.frame ? ` (sent ${e.frame}, which it does not have)` : ''}, /play ${p.e.blend.frame1}`);
       const skin = e.skin ?? p.e.model.skins[e.skinnum]?.name ?? p.e.model.skins[0]?.name;
-      if (skin !== p.e.skin) add(`${key}.skin`, `${model}: id skin ${e.skin ?? `#${e.skinnum}`} (${skin}), /play ${p.e.skin}`);
+      // (a rocket's explosion picks its skin with each client's own rand(), as its run of frames)
+      if (skin !== p.e.skin && !(p.e.id === undefined && model.includes('/r_explode'))) add(`${key}.skin`, `${model}: id skin ${e.skin ?? `#${e.skinnum}`} (${skin}), /play ${p.e.skin}`);
       // an explosion's turn is the client's own rand(), so only an entity's is compared
       if (!isWeapon(e) && p.e.id !== undefined) {
         const want = aliasModelTransform(vecOf(e.origin), vecOf(e.angles));
