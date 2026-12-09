@@ -1,4 +1,5 @@
 
+import { fAngleVectors } from '../../fvec.js';
 import { Entity } from '../../entities/entity.js';
 import { EntitySystem } from '../../entities/system.js';
 import { GameExports } from '../../index.js';
@@ -39,7 +40,7 @@ export function Trap_Think(player: Entity, sys: EntitySystem) {
              if (angles.x < -62.5) angles.x = -62.5;
 
              // Use angleVectors to get forward
-             const vecs = angleVectors(angles);
+             const vecs = fAngleVectors(angles);
 
              // Offset { 8, 0, -8 }
              const source = P_ProjectSource(game, ent, { x: 8, y: 0, z: -8 }, vecs.forward, vecs.right, vecs.up);

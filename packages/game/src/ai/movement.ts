@@ -89,9 +89,9 @@ function setIdealYawTowards(self: Entity, target: Entity | null): void {
   if (!target) return;
 
   const toTarget: Vec3 = {
-    x: target.origin.x - self.origin.x,
-    y: target.origin.y - self.origin.y,
-    z: target.origin.z - self.origin.z,
+    x: Math.fround(target.origin.x - self.origin.x),
+    y: Math.fround(target.origin.y - self.origin.y),
+    z: Math.fround(target.origin.z - self.origin.z),
   };
   self.ideal_yaw = vectorToYaw(toTarget);
 }

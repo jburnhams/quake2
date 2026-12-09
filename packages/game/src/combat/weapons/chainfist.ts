@@ -2,6 +2,7 @@
 // Quake II - Chainfist Weapon (Rogue Mission Pack)
 // =================================================================
 
+import { fAngleVectors } from '../../fvec.js';
 import { fireState } from './runThink.js';
 import { Entity } from '../../entities/entity.js';
 import { EntitySystem } from '../../entities/system.js';
@@ -149,7 +150,7 @@ function chainfistSmoke(game: GameExports, ent: Entity) {
     const up = { x: 0, y: 0, z: 0 };
 
     const angles = ent.client ? ent.client.v_angle : ent.angles; // Use v_angle for client view
-    const vectors = angleVectors(angles || { x: 0, y: 0, z: 0 }); // Fallback
+    const vectors = fAngleVectors(angles || { x: 0, y: 0, z: 0 }); // Fallback
 
     // offset { 8, 8, -4 }
 
@@ -189,7 +190,7 @@ export function Weapon_ChainFist(player: Entity, sys: EntitySystem) {
     // In our fire callback:
     const fireCallback = (ent: Entity) => {
         const angles = ent.client ? ent.client.v_angle : ent.angles;
-        const vectors = angleVectors(angles || { x: 0, y: 0, z: 0 });
+        const vectors = fAngleVectors(angles || { x: 0, y: 0, z: 0 });
         const forward = vectors.forward;
         const start = {
             x: ent.origin.x,

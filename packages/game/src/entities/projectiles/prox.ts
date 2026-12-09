@@ -24,7 +24,7 @@ import { visible } from '../../ai/g_ai.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { findradius, T_RadiusDamage } from '../../combat/radius.js';
-import { fadd, fscale, fsub } from '../../fvec.js';
+import { fadd, fscale, fsub, fvectoangles, fAngleVectors } from '../../fvec.js';
 import { MulticastType } from '../../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface, EntityEffects } from '../entity.js';
 import { EntityFlags } from '../enums.js';
@@ -208,7 +208,7 @@ function prox_land(ent: Entity, other: Entity | null, plane: CollisionPlane | nu
     return;
   }
 
-  const dir = { ...vectorToAngles(normal) };
+  const dir = { ...fvectoangles(normal) };
 
   if (sys.pointcontents(ent.origin) & (CONTENTS_LAVA | CONTENTS_SLIME)) {
     Prox_Explode(ent, sys);
@@ -253,15 +253,15 @@ function Prox_Think(self: Entity, sys: EntitySystem): void {
     return;
   }
   const v = self.velocity;
-  const a = vectorToAngles(v);
+  const a = fvectoangles(v);
   self.angles = { x: f(a.x - 90), y: a.y, z: a.z };
   sys.scheduleThink(self, sys.timeSeconds);
 }
 
 /** fire_prox. */
 export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_multiplier: number, speed: number, sys: EntitySystem): Entity {
-  const dir = vectorToAngles(aimdir);
-  const { right, up } = angleVectors(dir);
+  const dir = fvectoangles(aimdir);
+  const { right, up } = fAngleVectors(dir);
 
   const prox = sys.spawn();
   blowing.delete(prox); // a freed slot is reused as the same object

@@ -42,7 +42,7 @@ const FIELD_LOOKUP: ReadonlyMap<string, FieldLookupEntry> = new Map(
 
 function parseVec3(text: string): Vec3 {
   const parts = text.trim().split(/\s+/);
-  const [x = 0, y = 0, z = 0] = parts.map((part) => Number.parseFloat(part)).map((value) => (Number.isNaN(value) ? 0 : value));
+  const [x = 0, y = 0, z = 0] = parts.map((part) => Number.parseFloat(part)).map((value) => (Number.isNaN(value) ? 0 : Math.fround(value))); // %f reads a float32
   return { x, y, z } as const;
 }
 
@@ -56,7 +56,7 @@ function parseValue(type: FieldLookupEntry['type'], value: string): unknown {
     case 'int':
       return Number.parseInt(value, 10) || 0;
     case 'float':
-      return Number.parseFloat(value) || 0;
+      return Math.fround(Number.parseFloat(value) || 0); // atof into a float
     case 'boolean':
       return parseBoolean(value);
     case 'vec3':
@@ -116,7 +116,7 @@ export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void
     else if (lk === 'angles') hasAngles = true;
   }
   if (angleVal !== undefined && !hasAngles) {
-    entity.angles = { x: 0, y: Number.parseFloat(angleVal) || 0, z: 0 };
+    entity.angles = { x: 0, y: Math.fround(Number.parseFloat(angleVal) || 0), z: 0 };
   }
 
   for (const [key, rawValue] of Object.entries(values)) {

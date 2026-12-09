@@ -25,7 +25,7 @@ import { throwGibs } from '../gibs.js';
 import { EntitySystem } from '../system.js';
 import { T_Damage, Damageable } from '../../combat/damage.js';
 import { monster_fire_rocket, monster_fire_hit, monster_fire_heat } from './attack.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fvectoangles } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MELEE_DISTANCE = 80;
@@ -171,7 +171,7 @@ function chick_preattack1(self: Entity, context: any): void {
   context.engine.sound?.(self, 0, 'chick/chkatck1.wav', 1, 1, 0);
   if (self.monsterinfo.blindfire && self.monsterinfo.blind_fire_target) {
      const aim = subtractVec3(self.monsterinfo.blind_fire_target, self.origin);
-     self.ideal_yaw = vectorToAngles(aim).y;
+     self.ideal_yaw = fvectoangles(aim).y;
   }
 }
 

@@ -229,6 +229,15 @@ sends, against id's client.
   other: which footstep or spark sound, whether a ricochet plays, a rocket explosion's run of frames
   and turn; and a muzzle flash on an entity outside the frame (id's client draws it where it last
   saw the entity) is left out of both.
+- Sweeps (2026-12-09): `oracle/scripts/fuzz-sweep.sh [first-seed] [cases-per-worker] [workers] [ticks]` runs
+  fresh seeds in parallel worker processes (3 by default; each needs about 4 GB at 2000 ticks) and
+  `fuzz-sweep-report.mjs` merges their `sweep.json` into `build/sweep/<seed>/report.md`: every seed's earliest
+  difference is its root (the rest are knock-on), grouped by family so one bug seen in several seeds reads as one
+  line with its examples. `FUZZ_OUT=dir` moves a fresh run's summary and repros, `FUZZ_ONLY=rand-4` replays one corpus case.
+  `FUZZ_TIGHT=1` compares positions, angles, velocities and ideal_yaw exactly as float32 instead of to 1/128: the
+  tolerance hides 1-ulp differences that later flip a branch (a monster turning 10 degrees the other way,
+  a grenade exploding a tick early). Chase the earliest tight row of a diverging seed, fix it, and the next
+  one moves later; that is how the double-precision aim, yaw and spawn-parse fixes of this date were found.
 - Gates (`tests/fuzz.oracle.test.ts`): every repro in `tests/fuzz-cases/` no longer shows the
   difference on its `# key` line; the corpus in `tests/fuzz-corpus/` (made once, with
   `FUZZ_UPDATE=corpus`: `seed-1` to `seed-12` play the demo maps, `rand-1` to `rand-8` random maps,

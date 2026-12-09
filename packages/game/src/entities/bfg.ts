@@ -7,6 +7,7 @@
  *
  * The CTF team check (CheckTeamDamage) is not ported: there are no teams outside CTF.
  */
+import { fvectoangles } from '../fvec.js';
 import {
   CONTENTS_DEADMONSTER,
   CONTENTS_MONSTER,
@@ -235,7 +236,7 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   const bfg = sys.spawn();
   systems.set(bfg, sys);
   bfg.origin = { ...start };
-  bfg.angles = vectorToAngles(dir);
+  bfg.angles = fvectoangles(dir);
   bfg.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   bfg.movetype = MoveType.FlyMissile;
   bfg.clipmask = MASK_PROJECTILE;

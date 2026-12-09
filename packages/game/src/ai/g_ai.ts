@@ -6,6 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
+import { fAngleVectors, flength } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
   CONTENTS_MONSTER,
@@ -56,7 +57,18 @@ export function lastCheckAttack() {
   return { enemy_vis, enemy_infront, enemy_yaw };
 }
 
-const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+/** G_ProjectSource (q_vec3.h) in float32: point + forward * d.x + right * d.y + {0, 0, d.z}. */
+function G_ProjectSourceF(point: Vec3, d: Vec3, forward: Vec3, right: Vec3): Vec3 {
+  const fr = Math.fround;
+  return {
+    x: fr(fr(point.x + fr(forward.x * d.x)) + fr(right.x * d.y)),
+    y: fr(fr(point.y + fr(forward.y * d.x)) + fr(right.y * d.y)),
+    z: fr(fr(fr(point.z + fr(forward.z * d.x)) + fr(right.z * d.y)) + d.z),
+  };
+}
+
+// vec3_t operator-: each component rounded to float32 (the C subtracts floats; double would keep extra bits that move atan2)
+const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: Math.fround(a.x - b.x), y: Math.fround(a.y - b.y), z: Math.fround(a.z - b.z) });
 const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
 const scale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
 const len = (a: Vec3) => Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
@@ -1048,25 +1060,25 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
     let tr = sys.trace(self.origin, self.mins, self.maxs, mi.last_sighting, self, MASK_PLAYERSOLID);
     if (tr.fraction < 1) {
       let v = sub(tempgoal.origin, self.origin);
-      const d1 = len(v);
+      const d1 = flength(v);
       let center = tr.fraction;
-      const d2 = d1 * ((center + 1) / 2);
+      const d2 = Math.fround(d1 * Math.fround((center + 1) / 2)); // all float, as the C's
       const backupYaw = self.angles.y;
       self.ideal_yaw = vectoyaw(v);
       self.angles = { ...self.angles, y: self.ideal_yaw };
-      const { forward, right: rightVec } = angleVectors(self.angles);
+      const { forward, right: rightVec } = fAngleVectors(self.angles);
 
-      let leftTarget = projectSourceVec3(self.origin, { x: d2, y: -16, z: 0 }, forward, rightVec);
+      let leftTarget = G_ProjectSourceF(self.origin, { x: d2, y: -16, z: 0 }, forward, rightVec);
       tr = sys.trace(self.origin, self.mins, self.maxs, leftTarget, self, MASK_PLAYERSOLID);
       const left = tr.fraction;
 
-      let rightTarget = projectSourceVec3(self.origin, { x: d2, y: 16, z: 0 }, forward, rightVec);
+      let rightTarget = G_ProjectSourceF(self.origin, { x: d2, y: 16, z: 0 }, forward, rightVec);
       tr = sys.trace(self.origin, self.mins, self.maxs, rightTarget, self, MASK_PLAYERSOLID);
       const right = tr.fraction;
 
-      center = (d1 * center) / d2;
+      center = Math.fround(Math.fround(d1 * center) / d2);
       if (left >= center && left > right) {
-        if (left < 1) leftTarget = projectSourceVec3(self.origin, { x: d2 * left * 0.5, y: -16, z: 0 }, forward, rightVec);
+        if (left < 1) leftTarget = G_ProjectSourceF(self.origin, { x: Math.fround(Math.fround(d2 * left) * Math.fround(0.5)), y: -16, z: 0 }, forward, rightVec);
         mi.saved_goal = copy(mi.last_sighting);
         mi.aiflags |= AIFlags.PursueTemp;
         tempgoal.origin = copy(leftTarget);
@@ -1074,7 +1086,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         v = sub(tempgoal.origin, self.origin);
         self.ideal_yaw = vectoyaw(v);
       } else if (right >= center && right > left) {
-        if (right < 1) rightTarget = projectSourceVec3(self.origin, { x: d2 * right * 0.5, y: 16, z: 0 }, forward, rightVec);
+        if (right < 1) rightTarget = G_ProjectSourceF(self.origin, { x: Math.fround(Math.fround(d2 * right) * Math.fround(0.5)), y: 16, z: 0 }, forward, rightVec);
         mi.saved_goal = copy(mi.last_sighting);
         mi.aiflags |= AIFlags.PursueTemp;
         tempgoal.origin = copy(rightTarget);

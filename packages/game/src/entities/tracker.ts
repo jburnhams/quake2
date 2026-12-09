@@ -5,6 +5,7 @@
  * for anything else), tracker_explode, and tracker_pain_daemon_think (the damage over half a
  * second, gibbing what it kills).
  */
+import { fvectoangles } from '../fvec.js';
 import { MASK_PROJECTILE, SURF_SKY, ServerCommand, TempEntity, vectorToAngles, CONTENTS_PLAYER, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
@@ -129,7 +130,7 @@ function tracker_fly(self: Entity, sys: EntitySystem): void {
     const inv = f(1 / len);
     dir = { x: f(dir.x * inv), y: f(dir.y * inv), z: f(dir.z * inv) };
   }
-  self.angles = vectorToAngles(dir);
+  self.angles = fvectoangles(dir);
   self.velocity = { x: f(dir.x * self.speed), y: f(dir.y * self.speed), z: f(dir.z * self.speed) };
   self.monsterinfo.saved_goal = dest;
   sys.scheduleThink(self, at(sys.timeSeconds, 0.1));
@@ -140,7 +141,7 @@ export function fire_tracker(self: Entity, start: Vec3, dir: Vec3, damage: numbe
   const bolt = sys.spawn();
   bolt.origin = { ...start };
   bolt.old_origin = { ...start };
-  bolt.angles = vectorToAngles(dir);
+  bolt.angles = fvectoangles(dir);
   bolt.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   bolt.svflags |= ServerFlags.Projectile;
   bolt.movetype = MoveType.FlyMissile;

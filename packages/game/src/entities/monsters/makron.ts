@@ -24,7 +24,7 @@ import { normalizeVec3, subtractVec3, Vec3, scaleVec3, addVec3, ZERO_VEC3, lengt
 import { DamageMod } from '../../combat/damageMods.js';
 import { visible, rangeTo } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fvectoangles } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -167,7 +167,7 @@ function makron_fire_hyperblaster(self: Entity, context: any): void {
         const target = { ...self.enemy.origin };
         target.z += (self.enemy.viewheight || 0);
         const vec = subtractVec3(target, start);
-        const baseAngles = vectorToAngles(vec);
+        const baseAngles = fvectoangles(vec);
 
         // Create a mutable copy
         const enemyAngles = { ...baseAngles };

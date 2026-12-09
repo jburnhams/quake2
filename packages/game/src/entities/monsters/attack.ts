@@ -10,7 +10,7 @@ import { PierceArgs, pierce_trace } from '../../combat/lead.js';
 import { EntityFlags } from '../enums.js';
 import { AIFlags } from '../../ai/constants.js';
 import { RenderFx } from '@quake2ts/shared';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fadd, fscale } from '../../fvec.js';
 
 function getDamageScale(skill: number): number {
   if (skill >= 3) return 1.5;
@@ -335,7 +335,7 @@ class DabeamPierce extends PierceArgs {
 /** dabeam_update: trace the beam out 2048 units through monsters and players; `damage` hurts what it crosses. */
 export function dabeam_update(self: Entity, damage: boolean, sys: EntitySystem): void {
   const start = { ...self.origin };
-  const end = addVec3(start, scaleVec3(self.movedir, 2048));
+  const end = fadd(start, fscale(self.movedir, 2048));
 
   const args = new DabeamPierce(sys, self, damage);
   try {
@@ -345,7 +345,7 @@ export function dabeam_update(self: Entity, damage: boolean, sys: EntitySystem):
   }
 
   const n = args.tr.plane?.normal ?? ZERO_VEC3;
-  self.old_origin = { x: args.tr.endpos.x + n.x, y: args.tr.endpos.y + n.y, z: args.tr.endpos.z + n.z };
+  self.old_origin = fadd(args.tr.endpos, n);
   sys.linkentity(self);
 }
 

@@ -33,7 +33,16 @@ import { range_to, visible } from './g_ai.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
 import { SV_flystep } from './movement.js';
 import { G_TouchProjectiles } from '../physics/toss.js';
-import { fadd, flength, fscale, fsub } from '../fvec.js';
+import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub } from '../fvec.js';
+
+/** SlideClipVelocity (q_vec3.h) in float32: slide along a plane, zeroing components under STOP_EPSILON (0.1f). */
+function slideClipVelocityF(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
+  const backoff = Math.fround(fdot(v, normal) * overbounce);
+  const out = fsub(v, fscale(normal, backoff));
+  const eps = Math.fround(0.1);
+  const z = (n: number) => (n > -eps && n < eps ? 0 : n);
+  return { x: z(out.x), y: z(out.y), z: z(out.z) };
+}
 
 export const STEPSIZE = 18;
 const WATER_WAIST = 2;
@@ -50,11 +59,15 @@ const length = flength;
  * stored as a float (so straight back is 179.999985, not 180), and a vector with no x is 0, 90 or 270.
  */
 export function vectoyaw(v: Vec3): number {
-  if (v.x === 0) {
-    if (v.y === 0) return 0;
-    return v.y > 0 ? 90 : 270;
+  // the argument is a vec3_t of floats: callers subtract in doubles, and a difference not rounded to
+  // float32 moves the double atan2 by an ulp of the result (fuzz seed 14108: a berserk's yaw)
+  const x = Math.fround(v.x);
+  const y = Math.fround(v.y);
+  if (x === 0) {
+    if (y === 0) return 0;
+    return y > 0 ? 90 : 270;
   }
-  let yaw = Math.fround(Math.atan2(v.y, v.x) * YAW_PER_RADIAN);
+  let yaw = Math.fround(Math.atan2(y, x) * YAW_PER_RADIAN);
   if (yaw < 0) yaw = Math.fround(yaw + 360);
   return yaw;
 }
@@ -208,10 +221,10 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
     ent.monsterinfo.bad_move_time = Math.round((sys.timeSeconds + 1) * 1000) / 1000;
     if ((ent.monsterinfo.bump_time ?? 0) < sys.timeSeconds && chosen.fraction < 1 && chosen.plane) {
       // Adjust ideal_yaw to move against the object we hit and try again.
-      const forward = angleVectors({ x: 0, y: ent.ideal_yaw, z: 0 }).forward;
-      const dir = clipVelocityVec3(forward, chosen.plane.normal, 1);
+      const forward = fAngleVectors({ x: 0, y: ent.ideal_yaw, z: 0 }).forward;
+      const dir = slideClipVelocityF(forward, chosen.plane.normal, 1);
       const newYaw = vectoyaw(dir);
-      if (dir.x * dir.x + dir.y * dir.y + dir.z * dir.z > 0.1 && ent.ideal_yaw !== newYaw) {
+      if (fdot(dir, dir) > Math.fround(0.1) && ent.ideal_yaw !== newYaw) {
         ent.ideal_yaw = newYaw;
         ent.monsterinfo.random_change_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
         ent.monsterinfo.bump_time = Math.round((sys.timeSeconds + 0.2) * 1000) / 1000;
@@ -520,7 +533,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
     }
     const tr = sys.trace(ent.origin, null, null, goal.origin, ent, MASK_MONSTERSOLID);
     if (tr.fraction === 1 || tr.ent === goal) {
-      if (SV_StepDirection(ent, vectoyaw(sub(goal.origin, ent.origin)), dist, false, sys)) return;
+      if (SV_StepDirection(ent, vectoyaw(fnormalized(fsub(goal.origin, ent.origin))), dist, false, sys)) return;
     }
     // We didn't make a step, so don't try this for a while, unless going to a path corner.
     if (goal.classname !== 'path_corner' && goal.classname !== 'point_combat') {

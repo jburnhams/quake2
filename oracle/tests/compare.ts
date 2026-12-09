@@ -24,7 +24,14 @@ export interface CompareOptions {
 }
 
 const TOLERANCE = 1 / 128;
-const near = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]!) <= TOLERANCE);
+/**
+ * FUZZ_TIGHT=1 compares positions, angles and velocities exactly (as float32) instead of 1/128:
+ * the tolerance hides 1 to 2 ulp differences that later become branch flips (a flyer's velocity exactly 0 or not,
+ * an aim 0.009 off). Use it to find the first inexact float of a drift; the C's %.9g text is rounded to float32 first. ideal_yaw too; other scalars stay at 1/128.
+ */
+const TIGHT = !!process.env.FUZZ_TIGHT;
+const near = (a: readonly number[], b: readonly number[]) =>
+  a.length === b.length && a.every((x, i) => (TIGHT ? Math.fround(x) === Math.fround(b[i]!) : Math.abs(x - b[i]!) <= TOLERANCE));
 
 /** The edict state both sides dump, as "field C=… TS=…" rows. */
 export function edictDifferences(c: Edict, t: Edict): string[] {
@@ -97,7 +104,7 @@ function stateDifferences(a: EdictState, b: EdictState, check: (field: string, x
     check('s.mi.attack_state', a.mi.attack_state, b.mi.attack_state, cs === b.mi.attack_state);
     for (const k of ['attack_finished', 'pausetime', 'search_time', 'trail_time', 'idle_time', 'melee_debounce', 'random_change', 'bad_move'] as const) check(`s.mi.${k}`, a.mi[k], b.mi[k], a.mi[k] === b.mi[k]);
     check('s.mi.last_sighting', a.mi.last_sighting, b.mi.last_sighting, near(a.mi.last_sighting, b.mi.last_sighting));
-    check('s.mi.ideal_yaw', a.mi.ideal_yaw, b.mi.ideal_yaw, Math.abs(a.mi.ideal_yaw - b.mi.ideal_yaw) <= TOLERANCE);
+    check('s.mi.ideal_yaw', a.mi.ideal_yaw, b.mi.ideal_yaw, TIGHT ? Math.fround(a.mi.ideal_yaw) === Math.fround(b.mi.ideal_yaw) : Math.abs(a.mi.ideal_yaw - b.mi.ideal_yaw) <= TOLERANCE);
   }
   if (a.client && b.client) {
     for (const k of Object.keys(a.client) as (keyof NonNullable<EdictState['client']>)[]) {
