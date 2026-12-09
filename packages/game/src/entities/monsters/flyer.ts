@@ -385,7 +385,7 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
     mi.aiflags |= AIFlags.AlternateFly;
     mi.fly_buzzard = true;
     flyer_set_fly_parameters(self, false);
-    self.touch = (s, other, _plane?: CollisionPlane | null, _surf?: CollisionSurface | null) => flyer_touch(s, other, s.origin, sys);
+    self.touch = (s, other, _plane, _surf, _touching, trace) => flyer_touch(s, other, trace?.endpos ?? s.origin, sys);
   }
 
   flymonster_start(self, sys);
