@@ -170,10 +170,10 @@ describe('expansion parity regressions', () => {
       expect(botGoal!.classname).toBe('bot_goal');
       expect(botGoal!.origin).toEqual({ x: 400, y: 0, z: 0 });
 
-      // bot_goal must be linked AFTER its final origin is assigned
+      // Match m_xatrix_fixbot.cpp:260: bot_goal is linked at {0,0,0} before ent.origin = whichvec
       const botGoalLink = linkCalls.find((c) => c.classname === 'bot_goal');
       expect(botGoalLink).toBeDefined();
-      expect(botGoalLink!.origin).toEqual({ x: 400, y: 0, z: 0 });
+      expect(botGoalLink!.origin).toEqual({ x: 0, y: 0, z: 0 });
 
       // Spawn a visible object_repair and invoke use_scanner via fixbot_move_forward
       const repair = sys.spawn();
