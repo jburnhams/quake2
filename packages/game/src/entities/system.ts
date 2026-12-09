@@ -28,6 +28,7 @@ import type { AnyCallback, CallbackRegistry } from './callbacks.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
 import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
+import type { ItemDef } from '../items/itemlist.js';
 import { SpatialGrid } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
 
@@ -185,6 +186,7 @@ export class EntitySystem {
   private readonly random: RandomGenerator;
   private readonly callbackToName: Map<AnyCallback, string>;
   private spawnRegistry?: SpawnRegistry;
+  private readonly modItems = new Map<string, ItemDef>();
   private currentTimeSeconds = 0;
   private currentDeltaSeconds = 0;
   private frameNumber = 0;
@@ -225,6 +227,16 @@ export class EntitySystem {
 
   getSpawnFunction(classname: string): SpawnFunction | undefined {
     return this.spawnRegistry?.get(classname);
+  }
+
+  registerModItem(item: ItemDef): void {
+    if (item.classname) {
+      this.modItems.set(item.classname, item);
+    }
+  }
+
+  getModItem(classname: string): ItemDef | undefined {
+    return this.modItems.get(classname);
   }
 
   readonly engine: GameEngine;

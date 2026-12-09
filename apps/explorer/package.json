@@ -22,6 +22,8 @@
     "@quake2ts/engine": "workspace:*",
     "@quake2ts/formats": "workspace:*",
     "@quake2ts/game": "workspace:*",
+    "@quake2ts/mod-smd": "workspace:*",
+    "@quake2ts/mod-zaero": "workspace:*",
     "@quake2ts/server": "workspace:*",
     "@quake2ts/shared": "workspace:*",
     "@quake2ts/theme": "workspace:*",

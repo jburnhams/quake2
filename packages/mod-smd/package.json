@@ -1,0 +1,39 @@
+{
+  "name": "@quake2ts/mod-smd",
+  "version": "0.0.1",
+  "type": "module",
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jburnhams/quake2.git",
+    "directory": "packages/mod-smd"
+  },
+  "scripts": {
+    "build": "pnpm run build:types && pnpm run build:bundles",
+    "build:types": "tsc -b",
+    "build:bundles": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run --passWithNoTests"
+  },
+  "peerDependencies": {
+    "@quake2ts/game": "workspace:*",
+    "@quake2ts/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@quake2ts/game": "workspace:*",
+    "@quake2ts/shared": "workspace:*",
+    "@quake2ts/test-utils": "workspace:*",
+    "tsup": "^9.0.0",
+    "typescript7": "npm:typescript@^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
