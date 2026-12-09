@@ -79,16 +79,19 @@ export abstract class PierceArgs {
   abstract hit(state: { mask: number; end: Vec3 }): boolean;
 }
 
-/** pierce_trace. Like the C, every re-trace starts from the original start. */
+/** pierce_trace. In C++, `start` is `const vec3_t &`; when callers pass `args.tr.endpos`, mutating `pierce.tr` updates `start` in place. */
 export function pierce_trace(start: Vec3, end: Vec3, ignore: Entity, pierce: PierceArgs, mask: number, sys: EntitySystem): void {
   let loopCount = MAX_EDICTS;
+  const aliasesTrEndpos = pierce.tr !== undefined && start === pierce.tr.endpos;
+  let curStart = start;
   const state = { mask, end: { ...end } };
   while (--loopCount) {
-    pierce.tr = sys.trace(start, null, null, state.end, ignore, state.mask);
+    pierce.tr = sys.trace(curStart, null, null, state.end, ignore, state.mask);
     // didn't hit anything, so we're done
     if (!pierce.tr.ent || pierce.tr.fraction === 1) return;
     // hit callback said we're done
     if (!pierce.hit(state)) return;
+    if (aliasesTrEndpos) curStart = pierce.tr.endpos;
   }
 }
 
@@ -144,8 +147,9 @@ class FireLeadPierce extends PierceArgs {
         };
       }
 
-      // re-trace ignoring water this time
+      // re-trace ignoring water this time (update both local state and args.mask so a subsequent pierce_trace also ignores water)
       state.mask &= ~MASK_WATER;
+      this.mask &= ~MASK_WATER;
       return true;
     }
 

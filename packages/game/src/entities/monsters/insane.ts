@@ -211,10 +211,7 @@ function insane_dead(self: Entity, context: any) {
 }
 
 function m(ai: any, dist: number = 0, think?: (self: Entity, context: any) => void): MonsterFrame {
-    return { ai: (s, d, c) => {
-        if (think) think(s, c);
-        ai(s, dist, c);
-    }, dist };
+    return { ai, dist, think };
 }
 
 // insane_move_stand_normal

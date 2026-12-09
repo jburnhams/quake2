@@ -142,7 +142,7 @@ describe('official expansion entities (Rogue & Xatrix)', () => {
         expect.anything(),
         ServerCommand.temp_entity,
         TempEntity.STEAM,
-        13,
+        1,
         32,
         ent.origin,
         ent.movedir,

@@ -107,29 +107,38 @@ function edLoadColor(value: string): number {
 }
 
 export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void {
-  if ('angle' in values && !('angles' in values)) {
-    entity.angles = { x: 0, y: Number.parseFloat(values.angle) || 0, z: 0 };
+  // Match C++ ED_ParseField: Quake 2 map entity keys are matched case-insensitively (e.g. "WAIT" in xhangar2)
+  let angleVal: string | undefined;
+  let hasAngles = false;
+  for (const [k, v] of Object.entries(values)) {
+    const lk = k.toLowerCase();
+    if (lk === 'angle') angleVal = v;
+    else if (lk === 'angles') hasAngles = true;
+  }
+  if (angleVal !== undefined && !hasAngles) {
+    entity.angles = { x: 0, y: Number.parseFloat(angleVal) || 0, z: 0 };
   }
 
   for (const [key, rawValue] of Object.entries(values)) {
-    if (key.startsWith('_') || key === 'rgba') {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey.startsWith('_') || lowerKey === 'rgba') {
       // [Sam-KEX] _color (and the rgba field) set s.skinnum, for shadow lights
-      if (key === '_color' || key === 'rgba') entity.skin = edLoadColor(rawValue);
+      if (lowerKey === '_color' || lowerKey === 'rgba') entity.skin = edLoadColor(rawValue);
       continue;
     }
 
     // [Paril-KEX] customizable power armor stuff (g_spawn.cpp's fields into monsterinfo)
-    if (key === 'power_armor_power') {
+    if (lowerKey === 'power_armor_power') {
       entity.monsterinfo.power_armor_power = Number.parseInt(rawValue, 10) || 0;
       continue;
     }
-    if (key === 'power_armor_type') {
+    if (lowerKey === 'power_armor_type') {
       const type = Number.parseInt(rawValue, 10) || 0;
       entity.monsterinfo.power_armor_type = type === 0 ? ItemId.IT_NULL : type === 1 ? ItemId.IT_ITEM_POWER_SCREEN : ItemId.IT_ITEM_POWER_SHIELD;
       continue;
     }
 
-    const descriptor = FIELD_LOOKUP.get(key as ParseableKeys);
+    const descriptor = FIELD_LOOKUP.get(lowerKey as ParseableKeys);
     if (!descriptor) {
       continue;
     }

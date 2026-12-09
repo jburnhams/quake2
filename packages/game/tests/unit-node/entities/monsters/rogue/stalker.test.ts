@@ -38,6 +38,19 @@ describe('monster_stalker', () => {
     SP_monster_stalker(entity, context);
 
     expect(entity.angles.z).toBe(180);
+    expect(entity.gravityVector).toEqual({ x: 0, y: 0, z: 1 });
+  });
+
+  it('should precache all six stalker gib models and set gib_health', () => {
+    SP_monster_stalker(entity, context);
+
+    expect(entity.gib_health).toBe(-50);
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/bodya.md2');
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/bodyb.md2');
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/claw.md2');
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/foot.md2');
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/head.md2');
+    expect(context.entities.modelIndex).toHaveBeenCalledWith('models/monsters/stalker/gibs/leg.md2');
   });
 
   it('should have pain and die callbacks', () => {
@@ -59,51 +72,23 @@ describe('monster_stalker', () => {
     expect(entity.skin).toBe(0); // Normal skin
   });
 
-  it('should be translucent when spawned', () => {
+  it('should not set RenderFx.Translucent (matches Rogue rerelease m_rogue_stalker.cpp)', () => {
     SP_monster_stalker(entity, context);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
-  });
+    expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
 
-  it('should become visible when attacking', () => {
-    SP_monster_stalker(entity, context);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
+    entity.monsterinfo.stand!(entity, context.entities);
+    expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
 
-    // Trigger ranged attack
+    entity.monsterinfo.walk!(entity, context.entities);
+    expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
+
+    entity.monsterinfo.run!(entity, context.entities);
+    expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
+
     entity.monsterinfo.attack!(entity, context.entities);
     expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
-  });
 
-   it('should become visible when performing melee attack', () => {
-    SP_monster_stalker(entity, context);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
-
-    // Trigger melee attack
     entity.monsterinfo.melee!(entity, context.entities);
     expect(entity.renderfx & RenderFx.Translucent).toBeFalsy();
-  });
-
-  it('should become invisible again when returning to stand/run', () => {
-    SP_monster_stalker(entity, context);
-
-    // Simulate being visible from attack
-    entity.renderfx &= ~RenderFx.Translucent;
-
-    // Call stand
-    entity.monsterinfo.stand!(entity, context.entities);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
-
-    // Simulate visible again
-    entity.renderfx &= ~RenderFx.Translucent;
-
-    // Call run
-    entity.monsterinfo.run!(entity, context.entities);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
-
-     // Simulate visible again
-    entity.renderfx &= ~RenderFx.Translucent;
-
-    // Call walk
-    entity.monsterinfo.walk!(entity, context.entities);
-    expect(entity.renderfx & RenderFx.Translucent).toBeTruthy();
   });
 });

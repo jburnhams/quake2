@@ -103,8 +103,8 @@ function stalker_ai_move(self: Entity, dist: number, context: EntitySystem): voi
 
 // --- INVISIBILITY ---
 
-function stalker_set_invisible(self: Entity): void {
-  self.renderfx |= RenderFx.Translucent;
+function stalker_set_invisible(_self: Entity): void {
+  // Rogue rerelease stalker does not use RF_TRANSLUCENT
 }
 
 function stalker_set_visible(self: Entity): void {
@@ -643,7 +643,14 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
 
     context.entities.modelIndex("models/objects/laser/tris.md2");
 
-    self.modelindex = context.entities.modelIndex("models/monsters/stalker/tris.md2");
+    self.model = "models/monsters/stalker/tris.md2";
+    context.entities.setModel(self, self.model);
+    context.entities.modelIndex("models/monsters/stalker/gibs/bodya.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/bodyb.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/claw.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/foot.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/head.md2");
+    context.entities.modelIndex("models/monsters/stalker/gibs/leg.md2");
 
     self.mins = { x: -28, y: -28, z: -18 };
     self.maxs = { x: 28, y: 28, z: 18 };
@@ -673,17 +680,14 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
     self.monsterinfo.drop_height = 300;
     self.monsterinfo.can_jump = true;
 
+    self.gib_health = -50;
     context.entities.linkentity(self);
-
-    // Stalker starts invisible-ish (translucent)
-    stalker_set_invisible(self);
 
     M_SetAnimation(self, stalker_move_stand, context.entities);
 
     if (self.spawnflags & SPAWNFLAG_STALKER_ONROOF) {
-        const newAngles = { ...self.angles };
-        newAngles.z = 180;
-        self.angles = newAngles;
+        self.angles = { ...self.angles, z: 180 };
+        self.gravityVector = { x: 0, y: 0, z: 1 };
     }
 
     walkmonster_start(self, context.entities);
