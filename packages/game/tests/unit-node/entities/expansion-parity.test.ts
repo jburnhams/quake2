@@ -1,9 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
-import { CONTENTS_SOLID, MASK_SHOT, MASK_WATER } from '@quake2ts/shared';
+import { CONTENTS_SOLID, MASK_SHOT, MASK_WATER, TempEntity } from '@quake2ts/shared';
 import { createTestContext, createSpawnRegistry } from '@quake2ts/test-utils';
 import { applyEntityKeyValues, spawnEntityFromDictionary } from '../../../src/entities/spawn.js';
 import { pierce_trace, type PierceArgs } from '../../../src/combat/lead.js';
+import { T_Damage } from '../../../src/combat/damage.js';
+import { DamageFlags } from '../../../src/combat/damageFlags.js';
+import { DamageMod } from '../../../src/combat/damageMods.js';
+import { ItemId } from '../../../src/items/itemlist.js';
 import { SP_monster_fixbot } from '../../../src/entities/monsters/fixbot.js';
+import { SP_monster_gladiator } from '../../../src/entities/monsters/gladiator.js';
+import { SP_monster_turret } from '../../../src/entities/monsters/turret.js';
 import { SP_object_repair } from '../../../src/entities/misc.js';
 
 describe('expansion parity regressions', () => {
@@ -195,6 +201,48 @@ describe('expansion parity regressions', () => {
       expect(fixbot.enemy).toBe(repair);
       expect(fixbot.monsterinfo.fly_min_distance).toBe(24);
       expect(fixbot.monsterinfo.fly_max_distance).toBe(24);
+    });
+  });
+
+  describe('monster regular armor, object_repair linking, and gladiator viewheight', () => {
+    it('applies monsterinfo.armor_type/armor_power in T_Damage (matches g_combat.cpp CheckArmor)', () => {
+      const ctx = createTestContext();
+      const turret = ctx.entities.spawn();
+      SP_monster_turret(turret, ctx);
+
+      expect(turret.monsterinfo.armor_type).toBe(ItemId.IT_ARMOR_COMBAT);
+      expect(turret.monsterinfo.armor_power).toBe(50);
+
+      const multicast = vi.fn();
+      T_Damage(
+        turret as any,
+        null,
+        null,
+        { x: 1, y: 0, z: 0 },
+        turret.origin,
+        { x: -1, y: 0, z: 0 },
+        15,
+        1,
+        DamageFlags.ENERGY,
+        DamageMod.BLASTER,
+        ctx.entities.timeSeconds,
+        multicast,
+        { sys: ctx.entities },
+      );
+
+      // Combat armor saves ceil(0.3 * 15) = 5 energy damage -> 10 health taken, 45 armor left
+      expect(turret.health).toBe(40);
+      expect(turret.monsterinfo.armor_power).toBe(45);
+      const emittedTe = multicast.mock.calls.map((c) => c[3]);
+      expect(emittedTe).toContain(TempEntity.SPARKS);
+      expect(emittedTe).toContain(TempEntity.ELECTRIC_SPARKS);
+    });
+
+    it('derives monster_gladiator viewheight from maxs.z - 8 (34, matching m_gladiator.cpp + monster_start)', () => {
+      const ctx = createTestContext();
+      const glad = ctx.entities.spawn();
+      SP_monster_gladiator(glad, ctx);
+      expect(glad.viewheight).toBe(34);
     });
   });
 });

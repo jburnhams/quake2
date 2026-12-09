@@ -227,6 +227,30 @@ function applyProtection(
     asave = result.saved;
     remainingArmor = result.remainingArmor;
     take -= asave;
+  } else if (take > 0 && !hasAnyDamageFlag(dflags, DamageFlags.NO_ARMOR | DamageFlags.NO_REG_ARMOR)) {
+    // CheckArmor for monsters (g_combat.cpp): monsterinfo.armor_type / armor_power
+    const mi = (targ as Entity).monsterinfo;
+    const armorType = mi?.armor_type ?? 0;
+    const armorPower = mi?.armor_power ?? 0;
+    if (armorType && armorPower > 0) {
+      let prot = 0;
+      const energy = hasAnyDamageFlag(dflags, DamageFlags.ENERGY);
+      if (armorType === ItemId.IT_ARMOR_JACKET) prot = energy ? 0.0 : 0.3;
+      else if (armorType === ItemId.IT_ARMOR_COMBAT) prot = energy ? 0.3 : 0.6;
+      else if (armorType === ItemId.IT_ARMOR_BODY) prot = energy ? 0.6 : 0.8;
+      if (prot > 0) {
+        const wholeTake = Math.trunc(take);
+        let save = Math.ceil(Math.fround(Math.fround(prot) * wholeTake));
+        if (save > wholeTake) save = wholeTake;
+        if (save >= armorPower) save = armorPower;
+        if (save > 0) {
+          asave = save;
+          mi!.armor_power = armorPower - save;
+          if (!mi!.armor_power) mi!.armor_type = ItemId.IT_NULL;
+          take -= save;
+        }
+      }
+    }
   }
 
   return [Math.max(0, take), psave, asave, remainingArmor];

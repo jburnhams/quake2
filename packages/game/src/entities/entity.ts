@@ -267,6 +267,8 @@ export interface MonsterInfo {
   attack_finished?: number;
   power_armor_type?: number;
   power_armor_power?: number;
+  armor_type?: number;
+  armor_power?: number;
   blind_fire_target?: Vec3;
   blind_fire_delay?: number;
   fly_thrusters?: boolean;
@@ -506,6 +508,20 @@ export class Entity {
   plat2flags = 0;
 
   fov = 0;
+
+  get armor_type(): number {
+    return this.monsterinfo.armor_type ?? 0;
+  }
+  set armor_type(value: number) {
+    this.monsterinfo.armor_type = value;
+  }
+
+  get armor_power(): number {
+    return this.monsterinfo.armor_power ?? 0;
+  }
+  set armor_power(value: number) {
+    this.monsterinfo.armor_power = value;
+  }
 
   combattarget?: string;
   show_hostile = 0;
@@ -881,6 +897,8 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'hackflags', type: 'int', save: true },
   { name: 'plat2flags', type: 'int', save: true },
   { name: 'fov', type: 'float', save: true },
+  { name: 'armor_type', type: 'int', save: true },
+  { name: 'armor_power', type: 'int', save: true },
 ];
 
 export interface Damageable {

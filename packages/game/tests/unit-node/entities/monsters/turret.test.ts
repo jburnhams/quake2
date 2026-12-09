@@ -57,12 +57,13 @@ describe('monster_turret', () => {
     turret.enemy = sys.spawn();
     turret.enemy.origin = { x: 100, y: 0, z: 0 };
     turret.origin = { x: 0, y: 0, z: 0 };
+    turret.frame = 8; // FRAME_run01 (ready to fire)
 
     turret.monsterinfo.attack!(turret, sys);
     const move = turret.monsterinfo.current_move;
 
-    // Check frame 4 (index 4, 5th frame)
-    const fireFn = move!.frames[4].think;
+    // Check frame 0 (FRAME_pow01 fires on first frame)
+    const fireFn = move!.frames[0].think;
     expect(fireFn).toBeDefined();
 
     fireFn!(turret, sys);
@@ -71,10 +72,10 @@ describe('monster_turret', () => {
         turret,
         expect.anything(),
         expect.anything(),
-        2, // damage
-        1000, // speed
-        1, // effect
-        0,
+        8, // TURRET_BLASTER_DAMAGE
+        800, // speed
+        143, // MZ2_TURRET_BLASTER
+        8, // EF_BLASTER
         sys
     );
   });
