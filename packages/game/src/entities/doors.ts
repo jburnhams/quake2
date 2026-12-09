@@ -289,20 +289,28 @@ function touchDoorTrigger(self: Entity, other: Entity | null, sys: EntitySystem)
 /** Think_CalcMoveSpeed: slows each team member so they all finish together. */
 function calcMoveSpeed(self: Entity): void {
   if (self.flags & EntityFlags.TeamSlave) return; // only the team master does this
-  let min = Math.abs(moveinfo(self).distance ?? 0);
+  // float32 throughout, as in C: a speed of 49.9999962 instead of 50 changes when a door arrives
+  // (spawn keys such as "speed" 10.6 are parsed as doubles; C holds floats)
+  for (let ent: Entity | null = self; ent; ent = ent.teamchain) {
+    const m = moveinfo(ent);
+    if (m.speed !== undefined) m.speed = f(m.speed);
+    if (m.accel !== undefined) m.accel = f(m.accel);
+    if (m.decel !== undefined) m.decel = f(m.decel);
+  }
+  let min = f(Math.abs(moveinfo(self).distance ?? 0));
   for (let ent = self.teamchain; ent; ent = ent.teamchain) {
-    const dist = Math.abs(moveinfo(ent).distance ?? 0);
+    const dist = f(Math.abs(moveinfo(ent).distance ?? 0));
     if (dist < min) min = dist;
   }
-  const time = min / (moveinfo(self).speed ?? 1);
+  const time = f(min / (moveinfo(self).speed ?? 1));
   for (let ent: Entity | null = self; ent; ent = ent.teamchain) {
     const mi = moveinfo(ent);
-    const newspeed = Math.abs(mi.distance ?? 0) / time;
-    const ratio = newspeed / (mi.speed ?? 1);
+    const newspeed = f(f(Math.abs(mi.distance ?? 0)) / time);
+    const ratio = f(newspeed / (mi.speed ?? 1));
     if (mi.accel === mi.speed) mi.accel = newspeed;
-    else mi.accel = (mi.accel ?? 0) * ratio;
+    else mi.accel = f((mi.accel ?? 0) * ratio);
     if (mi.decel === mi.speed) mi.decel = newspeed;
-    else mi.decel = (mi.decel ?? 0) * ratio;
+    else mi.decel = f((mi.decel ?? 0) * ratio);
     mi.speed = newspeed;
   }
 }
