@@ -737,7 +737,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       entity.use = (self, other, activator) => useTargetEarthquake(self, other, activator ?? null, context);
 
       if (!(entity.spawnflags & SPAWNFLAG_EARTHQUAKE_SILENT)) {
-          // entity.noise_index = ... // sound loading usually handled elsewhere or here
+          entity.noise_index = context.entities.soundIndex('world/quake.wav');
       }
   });
 

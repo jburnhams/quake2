@@ -729,8 +729,16 @@ function gekk_die(self: Entity, inflictor: Entity | null, attacker: Entity | nul
 
 // Spawn
 export function SP_monster_gekk(self: Entity, context: SpawnContext): void {
+    const sys = context.entities;
     self.classname = 'monster_gekk';
     self.model = 'models/monsters/gekk/tris.md2';
+    sys.setModel(self, self.model);
+    sys.modelIndex('models/objects/gekkgib/pelvis/tris.md2');
+    sys.modelIndex('models/objects/gekkgib/arm/tris.md2');
+    sys.modelIndex('models/objects/gekkgib/torso/tris.md2');
+    sys.modelIndex('models/objects/gekkgib/claw/tris.md2');
+    sys.modelIndex('models/objects/gekkgib/leg/tris.md2');
+    sys.modelIndex('models/objects/gekkgib/head/tris.md2');
     self.movetype = MoveType.Step;
     self.solid = Solid.BoundingBox;
 

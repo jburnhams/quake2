@@ -107,6 +107,7 @@ export interface EntitySystemSnapshot {
   readonly awareness: SerializedTargetAwareness;
   readonly crossLevelFlags: number;
   readonly crossUnitFlags: number;
+  readonly levelGravity?: number;
   readonly level: LevelState;
 }
 
@@ -624,7 +625,12 @@ export class EntitySystem {
   /** gi.frame_time_s: the length of a frame, 1/40 s before the first frame has run (spawn time). */
   /** level.gravity: the strength of the world's pull (sv_gravity). */
   get levelGravity(): number {
-    return -this.gravity.z;
+    return -this.gravity.z || 0;
+  }
+
+  /** Set level gravity from worldspawn's `gravity` key (sv_gravity). */
+  setGravity(g: number): void {
+    (this.gravity as { z: number }).z = -g;
   }
 
   get frameTimeSeconds(): number {
@@ -1009,6 +1015,7 @@ export class EntitySystem {
       },
       crossLevelFlags: this.crossLevelFlags,
       crossUnitFlags: this.crossUnitFlags,
+      levelGravity: this.levelGravity,
       level: {
         next_auto_save: this.level.next_auto_save,
         health_bar_entities: [null, null, null, null], // Transient
@@ -1037,6 +1044,9 @@ export class EntitySystem {
     this.currentTimeSeconds = snapshot.timeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
     this.crossUnitFlags = snapshot.crossUnitFlags ?? 0;
+    if (snapshot.levelGravity !== undefined && Number.isFinite(snapshot.levelGravity)) {
+      this.setGravity(snapshot.levelGravity);
+    }
     if (snapshot.level) {
         this.level = { ...snapshot.level };
         this.level.health_bar_entities = [null, null, null, null];

@@ -7,6 +7,8 @@ import {
   ai_walk,
   monster_think,
   AIFlags,
+  AttackState,
+  visible,
 } from '../../ai/index.js';
 import {
   DeadFlag,
@@ -19,7 +21,11 @@ import {
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
-import { monster_fire_blaster } from './attack.js';
+import { M_ProjectFlashSource, monster_fire_blaster } from './support.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import { EntityEffects } from '../enums.js';
+import { fAngleVectors } from '../../fvec.js';
+import { EntitySystem } from '../system.js';
 import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { ItemId } from '../../items/itemlist.js';
@@ -51,7 +57,10 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 let stand_move: MonsterMove;
 let walk_move: MonsterMove;
 let run_move: MonsterMove;
-let attack_move: MonsterMove;
+let start_attack_move: MonsterMove;
+let attack1_move: MonsterMove;
+let attack2_move: MonsterMove;
+let end_attack_move: MonsterMove;
 let pain_move: MonsterMove;
 let death_move: MonsterMove;
 
@@ -64,30 +73,72 @@ function hover_walk(self: Entity): void {
 }
 
 function hover_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) {
     self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = run_move;
   }
 }
 
-function hover_attack(self: Entity): void {
-  self.monsterinfo.current_move = attack_move;
+function hover_start_attack(self: Entity): void {
+  self.monsterinfo.current_move = start_attack_move;
 }
 
-function hover_fire(self: Entity, context: any): void {
-    if (!self.enemy) return;
+function hover_attack(self: Entity, context: EntitySystem): void {
+  let chance = 0.5;
+  if (self.mass > 150) chance += 0.1;
 
-    // Fire blaster (Daedalus fires blaster2)
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight,
-    };
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-    const mod = self.mass >= 225 ? DamageMod.BLASTER2 : DamageMod.BLASTER;
+  if (context.rng.frandom() > chance) {
+    self.monsterinfo.current_move = attack1_move;
+    self.monsterinfo.attack_state = AttackState.Straight;
+  } else {
+    if (context.rng.frandom() <= 0.5) {
+      self.monsterinfo.lefty = self.monsterinfo.lefty ? 0 : 1;
+    }
+    self.monsterinfo.current_move = attack2_move;
+    self.monsterinfo.attack_state = AttackState.Sliding;
+  }
+}
 
-    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, mod);
+function hover_reattack(self: Entity, context: EntitySystem): void {
+  if (self.enemy && self.enemy.health > 0) {
+    if (visible(self, self.enemy, context.trace)) {
+      if (context.rng.frandom() <= 0.6) {
+        if (self.monsterinfo.attack_state === AttackState.Straight) {
+          self.monsterinfo.current_move = attack1_move;
+          return;
+        } else if (self.monsterinfo.attack_state === AttackState.Sliding) {
+          self.monsterinfo.current_move = attack2_move;
+          return;
+        }
+      }
+    }
+  }
+  self.monsterinfo.current_move = end_attack_move;
+}
+
+function hover_fire_blaster(self: Entity, context: EntitySystem): void {
+  if (!self.enemy || !self.enemy.inUse) return;
+
+  const { forward, right } = fAngleVectors(self.angles);
+  const flashIdx = (self.frame & 1) ? MZ2.HOVER_BLASTER_2 : MZ2.HOVER_BLASTER_1;
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flashIdx], forward, right);
+
+  const end: Vec3 = {
+    x: self.enemy.origin.x,
+    y: self.enemy.origin.y,
+    z: self.enemy.origin.z + self.enemy.viewheight,
+  };
+  const dir = normalizeVec3(subtractVec3(end, start));
+
+  if (self.mass < 200) {
+    const effect = (self.frame % 4) ? 0 : EntityEffects.HyperBlaster;
+    monster_fire_blaster(self, start, dir, 1, 1000, flashIdx, effect, context);
+  } else {
+    const daedFlash = (self.frame & 1) ? MZ2.DAEDALUS_BLASTER_2 : MZ2.DAEDALUS_BLASTER;
+    const effect = (self.frame % 4) ? 0 : EntityEffects.Blaster;
+    monster_fire_blaster(self, start, dir, 1, 1000, daedFlash, effect, context);
+  }
 }
 
 function hover_pain(self: Entity): void {
@@ -143,18 +194,48 @@ run_move = {
   endfunc: null,
 };
 
-// Attack
-const attack_frames: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 10) ? hover_fire : null
-}));
+// Attack (FRAME_attak101..FRAME_attak108 = 197..204)
+start_attack_move = {
+  firstframe: 197,
+  lastframe: 199,
+  frames: [
+    { ai: monster_ai_charge, dist: 1 },
+    { ai: monster_ai_charge, dist: 1 },
+    { ai: monster_ai_charge, dist: 1 },
+  ],
+  endfunc: hover_attack,
+};
 
-attack_move = {
-    firstframe: 46,
-    lastframe: 65,
-    frames: attack_frames,
-    endfunc: hover_run
+attack1_move = {
+  firstframe: 200,
+  lastframe: 202,
+  frames: [
+    { ai: monster_ai_charge, dist: -10, think: hover_fire_blaster },
+    { ai: monster_ai_charge, dist: -10, think: hover_fire_blaster },
+    { ai: monster_ai_charge, dist: 0, think: hover_reattack },
+  ],
+  endfunc: null,
+};
+
+attack2_move = {
+  firstframe: 200,
+  lastframe: 202,
+  frames: [
+    { ai: monster_ai_charge, dist: 10, think: hover_fire_blaster },
+    { ai: monster_ai_charge, dist: 10, think: hover_fire_blaster },
+    { ai: monster_ai_charge, dist: 10, think: hover_reattack },
+  ],
+  endfunc: null,
+};
+
+end_attack_move = {
+  firstframe: 203,
+  lastframe: 204,
+  frames: [
+    { ai: monster_ai_charge, dist: 1 },
+    { ai: monster_ai_charge, dist: 1 },
+  ],
+  endfunc: hover_run,
 };
 
 // Pain
@@ -263,7 +344,18 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   self.monsterinfo.stand = hover_stand;
   self.monsterinfo.walk = hover_walk;
   self.monsterinfo.run = hover_run;
-  self.monsterinfo.attack = hover_attack;
+  self.monsterinfo.attack = hover_start_attack;
+  self.monsterinfo.sight = (s) => {
+    const snd = s.mass < 225 ? 'hover/hovsght1.wav' : 'daedalus/daedsght1.wav';
+    sys.sound(s, 2, snd, 1, 1, 0);
+  };
+  self.monsterinfo.search = (s) => {
+    if (s.mass < 225) {
+      sys.sound(s, 2, sys.rng.frandom() < 0.5 ? 'hover/hovsrch1.wav' : 'hover/hovsrch2.wav', 1, 1, 0);
+    } else {
+      sys.sound(s, 2, sys.rng.frandom() < 0.5 ? 'daedalus/daedsrch1.wav' : 'daedalus/daedsrch2.wav', 1, 1, 0);
+    }
+  };
 
   hover_stand(self);
   flymonster_start(self, sys);

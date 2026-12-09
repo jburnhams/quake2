@@ -2,12 +2,13 @@ import type { SpawnRegistry, SpawnFunction } from './spawn.js';
 import { MoveType, Solid, ServerFlags, Entity, EntityFlags, CollisionSurface, DeadFlag } from './entity.js';
 import { EntitySystem } from './system.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { ATTN_NORM, closestPointToBox, CollisionPlane, MASK_MONSTERSOLID, ServerCommand, SoundChannel, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
+import { ATTN_NORM, closestPointToBox, CollisionPlane, EntityEvent, MASK_MONSTERSOLID, PmFlag, ServerCommand, SoundChannel, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 import { AIFlags } from '../ai/constants.js';
 import { GIB_HEAD, ThrowGibs } from './monsters/support.js';
 import { EntityEffects } from './enums.js';
 import { T_Damage } from '../combat/damage.js';
+import { DamageFlags } from '../combat/damageFlags.js';
 import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
 import { M_walkmove, vectoyaw } from '../ai/m_move.js';
 import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, registerMiscBigViper } from './misc/flyers.js';
@@ -205,8 +206,88 @@ function spawn_gib(entity: Entity, model: string, context: { entities: EntitySys
 // ============================================================================
 
 export function registerMiscSpawns(registry: SpawnRegistry) {
-  registry.register('misc_teleporter', (entity) => {
-    // Simplified, full implementation in teleporter.c
+  registry.register('misc_teleporter', (entity, context) => {
+    const sys = context.entities;
+    const SPAWNFLAG_TELEPORTER_NO_SOUND = 1;
+    const SPAWNFLAG_TELEPORTER_NO_EFFECT = 2;
+    const SPAWNFLAG_TELEPORTER_N64_EFFECT = 4;
+
+    sys.setModel(entity, 'models/objects/dmspot/tris.md2');
+    entity.skin = 1;
+    entity.effects = (entity.spawnflags & SPAWNFLAG_TELEPORTER_N64_EFFECT)
+      ? 0x00400000 // EF_TELEPORTER2
+      : EntityEffects.Teleporter;
+    if (!(entity.spawnflags & SPAWNFLAG_TELEPORTER_NO_SOUND)) {
+      entity.sound = sys.soundIndex('world/amb10.wav');
+    }
+    entity.solid = Solid.BoundingBox;
+    entity.mins = { x: -32, y: -32, z: -24 };
+    entity.maxs = { x: 32, y: 32, z: -16 };
+    sys.linkentity(entity);
+
+    if (!entity.target) return;
+
+    const trig = sys.spawn();
+    trig.solid = Solid.Trigger;
+    trig.target = entity.target;
+    trig.owner = entity;
+    trig.origin = { ...entity.origin };
+    trig.mins = { x: -8, y: -8, z: 8 };
+    trig.maxs = { x: 8, y: 8, z: 24 };
+    trig.touch = (self, other) => {
+      if (!other || !other.client || !self.target) return;
+      const dest = sys.pickTarget(self.target);
+      if (!dest) return;
+      sys.imports.unlinkentity?.(other);
+      const destOrigin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
+      other.origin = { ...destOrigin };
+      other.old_origin = { ...destOrigin };
+      other.velocity = { x: 0, y: 0, z: 0 };
+      other.client.pm_time = 160;
+      other.client.pm_flags |= PmFlag.TimeTeleport;
+      const ev = (self.owner && (self.owner.spawnflags & SPAWNFLAG_TELEPORTER_NO_EFFECT))
+        ? EntityEvent.OtherTeleport
+        : EntityEvent.PlayerTeleport;
+      if (self.owner) self.owner.event = ev;
+      other.event = ev;
+      const cmdAngles = other.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
+      other.client.delta_angles = {
+        x: dest.angles.x - cmdAngles.x,
+        y: dest.angles.y - cmdAngles.y,
+        z: dest.angles.z - cmdAngles.z,
+      };
+      const facing = { x: 0, y: dest.angles.y, z: 0 };
+      other.angles = { ...facing };
+      if (other.client.ps) other.client.ps.viewangles = { ...facing };
+      other.client.v_angle = { ...facing };
+      sys.linkentity(other);
+    };
+    sys.linkentity(trig);
+  });
+
+  registry.register('misc_nuke', (entity, context) => {
+    entity.use = (self, _other, activator) => {
+      const sys = context.entities;
+      sys.forEachEntity((ent) => {
+        if (!ent.inUse || !ent.takedamage) return;
+        T_Damage(
+          ent as unknown as Parameters<typeof T_Damage>[0],
+          self as unknown as Parameters<typeof T_Damage>[1],
+          (activator ?? self) as unknown as Parameters<typeof T_Damage>[2],
+          ZERO_VEC3,
+          ent.origin,
+          ZERO_VEC3,
+          100000,
+          0,
+          DamageFlags.NO_PROTECTION,
+          DamageMod.TELEFRAG,
+          sys.timeSeconds,
+          undefined,
+          undefined,
+          sys,
+        );
+      });
+    };
   });
 
   registry.register('misc_teleporter_dest', (entity, context) => {

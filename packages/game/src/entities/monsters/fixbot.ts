@@ -193,6 +193,7 @@ function roam_goal(self: Entity, context: EntitySystem): void {
     ent.owner = self;
     ent.think = (e) => bot_goal_check(e, context);
     ent.nextthink = context.timeSeconds + 0.001;
+    context.linkentity(ent);
 
     let oldlen = 0;
     let whichvec: Vec3 = { x: 0, y: 0, z: 0 };
@@ -217,7 +218,6 @@ function roam_goal(self: Entity, context: EntitySystem): void {
     }
 
     ent.origin = whichvec;
-    context.linkentity(ent);
     self.goalentity = self.enemy = ent;
     self.monsterinfo.current_move = fixbot_move_turn;
 }

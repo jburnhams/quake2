@@ -1,5 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, addVec3, scaleVec3, MASK_SHOT, vectorToAngles } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, lengthVec3, addVec3, scaleVec3, MASK_SHOT, MASK_PROJECTILE, vectorToAngles } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -8,9 +8,17 @@ import {
   ai_walk,
   monster_think,
   ai_turn,
-  ai_face
+  ai_face,
+  AIFlags,
+  AttackState,
+  rangeTo,
+  RANGE_MELEE,
+  visible,
 } from '../../ai/index.js';
+import { PredictAim } from '../../ai/rogue.js';
 import { M_ShouldReactToPain, monster_done_dodge } from './common.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash } from './support.js';
+import { MZ2, monster_flash_offset } from './flash.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
   DeadFlag,
@@ -54,6 +62,7 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 // Forward declarations
 let stand_move: MonsterMove;
 let walk_move: MonsterMove;
+let start_run_move: MonsterMove;
 let run_move: MonsterMove;
 let start_attack1_move: MonsterMove;
 let attack1_move: MonsterMove;
@@ -86,7 +95,11 @@ function chick_run(self: Entity): void {
     return;
   }
 
-  self.monsterinfo.current_move = run_move;
+  if (self.monsterinfo.current_move === walk_move || self.monsterinfo.current_move === start_run_move) {
+    self.monsterinfo.current_move = run_move;
+  } else {
+    self.monsterinfo.current_move = start_run_move;
+  }
 }
 
 function chick_sight(self: Entity, other: Entity): void {
@@ -120,63 +133,73 @@ function chick_slash(self: Entity, context: EntitySystem): void {
 }
 
 function chick_rocket(self: Entity, context: EntitySystem): void {
+  if (!self.enemy || !self.enemy.inUse) return;
+
   const { forward, right } = fAngleVectors(self.angles);
-
-  // Approximate offset for rocket launcher on shoulder
-  // monster_flash_offset[MZ2_CHICK_ROCKET_1] = { 0, 20, 40 } roughly?
-  const offset = { x: 0, y: 20, z: 40 };
-
-  const start = addVec3(self.origin, scaleVec3(forward, offset.x));
-  const scaledRight = scaleVec3(right, offset.y);
-  const start2 = addVec3(start, scaledRight);
-  const finalStart = { ...start2, z: start2.z + offset.z };
-
+  const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], forward, right);
   const rocketSpeed = (self.skin > 1) ? 500 : 650;
 
-  const blindfire = !!self.monsterinfo.blindfire;
-  let target = ZERO_VEC3;
+  const blindfire = Boolean(self.monsterinfo.aiflags & AIFlags.ManualSteering);
+  const target = (blindfire && self.monsterinfo.blind_fire_target)
+    ? self.monsterinfo.blind_fire_target
+    : self.enemy.origin;
 
-  if (blindfire && self.monsterinfo.blind_fire_target) {
-    target = self.monsterinfo.blind_fire_target;
-  } else if (self.enemy) {
-    target = self.enemy.origin;
+  let vec: Vec3;
+  if (blindfire) {
+    vec = { ...target };
+  } else if (context.rng.frandom() < 0.33 || start.z < self.enemy.absmin.z) {
+    vec = { x: target.x, y: target.y, z: target.z + self.enemy.viewheight };
   } else {
-    return;
+    vec = { x: target.x, y: target.y, z: self.enemy.absmin.z + 1 };
   }
 
-  let dir = subtractVec3(target, finalStart);
-
-  if (!blindfire && self.enemy) {
-     if (context.rng.frandom() < 0.33 || finalStart.z < self.enemy.absmin.z) {
-         const tempDir = { ...dir, z: dir.z + self.enemy.viewheight };
-         dir = tempDir;
-     } else {
-         const tempDir = { ...dir, z: self.enemy.absmin.z + 1 - finalStart.z };
-         dir = tempDir;
-     }
+  let dir = subtractVec3(vec, start);
+  if (!blindfire && context.rng.frandom() < 0.35) {
+    const predicted = PredictAim(context, self, self.enemy, start, rocketSpeed, false, 0);
+    dir = predicted.aimdir;
+    vec = predicted.aimpoint;
   }
+  dir = normalizeVec3(dir);
 
-  const finalDir = normalizeVec3(dir);
+  const trace = context.trace(start, null, null, vec, self, MASK_PROJECTILE);
+  const fire = (fireDir: Vec3, turnFrac: number) => {
+    if (self.skin > 1) {
+      monster_fire_heat(self, start, fireDir, 50, rocketSpeed, MZ2.CHICK_ROCKET_1, turnFrac, context);
+    } else {
+      monster_fire_rocket(self, start, fireDir, 50, rocketSpeed, MZ2.CHICK_ROCKET_1, context);
+    }
+    monster_muzzleflash(self, start, MZ2.CHICK_ROCKET_1, context);
+  };
 
-  // Predict aim omitted for brevity
-
-  if (self.skin > 1) {
-    monster_fire_heat(self, finalStart, finalDir, 50, rocketSpeed, 0, 0.075, context);
-  } else {
-    monster_fire_rocket(self, finalStart, finalDir, 50, rocketSpeed, 0, context);
+  if (blindfire) {
+    if (!(trace.startsolid || trace.allsolid || trace.fraction < 0.5)) {
+      fire(dir, 0.075);
+    } else {
+      for (const shift of [-10, 10]) {
+        const shifted = addVec3(target, scaleVec3(right, shift));
+        const sDir = normalizeVec3(subtractVec3(shifted, start));
+        const sTrace = context.trace(start, null, null, shifted, self, MASK_PROJECTILE);
+        if (!(sTrace.startsolid || sTrace.allsolid || sTrace.fraction < 0.5)) {
+          fire(sDir, 0.075);
+          break;
+        }
+      }
+    }
+  } else if (trace.fraction > 0.5 || (trace.ent && trace.ent.solid !== Solid.Bsp)) {
+    fire(dir, 0.15);
   }
 }
 
 function chick_preattack1(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'chick/chkatck1.wav', 1, 1, 0);
-  if (self.monsterinfo.blindfire && self.monsterinfo.blind_fire_target) {
+  context.engine.sound?.(self, 2, 'chick/chkatck1.wav', 1, 1, 0);
+  if ((self.monsterinfo.aiflags & AIFlags.ManualSteering) && self.monsterinfo.blind_fire_target) {
      const aim = subtractVec3(self.monsterinfo.blind_fire_target, self.origin);
      self.ideal_yaw = vectorToAngles(aim).y;
   }
 }
 
 function chick_reload(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'chick/chkatck5.wav', 1, 1, 0);
+  context.engine.sound?.(self, 2, 'chick/chkatck5.wav', 1, 1, 0);
 }
 
 function chick_attack1(self: Entity): void {
@@ -184,17 +207,26 @@ function chick_attack1(self: Entity): void {
 }
 
 function chick_rerocket(self: Entity, context: EntitySystem): void {
-  if (self.monsterinfo.blindfire) {
-    self.monsterinfo.blindfire = false;
+  if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
+    self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+    self.monsterinfo.current_move = end_attack1_move;
+    return;
+  }
+
+  if (!M_CheckClearShot(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], context)) {
     self.monsterinfo.current_move = end_attack1_move;
     return;
   }
 
   if (self.enemy && self.enemy.health > 0) {
-      if (context.rng.frandom() <= 0.6) { // Simplified range check
+    if (rangeTo(self, self.enemy) > RANGE_MELEE) {
+      if (visible(self, self.enemy, context.trace)) {
+        if (context.rng.frandom() <= 0.7) {
           self.monsterinfo.current_move = attack1_move;
           return;
+        }
       }
+    }
   }
   self.monsterinfo.current_move = end_attack1_move;
 }
@@ -214,13 +246,31 @@ function chick_slash_start(self: Entity): void {
     self.monsterinfo.current_move = slash_move;
 }
 
-function chick_attack(self: Entity): void {
-  // Blindfire logic
-  if (self.monsterinfo.attack_state === 4) { // AS_BLIND
-     // Logic simplified
-     self.monsterinfo.blindfire = true;
-     self.monsterinfo.current_move = start_attack1_move;
-     return;
+function chick_attack(self: Entity, context: EntitySystem): void {
+  if (!M_CheckClearShot(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], context)) {
+    return;
+  }
+
+  monster_done_dodge(self);
+
+  if (self.monsterinfo.attack_state === AttackState.Blind) {
+    let chance: number;
+    const delay = self.monsterinfo.blind_fire_delay ?? 0;
+    if (delay < 1.0) chance = 1.0;
+    else if (delay < 7.5) chance = 0.4;
+    else chance = 0.1;
+
+    const r = context.rng.frandom();
+    self.monsterinfo.blind_fire_delay = delay + 5.5 + context.rng.frandom();
+
+    const bft = self.monsterinfo.blind_fire_target;
+    if (!bft || (bft.x === 0 && bft.y === 0 && bft.z === 0)) return;
+    if (r > chance) return;
+
+    self.monsterinfo.aiflags |= AIFlags.ManualSteering;
+    self.monsterinfo.current_move = start_attack1_move;
+    self.monsterinfo.attack_finished = context.timeSeconds + context.rng.frandom() * 2.0;
+    return;
   }
 
   self.monsterinfo.current_move = start_attack1_move;
@@ -259,28 +309,64 @@ stand_move = {
   endfunc: chick_stand
 };
 
-// WALK
-const walk_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
-  ai: monster_ai_walk,
-  dist: 6
-}));
+// WALK (FRAME_walk11 = 191 .. FRAME_walk20 = 200)
+const walk_frames: MonsterFrame[] = [
+  { ai: monster_ai_walk, dist: 6 },
+  { ai: monster_ai_walk, dist: 8, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 13 },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 7 },
+  { ai: monster_ai_walk, dist: 4 },
+  { ai: monster_ai_walk, dist: 11, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 5 },
+  { ai: monster_ai_walk, dist: 9 },
+  { ai: monster_ai_walk, dist: 7 },
+];
 walk_move = {
-  firstframe: 171, // FRAME_walk11 (171)
-  lastframe: 180, // FRAME_walk20 (180)
+  firstframe: 191, // FRAME_walk11
+  lastframe: 200, // FRAME_walk20
   frames: walk_frames,
-  endfunc: chick_walk
+  endfunc: null
 };
 
-// RUN
-const run_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
-  ai: monster_ai_run,
-  dist: 12
-}));
-run_move = {
-  firstframe: 171,
-  lastframe: 180,
-  frames: run_frames,
+// START RUN (FRAME_walk01 = 181 .. FRAME_walk10 = 190)
+const start_run_frames: MonsterFrame[] = [
+  { ai: monster_ai_run, dist: 1 },
+  { ai: monster_ai_run, dist: 0 },
+  { ai: monster_ai_run, dist: 0, think: monster_footstep },
+  { ai: monster_ai_run, dist: -1 },
+  { ai: monster_ai_run, dist: -1, think: monster_footstep },
+  { ai: monster_ai_run, dist: 0 },
+  { ai: monster_ai_run, dist: 1 },
+  { ai: monster_ai_run, dist: 3 },
+  { ai: monster_ai_run, dist: 6 },
+  { ai: monster_ai_run, dist: 3 },
+];
+start_run_move = {
+  firstframe: 181, // FRAME_walk01
+  lastframe: 190, // FRAME_walk10
+  frames: start_run_frames,
   endfunc: chick_run
+};
+
+// RUN (FRAME_walk11 = 191 .. FRAME_walk20 = 200)
+const run_frames: MonsterFrame[] = [
+  { ai: monster_ai_run, dist: 6 },
+  { ai: monster_ai_run, dist: 8, think: monster_footstep },
+  { ai: monster_ai_run, dist: 13 },
+  { ai: monster_ai_run, dist: 5, think: monster_done_dodge },
+  { ai: monster_ai_run, dist: 7 },
+  { ai: monster_ai_run, dist: 4 },
+  { ai: monster_ai_run, dist: 11, think: monster_footstep },
+  { ai: monster_ai_run, dist: 5 },
+  { ai: monster_ai_run, dist: 9 },
+  { ai: monster_ai_run, dist: 7 },
+];
+run_move = {
+  firstframe: 191, // FRAME_walk11
+  lastframe: 200, // FRAME_walk20
+  frames: run_frames,
+  endfunc: null
 };
 
 // PAIN
@@ -303,16 +389,16 @@ function chick_pain(self: Entity, other: Entity | null, kick: number, damage: nu
   self.pain_debounce_time = context.timeSeconds + 3;
 
   const r = context.rng.frandom();
-  if (r < 0.33) context.engine.sound?.(self, 0, 'chick/chkpain1.wav', 1, 1, 0);
-  else if (r < 0.66) context.engine.sound?.(self, 0, 'chick/chkpain2.wav', 1, 1, 0);
-  else context.engine.sound?.(self, 0, 'chick/chkpain3.wav', 1, 1, 0);
+  if (r < 0.33) context.engine.sound?.(self, 2, 'chick/chkpain1.wav', 1, 1, 0);
+  else if (r < 0.66) context.engine.sound?.(self, 2, 'chick/chkpain2.wav', 1, 1, 0);
+  else context.engine.sound?.(self, 2, 'chick/chkpain3.wav', 1, 1, 0);
 
   if (!M_ShouldReactToPain(self, context)) {
     return;
   }
 
-  // Clear blindfire
-  self.monsterinfo.blindfire = false;
+  // Clear blindfire manual steering (keep monsterinfo.blindfire capability intact)
+  self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
 
   if (damage <= 10) self.monsterinfo.current_move = pain1_move;
   else if (damage <= 25) self.monsterinfo.current_move = pain2_move;
@@ -366,7 +452,7 @@ const start_attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: -3 },
     { ai: monster_ai_charge, dist: 3 },
     { ai: monster_ai_charge, dist: 5 },
-    { ai: monster_ai_charge, dist: 7 },
+    { ai: monster_ai_charge, dist: 7, think: monster_footstep },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
@@ -376,19 +462,19 @@ start_attack1_move = { firstframe: 0, lastframe: 12, frames: start_attack1_frame
 
 const attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: 19, think: chick_rocket },
-    { ai: monster_ai_charge, dist: -6 },
+    { ai: monster_ai_charge, dist: -6, think: monster_footstep },
     { ai: monster_ai_charge, dist: -5 },
     { ai: monster_ai_charge, dist: -2 },
-    { ai: monster_ai_charge, dist: -7 },
+    { ai: monster_ai_charge, dist: -7, think: monster_footstep },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 1 },
     { ai: monster_ai_charge, dist: 10, think: chick_reload },
     { ai: monster_ai_charge, dist: 4 },
-    { ai: monster_ai_charge, dist: 5 },
+    { ai: monster_ai_charge, dist: 5, think: monster_footstep },
     { ai: monster_ai_charge, dist: 6 },
     { ai: monster_ai_charge, dist: 6 },
     { ai: monster_ai_charge, dist: 4 },
-    { ai: monster_ai_charge, dist: 3, think: chick_rerocket },
+    { ai: monster_ai_charge, dist: 3, think: (self, ctx) => { chick_rerocket(self, ctx); monster_footstep(self); } },
 ];
 attack1_move = { firstframe: 13, lastframe: 26, frames: attack1_frames, endfunc: null };
 
@@ -397,7 +483,7 @@ const end_attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: -6 },
     { ai: monster_ai_charge, dist: -4 },
-    { ai: monster_ai_charge, dist: -2 },
+    { ai: monster_ai_charge, dist: -2, think: monster_footstep },
 ];
 end_attack1_move = { firstframe: 27, lastframe: 31, frames: end_attack1_frames, endfunc: chick_run };
 
@@ -489,16 +575,17 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   self.monsterinfo.walk = chick_walk;
   self.monsterinfo.run = chick_run;
   self.monsterinfo.dodge = chick_dodge;
-  self.monsterinfo.attack = chick_attack;
+  self.monsterinfo.attack = (s) => chick_attack(s, sys);
   self.monsterinfo.melee = chick_melee;
   self.monsterinfo.sight = (s, o) => {
-      sys.sound?.(s, 0, 'chick/chksght1.wav', 1, 1, 0);
+      sys.sound?.(s, 2, 'chick/chksght1.wav', 1, 1, 0);
   };
   self.monsterinfo.blocked = chick_blocked;
 
   sys.linkentity(self);
 
   chick_stand(self);
+  self.monsterinfo.blindfire = true;
   walkmonster_start(self, sys);
 }
 
