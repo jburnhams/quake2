@@ -9,9 +9,28 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
+import type { UserCommand } from '@quake2ts/shared';
 import { FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { readDemo, type DemoTimeline } from '../../apps/explorer/src/labs/demo/timeline';
-import { routeCommand } from './route';
+
+function parseRouteCmd(line: string, t: number): UserCommand {
+  const [msec, buttons, pitch, yaw, roll, forwardmove, sidemove, upmove] = line
+    .split('|')[0]!
+    .trim()
+    .split(/\s+/)
+    .map(Number) as number[];
+  return {
+    msec,
+    buttons,
+    angles: { x: pitch, y: yaw, z: roll },
+    forwardmove,
+    sidemove,
+    upmove,
+    sequence: t,
+    lightlevel: 0,
+    impulse: 0,
+  } as UserCommand;
+}
 
 export const ATTRACT_DEMO = 'demos/q2demo1.dm2';
 
@@ -209,7 +228,7 @@ export function recordDemoUsercmds(opts: {
     const look = host.look(c.pitch, c.yaw);
     const line = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, 0].join(' ');
     lines.push(line);
-    host.frame(routeCommand(line, t));
+    host.frame(parseRouteCmd(line, t));
     if ((t + 1) % 20 === 0) {
       const target = demoAt(points, (t + 1) * 0.025);
       const now = host.player!.origin;

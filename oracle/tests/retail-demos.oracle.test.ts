@@ -19,7 +19,9 @@ import { routeCommand } from './route';
 import { compareRuns } from './compare';
 import { runRerelease, runTsGame } from './rgame';
 
-export const DEMO_ROUTES_DIR = resolve(__dirname, 'demo-routes');
+export const DEMO_ROUTES_DIR = process.env.ROUTES_DIR
+  ? resolve(process.env.ROUTES_DIR)
+  : resolve(__dirname, 'demo-routes');
 
 interface DemoRouteHeader {
   map: string;

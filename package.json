@@ -45,6 +45,7 @@
     "test:webgpu": "pnpm -r --if-present test:webgpu",
     "test:webgl": "pnpm -r --if-present test:webgl",
     "audit:entities": "node scripts/audit-entities.mjs",
+    "demo:to-route": "tsx scripts/demo-to-route.ts",
     "prepublishOnly": "pnpm run build && pnpm run test"
   },
   "dependencies": {
