@@ -1,17 +1,20 @@
-import { normalizeVec3, subtractVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
+import { MASK_MONSTERSOLID, normalizeVec3, RenderFx, subtractVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import {
     ai_charge,
     ai_run,
     ai_stand,
+    AIFlags,
     monsterThinkFor,
 } from '../../ai/index.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
     DeadFlag,
     Entity,
+    EntityFlags,
     MonsterFrame,
     MonsterMove,
     MoveType,
+    ServerFlags,
     Solid,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
@@ -161,25 +164,77 @@ death_move = {
 };
 
 export function SP_monster_turret(self: Entity, context: SpawnContext): void {
+    const sys = context.entities;
+    if (sys.deathmatch) {
+        context.free(self);
+        return;
+    }
+
+    sys.soundIndex('turret/moved.wav');
+    sys.soundIndex('turret/moving.wav');
+    sys.modelIndex('models/objects/debris1/tris.md2');
+
     self.model = 'models/monsters/turret/tris.md2';
-    self.mins = { x: -16, y: -16, z: -24 };
-    self.maxs = { x: 16, y: 16, z: 32 };
-    self.movetype = MoveType.Step;
+    sys.setModel(self, self.model);
+    self.mins = { x: -12, y: -12, z: -12 };
+    self.maxs = { x: 12, y: 12, z: 12 };
+    self.movetype = MoveType.None;
     self.solid = Solid.BoundingBox;
-    self.health = 100 * context.health_multiplier;
+    self.health = 50 * context.health_multiplier;
     self.max_health = self.health;
-    self.mass = 200;
+    self.gib_health = -100;
+    self.mass = 250;
+    self.yaw_speed = 10 * sys.skill;
+    self.gravity = 0;
     self.takedamage = true;
-    self.viewheight = 24;
+    self.viewheight = 0;
+    self.svflags |= ServerFlags.Monster;
+    self.clipmask = MASK_MONSTERSOLID;
+    self.renderfx |= RenderFx.FrameLerp;
+    self.flags |= EntityFlags.Mechanical;
+    self.air_finished = sys.timeSeconds + 12;
+
+    const angle = Math.trunc(self.angles.y);
+    if (angle === -1) {
+        self.angles = { x: 270, y: 0, z: self.angles.z };
+        self.origin = { ...self.origin, z: self.origin.z + 2 };
+    } else if (angle === -2) {
+        self.angles = { x: 90, y: 0, z: self.angles.z };
+        self.origin = { ...self.origin, z: self.origin.z - 2 };
+    } else if (angle === 0) {
+        self.origin = { ...self.origin, x: self.origin.x + 2 };
+    } else if (angle === 90) {
+        self.origin = { ...self.origin, y: self.origin.y + 2 };
+    } else if (angle === 180) {
+        self.origin = { ...self.origin, x: self.origin.x - 2 };
+    } else if (angle === 270) {
+        self.origin = { ...self.origin, y: self.origin.y - 2 };
+    }
+    self.old_origin = { ...self.origin };
+
+    if (self.spawnflags & 16) {
+        sys.soundIndex('infantry/infatck1.wav');
+        sys.soundIndex('weapons/chngnu1a.wav');
+        self.skin = 1;
+    } else if (self.spawnflags & 32) {
+        sys.soundIndex('weapons/rockfly.wav');
+        sys.modelIndex('models/objects/rocket/tris.md2');
+        sys.soundIndex('chick/chkatck2.wav');
+        self.skin = 2;
+    } else {
+        sys.modelIndex('models/objects/laser/tris.md2');
+        sys.soundIndex('misc/lasfly.wav');
+        sys.soundIndex('soldier/solatck2.wav');
+    }
 
     self.pain = (self, other, kick, damage) => {
         if (self.health <= 0) return;
 
         // Debounce pain
-        if (context.entities.timeSeconds < self.pain_debounce_time) return;
-        self.pain_debounce_time = context.entities.timeSeconds + 3;
+        if (sys.timeSeconds < self.pain_debounce_time) return;
+        self.pain_debounce_time = sys.timeSeconds + 3;
 
-        context.entities.sound?.(self, 0, 'turret/pain.wav', 1, 1, 0);
+        sys.sound?.(self, 0, 'turret/pain.wav', 1, 1, 0);
 
         // Play pain animation
         self.monsterinfo.current_move = pain_move;
@@ -191,15 +246,15 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
         if (self.health <= -40) {
             self.deadflag = DeadFlag.Dead;
             self.solid = Solid.Not;
-            context.entities.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-            throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-            context.entities.free(self);
+            sys.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
+            throwGibs(sys, self.origin, damage, GIB_METALLIC);
+            sys.free(self);
             return;
         }
 
         self.deadflag = DeadFlag.Dying;
         self.solid = Solid.Not;
-        turret_die(self, context.entities);
+        turret_die(self, sys);
     };
 
     self.monsterinfo.stand = turret_stand;
@@ -207,13 +262,15 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     self.monsterinfo.run = turret_run;
     self.monsterinfo.attack = turret_attack;
     self.monsterinfo.sight = (self, other) => {
-        context.entities.sound?.(self, 0, 'turret/sight.wav', 1, 1, 0);
-    }
+        sys.sound?.(self, 0, 'turret/sight.wav', 1, 1, 0);
+    };
+    self.monsterinfo.aiflags |= AIFlags.ManualSteering | AIFlags.IgnoreShots;
 
-    self.think = monsterThinkFor(context.entities);
+    self.think = monsterThinkFor(sys);
+    sys.linkentity(self);
 
     turret_stand(self);
-    self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
+    self.nextthink = sys.timeSeconds + MONSTER_TICK;
 }
 
 export function registerTurretSpawns(registry: SpawnRegistry): void {

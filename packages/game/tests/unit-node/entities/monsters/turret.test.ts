@@ -42,9 +42,9 @@ describe('monster_turret', () => {
     spawnFn(turret, context);
 
     expect(turret.model).toBe('models/monsters/turret/tris.md2');
-    expect(turret.health).toBe(100);
+    expect(turret.health).toBe(50);
     expect(turret.solid).toBe(Solid.BoundingBox);
-    expect(turret.movetype).toBe(MoveType.Step);
+    expect(turret.movetype).toBe(MoveType.None);
     expect(turret.monsterinfo.stand).toBeDefined();
     expect(turret.monsterinfo.attack).toBeDefined();
   });

@@ -206,7 +206,7 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
     if (!('power_armor_power' in context.keyValues)) {
       self.monsterinfo.power_armor_power = 100;
     }
-    self.sound = context.entities.soundIndex('daedalus/daedidle1.wav');
+    self.monsterinfo.engine_sound = context.entities.soundIndex('daedalus/daedidle1.wav');
     context.entities.soundIndex('daedalus/daedpain1.wav');
     context.entities.soundIndex('daedalus/daedpain2.wav');
     context.entities.soundIndex('daedalus/daeddeth1.wav');
@@ -216,7 +216,7 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
     context.entities.soundIndex('daedalus/daedsrch2.wav');
     context.entities.soundIndex('tank/tnkatck3.wav');
   } else {
-    self.sound = context.entities.soundIndex('hover/hovidle1.wav');
+    self.monsterinfo.engine_sound = context.entities.soundIndex('hover/hovidle1.wav');
   }
 
   self.pain = (self, other, kick, damage) => {
