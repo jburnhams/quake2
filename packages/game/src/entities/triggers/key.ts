@@ -22,7 +22,7 @@ function triggerKeyUse(self: Entity, activator: Entity | null, sys: EntitySystem
   if (!keys.has(key)) {
     if (sys.timeSeconds < self.touch_debounce_time) return;
     self.touch_debounce_time = sys.timeSeconds + 5;
-    sys.engine.centerprintf?.(activator, `You need the ${findItemByClassname(self.item)?.use_name ?? self.item}`);
+    sys.engine.centerprintf?.(activator, `You need the ${findItemByClassname(self.item, sys)?.use_name ?? self.item}`);
     sys.sound(activator, CHAN_AUTO, 'misc/keytry.wav', 1, ATTN_NORM, 0);
     return;
   }
@@ -44,7 +44,7 @@ export function registerTriggerKey(registry: SpawnRegistry): void {
       context.warn(`${self.classname}: no key item`);
       return;
     }
-    if (!findItemByClassname(item)) {
+    if (!findItemByClassname(item, sys)) {
       context.warn(`${self.classname}: item ${item} not found`);
       return;
     }

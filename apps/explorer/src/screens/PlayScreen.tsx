@@ -34,6 +34,7 @@ import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../libra
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus } from '../play/session';
+import { pluginsForGame } from '../play/plugins';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
 
 const CONTROLS: [string, string][] = [
@@ -205,6 +206,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <Game
             key={`${version}:${mapName}:${runNonce}`}
             embed={embed}
+            gameId={activeGame?.id}
             map={mapName}
             pendingTransition={pendingTransition}
             finished={finished}
@@ -226,6 +228,7 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 
 function Game({
   embed,
+  gameId,
   map,
   pendingTransition,
   finished,
@@ -233,6 +236,7 @@ function Game({
   onChangeLevel,
 }: {
   embed: boolean;
+  gameId?: string;
   map: string;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
@@ -259,6 +263,7 @@ function Game({
       map,
       spawnpoint: pending?.spawnpoint,
       carry: pending?.carry,
+      plugins: pluginsForGame(gameId),
       onStatus: setStatus,
       onChangeLevel,
     })
@@ -277,7 +282,7 @@ function Game({
       cancelled = true;
       stop();
     };
-  }, [library, map, pendingTransition, onChangeLevel]);
+  }, [library, gameId, map, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
 

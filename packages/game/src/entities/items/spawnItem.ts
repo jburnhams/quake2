@@ -50,8 +50,10 @@ export const ITEM_CLASSNAME_ALIASES: Readonly<Record<string, string>> = {
   weapon_heatbeam: ITEMLIST[ItemId.IT_WEAPON_PLASMABEAM]!.classname!,
 };
 
-/** FindItemByClassname: the itemlist entry for a spawn classname, if it names an item. */
-export function findItemByClassname(classname: string): ItemDef | undefined {
+/** FindItemByClassname: the itemlist (or active mod plugin) entry for a spawn classname, if it names an item. */
+export function findItemByClassname(classname: string, sys?: EntitySystem): ItemDef | undefined {
+  const modItem = sys?.getModItem(classname);
+  if (modItem) return modItem;
   for (const item of ITEMLIST) if (item && item.classname === classname) return item;
   return undefined;
 }

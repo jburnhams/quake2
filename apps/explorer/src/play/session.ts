@@ -26,7 +26,7 @@ import {
 } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
 import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
-import type { KeyId, RegularArmorState } from '@quake2ts/game';
+import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
@@ -136,6 +136,7 @@ export type SessionOptions = {
   map?: string;
   spawnpoint?: string;
   carry?: PlayerCarryState;
+  plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
   /** Called on `gamemap` or `endgame`. Return `false` to reject a transition and keep the loop running. */
   onChangeLevel?: (transition: LevelTransition) => boolean | void;
@@ -205,7 +206,10 @@ export class GameSession {
     const palette = await loadPalette(options.files);
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
-    const host = new LocalHost({ readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined) });
+    const host = new LocalHost({
+      readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
+      plugins: options.plugins,
+    });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
     return new GameSession(options, gl, renderer, world, host, palette);

@@ -13,10 +13,23 @@ import { createSaveFile, applySaveFile, GameSaveFile } from './save/index.js';
 import { RandomGenerator } from '@quake2ts/shared';
 export * from './entities/index.js';
 export * from './entities/templates.js';
+export * from './plugins/index.js';
+export { ItemFlag, spawnItem, findItemByClassname } from './entities/items/spawnItem.js';
+export { setMovedir } from './entities/utils.js';
+export { walkmonster_start, flymonster_start, swimmonster_start } from './ai/monsterStart.js';
+export { monster_fire_blaster, monster_fire_bullet, monster_fire_rocket, monster_fire_railgun, monster_fire_hit } from './entities/monsters/attack.js';
+export { throwGibs } from './entities/gibs.js';
+export { T_Damage, type Damageable } from './combat/damage.js';
+export { T_RadiusDamage } from './combat/radius.js';
+export { DamageFlags } from './combat/damageFlags.js';
+export { DamageMod } from './combat/damageMods.js';
+export { FoundTarget } from './ai/g_ai.js';
 export * from './ai/index.js';
 export * from './ai/noise.js';
 export { visible as aiVisible, range_to } from './ai/g_ai.js';
 import { resetAiStatics } from './ai/g_ai.js';
+
+import { applyGameModPlugin, type GameModPlugin } from './plugins/index.js';
 
 const ZERO_VEC3: Vec3 = { x: 0, y: 0, z: 0 } as const;
 
@@ -30,6 +43,8 @@ export interface GameCreateOptions {
   xatrix?: boolean;
   random?: RandomGenerator;
   maxEntities?: number;
+  /** Optional mod plugins (the TS equivalent of a mod's `gamex86.dll`). */
+  plugins?: readonly GameModPlugin[];
 }
 
 import { ServerCommand, EntityState } from '@quake2ts/shared';
@@ -628,6 +643,11 @@ export function createGame(
     shutdown() {
       // Trigger onMapUnload hook
       hookRegistry.onMapUnload();
+      if (options.plugins) {
+        for (const plugin of options.plugins) {
+          plugin.onShutdown?.(gameExports);
+        }
+      }
     },
     spawnWorld() {
       // Trigger onMapLoad hook
@@ -1058,6 +1078,13 @@ export function createGame(
 
   // Patch the circular reference
   (entities as any)._game = gameExports;
+
+  // Apply any configured mod plugins after default spawns so plugins can add or override classnames
+  if (options.plugins) {
+    for (const plugin of options.plugins) {
+      applyGameModPlugin(plugin, spawnRegistry, gameExports);
+    }
+  }
 
   return gameExports;
 }
