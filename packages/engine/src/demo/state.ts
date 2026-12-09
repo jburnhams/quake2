@@ -91,6 +91,8 @@ export interface ProtocolPlayerState {
    * whole, by hand or by the server.
    */
   bits?: number;
+  /** R1Q2/Q2PRO EPS_* extraflags (splits origin.z, velocity.z, viewangles.z, gunoffset, gunangles). */
+  extraBits?: number;
   statbits?: number;
 }
 

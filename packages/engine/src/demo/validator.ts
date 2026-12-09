@@ -39,9 +39,15 @@ export class DemoValidator {
     // Read the first byte of the data block
     const firstCmd = view.getUint8(4);
 
-    // A Quake 2 3.00 demo: its svc_serverdata is 7, and protocol 25 follows it.
-    if (firstCmd === 7 && length >= 5 && UNSUPPORTED_PROTOCOLS[view.getInt32(5, true)]) {
-      return { valid: false, error: new UnsupportedProtocolError(view.getInt32(5, true)).message };
+    // A Quake 2 3.00 demo uses svc_serverdata = 7 with protocol 25.
+    if (firstCmd === 7 && length >= 5) {
+      const proto = view.getInt32(5, true);
+      if (UNSUPPORTED_PROTOCOLS[proto]) {
+        return { valid: false, error: new UnsupportedProtocolError(proto).message };
+      }
+      if (proto === 25) {
+        return { valid: true, version: 25 };
+      }
     }
 
     // svc_serverdata is 12 (decimal)
@@ -57,6 +63,9 @@ export class DemoValidator {
     let version = -1;
     if (length >= 5) {
         version = view.getInt32(5, true);
+        if (UNSUPPORTED_PROTOCOLS[version]) {
+          return { valid: false, error: new UnsupportedProtocolError(version).message };
+        }
     }
 
     return { valid: true, version };

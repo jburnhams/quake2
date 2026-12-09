@@ -1,8 +1,15 @@
 
-import { ProtocolHandler } from './types.js';
+import { ProtocolHandler, ParsedServerData } from './types.js';
 import { Quake2ProtocolHandler } from './quake2.js';
 import { RereleaseProtocolHandler, PROTOCOL_VERSION_RERELEASE } from './rerelease.js';
 import { LegacyProtocolHandler } from './legacy.js';
+import { Protocol25Handler, PROTOCOL_VERSION_Q2_300 } from './protocol25.js';
+import {
+    EnhancedProtocolHandler,
+    PROTOCOL_VERSION_R1Q2,
+    PROTOCOL_VERSION_Q2PRO,
+    parseEnhancedServerDataTail,
+} from './enhanced.js';
 import { ServerCommand } from '@quake2ts/shared';
 import { EntityState, ProtocolPlayerState } from '../parser.js';
 import { StreamingBuffer } from '../../stream/streamingBuffer.js';
@@ -66,13 +73,13 @@ export class BootstrapProtocolHandler implements ProtocolHandler {
                 demoType
             };
         } else {
-            // Standard/Legacy structure
+            // Standard/Legacy/Enhanced structure
             const serverCount = stream.readLong();
             const attractLoop = stream.readByte();
             const gameDir = stream.readString();
             const playerNum = stream.readShort();
             const levelName = stream.readString();
-            return {
+            const base: ParsedServerData = {
                 protocol,
                 serverCount,
                 attractLoop,
@@ -80,6 +87,10 @@ export class BootstrapProtocolHandler implements ProtocolHandler {
                 playerNum,
                 levelName
             };
+            if (protocol === PROTOCOL_VERSION_R1Q2 || protocol === PROTOCOL_VERSION_Q2PRO) {
+                return parseEnhancedServerDataTail(stream, base);
+            }
+            return base;
         }
     }
 
@@ -96,12 +107,21 @@ export class BootstrapProtocolHandler implements ProtocolHandler {
     }
 }
 
-export function createProtocolHandler(version: number): ProtocolHandler {
+export function createProtocolHandler(
+    version: number,
+    options?: { minorVersion?: number; protocolFlags?: number }
+): ProtocolHandler {
     if (version === 0) {
         return new BootstrapProtocolHandler();
     }
+    if (version === PROTOCOL_VERSION_Q2_300) {
+        return new Protocol25Handler();
+    }
     if (version === PROTOCOL_VERSION_RERELEASE) {
         return new RereleaseProtocolHandler();
+    }
+    if (version === PROTOCOL_VERSION_R1Q2 || version === PROTOCOL_VERSION_Q2PRO) {
+        return new EnhancedProtocolHandler(version, options?.minorVersion, options?.protocolFlags);
     }
     if (version === 34) {
         return new Quake2ProtocolHandler();

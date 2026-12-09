@@ -13,6 +13,18 @@ import { StreamingBuffer } from '../stream/streamingBuffer.js';
 import { ProtocolHandler } from './protocol/types.js';
 import { createProtocolHandler, BootstrapProtocolHandler } from './protocol/factory.js';
 import { PROTOCOL_VERSION_RERELEASE } from './protocol/rerelease.js';
+import { PROTOCOL_VERSION_Q2_300 } from './protocol/protocol25.js';
+import {
+    EnhancedProtocolHandler,
+    PROTOCOL_VERSION_R1Q2,
+    PROTOCOL_VERSION_Q2PRO,
+    SVC_ENHANCED_ZPACKET,
+    SVC_ENHANCED_ZDOWNLOAD,
+    SVC_ENHANCED_GAMESTATE,
+    SVC_ENHANCED_SETTING,
+    SVC_ENHANCED_CONFIGSTRINGSTREAM,
+    SVC_ENHANCED_BASELINESTREAM,
+} from './protocol/enhanced.js';
 import { EntityState, ProtocolPlayerState, createEmptyEntityState, createEmptyProtocolPlayerState, MutableVec3, FrameData, FogData, DamageIndicator } from './state.js';
 
 // Export constants for other modules (Writer etc)
@@ -101,20 +113,16 @@ class BinaryStreamAdapter extends StreamingBuffer {
 }
 
 /**
- * Quake 2 3.00 (protocol 25) numbers its messages and lays out its player state and entities
- * differently from 3.05 and later, and neither id's source nor the DM2 spec covers it (the spec
- * starts at 3.05). The parser reads 3.05+ (26 to 34) and the rerelease; a 3.00 demo is refused
- * here rather than read as garbage. Until 2026-11-26 it was read with 3.20's layout and every
- * frame came out empty.
+ * Protocols explicitly refused by the parser rather than parsed as garbage.
+ * Protocols 25 (3.00), 26–34 (3.05–3.21), 35 (R1Q2), 36 (Q2PRO), and the rerelease
+ * are all supported.
  */
-export const UNSUPPORTED_PROTOCOLS: Readonly<Record<number, string>> = {
-  25: 'Quake 2 3.00',
-};
+export const UNSUPPORTED_PROTOCOLS: Readonly<Record<number, string>> = {};
 
 /** Thrown for a demo or server whose protocol the parser does not read (UNSUPPORTED_PROTOCOLS). */
 export class UnsupportedProtocolError extends Error {
   constructor(readonly protocol: number) {
-    super(`${UNSUPPORTED_PROTOCOLS[protocol] ?? 'This'} demos (protocol ${protocol}) are not supported; 3.05 and later (protocol 26 to 34) and the rerelease are`);
+    super(`${UNSUPPORTED_PROTOCOLS[protocol] ?? 'This'} demos (protocol ${protocol}) are not supported; protocols 25 to 36 and the rerelease are`);
     this.name = 'UnsupportedProtocolError';
   }
 }
@@ -139,10 +147,18 @@ export class NetworkMessageParser {
     this.protocolHandler = new BootstrapProtocolHandler();
   }
 
-  public setProtocolVersion(version: number): void {
-      if (this.protocolHandler.protocolVersion !== version) {
-          this.protocolHandler = createProtocolHandler(version);
+  public setProtocolVersion(version: number, options?: { minorVersion?: number; protocolFlags?: number }): void {
+      if (this.protocolHandler.protocolVersion !== version || options) {
+          this.protocolHandler = createProtocolHandler(version, options);
       }
+  }
+
+  public setProtocolHandler(handler: ProtocolHandler): void {
+      this.protocolHandler = handler;
+  }
+
+  public getProtocolHandler(): ProtocolHandler {
+      return this.protocolHandler;
   }
 
   public getProtocolVersion(): number {
@@ -151,6 +167,11 @@ export class NetworkMessageParser {
 
   public getErrorCount(): number {
       return this.errorCount;
+  }
+
+  private isEnhancedProtocol(): boolean {
+      const v = this.protocolHandler.protocolVersion;
+      return v === PROTOCOL_VERSION_R1Q2 || v === PROTOCOL_VERSION_Q2PRO;
   }
 
   public parseMessage(): void {
@@ -164,6 +185,47 @@ export class NetworkMessageParser {
         if (cmd === -1) break;
 
         const originalCmd = cmd;
+
+        // R1Q2 (35) and Q2PRO (36) pack extraflags into the top 3 bits of svc_frame,
+        // and add opcodes 21..26 (svc_zpacket, svc_zdownload, svc_gamestate, svc_setting,
+        // svc_configstringstream, svc_baselinestream).
+        if (this.isEnhancedProtocol()) {
+          const baseCmd = cmd & 0x1f;
+          const extrabits = cmd >>> 5;
+          if (extrabits !== 0 && baseCmd !== ServerCommand.frame) {
+            const errorMsg = `Unknown server command: ${originalCmd} at offset ${startPos} (Protocol: ${this.getProtocolVersion()})`;
+            if (this.strictMode) throw new Error(errorMsg);
+            console.warn(errorMsg);
+            this.errorCount++;
+            return;
+          }
+          if (baseCmd === ServerCommand.frame) {
+            this.parseFrame(extrabits);
+            continue;
+          }
+          if (baseCmd === SVC_ENHANCED_ZPACKET) {
+            this.parseZPacket();
+            continue;
+          }
+          if (baseCmd === SVC_ENHANCED_ZDOWNLOAD) {
+            this.parseZDownload();
+            continue;
+          }
+          if (baseCmd === SVC_ENHANCED_SETTING) {
+            this.parseSetting();
+            continue;
+          }
+          if (
+            this.protocolHandler.protocolVersion === PROTOCOL_VERSION_Q2PRO &&
+            (baseCmd === SVC_ENHANCED_GAMESTATE ||
+              baseCmd === SVC_ENHANCED_CONFIGSTRINGSTREAM ||
+              baseCmd === SVC_ENHANCED_BASELINESTREAM)
+          ) {
+            this.parseGamestate(baseCmd);
+            continue;
+          }
+        }
+
         const translatedCmd = this.protocolHandler.translateCommand(cmd);
 
         switch (translatedCmd) {
@@ -187,7 +249,7 @@ export class NetworkMessageParser {
           case ServerCommand.spawnbaseline: this.parseSpawnBaseline(); break;
           case ServerCommand.centerprint: this.parseCenterPrint(); break;
           case ServerCommand.download: this.parseDownload(); break;
-          case ServerCommand.frame: this.parseFrame(); break;
+          case ServerCommand.frame: this.parseFrame(0); break;
           case ServerCommand.packetentities: this.parsePacketEntities(false); break;
           case ServerCommand.deltapacketentities: this.parsePacketEntities(true); break;
           case ServerCommand.playerinfo: this.parsePlayerState(); break;
@@ -289,7 +351,12 @@ export class NetworkMessageParser {
     if (UNSUPPORTED_PROTOCOLS[data.protocol]) throw new UnsupportedProtocolError(data.protocol);
 
     // Switch Protocol Handler
-    this.setProtocolVersion(data.protocol);
+    this.setProtocolVersion(
+      data.protocol,
+      data.minorVersion !== undefined
+        ? { minorVersion: data.minorVersion, protocolFlags: data.protocolFlags }
+        : undefined
+    );
 
     if (this.handler) {
         this.handler.onServerData(
@@ -409,6 +476,64 @@ export class NetworkMessageParser {
       if (this.handler?.onAchievement) this.handler.onAchievement(idStr);
   }
 
+  private parseZPacket(): void {
+      const inlen = this.stream.readShort() & 0xffff;
+      const _outlen = this.stream.readShort() & 0xffff;
+      const compressed = this.stream.readData(inlen);
+      const decompressed = pako.inflate(compressed);
+      const innerStream = new BinaryStream(
+          decompressed.buffer.slice(decompressed.byteOffset, decompressed.byteOffset + decompressed.byteLength) as ArrayBuffer
+      );
+      const innerParser = new NetworkMessageParser(innerStream, this.handler, this.strictMode);
+      innerParser.setProtocolHandler(this.protocolHandler);
+      innerParser.parseMessage();
+      this.errorCount += innerParser.getErrorCount();
+  }
+
+  private parseZDownload(): void {
+      const size = this.stream.readShort();
+      const percent = this.stream.readByte();
+      if (size === -1) {
+          if (this.handler) this.handler.onDownload(size, percent, undefined);
+          return;
+      }
+      if (this.protocolHandler.protocolVersion === PROTOCOL_VERSION_R1Q2) {
+          this.stream.readShort(); // decompressed size
+      }
+      let data: Uint8Array | undefined;
+      if (size > 0) data = this.stream.readData(size);
+      if (this.handler) this.handler.onDownload(size, percent, data);
+  }
+
+  private parseSetting(): void {
+      this.stream.readLong(); // setting index
+      this.stream.readLong(); // setting value
+  }
+
+  private parseGamestate(cmd: number): void {
+      const enhanced = this.protocolHandler instanceof EnhancedProtocolHandler ? this.protocolHandler : null;
+      const maxConfigStrings = enhanced ? enhanced.maxConfigStrings : 2080;
+
+      if (cmd === SVC_ENHANCED_GAMESTATE || cmd === SVC_ENHANCED_CONFIGSTRINGSTREAM) {
+          while (this.stream.hasBytes(2)) {
+              const index = this.stream.readShort() & 0xffff;
+              if (index === maxConfigStrings) break;
+              const str = this.stream.readString();
+              if (this.handler) this.handler.onConfigString(index, str);
+          }
+      }
+
+      if (cmd === SVC_ENHANCED_GAMESTATE || cmd === SVC_ENHANCED_BASELINESTREAM) {
+          while (this.stream.hasBytes(2)) {
+              const bits = this.protocolHandler.parseEntityBits(this.stream);
+              if (bits.number === 0) break;
+              const entity = createEmptyEntityState();
+              this.protocolHandler.parseDelta(createEmptyEntityState(), entity, bits.number, bits.bits, bits.bitsHigh, this.stream);
+              if (this.handler) this.handler.onSpawnBaseline(entity);
+          }
+      }
+  }
+
   private parseDownload(): void {
     const size = this.stream.readShort();
     const percent = this.stream.readByte();
@@ -426,7 +551,11 @@ export class NetworkMessageParser {
 
   private parseSound(): void {
      const mask = this.stream.readByte();
-     const soundNum = this.stream.readByte();
+     const useIndex16 =
+       this.protocolHandler instanceof EnhancedProtocolHandler &&
+       this.protocolHandler.extensions &&
+       (mask & 32) !== 0;
+     const soundNum = useIndex16 ? (this.stream.readShort() & 0xffff) : this.stream.readByte();
      let volume: number | undefined;
      let attenuation: number | undefined;
      let offset: number | undefined;
@@ -515,6 +644,19 @@ export class NetworkMessageParser {
       let srcEnt: number | undefined;
       let destEnt: number | undefined;
 
+      // Quake II 3.00 (protocol 25) uses an earlier TempEntity table where
+      // types 14 and 26 carry pos+dir and types 17 and 19 carry pos only.
+      if (this.getProtocolVersion() === PROTOCOL_VERSION_Q2_300) {
+          if ([0, 1, 2, 3, 4, 9, 10, 11, 12, 14, 15, 16, 20, 21, 22, 26].includes(type)) {
+              this.readPos(pos);
+              this.readDir(dir);
+          } else {
+              this.readPos(pos);
+          }
+          if (this.handler) this.handler.onTempEntity(type, pos, pos2, dir, cnt, color, ent, srcEnt, destEnt);
+          return;
+      }
+
       // Simplification of switch for brevity - maintaining same logic
       switch (type) {
         case TempEntity.EXPLOSION1: case TempEntity.EXPLOSION2: case TempEntity.ROCKET_EXPLOSION: case TempEntity.GRENADE_EXPLOSION:
@@ -569,31 +711,50 @@ export class NetworkMessageParser {
     if (this.handler) this.handler.onSpawnBaseline(entity);
   }
 
-  private parseFrame(): void {
-      const serverFrame = this.stream.readLong();
-      const deltaFrame = this.stream.readLong();
+  private parseFrame(extrabits: number = 0): void {
+      let serverFrame: number;
+      let deltaFrame: number;
       let surpressCount = 0;
+      let extraflags = 0;
+      let hasExplicitPlayerInfoCmd = true;
+      let hasExplicitPacketEntitiesCmd = true;
 
-      if (this.getProtocolVersion() !== 26 && this.getProtocolVersion() !== 25) {
-          surpressCount = this.stream.readByte();
+      if (this.protocolHandler.parseFrameHeader) {
+          const hdr = this.protocolHandler.parseFrameHeader(this.stream, extrabits);
+          serverFrame = hdr.serverFrame;
+          deltaFrame = hdr.deltaFrame;
+          surpressCount = hdr.surpressCount;
+          extraflags = hdr.extraflags;
+          hasExplicitPlayerInfoCmd = hdr.hasExplicitPlayerInfoCmd;
+          hasExplicitPacketEntitiesCmd = hdr.hasExplicitPacketEntitiesCmd;
+      } else {
+          serverFrame = this.stream.readLong();
+          deltaFrame = this.stream.readLong();
+          if (this.getProtocolVersion() !== 26 && this.getProtocolVersion() !== 25) {
+              surpressCount = this.stream.readByte();
+          }
       }
 
       const areaBytes = this.stream.readByte();
       const areaBits = this.stream.readData(areaBytes);
 
-      let piCmd = this.stream.readByte();
-      piCmd = this.protocolHandler.translateCommand(piCmd);
-      if (piCmd !== ServerCommand.playerinfo) {
-          if (this.strictMode) throw new Error(`Expected svc_playerinfo after svc_frame, got ${piCmd}`);
-          return;
+      if (hasExplicitPlayerInfoCmd) {
+          let piCmd = this.stream.readByte();
+          piCmd = this.protocolHandler.translateCommand(piCmd);
+          if (piCmd !== ServerCommand.playerinfo) {
+              if (this.strictMode) throw new Error(`Expected svc_playerinfo after svc_frame, got ${piCmd}`);
+              return;
+          }
       }
-      const playerState = this.parsePlayerState();
+      const playerState = this.parsePlayerState(extraflags);
 
-      let peCmd = this.stream.readByte();
-      peCmd = this.protocolHandler.translateCommand(peCmd);
-      if (peCmd !== ServerCommand.packetentities && peCmd !== ServerCommand.deltapacketentities) {
-          if (this.strictMode) throw new Error(`Expected svc_packetentities after svc_playerinfo, got ${peCmd}`);
-          return;
+      if (hasExplicitPacketEntitiesCmd) {
+          let peCmd = this.stream.readByte();
+          peCmd = this.protocolHandler.translateCommand(peCmd);
+          if (peCmd !== ServerCommand.packetentities && peCmd !== ServerCommand.deltapacketentities) {
+              if (this.strictMode) throw new Error(`Expected svc_packetentities after svc_playerinfo, got ${peCmd}`);
+              return;
+          }
       }
       const { entities, removed } = this.collectPacketEntities();
 
@@ -609,8 +770,8 @@ export class NetworkMessageParser {
       });
   }
 
-  private parsePlayerState(): ProtocolPlayerState {
-      return this.protocolHandler.parsePlayerState(this.stream);
+  private parsePlayerState(extraflags: number = 0): ProtocolPlayerState {
+      return this.protocolHandler.parsePlayerState(this.stream, extraflags);
   }
 
   private parsePacketEntities(delta: boolean): void {
@@ -628,7 +789,7 @@ export class NetworkMessageParser {
       const removed: number[] = [];
       while (true) {
           const bits = this.protocolHandler.parseEntityBits(this.stream);
-          if (bits.bits & U_REMOVE) {
+          if (this.getProtocolVersion() !== PROTOCOL_VERSION_Q2_300 && (bits.bits & U_REMOVE)) {
               if (bits.number === 0) break;
               removed.push(bits.number);
               continue;
