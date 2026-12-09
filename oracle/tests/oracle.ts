@@ -4,6 +4,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PakArchive } from '@quake2ts/engine';
 import type { Vec3 } from '@quake2ts/shared';
@@ -13,6 +14,9 @@ export const BUILD_DIR = join(ORACLE_DIR, 'build');
 export const PAK_PATH = resolve(ORACLE_DIR, '../pak.pak');
 /** The whole demo pak0.pak (scripts/fetch-paks.sh), with demo2 and demo3: only demo1 is in pak.pak. */
 export const FULL_PAK_PATH = resolve(ORACLE_DIR, '../.paks/baseq2/pak0.pak');
+/** Optional local retail Quake 2 installation (baseq2/, xatrix/, rogue/, ctf/, zaero/, ...). Never committed. */
+export const RETAIL_GAMEDIR = process.env.Q2_GAMEDIR ?? join(homedir(), '.local/share/quake2');
+export const retailPakPath = (game = 'baseq2', pak = 'pak0.pak') => join(RETAIL_GAMEDIR, game, pak);
 
 export interface OracleTrace {
   fraction: number;

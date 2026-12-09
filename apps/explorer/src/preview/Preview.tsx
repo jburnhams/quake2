@@ -3,6 +3,7 @@
 // Maps get their facts and entity table rather than a 3D view until the renderer library exists.
 import * as React from 'react';
 import {
+  ButtonLink,
   DataTable,
   DataView,
   EmptyState,
@@ -16,6 +17,7 @@ import {
   type Column,
   type Load,
 } from 'strata-react';
+import { Gamepad2 } from 'lucide-react';
 import { parsePcx, type BspEntity } from '@quake2ts/formats';
 import { useLibrary } from '../library/context';
 import { PALETTE_PATH, decode, hexRows, type Decoded } from './decode';
@@ -83,7 +85,7 @@ function DecodedView({ path, decoded }: { path: string; decoded: Decoded }) {
         </div>
       );
     case 'map':
-      return <MapView decoded={decoded} />;
+      return <MapView path={path} decoded={decoded} />;
     case 'md2':
       return (
         <div className="grid gap-4 p-4">
@@ -154,7 +156,7 @@ function DecodedView({ path, decoded }: { path: string; decoded: Decoded }) {
         </div>
       );
     case 'audio':
-      return <SoundView path={path} bytes={decoded.bytes} />;
+      return <SoundView path={path} bytes={decoded.bytes} mime={decoded.mime} />;
     case 'text':
       return <pre className="m-0 overflow-auto p-4 font-mono type-body-sm whitespace-pre-wrap">{decoded.text}</pre>;
     default:
@@ -162,13 +164,13 @@ function DecodedView({ path, decoded }: { path: string; decoded: Decoded }) {
   }
 }
 
-function SoundView({ path, bytes }: { path: string; bytes: Uint8Array }) {
+function SoundView({ path, bytes, mime }: { path: string; bytes: Uint8Array; mime: 'audio/wav' | 'audio/ogg' }) {
   const [url, setUrl] = React.useState<string | null>(null);
   React.useEffect(() => {
-    const next = URL.createObjectURL(new Blob([bytes.slice()], { type: 'audio/wav' }));
+    const next = URL.createObjectURL(new Blob([bytes.slice()], { type: mime }));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [bytes]);
+  }, [bytes, mime]);
   return <div className="p-4">{url && <MediaPlayer label={path} kind="audio" src={url} />}</div>;
 }
 
@@ -201,13 +203,22 @@ function entityRow(entity: BspEntity, index: number): EntityRow {
   return { index, classname: entity.classname ?? '', targetname: p.targetname ?? '', origin: p.origin ?? '', model: p.model ?? '' };
 }
 
-function MapView({ decoded }: { decoded: Extract<Decoded, { kind: 'map' }> }) {
+function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { kind: 'map' }> }) {
+  const { library } = useLibrary();
   const { map, textures } = decoded;
   const rows = React.useMemo(() => map.entities.entities.map(entityRow), [map]);
   const title = map.entities.worldspawn?.properties.message;
+  const mapName = path.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
+  const playParams = new URLSearchParams({ map: mapName });
+  if (library.activeGame) playParams.set('game', library.activeGame);
   return (
     <div className="grid gap-4 p-4">
-      {title ? <p className="type-heading">{title}</p> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {title ? <p className="type-heading">{title}</p> : <p className="type-heading font-mono">{mapName}</p>}
+        <ButtonLink to={`/play?${playParams.toString()}`} size="sm" variant="default" icon={Gamepad2}>
+          Play {mapName}
+        </ButtonLink>
+      </div>
       <MetricStrip label="Map size">
         <Metric label="Entities" value={format.integer.format(map.entities.entities.length)} />
         <Metric label="Faces" value={format.integer.format(map.faces.length)} />

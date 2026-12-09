@@ -15,9 +15,23 @@
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
-import { Alert, Button, ButtonLink, DataView, EmptyState, LoadError, Skeleton, Status, Toggle, format } from 'strata-react';
+import {
+  Alert,
+  Button,
+  ButtonLink,
+  DataView,
+  EmptyState,
+  LoadError,
+  NativeSelect,
+  Skeleton,
+  Status,
+  Toggle,
+  format,
+  useSearchParam,
+} from 'strata-react';
 import { Maximize, RotateCcw, VolumeX } from 'lucide-react';
-import { useDemoPak, useLibrary } from '../library/context';
+import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
+import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type PlayerStatus } from '../play/session';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
@@ -39,17 +53,77 @@ const CONTROLS: [string, string][] = [
 export const EMBED_PATH = '/embed/play';
 
 export function PlayScreen({ embed = false }: { embed?: boolean }) {
-  const demo = useDemoPak();
-  const { library } = useLibrary();
+  const [gameParam, setGameParam] = useSearchParam<string>('game', { default: '' });
+  const [mapParam, setMapParam] = useSearchParam<string>('map', { default: '' });
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+  const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
+  const demo = useDemoPak(undefined, activeGame?.id);
+  const { library, version } = useLibrary();
+
+  const availableMaps = React.useMemo(() => {
+    if (activeGame && activeGame.maps.length > 0) {
+      return activeGame.maps.map((m) => ({
+        name: m.name,
+        label: m.title && m.title !== m.name ? `${m.name} — ${m.title}` : m.name,
+      }));
+    }
+    return library.vfs
+      .findByExtension('.bsp')
+      .map((f) => f.path.replace(/^maps\//i, '').replace(/\.bsp$/i, ''))
+      .sort()
+      .map((name) => ({ name, label: name }));
+  }, [activeGame, library, version]);
+
+  const mapName = React.useMemo(() => {
+    if (mapParam && library.vfs.hasFile(`maps/${mapParam}.bsp`)) return mapParam;
+    const preferred = activeGame ? defaultMapForGame(activeGame) : 'demo1';
+    if (library.vfs.hasFile(`maps/${preferred}.bsp`)) return preferred;
+    return availableMaps[0]?.name ?? 'demo1';
+  }, [mapParam, activeGame, library, version, availableMaps]);
+
+  const explorerLink = activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore';
+
   return (
     <div className="flex h-dvh flex-col bg-background">
       {embed ? null : <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
-        <h1 className="type-label">Play demo1</h1>
+        <h1 className="type-label">Play {mapName}</h1>
+        {catalog && activeGame ? (
+          <NativeSelect
+            aria-label="Game or mod"
+            value={activeGame.id}
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              const nextGame = resolveCatalogGame(catalog, next);
+              setGameParam(next);
+              setMapParam(defaultMapForGame(nextGame));
+            }}
+          >
+            {catalog.games.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} ({g.id})
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
+        {availableMaps.length > 1 ? (
+          <NativeSelect
+            aria-label="Map"
+            value={mapName}
+            onChange={(e) => setMapParam(e.currentTarget.value)}
+          >
+            {availableMaps.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
         <p className="type-body-sm text-muted-foreground">
           The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
         <div className="ms-auto flex items-center gap-2">
-          <ButtonLink to="/explore" size="sm" variant="ghost">
+          <ButtonLink to={explorerLink} size="sm" variant="ghost">
             Explorer
           </ButtonLink>
           <ButtonLink to="/" size="sm" variant="ghost">
@@ -66,15 +140,24 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             <Skeleton className="h-64 w-full" />
           </div>
         }
-        isEmpty={() => !library.vfs.hasFile('maps/demo1.bsp')}
-        empty={<EmptyState title="demo1 is not in the open PAK files">Open the demo's pak0.pak in the explorer.</EmptyState>}
+        isEmpty={() => !library.vfs.hasFile(`maps/${mapName}.bsp`)}
+        empty={<EmptyState title={`${mapName} is not in the open PAK files`}>Open a PAK file containing maps in the explorer.</EmptyState>}
         error={(failure) => (
           <div className="grid max-w-md gap-2 p-4">
             <LoadError {...failure} />
           </div>
         )}
       >
-        {() => <Game embed={embed} />}
+        {() => (
+          <Game
+            key={`${version}:${mapName}`}
+            embed={embed}
+            map={mapName}
+            onChangeLevel={(next) => {
+              if (library.vfs.hasFile(`maps/${next}.bsp`)) setMapParam(next);
+            }}
+          />
+        )}
       </DataView>
       </div>
     </div>
@@ -83,7 +166,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
 
 type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | { phase: 'running'; session: GameSession };
 
-function Game({ embed }: { embed: boolean }) {
+function Game({ embed, map, onChangeLevel }: { embed: boolean; map: string; onChangeLevel: (nextMap: string) => void }) {
   const { library } = useLibrary();
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const [state, setState] = React.useState<GameState>({ phase: 'loading' });
@@ -96,7 +179,7 @@ function Game({ embed }: { embed: boolean }) {
     let stop = () => {};
     let cancelled = false;
     fit(el);
-    GameSession.start({ canvas: el, files: library.vfs, onStatus: setStatus })
+    GameSession.start({ canvas: el, files: library.vfs, map, onStatus: setStatus, onChangeLevel })
       .then((session) => {
         if (cancelled) {
           session.dispose();
@@ -112,7 +195,7 @@ function Game({ embed }: { embed: boolean }) {
       cancelled = true;
       stop();
     };
-  }, [library]);
+  }, [library, map, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
 
@@ -170,7 +253,7 @@ function Game({ embed }: { embed: boolean }) {
       <canvas
         ref={canvas}
         className="block h-full w-full bg-black"
-        aria-label="demo1, drawn from the player's view"
+        aria-label={`${map}, drawn from the player's view`}
         role="img"
         onClick={capture}
       />
@@ -194,7 +277,7 @@ function Game({ embed }: { embed: boolean }) {
       ) : state.phase === 'loading' ? (
         <div className="absolute inset-0 grid place-items-center p-4">
           <p className="type-body text-muted-foreground" role="status">
-            Loading demo1…
+            Loading {map}…
           </p>
         </div>
       ) : !captured ? (
@@ -208,7 +291,7 @@ function Game({ embed }: { embed: boolean }) {
             {status?.dead ? (
               <Button variant="default" onPress={() => session?.restart()}>
                 <RotateCcw aria-hidden className="size-4" />
-                Start demo1 again
+                Start {map} again
               </Button>
             ) : (
               <Button variant="default" onPress={capture}>

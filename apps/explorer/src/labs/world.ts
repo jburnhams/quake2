@@ -36,7 +36,7 @@ export function worldFromMap(map: BspMap): LabWorld {
 
 /** The lab map, parsed with its world, or null when no open PAK has it. */
 export function useLabMap(enabled = true): Load<{ map: BspMap; world: LabWorld } | null> {
-  const demo = useDemoPak();
+  const demo = useDemoPak(undefined, 'demo');
   const { library, version } = useLibrary();
   return useLoad({
     queryKey: ['lab-world', version, LAB_MAP],

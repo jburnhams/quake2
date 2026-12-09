@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build:local": "EXPLORER_BASE=/quake2/ VITE_LOCAL_CATALOG=1 tsc -p tsconfig.json --noEmit && EXPLORER_BASE=/quake2/ VITE_LOCAL_CATALOG=1 vite build",
+    "serve:local": "node server/local.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:unit": "vitest run",

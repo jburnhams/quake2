@@ -36,7 +36,7 @@ import {
 } from 'strata-react';
 import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
 import { VolumeX } from 'lucide-react';
-import { useDemoPak, useLibrary } from '../../library/context';
+import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
@@ -76,8 +76,8 @@ function useDemoFiles(): string[] {
 }
 
 /** The recording and the map it was made on, read whole; null when no open PAK has the file. */
-function useWatched(path: string): Load<Watched | null> {
-  const demoPak = useDemoPak();
+function useWatched(path: string, gameId?: string): Load<Watched | null> {
+  const demoPak = useDemoPak(undefined, gameId);
   const { library, version } = useLibrary();
   return useLoad({
     queryKey: ['watch', version, path],
@@ -97,10 +97,15 @@ function useWatched(path: string): Load<Watched | null> {
 
 export function WatchScreen() {
   const workspace = useWorkspaceState(WATCH_PATH);
+  const [gameParam, setGameParam] = useSearchParam<string>('game', { default: '' });
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+  const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
   const files = useDemoFiles();
-  const [path, setPath] = useSearchParam<string>('demo', { default: DEFAULT_DEMO });
+  const [rawPath, setPath] = useSearchParam<string>('demo', { default: '' });
+  const path = rawPath || (catalog && !files.includes(DEFAULT_DEMO) ? files[0] ?? DEFAULT_DEMO : DEFAULT_DEMO);
   const [camera, setCamera] = useSearchParam<WatchCamera>('camera', { default: 'eyes', parse: parseCamera });
-  const watched = useWatched(path);
+  const watched = useWatched(path, activeGame?.id);
   const [muted, setMuted] = React.useState(false);
   const choices = files.includes(path) ? files : [path, ...files];
 
@@ -109,9 +114,25 @@ export function WatchScreen() {
       <Workspace label="Watch the demo" state={workspace} narrowBelow={720}>
         <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
           <h1 className="type-label">Watch the demo</h1>
+          {catalog && activeGame ? (
+            <NativeSelect
+              aria-label="Game or mod"
+              value={activeGame.id}
+              onChange={(e) => {
+                setGameParam(e.currentTarget.value);
+                setPath('');
+              }}
+            >
+              {catalog.games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.id})
+                </option>
+              ))}
+            </NativeSelect>
+          ) : null}
           <p className="type-body-sm text-muted-foreground">{path}</p>
           <div className="ms-auto flex items-center gap-2">
-            <TextLink to="/explore">Explorer</TextLink>
+            <TextLink to={activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore'}>Explorer</TextLink>
             <ColorSchemeChoice compact />
           </div>
         </header>

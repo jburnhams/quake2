@@ -3,11 +3,16 @@
 // words (no feature grid of promises), the places to go next as LinkCards, and how the demo's data
 // reaches the browser, since a visitor downloads 39 MB the first time.
 import { FolderTree, Gamepad2 } from 'lucide-react';
-import { ButtonLink, ColorSchemeChoice, LinkCard, LinkCardList, TextLink } from 'strata-react';
+import { ButtonLink, ColorSchemeChoice, LinkCard, LinkCardList, TextLink, format } from 'strata-react';
+import { useCatalog } from '../library/context';
+import { defaultMapForGame } from '../library/catalog';
 
 const REPO = 'https://github.com/jburnhams/quake2';
 
 export function IntroScreen() {
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+  const fullGames = catalog?.games.filter((g) => g.id !== 'demo') ?? [];
   return (
     <div className="min-h-dvh bg-background">
       <header className="mx-auto flex max-w-3xl items-center gap-3 px-4 pt-4">
@@ -26,17 +31,40 @@ export function IntroScreen() {
             WebGL and WebGPU back ends.
           </p>
           <p className="type-body">
-            Everything here runs on the free Quake 2 demo's first level, <span className="font-mono">demo1</span>.
+            {fullGames.length > 0
+              ? `Hosted locally with ${format.count(fullGames.length, 'game')} and mission pack installed: play any map or browse every PAK, loose map, model, sound and music track.`
+              : <>Everything here runs on the free Quake 2 demo's first level, <span className="font-mono">demo1</span>.</>}
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <ButtonLink to="/play" variant="default" icon={Gamepad2}>
-              Play demo1
+              {fullGames.length > 0 ? 'Play Quake II' : 'Play demo1'}
             </ButtonLink>
             <ButtonLink to="/explore" icon={FolderTree}>
-              Explore the demo's files
+              {fullGames.length > 0 ? 'Explore all files' : "Explore the demo's files"}
             </ButtonLink>
           </div>
         </section>
+
+        {fullGames.length > 0 ? (
+          <section className="grid gap-3" aria-labelledby="local-games">
+            <h2 id="local-games" className="type-heading">Installed games &amp; extras</h2>
+            <LinkCardList label="Installed games">
+              {fullGames.map((g) => {
+                const ownMaps = g.maps.filter((m) => m.own).length;
+                const startMap = defaultMapForGame(g);
+                return (
+                  <LinkCard
+                    key={g.id}
+                    as="h3"
+                    to={`/play?${new URLSearchParams({ game: g.id, map: startMap }).toString()}`}
+                    title={g.name}
+                    description={`${g.description} — ${format.count(ownMaps, 'map')}, ${format.count(g.fileCount, 'file')} (${format.bytes(g.totalBytes)}).`}
+                  />
+                );
+              })}
+            </LinkCardList>
+          </section>
+        ) : null}
 
         <section className="grid gap-3" aria-labelledby="where">
           <h2 id="where" className="type-heading">Where it stands</h2>

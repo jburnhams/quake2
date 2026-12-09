@@ -76,6 +76,7 @@ function decodedFacts(decoded: Decoded): Property[] {
     case 'sprite':
       return [{ term: 'Frames', value: decoded.sprite.numFrames }];
     case 'audio':
+      if (!decoded.wav) return [{ term: 'Format', value: 'Ogg Vorbis' }];
       return [
         { term: 'Sample rate', value: format.integer.format(decoded.wav.sampleRate), unit: 'Hz' },
         { term: 'Channels', value: decoded.wav.channels === 1 ? 'Mono' : decoded.wav.channels === 2 ? 'Stereo' : decoded.wav.channels },
@@ -116,9 +117,28 @@ export function FileDetails({ path }: { path: string | null }) {
           <InspectorSection id="contents" title="What is in it">
             <DecodedFacts path={path} />
           </InspectorSection>
+          {path.toLowerCase().endsWith('.bsp') ? (
+            <InspectorSection id="play" title="Play">
+              <ButtonLink
+                to={`/play?${new URLSearchParams({
+                  map: path.replace(/^maps\//i, '').replace(/\.bsp$/i, ''),
+                  ...(library.activeGame ? { game: library.activeGame } : {}),
+                }).toString()}`}
+                size="sm"
+              >
+                Play this map
+              </ButtonLink>
+            </InspectorSection>
+          ) : null}
           {path.toLowerCase().endsWith('.dm2') ? (
             <InspectorSection id="watch" title="Recording">
-              <ButtonLink to={`/watch?demo=${encodeURIComponent(path)}`} size="sm">
+              <ButtonLink
+                to={`/watch?${new URLSearchParams({
+                  demo: path,
+                  ...(library.activeGame ? { game: library.activeGame } : {}),
+                }).toString()}`}
+                size="sm"
+              >
                 Watch it
               </ButtonLink>
             </InspectorSection>

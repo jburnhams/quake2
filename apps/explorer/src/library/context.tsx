@@ -2,6 +2,13 @@ import * as React from 'react';
 import { useLoad, type Load } from 'strata-react';
 import { Library } from './library';
 import { demoSource, fetchDemoPak, type DemoSource, type Progress } from './demo';
+import {
+  fetchCatalog,
+  isLocalCatalogEnabled,
+  mountRemoteGame,
+  type Catalog,
+  type CatalogGame,
+} from './catalog';
 
 const LibraryContext = React.createContext<Library | null>(null);
 
@@ -37,17 +44,44 @@ export function useDemoProgress(): Progress | null {
   );
 }
 
-/**
- * Fetches and mounts the demo PAK once, so the explorer opens on something to look at: the
- * committed pak.pak, or on the site baseq2/pak0.pak from the original demo archive (see demo.ts).
- * A failure leaves the library empty and says why; opening a PAK by hand still works.
- */
-export function useDemoPak(source: DemoSource = demoSource()): Load<number> {
-  const { library } = useLibrary();
+/** Fetches the optional local full-game catalog once (null on public builds and in unit tests). */
+export function useCatalog(): Load<Catalog | null> {
   return useLoad({
-    queryKey: ['demo-pak', source.url],
+    queryKey: ['local-catalog'],
+    staleTime: Infinity,
+    retry: false,
+    queryFn: () => fetchCatalog(),
+    describeError: (e) => (e instanceof Error ? e.message : 'The local game catalog could not be read.'),
+  });
+}
+
+/**
+ * Fetches and mounts the active game: when the local full-game catalog is enabled, mounts the
+ * requested game (defaulting to the catalog's first game, e.g. `baseq2`) over HTTP on demand;
+ * otherwise fetches and mounts the demo PAK (the committed pak.pak or the published demo archive).
+ */
+export function useDemoPak(source: DemoSource = demoSource(), requestedGame?: string): Load<number> {
+  const { library } = useLibrary();
+  const localEnabled = isLocalCatalogEnabled();
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+
+  const targetGame = React.useMemo(() => {
+    if (!catalog) return null;
+    if (requestedGame && catalog.games.some((g) => g.id === requestedGame)) return requestedGame;
+    return catalog.games[0]?.id ?? null;
+  }, [catalog, requestedGame]);
+
+  return useLoad({
+    queryKey: targetGame ? ['remote-game', targetGame] : ['demo-pak', source.url, localEnabled ? catalogLoad.status : 'off'],
+    enabled: !localEnabled || catalogLoad.status !== 'loading',
     staleTime: Infinity,
     queryFn: async () => {
+      if (targetGame) {
+        if (library.activeGame === targetGame && library.mounted.length > 0) return library.version;
+        await mountRemoteGame(library, targetGame);
+        return library.version;
+      }
       if (library.mounted.some((p) => p.name === source.name)) return library.version;
       try {
         library.mount(source.name, await fetchDemoPak(source, setProgress));
@@ -56,6 +90,16 @@ export function useDemoPak(source: DemoSource = demoSource()): Load<number> {
       }
       return library.version;
     },
-    describeError: (e) => (e instanceof Error ? e.message : 'The demo PAK could not be read.'),
+    describeError: (e) => (e instanceof Error ? e.message : 'The game data could not be read.'),
   });
+}
+
+/** Helper to look up a CatalogGame by id, falling back to the first game in the catalog. */
+export function resolveCatalogGame(catalog: Catalog | null, gameId?: string | null): CatalogGame | undefined {
+  if (!catalog || catalog.games.length === 0) return undefined;
+  if (gameId) {
+    const found = catalog.games.find((g) => g.id === gameId);
+    if (found) return found;
+  }
+  return catalog.games[0];
 }

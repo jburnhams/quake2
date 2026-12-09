@@ -12,6 +12,7 @@ import {
   EmptyState,
   FileButton,
   LoadError,
+  NativeSelect,
   Pane,
   Split,
   Skeleton,
@@ -22,8 +23,9 @@ import {
   useSearchParam,
   useWorkspaceState,
 } from 'strata-react';
-import { FolderOpen } from 'lucide-react';
-import { useDemoPak, useLibrary } from '../library/context';
+import { FolderOpen, Gamepad2 } from 'lucide-react';
+import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
+import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { FileTree } from '../files/FileTree';
 import { FileDetails } from '../files/FileDetails';
@@ -31,7 +33,11 @@ import { NoFileChosen, Preview } from '../preview/Preview';
 
 export function ExplorerScreen() {
   const workspace = useWorkspaceState('explorer');
-  const demo = useDemoPak();
+  const [gameParam, setGameParam] = useSearchParam<string>('game', { default: '' });
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+  const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
+  const demo = useDemoPak(undefined, activeGame?.id);
   const { library, version } = useLibrary();
   const [file, setFile] = useSearchParam<string>('file', { default: '' });
   const path = file && library.vfs.hasFile(file) ? file : null;
@@ -59,10 +65,36 @@ export function ExplorerScreen() {
       <Workspace label="Quake 2 explorer" state={workspace} narrowBelow={720}>
         <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
           <h1 className="type-label">Quake 2 explorer</h1>
+          {catalog && activeGame ? (
+            <NativeSelect
+              aria-label="Game or mod"
+              value={activeGame.id}
+              onChange={(e) => {
+                setGameParam(e.currentTarget.value);
+                setFile('');
+              }}
+            >
+              {catalog.games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.id})
+                </option>
+              ))}
+            </NativeSelect>
+          ) : null}
           <p className="type-body-sm text-muted-foreground" aria-live="polite" data-version={version}>
             {summary}
           </p>
           <div className="ms-auto flex items-center gap-2">
+            {activeGame ? (
+              <ButtonLink
+                to={`/play?${new URLSearchParams({ game: activeGame.id, map: defaultMapForGame(activeGame) }).toString()}`}
+                size="sm"
+                variant="ghost"
+                icon={Gamepad2}
+              >
+                Play
+              </ButtonLink>
+            ) : null}
             <TextLink to="/labs/movement">Movement lab</TextLink>
             <ButtonLink to="/" size="sm" variant="ghost">
               About quake2ts

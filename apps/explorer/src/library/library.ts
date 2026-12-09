@@ -2,7 +2,7 @@
 // overrides the same path in an earlier one, as the game's own search path does (pak0 < pak1 < mod).
 // `version` goes up on every mount, so every read keyed by it is fetched again.
 import { PakArchive } from '@quake2ts/formats';
-import { VirtualFileSystem } from 'strata-vfs';
+import { VirtualFileSystem, type Archive } from 'strata-vfs';
 
 export type MountedPak = { name: string; files: number; bytes: number };
 
@@ -11,16 +11,39 @@ export class Library {
   private paks: MountedPak[] = [];
   private listeners = new Set<() => void>();
   private ver = 0;
+  private gameId: string | null = null;
 
   /** Mounts a PAK above everything already open. Throws a PakParseError naming what is wrong with it. */
   mount(name: string, buffer: ArrayBuffer): MountedPak {
     const archive = PakArchive.fromArrayBuffer(name, buffer);
+    return this.mountArchive(archive);
+  }
+
+  /** Mounts any strata-vfs Archive (e.g. a local PAK or an on-demand RemoteArchive) above everything already open. */
+  mountArchive(archive: Archive): MountedPak {
     this.vfs.mount(archive, this.paks.length);
-    const pak = { name, files: archive.listEntries().length, bytes: archive.size };
+    const pak = { name: archive.name, files: archive.listEntries().length, bytes: archive.size };
     this.paks = [...this.paks, pak];
     this.ver += 1;
     this.listeners.forEach((l) => l());
     return pak;
+  }
+
+  /** Unmounts everything currently open (used when switching between local catalog games). */
+  clear(): void {
+    this.vfs.clear();
+    this.paks = [];
+    this.gameId = null;
+    this.ver += 1;
+    this.listeners.forEach((l) => l());
+  }
+
+  setActiveGame(id: string | null): void {
+    this.gameId = id;
+  }
+
+  get activeGame(): string | null {
+    return this.gameId;
   }
 
   get mounted(): readonly MountedPak[] {

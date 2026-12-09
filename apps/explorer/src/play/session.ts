@@ -114,6 +114,7 @@ export type SessionOptions = {
   files: FileSource;
   map?: string;
   onStatus?: (status: PlayerStatus) => void;
+  onChangeLevel?: (nextMap: string) => void;
 };
 
 const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
@@ -237,6 +238,11 @@ export class GameSession {
       while (this.owed >= FRAME_MS) {
         this.owed -= FRAME_MS;
         this.host.frame(this.command());
+        const nextMap = this.takeNextLevel();
+        if (nextMap) {
+          this.options.onChangeLevel?.(nextMap);
+          return;
+        }
       }
       this.draw();
       this.report();
@@ -398,5 +404,19 @@ export class GameSession {
     if (key === this.lastStatus) return;
     this.lastStatus = key;
     this.options.onStatus(status);
+  }
+
+  /** Checks for a `gamemap "<next>"` command emitted by a target_changelevel exit trigger. */
+  private takeNextLevel(): string | null {
+    if (this.host.serverCommands.length === 0) return null;
+    const commands = this.host.serverCommands.splice(0, this.host.serverCommands.length);
+    for (const cmd of commands) {
+      const m = cmd.trim().match(/^(?:gamemap|map)\s+"?([^"\s]+)"?/i);
+      if (!m) continue;
+      // Strip Quake 2's `*` (clear unit) prefix and `$target` (spawn point) suffix.
+      const raw = m[1].replace(/^\*/, '').split('$')[0]?.trim();
+      if (raw && raw !== this.host.map.name) return raw;
+    }
+    return null;
   }
 }
