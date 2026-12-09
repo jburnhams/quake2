@@ -625,7 +625,7 @@ export class EntitySystem {
   /** gi.frame_time_s: the length of a frame, 1/40 s before the first frame has run (spawn time). */
   /** level.gravity: the strength of the world's pull (sv_gravity). */
   get levelGravity(): number {
-    return -this.gravity.z;
+    return -this.gravity.z || 0;
   }
 
   /** Set level gravity from worldspawn's `gravity` key (sv_gravity). */

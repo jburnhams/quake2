@@ -290,6 +290,9 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
     awareness: parseAwareness(snapshot.awareness),
     crossLevelFlags: ensureNumberOrDefault(snapshot.crossLevelFlags, 'entities.crossLevelFlags', 0),
     crossUnitFlags: ensureNumberOrDefault(snapshot.crossUnitFlags, 'entities.crossUnitFlags', 0),
+    ...(snapshot.levelGravity !== undefined
+      ? { levelGravity: ensureNumber(snapshot.levelGravity, 'entities.levelGravity') }
+      : {}),
     level: {
         next_auto_save: ensureNumberOrDefault(levelState.next_auto_save, 'level.next_auto_save', 0),
         health_bar_entities: [null, null, null, null],
