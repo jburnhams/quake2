@@ -143,7 +143,7 @@ export function WatchScreen() {
         <Split direction="row">
           <Pane id="controls" name="Controls" size={320} min={260} max={480} collapsible>
             <div className="grid gap-4 p-3">
-              <Field label="Recording" hint="Every .dm2 in the open PAKs. Quake 2 3.05 and later can be played; 3.00's format is not read yet.">
+              <Field label="Recording" hint="Every .dm2 in the open PAKs (protocols 26–34: retail 3.00 through 3.21 and mission packs).">
                 <NativeSelect value={path} onChange={(e) => setPath(e.currentTarget.value)}>
                   {choices.map((f) => (
                     <option key={f} value={f}>
