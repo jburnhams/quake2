@@ -25,7 +25,8 @@ import {
   type WorldRenderState,
 } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
-import { MAX_LIGHTSTYLES } from '@quake2ts/shared';
+import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
+import type { KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
@@ -109,12 +110,35 @@ export type FrameInspection = {
 
 export type PlayerStatus = { health: number; dead: boolean; map: string };
 
+/** Persistent player state carried across a `gamemap` campaign level transition. */
+export type PlayerCarryState = {
+  health: number;
+  maxHealth: number;
+  ownedWeapons: WeaponId[];
+  currentWeapon?: WeaponId;
+  ammoCounts: number[];
+  ammoCaps: number[];
+  armor: RegularArmorState | null;
+  items: string[];
+  keys: KeyId[];
+  held: [number, number][];
+  selectedItem?: number;
+};
+
+/** A level exit or campaign end emitted by the game (`gamemap` or `endgame`). */
+export type LevelTransition =
+  | { kind: 'gamemap'; map: string; spawnpoint?: string; clearUnit: boolean; carry?: PlayerCarryState }
+  | { kind: 'endgame'; cinematic?: string };
+
 export type SessionOptions = {
   canvas: HTMLCanvasElement;
   files: FileSource;
   map?: string;
+  spawnpoint?: string;
+  carry?: PlayerCarryState;
   onStatus?: (status: PlayerStatus) => void;
-  onChangeLevel?: (nextMap: string) => void;
+  /** Called on `gamemap` or `endgame`. Return `false` to reject a transition and keep the loop running. */
+  onChangeLevel?: (transition: LevelTransition) => boolean | void;
 };
 
 const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
@@ -182,7 +206,8 @@ export class GameSession {
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
     const host = new LocalHost({ readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined) });
-    host.command(`map ${map}`);
+    host.loadMap(map, { spawnpoint: options.spawnpoint });
+    if (options.carry) applyCarryState(host, options.carry);
     return new GameSession(options, gl, renderer, world, host, palette);
   }
 
@@ -229,8 +254,9 @@ export class GameSession {
 
   /** Starts the loop; returns a function that stops it. */
   run(): () => void {
+    let stopped = false;
     const tick = (now: number) => {
-      this.raf = requestAnimationFrame(tick);
+      if (stopped) return;
       if (!this.last) this.last = now;
       this.owed = Math.min(this.owed + (now - this.last), FRAME_MS * MAX_CATCH_UP_FRAMES);
       this.last = now;
@@ -238,19 +264,26 @@ export class GameSession {
       while (this.owed >= FRAME_MS) {
         this.owed -= FRAME_MS;
         this.host.frame(this.command());
-        const nextMap = this.takeNextLevel();
-        if (nextMap) {
-          this.options.onChangeLevel?.(nextMap);
-          return;
+        const transition = this.takeNextLevel();
+        if (transition) {
+          const accepted = this.options.onChangeLevel?.(transition);
+          if (transition.kind === 'endgame' || accepted !== false) {
+            stopped = true;
+            this.raf = 0;
+            return;
+          }
         }
       }
       this.draw();
       this.report();
       this.timings.frame(now, performance.now() - cpuStart);
+      if (!stopped) this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
     return () => {
+      stopped = true;
       cancelAnimationFrame(this.raf);
+      this.raf = 0;
       this.dispose();
     };
   }
@@ -406,17 +439,86 @@ export class GameSession {
     this.options.onStatus(status);
   }
 
-  /** Checks for a `gamemap "<next>"` command emitted by a target_changelevel exit trigger. */
-  private takeNextLevel(): string | null {
+  /** Checks for a `gamemap`/`map` or `endgame` command emitted by an exit trigger. */
+  private takeNextLevel(): LevelTransition | null {
     if (this.host.serverCommands.length === 0) return null;
     const commands = this.host.serverCommands.splice(0, this.host.serverCommands.length);
     for (const cmd of commands) {
-      const m = cmd.trim().match(/^(?:gamemap|map)\s+"?([^"\s]+)"?/i);
+      const trimmed = cmd.trim();
+      const endMatch = trimmed.match(/^endgame(?:\s+"?([^"\s]+)"?)?/i);
+      if (endMatch) {
+        return { kind: 'endgame', cinematic: endMatch[1] };
+      }
+      const m = trimmed.match(/^(?:gamemap|map)\s+"?([^"\s]+)"?/i);
       if (!m) continue;
-      // Strip Quake 2's `*` (clear unit) prefix and `$target` (spawn point) suffix.
-      const raw = m[1].replace(/^\*/, '').split('$')[0]?.trim();
-      if (raw && raw !== this.host.map.name) return raw;
+      // Preserve Quake 2's `*` (clear unit inventory/keys) prefix and `$target` (spawnpoint) suffix.
+      const token = m[1];
+      const clearUnit = token.startsWith('*');
+      const withoutStar = clearUnit ? token.slice(1) : token;
+      const [rawMap, rawSpawn] = withoutStar.split('$');
+      const map = rawMap?.trim();
+      const spawnpoint = rawSpawn?.trim() || undefined;
+      if (map && map !== this.host.map.name) {
+        return {
+          kind: 'gamemap',
+          map,
+          spawnpoint,
+          clearUnit,
+          carry: captureCarryState(this.host, clearUnit),
+        };
+      }
     }
     return null;
+  }
+}
+
+function captureCarryState(host: LocalHost, clearUnit: boolean): PlayerCarryState | undefined {
+  const player = host.player;
+  const client = player?.client;
+  if (!player || !client) return undefined;
+  const inv = client.inventory;
+  return {
+    health: Math.max(1, player.health),
+    maxHealth: player.max_health,
+    ownedWeapons: [...inv.ownedWeapons],
+    currentWeapon: inv.currentWeapon,
+    ammoCounts: [...inv.ammo.counts],
+    ammoCaps: [...inv.ammo.caps],
+    armor: inv.armor ? { armorType: inv.armor.armorType, armorCount: inv.armor.armorCount } : null,
+    items: [...inv.items],
+    keys: clearUnit ? [] : [...inv.keys],
+    held: inv.held ? [...inv.held.entries()] : [],
+    selectedItem: client.pers?.selected_item,
+  };
+}
+
+function applyCarryState(host: LocalHost, carry: PlayerCarryState): void {
+  const player = host.player;
+  const client = player?.client;
+  if (!player || !client) return;
+  player.health = carry.health;
+  player.max_health = carry.maxHealth;
+  const inv = client.inventory;
+  inv.ownedWeapons.clear();
+  for (const w of carry.ownedWeapons) inv.ownedWeapons.add(w);
+  for (let i = 0; i < carry.ammoCounts.length && i < inv.ammo.counts.length; i++) {
+    inv.ammo.counts[i] = carry.ammoCounts[i]!;
+  }
+  for (let i = 0; i < carry.ammoCaps.length && i < inv.ammo.caps.length; i++) {
+    (inv.ammo.caps as number[])[i] = carry.ammoCaps[i]!;
+  }
+  inv.armor = carry.armor ? { armorType: carry.armor.armorType, armorCount: carry.armor.armorCount } : null;
+  inv.items.clear();
+  for (const item of carry.items) inv.items.add(item);
+  inv.keys.clear();
+  for (const key of carry.keys) inv.keys.add(key);
+  if (carry.held.length > 0) {
+    inv.held = new Map(carry.held);
+  }
+  if (carry.currentWeapon && inv.ownedWeapons.has(carry.currentWeapon)) {
+    inv.currentWeapon = carry.currentWeapon;
+  }
+  if (client.pers && carry.selectedItem !== undefined) {
+    client.pers.selected_item = carry.selectedItem;
   }
 }

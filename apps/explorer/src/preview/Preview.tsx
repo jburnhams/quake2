@@ -64,7 +64,11 @@ export function Preview({ path }: { path: string }) {
 
 /** A file with no bytes (some PAKs carry placeholders); nothing to draw. */
 export function isEmptyFile(decoded: Decoded): boolean {
-  return (decoded.kind === 'binary' && decoded.bytes.length === 0) || (decoded.kind === 'text' && decoded.text.length === 0);
+  return (
+    (decoded.kind === 'binary' && decoded.bytes.length === 0) ||
+    (decoded.kind === 'text' && decoded.text.length === 0) ||
+    (decoded.kind === 'audio' && decoded.bytes.length === 0)
+  );
 }
 
 function PreviewSkeleton() {

@@ -3,6 +3,7 @@
 // file in the middle and its facts on the right. The chosen file is in the URL (`?file=`), so a
 // file can be linked and survives a reload; the open folders are too (`?open=`).
 import * as React from 'react';
+import { useSearchParams } from 'react-router';
 import {
   Alert,
   Button,
@@ -33,7 +34,8 @@ import { NoFileChosen, Preview } from '../preview/Preview';
 
 export function ExplorerScreen() {
   const workspace = useWorkspaceState('explorer');
-  const [gameParam, setGameParam] = useSearchParam<string>('game', { default: '' });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const gameParam = searchParams.get('game') ?? '';
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
@@ -70,8 +72,10 @@ export function ExplorerScreen() {
               aria-label="Game or mod"
               value={activeGame.id}
               onChange={(e) => {
-                setGameParam(e.currentTarget.value);
-                setFile('');
+                const next = new URLSearchParams(searchParams);
+                next.set('game', e.currentTarget.value);
+                next.delete('file');
+                setSearchParams(next);
               }}
             >
               {catalog.games.map((g) => (

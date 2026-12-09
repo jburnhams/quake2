@@ -28,7 +28,11 @@ const KNOWN_GAMES = {
   demo: { name: 'Quake II Demo', description: 'Shareware demo (demo1)', order: 99 },
 };
 
-const IGNORED_EXTS = new Set(['.dll', '.exe', '.so', '.dylib', '.ini', '.bat', '.sh', '.ico']);
+const ALLOWED_LOOSE_EXTS = new Set([
+  '.bsp', '.wal', '.pcx', '.tga', '.md2', '.md3', '.sp2',
+  '.wav', '.ogg', '.dm2', '.cin', '.lst', '.txt', '.ent', '.shader', '.def',
+]);
+const SKIPPED_LOOSE_DIRS = new Set(['save', 'scrnshot', 'screenshots', 'logs']);
 const ASSET_SUBDIRS = new Set(['maps', 'models', 'textures', 'sound', 'pics', 'sprites', 'demos', 'music', 'players', 'video', 'env', 'scripts']);
 
 const MIME_TYPES = {
@@ -58,8 +62,10 @@ function parseArgs(argv) {
     gamedir: process.env.Q2_GAMEDIR || path.join(os.homedir(), '.local/share/quake2'),
     dist: process.env.Q2_DIST || path.join(EXPLORER_DIR, 'dist'),
     demoPak: process.env.Q2_DEMO_PAK || path.join(REPO_ROOT, 'pak.pak'),
+    base: process.env.EXPLORER_BASE || '/quake2/',
     host: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT || 8375),
+    allowedHosts: process.env.ALLOWED_HOSTS ? process.env.ALLOWED_HOSTS.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -67,10 +73,31 @@ function parseArgs(argv) {
     if (k === '--gamedir' && v) { args.gamedir = v; i++; }
     else if (k === '--dist' && v) { args.dist = v; i++; }
     else if (k === '--demo-pak' && v) { args.demoPak = v; i++; }
+    else if (k === '--base' && v) { args.base = v; i++; }
     else if (k === '--host' && v) { args.host = v; i++; }
     else if (k === '--port' && v) { args.port = Number(v); i++; }
+    else if (k === '--allowed-hosts' && v) { args.allowedHosts = v.split(',').map((s) => s.trim()).filter(Boolean); i++; }
   }
   return args;
+}
+
+function normalizeBasePrefix(base) {
+  if (!base || base === '/') return '';
+  const trimmed = base.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}` : '';
+}
+
+function isAllowedHost(hostHeader, bindHost, extraHosts) {
+  if (!hostHeader) return true;
+  // Strip optional :port (handling IPv6 [::1]:port)
+  const hostname = hostHeader.startsWith('[')
+    ? hostHeader.slice(0, hostHeader.indexOf(']') + 1).toLowerCase()
+    : hostHeader.split(':')[0].toLowerCase();
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return true;
+  if (bindHost && hostname === bindHost.toLowerCase()) return true;
+  if (hostname === 'omarchy' || hostname === 'omarchy.lan' || hostname.endsWith('.jonathanburnhams.com')) return true;
+  if (extraHosts?.some((h) => h.toLowerCase() === hostname)) return true;
+  return false;
 }
 
 function normalizeVfsPath(p) {
@@ -115,7 +142,7 @@ function indexPakFile(pakPath, sourceName) {
   }
 }
 
-/** Recursively indexes loose files inside a game directory (skipping .pak and executables). */
+/** Recursively indexes loose game asset files inside a game directory (skipping saves, configs, and binaries). */
 function indexLooseFiles(dirPath, sourceName) {
   const entries = [];
   let totalBytes = 0;
@@ -124,10 +151,11 @@ function indexLooseFiles(dirPath, sourceName) {
       const abs = path.join(absDir, dirent.name);
       const rel = relPrefix ? `${relPrefix}/${dirent.name}` : dirent.name;
       if (dirent.isDirectory()) {
+        if (SKIPPED_LOOSE_DIRS.has(dirent.name.toLowerCase())) continue;
         walk(abs, rel);
       } else if (dirent.isFile()) {
         const ext = path.extname(dirent.name).toLowerCase();
-        if (ext === '.pak' || IGNORED_EXTS.has(ext)) continue;
+        if (!ALLOWED_LOOSE_EXTS.has(ext)) continue;
         const stat = fs.statSync(abs);
         totalBytes += stat.size;
         entries.push({
@@ -205,7 +233,7 @@ function parseMapsLst(text) {
   return titles;
 }
 
-/** Indexes one directory into its ordered list of sources (pak0 < pak1 < ... < loose). */
+/** Indexes one directory into its ordered list of sources (loose < pak0 < pak1 < ...), matching Quake II's FS_AddGameDirectory. */
 function indexGameDir(gameId, dirPath) {
   const dirents = fs.readdirSync(dirPath, { withFileTypes: true });
   const pakFiles = dirents
@@ -214,12 +242,12 @@ function indexGameDir(gameId, dirPath) {
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
   const sources = [];
+  const loose = indexLooseFiles(dirPath, `${gameId}/files`);
+  if (loose.files > 0) sources.push(loose);
   for (const pakName of pakFiles) {
     const indexed = indexPakFile(path.join(dirPath, pakName), `${gameId}/${pakName}`);
     if (indexed) sources.push(indexed);
   }
-  const loose = indexLooseFiles(dirPath, `${gameId}/files`);
-  if (loose.files > 0) sources.push(loose);
   return sources;
 }
 
@@ -338,7 +366,7 @@ async function serveStatic(res, distDir, reqPath, demoPak) {
   }
   const resolvedDist = path.resolve(distDir);
   let target = path.resolve(resolvedDist, clean || 'index.html');
-  if (!target.startsWith(resolvedDist)) {
+  if (target !== resolvedDist && !target.startsWith(resolvedDist + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -378,10 +406,30 @@ export function createLocalServer(options) {
     })),
   };
 
+  const basePrefix = normalizeBasePrefix(options.base ?? '/quake2/');
+
   const server = http.createServer(async (req, res) => {
     try {
+      if (!isAllowedHost(req.headers.host, options.host, options.allowedHosts)) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden host');
+        return;
+      }
+
       const url = new URL(req.url || '/', 'http://localhost');
-      const pathname = decodeURIComponent(url.pathname);
+      let pathname = decodeURIComponent(url.pathname);
+
+      // Support both standalone prefixed access (e.g. /quake2/...) and proxy-stripped root access (/...).
+      if (basePrefix) {
+        if (pathname === basePrefix) {
+          res.writeHead(301, { location: `${basePrefix}/${url.search}` });
+          res.end();
+          return;
+        }
+        if (pathname.startsWith(`${basePrefix}/`)) {
+          pathname = pathname.slice(basePrefix.length);
+        }
+      }
 
       if (pathname === '/healthz') {
         sendJson(res, 200, { ok: true, games: catalog.ordered.map((g) => g.id) });

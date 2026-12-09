@@ -12,6 +12,7 @@
 // muzzle flashes, explosions and other temporary effects, and the player's own model (the demo keeps
 // players/ outside its PAK), which is a box here.
 import * as React from 'react';
+import { useSearchParams } from 'react-router';
 import {
   ChoiceGroup,
   ColorSchemeChoice,
@@ -97,7 +98,8 @@ function useWatched(path: string, gameId?: string): Load<Watched | null> {
 
 export function WatchScreen() {
   const workspace = useWorkspaceState(WATCH_PATH);
-  const [gameParam, setGameParam] = useSearchParam<string>('game', { default: '' });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const gameParam = searchParams.get('game') ?? '';
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
@@ -119,8 +121,10 @@ export function WatchScreen() {
               aria-label="Game or mod"
               value={activeGame.id}
               onChange={(e) => {
-                setGameParam(e.currentTarget.value);
-                setPath('');
+                const next = new URLSearchParams(searchParams);
+                next.set('game', e.currentTarget.value);
+                next.delete('demo');
+                setSearchParams(next);
               }}
             >
               {catalog.games.map((g) => (

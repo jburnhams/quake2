@@ -68,4 +68,38 @@ describe('local game catalog', () => {
     expect(Array.from(second)).toEqual([1, 2, 3, 4]);
     expect(fileRequests).toBe(1);
   });
+
+  it('ignores stale out-of-order mountRemoteGame responses', async () => {
+    let resolveSlow!: () => void;
+    const slowGate = new Promise<void>((r) => {
+      resolveSlow = r;
+    });
+
+    server.use(
+      http.get('*/api/games/baseq2/manifest', async () => {
+        await slowGate;
+        return HttpResponse.json(SAMPLE_MANIFEST);
+      }),
+      http.get('*/api/games/xatrix/manifest', () =>
+        HttpResponse.json({
+          game: 'xatrix',
+          sources: [{ name: 'xatrix/pak0.pak', files: 1, bytes: 32 }],
+          entries: [['maps/xswamp.bsp', 32, 'xatrix/pak0.pak']],
+        } satisfies GameManifest),
+      ),
+    );
+
+    const library = new Library();
+    const firstMount = mountRemoteGame(library, 'baseq2', '/');
+    const secondMount = mountRemoteGame(library, 'xatrix', '/');
+    await secondMount;
+    expect(library.activeGame).toBe('xatrix');
+
+    resolveSlow();
+    await firstMount;
+    // The slower stale mount must not replace xatrix
+    expect(library.activeGame).toBe('xatrix');
+    expect(library.vfs.hasFile('maps/xswamp.bsp')).toBe(true);
+    expect(library.vfs.hasFile('maps/base1.bsp')).toBe(false);
+  });
 });

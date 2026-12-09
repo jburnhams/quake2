@@ -1,9 +1,9 @@
 // Optional local catalog served by server/local.mjs: lists every game and mod on disk
 // (baseq2, xatrix, rogue, ctf, zaero, jugfull, smd, ...) and mounts their layered search path
 // into strata-vfs on demand over HTTP so gigabytes of PAKs and loose files never sit in browser RAM.
-// When /api/catalog is absent (GitHub Pages, Cloudflare, or tests), fetchCatalog() returns null
-// and the explorer falls back to the demo PAK.
-import { normalizePath, type Archive, type ArchiveEntry } from 'strata-vfs';
+// When VITE_LOCAL_CATALOG is not '1' (GitHub Pages, Cloudflare, or tests), fetchCatalog() returns
+// null without making any network request and the explorer falls back to the demo PAK.
+import { LruCache, normalizePath, type Archive, type ArchiveEntry } from 'strata-vfs';
 import type { Library } from './library';
 
 export type CatalogSource = { name: string; files: number; bytes: number };
@@ -42,6 +42,10 @@ export type GameManifest = {
   entries: [path: string, size: number, sourceName: string][];
 };
 
+const MAX_CACHE_ENTRIES = 512;
+const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_SINGLE_CACHED_FILE_BYTES = 16 * 1024 * 1024;
+
 function apiUrl(relative: string, base: string = import.meta.env.BASE_URL): string {
   const prefix = base.endsWith('/') ? base : `${base}/`;
   return new URL(`${prefix}${relative.replace(/^\/+/, '')}`, document.baseURI).href;
@@ -52,31 +56,35 @@ export function isLocalCatalogEnabled(env: { BASE_URL?: string; VITE_LOCAL_CATAL
   return env.VITE_LOCAL_CATALOG === '1';
 }
 
-/** Fetches the local game catalog, or null when no local catalog server is enabled or running. */
+/**
+ * Fetches the local game catalog.
+ * Returns null without network traffic when local catalog mode is disabled.
+ * When enabled (or `force` is true), throws on transient HTTP/network failures so callers can retry.
+ */
 export async function fetchCatalog(
   base: string = import.meta.env.BASE_URL,
   force = false,
 ): Promise<Catalog | null> {
   if (!force && !isLocalCatalogEnabled()) return null;
-  try {
-    const response = await fetch(apiUrl('api/catalog', base), { headers: { accept: 'application/json' } });
-    if (!response.ok) return null;
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) return null;
-    const data = (await response.json()) as Partial<Catalog>;
-    return Array.isArray(data.games) && data.games.length > 0 ? { games: data.games } : null;
-  } catch {
-    return null;
+  const response = await fetch(apiUrl('api/catalog', base), { headers: { accept: 'application/json' } });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`The local game catalog could not be loaded (${response.status} ${response.statusText}).`);
   }
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) return null;
+  const data = (await response.json()) as Partial<Catalog>;
+  return Array.isArray(data.games) && data.games.length > 0 ? { games: data.games } : null;
 }
 
-/** One source (a PAK or loose-file tree) backed by on-demand HTTP reads with in-memory caching. */
+/** One source (a PAK or loose-file tree) backed by on-demand HTTP reads with a bounded LRU cache. */
 export class RemoteArchive implements Archive {
   readonly name: string;
   readonly size: number;
   private readonly entries: ArchiveEntry[];
   private readonly byPath = new Map<string, ArchiveEntry>();
-  private readonly cache = new Map<string, Promise<Uint8Array>>();
+  private readonly cache = new LruCache<Uint8Array>(MAX_CACHE_ENTRIES, MAX_CACHE_BYTES, (v) => v.byteLength);
+  private readonly inFlight = new Map<string, Promise<Uint8Array>>();
 
   constructor(
     private readonly gameId: string,
@@ -96,29 +104,37 @@ export class RemoteArchive implements Archive {
 
   readFile(path: string): Promise<Uint8Array> {
     const key = normalizePath(path);
-    const hit = this.cache.get(key);
-    if (hit) return hit;
+    const cached = this.cache.get(key);
+    if (cached) return Promise.resolve(cached);
+
+    const existing = this.inFlight.get(key);
+    if (existing) return existing;
+
     const entry = this.byPath.get(key);
     if (!entry) return Promise.reject(new Error(`File not found in ${this.name}: ${path}`));
+
     const encoded = entry.name.split('/').map(encodeURIComponent).join('/');
     const url = apiUrl(`api/games/${encodeURIComponent(this.gameId)}/files/${encoded}`, this.base);
     const pending = fetch(url)
       .then(async (res) => {
         if (!res.ok) throw new Error(`Could not read ${entry.name} (${res.status} ${res.statusText})`);
-        return new Uint8Array(await res.arrayBuffer());
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength <= MAX_SINGLE_CACHED_FILE_BYTES) {
+          this.cache.set(key, bytes);
+        }
+        return bytes;
       })
-      .catch((err) => {
-        this.cache.delete(key);
-        throw err;
+      .finally(() => {
+        this.inFlight.delete(key);
       });
-    this.cache.set(key, pending);
+
+    this.inFlight.set(key, pending);
     return pending;
   }
 }
 
-/** Fetches a game's manifest and mounts all of its layered sources into the library. */
-export async function mountRemoteGame(
-  library: Library,
+/** Pure manifest fetch for a game (safe to cache in react-query without side effects). */
+export async function fetchGameManifest(
   gameId: string,
   base: string = import.meta.env.BASE_URL,
 ): Promise<GameManifest> {
@@ -126,7 +142,15 @@ export async function mountRemoteGame(
   if (!response.ok) {
     throw new Error(`Could not load game "${gameId}" (${response.status} ${response.statusText}).`);
   }
-  const manifest = (await response.json()) as GameManifest;
+  return (await response.json()) as GameManifest;
+}
+
+/** Synchronously mounts a fetched game manifest into `library`, replacing any previous game. */
+export function applyRemoteManifest(
+  library: Library,
+  manifest: GameManifest,
+  base: string = import.meta.env.BASE_URL,
+): void {
   const bySource = new Map<string, ArchiveEntry[]>();
   for (const s of manifest.sources) bySource.set(s.name, []);
   for (const [entryPath, size, sourceName] of manifest.entries) {
@@ -143,6 +167,22 @@ export async function mountRemoteGame(
     const entries = bySource.get(src.name) ?? [];
     if (entries.length === 0) continue;
     library.mountArchive(new RemoteArchive(manifest.game, src, entries, base));
+  }
+}
+
+const mountGeneration = new WeakMap<Library, number>();
+
+/** Fetches a game's manifest and mounts it into `library`, ignoring stale out-of-order completions. */
+export async function mountRemoteGame(
+  library: Library,
+  gameId: string,
+  base: string = import.meta.env.BASE_URL,
+): Promise<GameManifest> {
+  const gen = (mountGeneration.get(library) ?? 0) + 1;
+  mountGeneration.set(library, gen);
+  const manifest = await fetchGameManifest(gameId, base);
+  if (mountGeneration.get(library) === gen) {
+    applyRemoteManifest(library, manifest, base);
   }
   return manifest;
 }
