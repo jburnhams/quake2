@@ -376,6 +376,7 @@ export function createGame(
              packetEntities.push({
                  number: ent.index,
                  origin: { ...ent.origin },
+                 oldOrigin: { ...ent.old_origin },
                  angles: { ...ent.angles },
                  modelIndex: ent.modelindex,
                  frame: ent.frame,

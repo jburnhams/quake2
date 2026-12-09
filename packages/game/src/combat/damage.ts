@@ -239,7 +239,9 @@ function applyProtection(
       else if (armorType === ItemId.IT_ARMOR_COMBAT) prot = energy ? 0.3 : 0.6;
       else if (armorType === ItemId.IT_ARMOR_BODY) prot = energy ? 0.6 : 0.8;
       if (prot > 0) {
-        let save = Math.ceil(Math.fround(Math.fround(prot) * take));
+        const wholeTake = Math.trunc(take);
+        let save = Math.ceil(Math.fround(Math.fround(prot) * wholeTake));
+        if (save > wholeTake) save = wholeTake;
         if (save >= armorPower) save = armorPower;
         if (save > 0) {
           asave = save;

@@ -271,6 +271,7 @@ function medic_find_dead(self: Entity, context: EntitySystem): boolean {
         if (ent.classname === 'monster_medic' || ent.classname === 'monster_medic_commander') continue;
         if ((ent as any).bad_medic === self) continue;
         if (ent.monsterinfo.healer && ent.monsterinfo.healer.inUse && ent.monsterinfo.healer.health > 0 &&
+            ent.monsterinfo.healer.enemy === ent &&
             (ent.monsterinfo.healer.svflags & ServerFlags.Monster) && (ent.monsterinfo.healer.monsterinfo.aiflags & AiFlags.Medic)) {
             continue;
         }

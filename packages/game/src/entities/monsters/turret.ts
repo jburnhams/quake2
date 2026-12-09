@@ -1,4 +1,4 @@
-import { angleMod, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, CONTENTS_WINDOW, MASK_MONSTERSOLID, MASK_SOLID, normalizeVec3, RenderFx, subtractVec3, Vec3, vectorToAngles, ZERO_VEC3 } from '@quake2ts/shared';
+import { angleMod, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, CONTENTS_WINDOW, lengthVec3, MASK_MONSTERSOLID, MASK_PROJECTILE, MASK_SOLID, normalizeVec3, RenderFx, subtractVec3, Vec3, vectorToAngles, ZERO_VEC3 } from '@quake2ts/shared';
 import {
     ai_charge,
     ai_run,
@@ -7,6 +7,7 @@ import {
     AttackState,
     visible,
 } from '../../ai/index.js';
+import { PredictAim } from '../../ai/rogue.js';
 import { stationarymonster_start } from '../../ai/monsterStart.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
@@ -20,7 +21,7 @@ import {
     Solid,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { monster_fire_blaster } from './attack.js';
+import { monster_fire_blaster, monster_fire_rocket } from './attack.js';
 import { monster_muzzleflash } from './support.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { fAngleVectors } from '../../fvec.js';
@@ -61,12 +62,16 @@ let attack_blind_move: MonsterMove;
 let pain_move: MonsterMove;
 let death_move: MonsterMove;
 
-function turret_stand(self: Entity, sys?: any): void {
-    self.monsterinfo.current_move = stand_move;
+function turret_free_lasersight(self: Entity, sys?: any): void {
     if (self.target_ent && sys) {
         sys.free(self.target_ent);
         self.target_ent = null;
     }
+}
+
+function turret_stand(self: Entity, sys?: any): void {
+    self.monsterinfo.current_move = stand_move;
+    turret_free_lasersight(self, sys);
 }
 
 function turret_ready_gun(self: Entity, sys?: any): void {
@@ -202,7 +207,8 @@ function turret_aim(self: Entity, sys: any): void {
 
     const traceFn = (s: Vec3, mn: Vec3 | null, mx: Vec3 | null, e: Vec3, p: Entity | null, m: number) =>
         sys.trace(s, mn, mx, e, p, m);
-    const scanRange = visible(self, self.enemy, traceFn) ? 12 : 64;
+    const visOpts = { timeSeconds: sys.timeSeconds, random: () => sys.rng.frandom() };
+    const scanRange = visible(self, self.enemy, traceFn, visOpts) ? 12 : 64;
     const tSec = f(sys.timeSeconds);
     const num = self.index;
     const jittered: Vec3 = {
@@ -241,6 +247,7 @@ function turret_run(self: Entity, sys?: any): void {
 }
 
 const MZ2_TURRET_BLASTER = 143;
+const MZ2_TURRET_ROCKET = 144;
 const EF_BLASTER = 0x00000008;
 const TURRET_BLASTER_DAMAGE = 8;
 
@@ -267,6 +274,9 @@ function turret_fire_blind(self: Entity, context: any): void {
     if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
         monster_fire_blaster(self, start, dir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2_TURRET_BLASTER, EF_BLASTER, context);
         monster_muzzleflash(self, start, MZ2_TURRET_BLASTER, context);
+    } else if (self.spawnflags & 32) {
+        monster_fire_rocket(self, start, dir, 40, rocketSpeed, MZ2_TURRET_ROCKET, context);
+        monster_muzzleflash(self, start, MZ2_TURRET_ROCKET, context);
     }
 }
 
@@ -291,18 +301,40 @@ function turret_fire(self: Entity, context: any): void {
         y: endBase.y,
         z: endBase.z + (!(self.monsterinfo.aiflags & AIFlags.LostSight) ? (self.enemy.client ? self.enemy.viewheight : 22) : 0),
     };
+    let rawDir = subtractVec3(end, start);
+    const dist = lengthVec3(rawDir);
     if (!(self.monsterinfo.aiflags & AIFlags.LostSight) && !(self.spawnflags & 16)) {
         const skill = context.skill ?? 1;
         if (context.rng && context.rng.frandom() < Math.fround(skill / 5)) {
-            context.rng.frandom();
-            context.rng.frandom();
+            const leadOffset =
+                Math.fround((context.rng.frandom() * (3 - skill)) / 3) -
+                Math.fround(context.rng.frandom() * (0.05 * (3 - skill)));
+            const predicted = PredictAim(context, self, self.enemy, start, rocketSpeed, true, leadOffset);
+            rawDir = predicted.aimdir;
         }
     }
-    const enemyDir = normalizeVec3(subtractVec3(end, start));
+    const enemyDir = normalizeVec3(rawDir);
 
-    monster_fire_blaster(self, start, enemyDir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2_TURRET_BLASTER, EF_BLASTER, context);
-    if (context.multicast) {
-        monster_muzzleflash(self, start, MZ2_TURRET_BLASTER, context);
+    if (context.trace) {
+        const tr = context.trace(start, null, null, end, self, MASK_PROJECTILE);
+        if (tr.ent && tr.ent !== self.enemy && tr.ent !== context.world) {
+            return;
+        }
+        if ((self.spawnflags & 32) && dist * tr.fraction <= 72) {
+            return;
+        }
+    }
+
+    if (self.spawnflags & 32) {
+        monster_fire_rocket(self, start, enemyDir, 40, rocketSpeed, MZ2_TURRET_ROCKET, context);
+        if (context.multicast) {
+            monster_muzzleflash(self, start, MZ2_TURRET_ROCKET, context);
+        }
+    } else {
+        monster_fire_blaster(self, start, enemyDir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2_TURRET_BLASTER, EF_BLASTER, context);
+        if (context.multicast) {
+            monster_muzzleflash(self, start, MZ2_TURRET_BLASTER, context);
+        }
     }
 }
 
@@ -336,6 +368,7 @@ function turret_checkattack(self: Entity, sys: any): boolean {
     if (!self.enemy || !self.enemy.inUse) return false;
     const traceFn = (s: Vec3, mn: Vec3 | null, mx: Vec3 | null, e: Vec3, p: Entity | null, m: number) =>
         sys.trace(s, mn, mx, e, p, m);
+    const visOpts = { timeSeconds: sys.timeSeconds, random: () => sys.rng.frandom() };
 
     if (self.enemy.health > 0) {
         const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
@@ -343,7 +376,7 @@ function turret_checkattack(self: Entity, sys: any): boolean {
         const tr = sys.trace(spot1, null, null, spot2, self, TURRET_CHECKATTACK_MASK);
         if (tr.ent !== self.enemy && !(tr.ent && (tr.ent.svflags & ServerFlags.Player))) {
             if (self.enemy.solid !== Solid.Not || tr.fraction < 1.0) {
-                if (!(tr.ent && (tr.ent.svflags & ServerFlags.Monster)) && !visible(self, self.enemy, traceFn)) {
+                if (!(tr.ent && (tr.ent.svflags & ServerFlags.Monster)) && !visible(self, self.enemy, traceFn, visOpts)) {
                     const bfd = self.monsterinfo.blind_fire_delay ?? 0;
                     if (self.monsterinfo.blindfire && bfd <= 10.0) {
                         if (sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) return false;
@@ -385,7 +418,7 @@ function turret_checkattack(self: Entity, sys: any): boolean {
     if (skill === 0) chance *= 0.5;
     else if (skill > 1) chance *= 2;
 
-    if ((sys.rng.frandom() < Math.fround(chance) && visible(self, self.enemy, traceFn)) || self.enemy.solid === Solid.Not) {
+    if ((sys.rng.frandom() < Math.fround(chance) && visible(self, self.enemy, traceFn, visOpts)) || self.enemy.solid === Solid.Not) {
         self.monsterinfo.attack_state = AttackState.Missile;
         self.monsterinfo.attack_finished = sys.timeSeconds + nexttime;
         return true;
@@ -624,6 +657,7 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     self.pain = () => {};
 
     self.die = (self, inflictor, attacker, damage, point) => {
+        turret_free_lasersight(self, sys);
         self.takedamage = false; // Stop taking damage while dying unless gibbed
 
         if (self.health <= -40) {

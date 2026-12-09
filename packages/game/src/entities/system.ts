@@ -763,16 +763,18 @@ export class EntitySystem {
 
   findByRadius(origin: Vec3, radius: number): Entity[] {
     // Matches C++ findradius (g_utils.cpp): iterates all active edicts with solid != SOLID_NOT
-    // (including unlinked entities like object_repair), measuring distance to bbox center.
+    // (including unlinked entities like object_repair), measuring float32 distance to bbox center.
+    const f = Math.fround;
+    const rad = f(radius);
     const matches: Entity[] = [];
     this.forEachEntity((entity) => {
       if (entity.solid === Solid.Not) {
         return;
       }
-      const dx = origin.x - (entity.origin.x + (entity.mins.x + entity.maxs.x) * 0.5);
-      const dy = origin.y - (entity.origin.y + (entity.mins.y + entity.maxs.y) * 0.5);
-      const dz = origin.z - (entity.origin.z + (entity.mins.z + entity.maxs.z) * 0.5);
-      if (Math.hypot(dx, dy, dz) <= radius) {
+      const dx = f(f(origin.x) - f(f(entity.origin.x) + f(f(f(entity.mins.x) + f(entity.maxs.x)) * 0.5)));
+      const dy = f(f(origin.y) - f(f(entity.origin.y) + f(f(f(entity.mins.y) + f(entity.maxs.y)) * 0.5)));
+      const dz = f(f(origin.z) - f(f(entity.origin.z) + f(f(f(entity.mins.z) + f(entity.maxs.z)) * 0.5)));
+      if (f(Math.sqrt(f(f(dx * dx) + f(dy * dy) + f(dz * dz)))) <= rad) {
         matches.push(entity);
       }
     });
