@@ -309,9 +309,21 @@ export interface ClipBoxParams {
  * @param params ClipBoxParams containing start/end vectors, box mins/maxs, target brush, and trace result to update.
  */
 export function clipBoxToBrush({ start, end, mins, maxs, brush, trace }: ClipBoxParams): void {
-  if (brush.sides.length === 0) return;
+  clipBoxToBrushRaw(start, end, mins, maxs, brush, trace, isPointBounds(mins, maxs));
+}
 
-  const isPoint = mins.x === 0 && mins.y === 0 && mins.z === 0 && maxs.x === 0 && maxs.y === 0 && maxs.z === 0;
+function clipBoxToBrushRaw(
+  start: Vec3,
+  end: Vec3,
+  mins: Vec3,
+  maxs: Vec3,
+  brush: CollisionBrush,
+  trace: TraceResult,
+  isPoint: boolean,
+): void {
+  const sides = brush.sides;
+  const sideCount = sides.length;
+  if (sideCount === 0) return;
 
   // enterfrac: The fraction of movement where the box FIRST fully enters the brush volume (intersection start).
   // leavefrac: The fraction of movement where the box STARTS to leave the brush volume (intersection end).
@@ -329,26 +341,41 @@ export function clipBoxToBrush({ start, end, mins, maxs, brush, trace }: ClipBox
   // moves along a wall gives f = -1 exactly in floats (no hit) and -0.99996 in doubles (a hit
   // at fraction 0), which stopped a player sliding along a wall (oracle/tests/pmove).
   const F = Math.fround;
-  const dot = (a: Vec3, n: Vec3) => F(F(F(F(a.x) * n.x) + F(F(a.y) * n.y)) + F(F(a.z) * n.z));
-  for (const side of brush.sides) {
-    const { plane } = side;
+  const sx = F(start.x);
+  const sy = F(start.y);
+  const sz = F(start.z);
+  const ex = F(end.x);
+  const ey = F(end.y);
+  const ez = F(end.z);
+  const minX = F(mins.x);
+  const minY = F(mins.y);
+  const minZ = F(mins.z);
+  const maxX = F(maxs.x);
+  const maxY = F(maxs.y);
+  const maxZ = F(maxs.z);
+
+  for (let i = 0; i < sideCount; i += 1) {
+    const side = sides[i]!;
+    const plane = side.plane;
+    const n = plane.normal;
+    const nx = n.x;
+    const ny = n.y;
+    const nz = n.z;
     let dist = plane.dist;
 
     // Expand the plane by the box extents to perform a point-plane test.
     // This reduces the AABB sweep vs convex brush problem to a line segment vs expanded planes problem.
     if (!isPoint) {
-      const ofs = {
-        x: plane.normal.x < 0 ? maxs.x : mins.x,
-        y: plane.normal.y < 0 ? maxs.y : mins.y,
-        z: plane.normal.z < 0 ? maxs.z : mins.z,
-      };
-      dist = F(dist - dot(ofs, plane.normal));
+      const ox = nx < 0 ? maxX : minX;
+      const oy = ny < 0 ? maxY : minY;
+      const oz = nz < 0 ? maxZ : minZ;
+      dist = F(dist - F(F(F(ox * nx) + F(oy * ny)) + F(oz * nz)));
     }
 
     // d1: Distance of start point from the (expanded) plane. Positive = in front (outside).
     // d2: Distance of end point from the (expanded) plane.
-    const d1 = F(dot(start, plane.normal) - dist);
-    const d2 = F(dot(end, plane.normal) - dist);
+    const d1 = F(F(F(F(sx * nx) + F(sy * ny)) + F(sz * nz)) - dist);
+    const d2 = F(F(F(F(ex * nx) + F(ey * ny)) + F(ez * nz)) - dist);
 
     if (d2 > 0) getout = true;
     if (d1 > 0) startout = true;
@@ -510,7 +537,7 @@ function traceToLeaf(state: HullTraceState, leafIndex: number): void {
     if ((brush.contents & contentMask) === 0) continue;
 
     if (traceDebugInfo) traceDebugInfo.brushesTested++;
-    clipBoxToBrush({ start: state.traceStart, end: state.traceEnd, mins: state.mins, maxs: state.maxs, brush, trace });
+    clipBoxToBrushRaw(state.traceStart, state.traceEnd, state.mins, state.maxs, brush, trace, state.isPoint);
     if (trace.fraction === 0) return;
   }
 }
@@ -587,85 +614,124 @@ export function boxLeafnums(model: CollisionModel, mins: Vec3, maxs: Vec3, headn
 /**
  * CM_RecursiveHullCheck from full/qcommon/cmodel.c, line for line: walks the segment
  * p1..p2 (fractions p1f..p2f of the whole move) down the BSP and clips against the
- * brushes in every leaf it reaches.
+ * brushes in every leaf it reaches. Scalar coordinates avoid Vec3 allocations on splits.
  */
-function recursiveHullCheck(state: HullTraceState, num: number, p1f: number, p2f: number, p1: Vec3, p2: Vec3): void {
-  const { trace } = state;
-  if (trace.fraction <= p1f) return; // already hit something nearer
-
-  if (num < 0) {
-    if (traceDebugInfo) traceDebugInfo.leafsReached++;
-    traceToLeaf(state, -1 - num);
-    return;
-  }
-  if (traceDebugInfo) traceDebugInfo.nodesTraversed++;
-
-  const plane = state.model.nodes[num].plane;
-  const children = state.model.nodes[num].children;
-  let t1: number;
-  let t2: number;
-  let offset: number;
-
-  // In 32-bit floats as cmodel.c computes it (see clipBoxToBrush); DIST_EPSILON and 1.0 are
-  // double literals there, so those sums and the division are rounded once.
+function recursiveHullCheck(
+  state: HullTraceState,
+  num: number,
+  p1f: number,
+  p2f: number,
+  p1x: number,
+  p1y: number,
+  p1z: number,
+  p2x: number,
+  p2y: number,
+  p2z: number,
+): void {
+  const { trace, model, extents, isPoint } = state;
   const F = Math.fround;
-  if (plane.type < 3) {
-    const axis = plane.type === 0 ? 'x' : plane.type === 1 ? 'y' : 'z';
-    t1 = F(p1[axis] - plane.dist);
-    t2 = F(p2[axis] - plane.dist);
-    offset = state.extents[axis];
-  } else {
-    const n = plane.normal;
-    t1 = F(F(F(F(n.x * p1.x) + F(n.y * p1.y)) + F(n.z * p1.z)) - plane.dist);
-    t2 = F(F(F(F(n.x * p2.x) + F(n.y * p2.y)) + F(n.z * p2.z)) - plane.dist);
-    offset = state.isPoint
-      ? 0
-      : F(Math.abs(F(state.extents.x * n.x)) + Math.abs(F(state.extents.y * n.y)) + Math.abs(F(state.extents.z * n.z)));
-  }
+  for (;;) {
+    if (trace.fraction <= p1f) return; // already hit something nearer
 
-  // see which sides we need to consider
-  if (t1 >= offset && t2 >= offset) {
-    recursiveHullCheck(state, children[0], p1f, p2f, p1, p2);
-    return;
-  }
-  if (t1 < -offset && t2 < -offset) {
-    recursiveHullCheck(state, children[1], p1f, p2f, p1, p2);
-    return;
-  }
+    if (num < 0) {
+      if (traceDebugInfo) traceDebugInfo.leafsReached++;
+      traceToLeaf(state, -1 - num);
+      return;
+    }
+    if (traceDebugInfo) traceDebugInfo.nodesTraversed++;
 
-  // put the crosspoint DIST_EPSILON pixels on the near side
-  let side: 0 | 1;
-  let frac: number;
-  let frac2: number;
-  if (t1 < t2) {
-    const idist = F(1 / F(t1 - t2));
-    side = 1;
-    frac2 = F((F(t1 + offset) + DIST_EPSILON) * idist);
-    frac = F((F(t1 - offset) + DIST_EPSILON) * idist);
-  } else if (t1 > t2) {
-    const idist = F(1 / F(t1 - t2));
-    side = 0;
-    frac2 = F((F(t1 - offset) - DIST_EPSILON) * idist);
-    frac = F((F(t1 + offset) + DIST_EPSILON) * idist);
-  } else {
-    side = 0;
-    frac = 1;
-    frac2 = 0;
+    const node = model.nodes[num];
+    const plane = node.plane;
+    const children = node.children;
+    let t1: number;
+    let t2: number;
+    let offset: number;
+
+    // In 32-bit floats as cmodel.c computes it (see clipBoxToBrush); DIST_EPSILON and 1.0 are
+    // double literals there, so those sums and the division are rounded once.
+    const ptype = plane.type;
+    if (ptype === 0) {
+      t1 = F(p1x - plane.dist);
+      t2 = F(p2x - plane.dist);
+      offset = extents.x;
+    } else if (ptype === 1) {
+      t1 = F(p1y - plane.dist);
+      t2 = F(p2y - plane.dist);
+      offset = extents.y;
+    } else if (ptype === 2) {
+      t1 = F(p1z - plane.dist);
+      t2 = F(p2z - plane.dist);
+      offset = extents.z;
+    } else {
+      const n = plane.normal;
+      t1 = F(F(F(F(n.x * p1x) + F(n.y * p1y)) + F(n.z * p1z)) - plane.dist);
+      t2 = F(F(F(F(n.x * p2x) + F(n.y * p2y)) + F(n.z * p2z)) - plane.dist);
+      offset = isPoint
+        ? 0
+        : F(Math.abs(F(extents.x * n.x)) + Math.abs(F(extents.y * n.y)) + Math.abs(F(extents.z * n.z)));
+    }
+
+    // see which sides we need to consider (tail-loop avoids stack frames on single-side descent)
+    if (t1 >= offset && t2 >= offset) {
+      num = children[0];
+      continue;
+    }
+    if (t1 < -offset && t2 < -offset) {
+      num = children[1];
+      continue;
+    }
+
+    // put the crosspoint DIST_EPSILON pixels on the near side
+    let side: 0 | 1;
+    let frac: number;
+    let frac2: number;
+    if (t1 < t2) {
+      const idist = F(1 / F(t1 - t2));
+      side = 1;
+      frac2 = F((F(t1 + offset) + DIST_EPSILON) * idist);
+      frac = F((F(t1 - offset) + DIST_EPSILON) * idist);
+    } else if (t1 > t2) {
+      const idist = F(1 / F(t1 - t2));
+      side = 0;
+      frac2 = F((F(t1 - offset) - DIST_EPSILON) * idist);
+      frac = F((F(t1 + offset) + DIST_EPSILON) * idist);
+    } else {
+      side = 0;
+      frac = 1;
+      frac2 = 0;
+    }
+
+    const dx = F(p2x - p1x);
+    const dy = F(p2y - p1y);
+    const dz = F(p2z - p1z);
+
+    // move up to the node
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    let midf = F(p1f + F(F(p2f - p1f) * frac));
+    recursiveHullCheck(
+      state,
+      children[side],
+      p1f,
+      midf,
+      p1x,
+      p1y,
+      p1z,
+      F(p1x + F(frac * dx)),
+      F(p1y + F(frac * dy)),
+      F(p1z + F(frac * dz)),
+    );
+
+    // go past the node (tail-loop into the far child)
+    if (frac2 < 0) frac2 = 0;
+    if (frac2 > 1) frac2 = 1;
+    midf = F(p1f + F(F(p2f - p1f) * frac2));
+    p1x = F(p1x + F(frac2 * dx));
+    p1y = F(p1y + F(frac2 * dy));
+    p1z = F(p1z + F(frac2 * dz));
+    p1f = midf;
+    num = children[side ^ 1];
   }
-
-  // move up to the node
-  if (frac < 0) frac = 0;
-  if (frac > 1) frac = 1;
-  let midf = F(p1f + F(F(p2f - p1f) * frac));
-  let mid = lerpPointF(p1, p2, frac);
-  recursiveHullCheck(state, children[side], p1f, midf, p1, mid);
-
-  // go past the node
-  if (frac2 < 0) frac2 = 0;
-  if (frac2 > 1) frac2 = 1;
-  midf = F(p1f + F(F(p2f - p1f) * frac2));
-  mid = lerpPointF(p1, p2, frac2);
-  recursiveHullCheck(state, children[side ^ 1], midf, p2f, mid, p2);
 }
 
 /** p1 + frac * (p2 - p1) per axis, in 32-bit floats as cmodel.c does it. */
@@ -730,7 +796,7 @@ export function traceBox(params: CollisionTraceParams): CollisionTraceResult {
     return { ...finalizeTrace(trace, start, end), endpos: { x: start.x, y: start.y, z: start.z } };
   }
 
-  recursiveHullCheck(state, headnode, 0, 1, start, end);
+  recursiveHullCheck(state, headnode, 0, 1, start.x, start.y, start.z, end.x, end.y, end.z);
   return finalizeTrace(trace, start, end);
 }
 
