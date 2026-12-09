@@ -11,13 +11,13 @@ export interface ArchiveEntry {
   readonly length: number;
 }
 
-/** What the file system needs from an archive (a Quake PAK, a ZIP reader, a directory). */
+/** What the file system needs from an archive (a Quake PAK, a ZIP reader, a directory, or an HTTP catalog). */
 export interface Archive {
   readonly name: string;
   /** Total size in bytes, for `getPakInfo`. */
   readonly size: number;
   listEntries(): ArchiveEntry[];
-  readFile(path: string): Uint8Array;
+  readFile(path: string): Uint8Array | Promise<Uint8Array>;
 }
 
 /** Lower-cases, turns backslashes into slashes and drops leading slashes, so lookups ignore case. */
@@ -116,6 +116,12 @@ export class VirtualFileSystem {
       this.mountPak(archive, priority);
   }
 
+  /** Removes every mounted archive and clears the file index. */
+  clear(): void {
+      this.mounts.length = 0;
+      this.files.clear();
+  }
+
   getPaks(): MountedPak[] {
       // Load order: lowest priority (the base game) first.
       return [...this.mounts].sort((a, b) => a.priority - b.priority);
@@ -175,19 +181,20 @@ export class VirtualFileSystem {
       throw new Error(`File not found in VFS: ${path}`);
     }
 
-    const fullData = source.archive.readFile(path);
-
+    let fullData: Uint8Array | null = null;
     let offset = 0;
-    const totalSize = fullData.length;
 
     return new ReadableStream({
-      pull(controller) {
-        if (offset >= totalSize) {
+      async pull(controller) {
+        if (!fullData) {
+          fullData = await source.archive.readFile(path);
+        }
+        if (offset >= fullData.length) {
           controller.close();
           return;
         }
 
-        const end = Math.min(offset + chunkSize, totalSize);
+        const end = Math.min(offset + chunkSize, fullData.length);
         const chunk = fullData.slice(offset, end);
         offset = end;
         controller.enqueue(chunk);

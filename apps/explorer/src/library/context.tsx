@@ -2,6 +2,14 @@ import * as React from 'react';
 import { useLoad, type Load } from 'strata-react';
 import { Library } from './library';
 import { demoSource, fetchDemoPak, type DemoSource, type Progress } from './demo';
+import {
+  applyRemoteManifest,
+  fetchCatalog,
+  fetchGameManifest,
+  isLocalCatalogEnabled,
+  type Catalog,
+  type CatalogGame,
+} from './catalog';
 
 const LibraryContext = React.createContext<Library | null>(null);
 
@@ -38,14 +46,66 @@ export function useDemoProgress(): Progress | null {
 }
 
 /**
- * Fetches and mounts the demo PAK once, so the explorer opens on something to look at: the
- * committed pak.pak, or on the site baseq2/pak0.pak from the original demo archive (see demo.ts).
- * A failure leaves the library empty and says why; opening a PAK by hand still works.
+ * Fetches the optional local full-game catalog.
+ * On public builds / unit tests (`!isLocalCatalogEnabled()`), returns null with zero network calls.
+ * On local builds, uses a finite staleTime and retry so transient server outages recover cleanly.
  */
-export function useDemoPak(source: DemoSource = demoSource()): Load<number> {
-  const { library } = useLibrary();
+export function useCatalog(): Load<Catalog | null> {
+  const localEnabled = isLocalCatalogEnabled();
   return useLoad({
+    queryKey: ['local-catalog', localEnabled ? 'local' : 'off'],
+    staleTime: localEnabled ? 30_000 : Infinity,
+    retry: localEnabled ? 1 : false,
+    queryFn: () => fetchCatalog(),
+    describeError: (e) => (e instanceof Error ? e.message : 'The local game catalog could not be read.'),
+  });
+}
+
+/**
+ * Fetches and mounts the active game:
+ * - When the local full-game catalog is enabled, fetches the requested game's manifest (cached purely
+ *   by game ID) and activates it into `library` whenever `library.activeGame !== targetGame`.
+ * - Otherwise fetches and mounts the demo PAK (the committed pak.pak or the published demo archive).
+ * Passing `enabled = false` skips both fetching and mounting (used by inactive lab shells).
+ */
+export function useDemoPak(
+  source: DemoSource = demoSource(),
+  requestedGame?: string,
+  enabled = true,
+): Load<number> {
+  const { library, version } = useLibrary();
+  const localEnabled = isLocalCatalogEnabled();
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+
+  const targetGame = React.useMemo(() => {
+    if (!enabled || !catalog) return null;
+    if (requestedGame && catalog.games.some((g) => g.id === requestedGame)) return requestedGame;
+    return catalog.games[0]?.id ?? null;
+  }, [enabled, catalog, requestedGame]);
+
+  // 1. Remote manifest query (pure fetch, safe to cache indefinitely).
+  const manifestLoad = useLoad({
+    queryKey: ['remote-manifest', targetGame],
+    enabled: Boolean(enabled && targetGame),
+    staleTime: Infinity,
+    queryFn: () => fetchGameManifest(targetGame!),
+    describeError: (e) => (e instanceof Error ? e.message : 'The game manifest could not be read.'),
+  });
+
+  // 2. Activate the fetched manifest into the shared Library whenever the active game differs.
+  React.useLayoutEffect(() => {
+    if (!enabled || !targetGame || manifestLoad.status !== 'ready') return;
+    if (manifestLoad.data.game !== targetGame) return;
+    if (library.activeGame === targetGame && library.mounted.length > 0) return;
+    applyRemoteManifest(library, manifestLoad.data);
+  }, [enabled, targetGame, manifestLoad, library]);
+
+  // 3. Fallback demo PAK query (used on public builds, unit tests, or if no local catalog exists).
+  const useFallbackDemo = enabled && (!localEnabled || (catalogLoad.status !== 'loading' && !targetGame));
+  const demoLoad = useLoad({
     queryKey: ['demo-pak', source.url],
+    enabled: useFallbackDemo,
     staleTime: Infinity,
     queryFn: async () => {
       if (library.mounted.some((p) => p.name === source.name)) return library.version;
@@ -58,4 +118,28 @@ export function useDemoPak(source: DemoSource = demoSource()): Load<number> {
     },
     describeError: (e) => (e instanceof Error ? e.message : 'The demo PAK could not be read.'),
   });
+
+  if (!enabled) {
+    return { status: 'ready', data: version };
+  }
+  if (localEnabled && catalogLoad.status === 'loading') {
+    return { status: 'loading' };
+  }
+  if (targetGame) {
+    if (manifestLoad.status === 'loading') return { status: 'loading' };
+    if (manifestLoad.status === 'error') return manifestLoad;
+    if (library.activeGame !== targetGame) return { status: 'loading' };
+    return { status: 'ready', data: version };
+  }
+  return demoLoad;
+}
+
+/** Helper to look up a CatalogGame by id, falling back to the first game in the catalog. */
+export function resolveCatalogGame(catalog: Catalog | null, gameId?: string | null): CatalogGame | undefined {
+  if (!catalog || catalog.games.length === 0) return undefined;
+  if (gameId) {
+    const found = catalog.games.find((g) => g.id === gameId);
+    if (found) return found;
+  }
+  return catalog.games[0];
 }

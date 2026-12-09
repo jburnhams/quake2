@@ -169,7 +169,7 @@ export class LocalHost {
   }
 
   /** SV_SpawnServer for a single-player game. */
-  loadMap(name: string): LoadedMap {
+  loadMap(name: string, options?: { spawnpoint?: string }): LoadedMap {
     this.current?.game.shutdown();
     this.current = null;
 
@@ -277,6 +277,7 @@ export class LocalHost {
     this.settling = false;
 
     // Single player: the client connects and begins; spawnWorld puts the player at info_player_start.
+    if (options?.spawnpoint) game.entities.spawnpoint = options.spawnpoint;
     game.spawnWorld();
     // Deathmatch: the local client connects and begins as a deathmatch player.
     if (this.options.deathmatch) game.clientBegin(createLocalPlayerClient());

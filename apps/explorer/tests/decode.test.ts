@@ -46,7 +46,7 @@ describe('decode', () => {
   it('keeps a WAV file\'s bytes to play', async () => {
     const d = await open('sound/berserk/attack.wav');
     if (d.kind !== 'audio') throw new Error(d.kind);
-    expect(d.wav.sampleRate).toBe(11025);
+    expect(d.wav?.sampleRate).toBe(11025);
     expect(d.bytes.byteLength).toBe(9707);
   });
 

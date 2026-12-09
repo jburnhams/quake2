@@ -30,6 +30,7 @@ const KINDS: Record<string, FileKind> = {
   md3: 'md3',
   sp2: 'sprite',
   wav: 'audio',
+  ogg: 'audio',
   cfg: 'text',
   txt: 'text',
   ent: 'text',
@@ -67,7 +68,7 @@ export type Decoded =
   | { kind: 'md2'; model: Md2Model; animations: Md2Animation[] }
   | { kind: 'md3'; model: Md3Model }
   | { kind: 'sprite'; sprite: SpriteModel }
-  | { kind: 'audio'; wav: WavData; bytes: Uint8Array }
+  | { kind: 'audio'; wav?: WavData; mime: 'audio/wav' | 'audio/ogg'; bytes: Uint8Array }
   | { kind: 'text'; text: string }
   | { kind: 'binary'; bytes: Uint8Array };
 
@@ -131,7 +132,10 @@ export async function decode(path: string, buffer: ArrayBuffer, palette: () => P
     case 'sprite':
       return { kind: 'sprite', sprite: parseSprite(buffer) };
     case 'audio':
-      return { kind: 'audio', wav: parseWav(buffer), bytes: new Uint8Array(buffer) };
+      if (ext === 'ogg') {
+        return { kind: 'audio', mime: 'audio/ogg', bytes: new Uint8Array(buffer) };
+      }
+      return { kind: 'audio', wav: parseWav(buffer), mime: 'audio/wav', bytes: new Uint8Array(buffer) };
     case 'text':
       return { kind: 'text', text: new TextDecoder('latin1').decode(buffer) };
     default:
