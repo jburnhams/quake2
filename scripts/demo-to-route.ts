@@ -200,6 +200,30 @@ export interface ResolvedMap {
   pakPath?: string;
 }
 
+/** Infers the Quake II game/mod directory name from a `.pak` path (e.g. `.../xatrix/pak0.pak` -> `xatrix`). */
+function inferGameFromPakPath(pakPath: string): string {
+  const parent = basename(dirname(resolve(pakPath))).toLowerCase();
+  if (/^[a-z0-9_-]+$/.test(parent) && !['paks', 'quake2', 'tmp', 'temp', 'downloads'].includes(parent)) {
+    return parent;
+  }
+  return 'baseq2';
+}
+
+/** Writes a minimal single-entry PAK archive containing `entryName` -> `data` (used for `--map` lockstep verification). */
+function writeSingleEntryPak(outPath: string, entryName: string, data: Uint8Array): void {
+  const headerSize = 12;
+  const dirOffset = headerSize + data.byteLength;
+  const buf = Buffer.alloc(dirOffset + 64);
+  buf.write('PACK', 0, 'ascii');
+  buf.writeInt32LE(dirOffset, 4);
+  buf.writeInt32LE(64, 8);
+  Buffer.from(data.buffer, data.byteOffset, data.byteLength).copy(buf, headerSize);
+  buf.write(entryName.slice(0, 55), dirOffset, 'ascii');
+  buf.writeInt32LE(headerSize, dirOffset + 56);
+  buf.writeInt32LE(data.byteLength, dirOffset + 60);
+  writeFileSync(outPath, buf);
+}
+
 /**
  * Resolves `maps/<map>.bsp` from explicit `--map`, `--pak`, the demo's own `.pak`, or `--gamedir`.
  * Auto-detects `game` when omitted.
@@ -217,7 +241,7 @@ export function resolveMapForDemo(
 
   for (const pakPath of [...(opts.fromPak ? [opts.fromPak] : []), ...opts.paks]) {
     const bytes = readFromPak(pakPath, mapPath);
-    if (bytes) return { game: opts.game ?? 'baseq2', mapBytes: bytes, pakPath };
+    if (bytes) return { game: opts.game ?? inferGameFromPakPath(pakPath), mapBytes: bytes, pakPath };
   }
 
   // Build ordered list of game subdirs to probe inside gamedir
@@ -337,8 +361,11 @@ function main(): void {
 
   let converted = 0;
   let skipped = 0;
+  const usedIds = new Set<string>();
+  const verifyPaks: Record<string, string> = {};
+  const tempVerifyDir = opts.verify ? mkdtempSync(join(tmpdir(), 'q2-demo-routes-')) : null;
   const verifyDir = opts.verify && (opts.dryRun || singleFileOut)
-    ? mkdtempSync(join(tmpdir(), 'q2-demo-routes-'))
+    ? tempVerifyDir!
     : opts.out;
 
   for (const demo of demos) {
@@ -351,6 +378,12 @@ function main(): void {
       );
     } catch (err) {
       console.error(`SKIP  ${demo.source}: failed to parse demo (${err instanceof Error ? err.message : String(err)})`);
+      skipped++;
+      continue;
+    }
+
+    if (parsed.points.length < 2) {
+      console.error(`SKIP  ${demo.source}: demo contains fewer than 2 player frames (${parsed.points.length})`);
       skipped++;
       continue;
     }
@@ -368,7 +401,14 @@ function main(): void {
       continue;
     }
 
-    const id = opts.game ? `${sanitizeId(opts.game)}-${demo.id}` : `${sanitizeId(resolved.game)}-${demo.id}`;
+    const baseId = opts.game ? `${sanitizeId(opts.game)}-${demo.id}` : `${sanitizeId(resolved.game)}-${demo.id}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}-${suffix++}`;
+    }
+    usedIds.add(id);
+
     const route = recordDemoUsercmds({
       id,
       game: resolved.game,
@@ -382,12 +422,22 @@ function main(): void {
 
     const content = formatRouteFile(route, demo.source, opts.god);
     const outPath = singleFileOut ? opts.out : join(opts.out, `${id}.txt`);
+    const routeFileName = `${id}.txt`;
     if (!opts.dryRun) {
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(outPath, content, 'utf8');
     }
-    if (opts.verify && verifyDir !== opts.out) {
-      writeFileSync(join(verifyDir, `${id}.txt`), content, 'utf8');
+    if (opts.verify) {
+      if (verifyDir !== opts.out) {
+        writeFileSync(join(verifyDir, routeFileName), content, 'utf8');
+      }
+      if (resolved.pakPath) {
+        verifyPaks[routeFileName] = resolved.pakPath;
+      } else if (tempVerifyDir) {
+        const synthPak = join(tempVerifyDir, `${id}.pak`);
+        writeSingleEntryPak(synthPak, `maps/${parsed.map}.bsp`, resolved.mapBytes);
+        verifyPaks[routeFileName] = synthPak;
+      }
     }
 
     console.log(
@@ -408,14 +458,19 @@ function main(): void {
         {
           cwd: REPO_ROOT,
           stdio: 'inherit',
-          env: { ...process.env, ORACLE_RETAIL_LOCKSTEP: '1', ROUTES_DIR: verifyDir },
+          env: {
+            ...process.env,
+            ORACLE_RETAIL_LOCKSTEP: '1',
+            ROUTES_DIR: verifyDir,
+            ROUTE_PAKS_JSON: JSON.stringify(verifyPaks),
+          },
         },
       );
       verifyExit = res.status ?? 1;
     }
   }
-  if (verifyDir !== opts.out) {
-    rmSync(verifyDir, { recursive: true, force: true });
+  if (tempVerifyDir) {
+    rmSync(tempVerifyDir, { recursive: true, force: true });
   }
 
   console.log(`\nDone: ${converted} converted, ${skipped} skipped.`);

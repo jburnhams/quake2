@@ -171,6 +171,9 @@ describe('committed demo usercmd routes', () => {
 
 const OFFICIAL_GAMES = new Set(['baseq2', 'rogue', 'xatrix', 'ctf']);
 const RGAME_BIN = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
+const ROUTE_PAKS: Record<string, string> = process.env.ROUTE_PAKS_JSON
+  ? (JSON.parse(process.env.ROUTE_PAKS_JSON) as Record<string, string>)
+  : {};
 
 describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
   'rerelease C++ lockstep on official retail/expansion demo routes',
@@ -179,7 +182,7 @@ describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
       const filePath = join(DEMO_ROUTES_DIR, file);
       const { header, lines } = parseRouteFile(filePath);
       if (!OFFICIAL_GAMES.has(header.game)) continue;
-      const pakPath = retailPakForMap(header.game, header.map);
+      const pakPath = ROUTE_PAKS[file] ?? retailPakForMap(header.game, header.map);
 
       it.skipIf(!pakPath)(
         `lockstep ${file} (${header.game}/${header.map}, ${lines.length} ticks)`,
