@@ -80,7 +80,7 @@ export function finishChangeWeapon(ent: Entity, sys?: EntitySystem) {
 
 /** The rerelease's no_ammo_order: the first owned weapon with a shot's ammo is switched to. */
 const NO_AMMO_ORDER: readonly [WeaponId, AmmoType | null, number][] = [
-    [WeaponId.Disruptor, AmmoType.Rounds, 1],
+    [WeaponId.Disruptor, AmmoType.Disruptor, 1],
     [WeaponId.Railgun, AmmoType.Slugs, 1],
     [WeaponId.PlasmaBeam, AmmoType.Cells, 1],
     [WeaponId.IonRipper, AmmoType.Cells, 1],
