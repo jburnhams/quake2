@@ -24,7 +24,15 @@ import {
   type Renderer,
   type WorldRenderState,
 } from '@quake2ts/engine';
-import { LocalHost } from '@quake2ts/server';
+import {
+  LocalHost,
+  applyStartPose,
+  findRandomValidStart,
+  isValidStartPose,
+  parseStartPose,
+  validateStartPosition,
+  type StartPose,
+} from '@quake2ts/server';
 import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
@@ -135,6 +143,8 @@ export type SessionOptions = {
   files: FileSource;
   map?: string;
   spawnpoint?: string;
+  /** Custom starting pose (`'random'`, `'x,y,z,yaw'`, or a `StartPose`). */
+  start?: 'random' | StartPose | string;
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -212,6 +222,18 @@ export class GameSession {
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
+    if (options.start === 'random') {
+      applyStartPose(host, findRandomValidStart(host));
+    } else if (typeof options.start === 'string') {
+      const parsed = parseStartPose(options.start);
+      if (parsed) {
+        const validOrigin = validateStartPosition(host.map.world, parsed.origin, host.player ?? null);
+        if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: parsed.yaw });
+      }
+    } else if (options.start && isValidStartPose(options.start)) {
+      const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
+      if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
+    }
     return new GameSession(options, gl, renderer, world, host, palette);
   }
 
@@ -341,7 +363,8 @@ export class GameSession {
     this.attackPressed = false;
     const keys = this.pressed.size ? new Set([...this.keys, ...this.pressed]) : this.keys;
     this.pressed.clear();
-    return toUserCommand({ keys, attack, pitch: this.pitch, yaw: this.yaw });
+    const angles = this.host.look(this.pitch, this.yaw);
+    return toUserCommand({ keys, attack, pitch: angles.x, yaw: angles.y });
   }
 
   /** Starts loading any model the game has named since the last frame (CS_MODELS grows as it precaches). */

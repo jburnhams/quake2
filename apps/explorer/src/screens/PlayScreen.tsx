@@ -29,7 +29,7 @@ import {
   Toggle,
   format,
 } from 'strata-react';
-import { Maximize, RotateCcw, VolumeX } from 'lucide-react';
+import { Maximize, RotateCcw, Shuffle, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
@@ -59,6 +59,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const gameParam = searchParams.get('game') ?? '';
   const mapParam = searchParams.get('map') ?? '';
+  const startParam = searchParams.get('start') ?? '';
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
@@ -93,6 +94,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     (nextMap: string) => {
       const next = new URLSearchParams(searchParams);
       next.set('map', nextMap);
+      next.delete('start');
       setSearchParams(next);
     },
     [searchParams, setSearchParams],
@@ -146,6 +148,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
               const next = new URLSearchParams(searchParams);
               next.set('game', nextId);
               next.set('map', defaultMapForGame(nextGame));
+              next.delete('start');
               setSearchParams(next);
             }}
           >
@@ -173,6 +176,24 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             ))}
           </NativeSelect>
         ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => {
+            pendingTransition.current = null;
+            setFinished(null);
+            if (startParam !== 'random') {
+              const next = new URLSearchParams(searchParams);
+              next.set('start', 'random');
+              setSearchParams(next);
+            } else {
+              setRunNonce((n) => n + 1);
+            }
+          }}
+        >
+          <Shuffle className="size-3.5" />
+          Random start
+        </Button>
         <p className="type-body-sm text-muted-foreground">
           The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
@@ -204,10 +225,11 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${runNonce}`}
             embed={embed}
             gameId={activeGame?.id}
             map={mapName}
+            start={startParam || undefined}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
@@ -230,6 +252,7 @@ function Game({
   embed,
   gameId,
   map,
+  start,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -238,6 +261,7 @@ function Game({
   embed: boolean;
   gameId?: string;
   map: string;
+  start?: string;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -262,6 +286,7 @@ function Game({
       files: library.vfs,
       map,
       spawnpoint: pending?.spawnpoint,
+      start: pending ? undefined : start,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,

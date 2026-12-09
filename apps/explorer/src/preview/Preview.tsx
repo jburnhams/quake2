@@ -17,7 +17,8 @@ import {
   type Column,
   type Load,
 } from 'strata-react';
-import { Gamepad2 } from 'lucide-react';
+import { Gamepad2, Shuffle } from 'lucide-react';
+import { MapStartPicker } from './MapStartPicker';
 import { parsePcx, type BspEntity } from '@quake2ts/formats';
 import { useLibrary } from '../library/context';
 import { PALETTE_PATH, decode, hexRows, type Decoded } from './decode';
@@ -215,14 +216,22 @@ function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { 
   const mapName = path.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
   const playParams = new URLSearchParams({ map: mapName });
   if (library.activeGame) playParams.set('game', library.activeGame);
+  const randomPlayParams = new URLSearchParams(playParams);
+  randomPlayParams.set('start', 'random');
   return (
     <div className="grid gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {title ? <p className="type-heading">{title}</p> : <p className="type-heading font-mono">{mapName}</p>}
-        <ButtonLink to={`/play?${playParams.toString()}`} size="sm" variant="default" icon={Gamepad2}>
-          Play {mapName}
-        </ButtonLink>
+        <div className="flex items-center gap-2">
+          <ButtonLink to={`/play?${randomPlayParams.toString()}`} size="sm" variant="ghost" icon={Shuffle}>
+            Random start
+          </ButtonLink>
+          <ButtonLink to={`/play?${playParams.toString()}`} size="sm" variant="default" icon={Gamepad2}>
+            Play {mapName}
+          </ButtonLink>
+        </div>
       </div>
+      <MapStartPicker map={map} mapName={mapName} gameId={library.activeGame ?? undefined} />
       <MetricStrip label="Map size">
         <Metric label="Entities" value={format.integer.format(map.entities.entities.length)} />
         <Metric label="Faces" value={format.integer.format(map.faces.length)} />
