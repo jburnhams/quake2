@@ -418,7 +418,9 @@ function useTargetLight(self: Entity, other: Entity | null, activator: Entity | 
 const steamNextIds = new WeakMap<EntitySystem, number>();
 
 function nextSteamId(sys: EntitySystem): number {
-  const next = ((steamNextIds.get(sys) ?? 0) + 1) % 20000;
+  let prev = steamNextIds.get(sys) ?? 0;
+  if (prev > 20000) prev = 0;
+  const next = prev + 1;
   steamNextIds.set(sys, next);
   return next;
 }
@@ -439,7 +441,9 @@ function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity |
   }
 
   // TempEntity.STEAM wire format: [nextId, count, pos, dir, color, magnitude, duration?]
-  const nextId = self.wait > 0 ? nextSteamId(sys) : -1;
+  // Native use_target_steam always increments nextid before checking wait.
+  const id = nextSteamId(sys);
+  const nextId = self.wait > 0 ? id : -1;
   if (nextId !== -1) {
     sys.multicast(
       self.origin,

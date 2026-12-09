@@ -164,6 +164,7 @@ export const SP_object_repair: SpawnFunction = (ent, context) => {
     sys.scheduleThink(ent, sys.timeSeconds + 1.0);
     ent.health = 100;
     if (!ent.delay) ent.delay = 1.0;
+    sys.linkentity(ent);
 };
 
 // ============================================================================

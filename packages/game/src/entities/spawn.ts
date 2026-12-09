@@ -36,8 +36,8 @@ export type ParsedEntity = Record<string, string>;
 type ParseableKeys = keyof Entity & string;
 type FieldLookupEntry = EntityFieldDescriptor<ParseableKeys>;
 
-const FIELD_LOOKUP: ReadonlyMap<ParseableKeys, FieldLookupEntry> = new Map(
-  ENTITY_FIELD_METADATA.map((field) => [field.name as ParseableKeys, field as FieldLookupEntry]),
+const FIELD_LOOKUP: ReadonlyMap<string, FieldLookupEntry> = new Map(
+  ENTITY_FIELD_METADATA.map((field) => [field.name.toLowerCase(), field as FieldLookupEntry]),
 );
 
 function parseVec3(text: string): Vec3 {
@@ -258,7 +258,7 @@ export function parseEntityLump(text: string): ParsedEntity[] {
 
       // keys with a leading underscore are comments for the map tools, except the rerelease's
       // _color, which ED_ParseEntity keeps as a shadow light's colour
-      if (!keyToken.token.startsWith('_') || keyToken.token === '_color') {
+      if (!keyToken.token.startsWith('_') || keyToken.token.toLowerCase() === '_color') {
         entity[keyToken.token] = valueToken.token;
       }
     }
@@ -346,10 +346,14 @@ export function initBodyQue(entities: EntitySystem): void {
  */
 export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: SpawnOptions): Entity | null {
   const warn = options.onWarning ?? defaultWarn;
-  const classname = dictionary.classname;
+  const normalized: ParsedEntity = {};
+  for (const [key, value] of Object.entries(dictionary)) {
+    normalized[key.toLowerCase()] = value;
+  }
+  const classname = normalized.classname;
   const isWorld = classname === 'worldspawn';
   const entity = isWorld ? options.entities.world : options.entities.spawn();
-  applyEntityKeyValues(entity, dictionary);
+  applyEntityKeyValues(entity, normalized);
 
   // remove things (except the world) from different skill levels or deathmatch
   if (!isWorld) {
@@ -364,9 +368,9 @@ export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: Spa
   entity.gravityVector = { x: 0, y: 0, z: -1 };
 
   const context: SpawnContext = {
-    keyValues: dictionary,
+    keyValues: normalized,
     entities: options.entities,
-    health_multiplier: dictionary.health_multiplier ? Number.parseFloat(dictionary.health_multiplier) : 1.0,
+    health_multiplier: normalized.health_multiplier ? Number.parseFloat(normalized.health_multiplier) : 1.0,
     warn,
     free(target) {
       options.entities.freeImmediate(target);

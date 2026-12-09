@@ -175,14 +175,6 @@ function change_to_roam(self: Entity, context: EntitySystem): void {
 
     self.monsterinfo.current_move = fixbot_move_roamgoal;
 
-    if (self.spawnflags & SPAWNFLAG_FIXBOT_LANDING) {
-        self.spawnflags &= ~SPAWNFLAG_FIXBOT_LANDING;
-        self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
-    }
-    if (self.spawnflags & SPAWNFLAG_FIXBOT_TAKEOFF) {
-        self.spawnflags &= ~SPAWNFLAG_FIXBOT_TAKEOFF;
-        self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
-    }
     if (self.spawnflags & SPAWNFLAG_FIXBOT_FIXIT) {
         self.monsterinfo.current_move = fixbot_move_roamgoal;
         self.spawnflags &= ~SPAWNFLAG_FIXBOT_FIXIT;
@@ -200,7 +192,6 @@ function roam_goal(self: Entity, context: EntitySystem): void {
     ent.owner = self;
     ent.think = (e) => bot_goal_check(e, context);
     ent.nextthink = context.timeSeconds + 0.001;
-    context.linkentity(ent);
 
     let oldlen = 0;
     let whichvec: Vec3 = { x: 0, y: 0, z: 0 };
@@ -225,6 +216,7 @@ function roam_goal(self: Entity, context: EntitySystem): void {
     }
 
     ent.origin = whichvec;
+    context.linkentity(ent);
     self.goalentity = self.enemy = ent;
     self.monsterinfo.current_move = fixbot_move_turn;
 }
@@ -248,9 +240,11 @@ function ai_movetogoal(self: Entity, dist: number, context: EntitySystem): void 
 }
 
 function use_scanner(self: Entity, context: EntitySystem): void {
+    const traceFn = (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, passent: Entity | null, mask: number) =>
+        context.trace(start, mins, maxs, end, passent, mask);
     const candidates = context.findByRadius(self.origin, 1024);
     for (const ent of candidates) {
-        if (ent.health >= 100 && ent.classname === 'object_repair' && visible(self, ent, context.trace)) {
+        if (ent.health >= 100 && ent.classname === 'object_repair' && visible(self, ent, traceFn)) {
             if (self.goalentity && self.goalentity.classname === 'bot_goal') {
                 const oldGoal = self.goalentity;
                 oldGoal.nextthink = context.timeSeconds + 0.1;
@@ -275,6 +269,21 @@ function use_scanner(self: Entity, context: EntitySystem): void {
     if (len < 32) {
         if (self.goalentity.classname === 'object_repair') {
             self.monsterinfo.current_move = fixbot_move_weld_start;
+        } else {
+            const oldGoal = self.goalentity;
+            oldGoal.nextthink = context.timeSeconds + 0.1;
+            oldGoal.think = (e) => context.free(e);
+            self.goalentity = self.enemy = null;
+            self.monsterinfo.current_move = fixbot_move_stand;
+        }
+        return;
+    }
+
+    // bot is stuck: get a new goalentity (m_xatrix_fixbot.cpp:362-383)
+    const moved = lengthVec3(subtractVec3(self.origin, self.old_origin));
+    if (moved === 0) {
+        if (self.goalentity.classname === 'object_repair') {
+            self.monsterinfo.current_move = fixbot_move_stand;
         } else {
             const oldGoal = self.goalentity;
             oldGoal.nextthink = context.timeSeconds + 0.1;
@@ -413,11 +422,17 @@ function fixbot_attack(self: Entity): void {
 }
 
 function weldstate(self: Entity): void {
-    // Logic to loop weld or end it
-    if (self.goalentity && self.goalentity.health > 0) { // repairing object_repair?
-         // decrement health of object?
-         // self.goalentity.health -= 10;
+    if (self.frame === 197) {
+        self.monsterinfo.current_move = fixbot_move_weld;
+    } else if (self.goalentity && self.frame === 204) {
+        if (self.goalentity.health <= 0) {
+            if (self.enemy) self.enemy.owner = null;
+            self.monsterinfo.current_move = fixbot_move_weld_end;
+        } else {
+            self.goalentity.health -= 10;
+        }
     } else {
+        self.goalentity = self.enemy = null;
         self.monsterinfo.current_move = fixbot_move_stand;
     }
 }
@@ -510,8 +525,8 @@ fixbot_move_laserattack = {
 const frames_weld_start: MonsterFrame[] = Array(10).fill({ ai: monster_ai_move, dist: 0 });
 frames_weld_start[9] = { ai: monster_ai_move, dist: 0, think: weldstate };
 fixbot_move_weld_start = {
-    firstframe: 77, // FRAME_weldstart_01
-    lastframe: 86,
+    firstframe: 188, // FRAME_weldstart_01
+    lastframe: 197,
     frames: frames_weld_start,
     endfunc: null
 };
@@ -520,8 +535,8 @@ fixbot_move_weld_start = {
 const frames_weld: MonsterFrame[] = Array(7).fill({ ai: monster_ai_move, dist: 0, think: fixbot_fire_welder });
 frames_weld[6] = { ai: monster_ai_move, dist: 0, think: weldstate };
 fixbot_move_weld = {
-    firstframe: 87, // FRAME_weldmiddle_01
-    lastframe: 93,
+    firstframe: 198, // FRAME_weldmiddle_01
+    lastframe: 204,
     frames: frames_weld,
     endfunc: null
 };
@@ -530,8 +545,8 @@ fixbot_move_weld = {
 const frames_weld_end: MonsterFrame[] = Array(7).fill({ ai: monster_ai_move, dist: -2 });
 frames_weld_end[6] = { ai: monster_ai_move, dist: -2, think: weldstate };
 fixbot_move_weld_end = {
-    firstframe: 94, // FRAME_weldend_01
-    lastframe: 100,
+    firstframe: 205, // FRAME_weldend_01
+    lastframe: 211,
     frames: frames_weld_end,
     endfunc: null
 };

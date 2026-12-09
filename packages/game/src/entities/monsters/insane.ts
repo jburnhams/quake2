@@ -321,11 +321,9 @@ insane_move_walk_normal = {
 insane_move_run_normal = {
     firstframe: FRAME_walk27, lastframe: FRAME_walk39,
     frames: frames_walk_normal.map(f => ({
-        ai: (s, d, c) => {
-            if (f.ai === frames_walk_normal[0].ai) insane_scream(s, c);
-            ai_run(s, d as number, c);
-        },
-        dist: f.dist
+        ai: ai_run,
+        dist: f.dist,
+        think: f.think,
     })),
     endfunc: insane_run
 };
@@ -349,11 +347,9 @@ insane_move_walk_insane = {
 insane_move_run_insane = {
     firstframe: FRAME_walk1, lastframe: FRAME_walk26,
     frames: frames_walk_insane.map(f => ({
-        ai: (s, d, c) => {
-            if (f.ai === frames_walk_insane[0].ai) insane_scream(s, c);
-            ai_run(s, d as number, c);
-        },
-        dist: f.dist
+        ai: ai_run,
+        dist: f.dist,
+        think: f.think,
     })),
     endfunc: insane_run
 };

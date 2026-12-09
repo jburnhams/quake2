@@ -207,3 +207,121 @@ describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
     }
   },
 );
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function generateFuzzTail(lastLine: string, tailTicks: number, rand: () => number): string[] {
+  const parts = lastLine.split(' ').map(Number);
+  let pitch = parts[2] ?? 0;
+  let yaw = parts[3] ?? 0;
+  const fwdChoices = [-300, 0, 300, 400];
+  const sideChoices = [-300, 0, 300];
+  const out: string[] = [];
+
+  let burstLeft = 0;
+  let buttons = 0;
+  let fwd = 0;
+  let side = 0;
+  let up = 0;
+  let dYaw = 0;
+  let dPitch = 0;
+
+  for (let i = 0; i < tailTicks; i++) {
+    if (burstLeft <= 0) {
+      burstLeft = 3 + Math.floor(rand() * 13);
+      const bRoll = rand();
+      buttons = bRoll < 0.30 ? 1 : bRoll < 0.40 ? 2 : 0;
+      fwd = fwdChoices[Math.floor(rand() * fwdChoices.length)]!;
+      side = sideChoices[Math.floor(rand() * sideChoices.length)]!;
+      const uRoll = rand();
+      up = uRoll < 0.15 ? 200 : uRoll < 0.25 ? -200 : 0;
+      dYaw = (rand() - 0.5) * 24;
+      dPitch = (rand() - 0.5) * 8;
+    }
+    burstLeft--;
+    yaw = ((yaw + dYaw + 180) % 360 + 360) % 360 - 180;
+    pitch = Math.max(-60, Math.min(60, pitch + dPitch));
+    out.push(`25 ${buttons} ${pitch.toFixed(2)} ${yaw.toFixed(2)} 0 ${fwd} ${side} ${up}`);
+  }
+  return out;
+}
+
+describe.skipIf(!process.env.ORACLE_DEMO_FUZZ || !existsSync(RGAME_BIN))(
+  'rerelease C++ lockstep demo-prefix + random-input fuzzing',
+  () => {
+    for (const file of committedFiles) {
+      const filePath = join(DEMO_ROUTES_DIR, file);
+      const { header, lines } = parseRouteFile(filePath);
+      if (!OFFICIAL_GAMES.has(header.game)) continue;
+      const pakPath = retailPakForMap(header.game, header.map);
+
+      it.skipIf(!pakPath)(
+        `fuzz ${file} (${header.game}/${header.map})`,
+        () => {
+          const seedEnv = process.env.FUZZ_SEED;
+          const seed =
+            seedEnv === 'random'
+              ? ((Date.now() ^ hashString(file)) >>> 0)
+              : seedEnv
+                ? (Number(seedEnv) ^ hashString(file)) >>> 0
+                : hashString(file);
+          const rand = mulberry32(seed);
+          const maxPrefix = Math.min(350, Math.max(50, lines.length - 1));
+          const prefixTicks = process.env.FUZZ_PREFIX_TICKS
+            ? Number(process.env.FUZZ_PREFIX_TICKS)
+            : 50 + Math.floor(rand() * (maxPrefix - 50 + 1));
+          const tailTicks = Number(process.env.FUZZ_TAIL_TICKS ?? 150);
+          const totalTicks = prefixTicks + tailTicks;
+
+          const prefix = lines.slice(0, prefixTicks);
+          const tail = generateFuzzTail(prefix[prefix.length - 1] ?? '25 0 0 0 0 0 0 0', tailTicks, rand);
+          mkdirSync(BUILD_DIR, { recursive: true });
+          const fuzzRoutePath = join(BUILD_DIR, `fuzz-${file}`);
+          const rawHeader = readFileSync(filePath, 'utf8')
+            .split('\n')
+            .find((l) => l.startsWith('#')) ?? '';
+          writeFileSync(fuzzRoutePath, `${rawHeader}\n${[...prefix, ...tail].join('\n')}\n`, 'utf8');
+
+          const opts = {
+            pakPath,
+            route: fuzzRoutePath,
+            god: header.god,
+            start: header.start,
+            tag: `fuzz-${file.replace(/\.txt$/, '')}`,
+          };
+          const ref = runRerelease(header.map, totalTicks, opts);
+          const ts = runTsGame(header.map, totalTicks, opts);
+          const diffs = compareRuns(ref, ts, { game: true, events: true });
+          if (diffs.length > 0) {
+            const sample = diffs
+              .slice(0, 15)
+              .map((d) => `t=${d.tick} [${d.key}] ${d.row}`)
+              .join('\n');
+            throw new Error(
+              `${file} (seed=${seed} prefix=${prefixTicks} tail=${tailTicks}): ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`,
+            );
+          }
+          expect(diffs).toEqual([]);
+        },
+        120_000,
+      );
+    }
+  },
+);

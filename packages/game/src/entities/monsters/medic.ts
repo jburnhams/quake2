@@ -314,7 +314,7 @@ function medic_setup_reinforcements(self: Entity, str: string, context: EntitySy
 
         const tempEnt = context.spawn();
         tempEnt.classname = classname;
-        tempEnt.monsterinfo.aiflags |= 1 << 21; // AI_DO_NOT_COUNT
+        tempEnt.monsterinfo.aiflags |= AiFlags.DoNotCount;
         // Suppress linking
 
         const spawnContext: SpawnContext = {
@@ -593,6 +593,13 @@ function medic_dead(self: Entity): void {
 function medic_idle(self: Entity, context: EntitySystem): void {
   const isCommander = self.mass > 400;
   context.sound?.(self, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
+
+  if (!self.oldenemy && medic_find_dead(self, context) && self.enemy) {
+    self.oldenemy = null;
+    self.enemy.monsterinfo.healer = self;
+    self.monsterinfo.aiflags |= AiFlags.Medic;
+    medic_run(self);
+  }
 }
 
 // Frame definitions (FRAME_wait1..FRAME_wait90 = 12..101)
@@ -794,7 +801,7 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
     sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsght.wav' : 'medic/medsght1.wav', 1, 1, 0);
   };
   self.monsterinfo.search = (ent) => {
-    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 1, 0);
+    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 2, 0);
   };
 
   medic_stand(self);

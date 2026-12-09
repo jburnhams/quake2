@@ -21,6 +21,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { monster_fire_blaster } from './attack.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { fAngleVectors } from '../../fvec.js';
+import { moveCalc, moveinfo } from '../movers.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -166,7 +167,6 @@ death_move = {
 const SPAWNFLAG_TURRET_BLASTER = 0x0008;
 const SPAWNFLAG_TURRET_WEAPONCHOICE = 0x0008 | 0x0010 | 0x0020 | 0x0040;
 const SPAWNFLAG_TURRET_WALL_UNIT = 0x0080;
-const FL_TEAMMASTER = 1 << 26;
 
 function turret_wall_spawn(turret: Entity, sys: any): void {
     const ent = sys.spawn();
@@ -207,7 +207,7 @@ function turret_wall_spawn(turret: Entity, sys: any): void {
     ent.movetype = MoveType.Push;
     ent.solid = Solid.Not;
     ent.teammaster = turret;
-    turret.flags |= FL_TEAMMASTER;
+    turret.flags |= EntityFlags.TeamMaster;
     turret.teammaster = turret;
     turret.teamchain = ent;
     ent.teamchain = null;
@@ -326,17 +326,79 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
             context.free(self);
             return;
         }
+        const soundMoving = sys.soundIndex('turret/moving.wav');
         self.takedamage = false;
         turret_wall_spawn(self, sys);
         const level = sys.level as { total_monsters?: number } | undefined;
-        if (level && !(self.monsterinfo.aiflags & (1 << 21))) {
+        if (level && !(self.monsterinfo.aiflags & AIFlags.DoNotCount)) {
             level.total_monsters = (level.total_monsters ?? 0) + 1;
         }
-        self.use = (ent) => {
-            ent.use = undefined;
-            ent.takedamage = true;
+
+        const turretWake = (ent: Entity): void => {
+            if (ent.flags & EntityFlags.TeamSlave) {
+                ent.sound = 0;
+                return;
+            }
+            ent.monsterinfo.stand = turret_stand;
+            ent.monsterinfo.walk = turret_run;
+            ent.monsterinfo.run = turret_run;
+            ent.monsterinfo.attack = turret_attack;
+            ent.monsterinfo.sight = (s) => {
+                sys.sound?.(s, 0, 'turret/sight.wav', 1, 1, 0);
+            };
             turret_stand(ent);
+            ent.takedamage = true;
+            ent.movetype = MoveType.None;
+            ent.monsterinfo.aiflags |= AIFlags.DoNotCount;
+            sys.linkentity(ent);
             stationarymonster_start(ent, sys);
+            if (ent.spawnflags & 16) {
+                ent.skin = 1;
+            } else if (ent.spawnflags & 32) {
+                ent.skin = 2;
+            }
+            ent.monsterinfo.aiflags &= ~AIFlags.DoNotCount;
+        };
+
+        self.use = (ent) => {
+            ent.movetype = MoveType.Push;
+            if (!ent.speed) ent.speed = 15;
+            const mi = moveinfo(ent);
+            mi.speed = ent.speed;
+            mi.accel = ent.speed;
+            mi.decel = ent.speed;
+
+            let forward: Vec3 = { x: 0, y: 0, z: 0 };
+            if (ent.angles.x === 270) forward = { x: 0, y: 0, z: 1 };
+            else if (ent.angles.x === 90) forward = { x: 0, y: 0, z: -1 };
+            else if (ent.angles.y === 0) forward = { x: 1, y: 0, z: 0 };
+            else if (ent.angles.y === 90) forward = { x: 0, y: 1, z: 0 };
+            else if (ent.angles.y === 180) forward = { x: -1, y: 0, z: 0 };
+            else if (ent.angles.y === 270) forward = { x: 0, y: -1, z: 0 };
+
+            const endpos: Vec3 = {
+                x: ent.origin.x + forward.x * 32,
+                y: ent.origin.y + forward.y * 32,
+                z: ent.origin.z + forward.z * 32,
+            };
+            moveCalc(ent, endpos, turretWake, sys);
+
+            const base = ent.teamchain;
+            if (base) {
+                base.movetype = MoveType.Push;
+                base.speed = ent.speed;
+                const bmi = moveinfo(base);
+                bmi.speed = base.speed;
+                bmi.accel = base.speed;
+                bmi.decel = base.speed;
+                const baseEnd: Vec3 = {
+                    x: base.origin.x + forward.x * 32,
+                    y: base.origin.y + forward.y * 32,
+                    z: base.origin.z + forward.z * 32,
+                };
+                moveCalc(base, baseEnd, turretWake, sys);
+                base.sound = soundMoving;
+            }
         };
     } else {
         turret_stand(self);

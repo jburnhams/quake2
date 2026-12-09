@@ -50,15 +50,15 @@ function toggleSolid(self: Entity): void {
 }
 
 function triggerPushInactive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
-  if (self.delay > entities.timeSeconds) {
+  if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
     return;
   }
 
   self.touch = touchHandler;
   self.think = (entity) => triggerPushActive(entity, entities, touchHandler);
-  self.delay = entities.timeSeconds + self.wait;
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
+  self.delay = Math.fround(self.nextthink + self.wait);
 }
 
 function triggerEffect(self: Entity, entities: EntitySystem): void {
@@ -85,7 +85,7 @@ function triggerEffect(self: Entity, entities: EntitySystem): void {
 }
 
 function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
-  if (self.delay > entities.timeSeconds) {
+  if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
     triggerEffect(self, entities);
     return;
@@ -93,8 +93,8 @@ function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: T
 
   self.touch = undefined;
   self.think = (entity) => triggerPushInactive(entity, entities, touchHandler);
-  self.delay = entities.timeSeconds + self.wait;
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
+  self.delay = Math.fround(self.nextthink + self.wait);
 }
 
 export function registerTriggerPush(registry: SpawnRegistry): void {
