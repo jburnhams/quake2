@@ -74,7 +74,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       makeCorpus('rand');
     }
     const baseline: Record<string, string[]> = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
-    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt') && (!process.env.FUZZ_ONLY || process.env.FUZZ_ONLY.split(',').includes(f.replace(/\.txt$/, '')))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const found: Record<string, string[]> = {};
     const fresh: string[] = [];
     const gone: string[] = [];
