@@ -107,6 +107,9 @@ function stateDifferences(a: EdictState, b: EdictState, check: (field: string, x
 }
 
 /** Every difference between two runs, at most `limit`, each key once unless firstOnly is false. */
+/** Bit 31 as the port's signed int and the host's unsigned print are the same; higher bits stay. */
+const unsigned32 = (v: number) => (v < 0 ? v + 2 ** 32 : v);
+
 export function compareRuns(c: Run, ts: Run, opts: CompareOptions = {}): Difference[] {
   const limit = opts.limit ?? 30;
   const firstOnly = opts.firstOnly ?? true;
@@ -139,7 +142,8 @@ export function compareRuns(c: Run, ts: Run, opts: CompareOptions = {}): Differe
       for (const d of edictDifferences(a, b)) add(t, `${a.classname}.${d.split(' ')[0]}`, `${num} ${a.classname}: ${d}`);
       check('model indexes', a.model, b.model, JSON.stringify(a.model) === JSON.stringify(b.model));
       check('old_origin', a.old_origin, b.old_origin, near(a.old_origin ?? [], b.old_origin ?? []));
-      for (const k of ['effects', 'renderfx', 'sound', 'event', 'clipmask'] as const) check(k, a[k], b[k], a[k] === b[k]);
+      // effects holds bit 31 (EF_TRACKERTRAIL): the host prints it unsigned, the port holds a signed int
+      for (const k of ['effects', 'renderfx', 'sound', 'event', 'clipmask'] as const) check(k, a[k], b[k], k === 'effects' ? unsigned32(a[k] ?? 0) === unsigned32(b[k] ?? 0) : a[k] === b[k]);
       // alpha and scale are floats: the host prints nine digits, the port holds a double
       for (const k of ['alpha', 'scale'] as const) check(k, a[k], b[k], Math.fround(a[k] ?? 0) === Math.fround(b[k] ?? 0));
       if (a.ps) {

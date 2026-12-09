@@ -609,7 +609,10 @@ export class SceneCheck {
         return Math.max(0, ...Array.from({ length: 12 }, (_, i) => Math.abs(want[i]! - c.e.transform[i]!) - 0.05));
       };
       const crowded = candidates.filter((c) => dist(originOf(c.e), e.origin) <= 2).length > 1;
-      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0);
+      // (client-made explosions in one place: the one at the same fade, which is the same age)
+      const idAlpha = e.flags & d.RF_TRANSLUCENT ? e.alpha : 1;
+      const aged = (c: (typeof candidates)[number]) => (c.e.id === undefined && model.includes('/r_explode') ? 10 * Math.abs(idAlpha - (c.e.alpha ?? 1)) : 0);
+      const score = (c: (typeof candidates)[number]) => dist(originOf(c.e), e.origin) + (c.e.blend.frame1 === e.frame || (c.e.id === undefined && model.includes('/r_explode') && c.e.blend.frame1 < 30 && e.frame < 30 && c.e.blend.frame1 % 15 === e.frame % 15) ? 0 : 1.5) + (crowded ? 4 * turned(c) : 0) + aged(c);
       const p = candidates.sort((a, b) => score(a) - score(b))[0];
       const kind = isWeapon(e) ? 'weapon' : model.endsWith('.sp2') ? 'sprite' : 'model';
       if (!p || (!isWeapon(e) && dist((originOf(p.e)), e.origin) > 2)) {
