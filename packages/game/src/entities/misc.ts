@@ -8,6 +8,7 @@ import { AIFlags } from '../ai/constants.js';
 import { GIB_HEAD, ThrowGibs } from './monsters/support.js';
 import { EntityEffects } from './enums.js';
 import { T_Damage } from '../combat/damage.js';
+import { DamageFlags } from '../combat/damageFlags.js';
 import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
 import { M_walkmove, vectoyaw } from '../ai/m_move.js';
 import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, registerMiscBigViper } from './misc/flyers.js';
@@ -238,8 +239,9 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
       const dest = sys.pickTarget(self.target);
       if (!dest) return;
       sys.imports.unlinkentity?.(other);
-      other.origin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
-      other.old_origin = { ...dest.origin };
+      const destOrigin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
+      other.origin = { ...destOrigin };
+      other.old_origin = { ...destOrigin };
       other.velocity = { x: 0, y: 0, z: 0 };
       other.client.pm_time = 160;
       other.client.pm_flags |= PmFlag.TimeTeleport;
@@ -248,9 +250,16 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
         : EntityEvent.PlayerTeleport;
       if (self.owner) self.owner.event = ev;
       other.event = ev;
-      other.angles = { x: 0, y: 0, z: 0 };
-      if (other.client.ps) other.client.ps.viewangles = { x: 0, y: 0, z: 0 };
-      other.client.v_angle = { x: 0, y: 0, z: 0 };
+      const cmdAngles = other.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
+      other.client.delta_angles = {
+        x: dest.angles.x - cmdAngles.x,
+        y: dest.angles.y - cmdAngles.y,
+        z: dest.angles.z - cmdAngles.z,
+      };
+      const facing = { x: 0, y: dest.angles.y, z: 0 };
+      other.angles = { ...facing };
+      if (other.client.ps) other.client.ps.viewangles = { ...facing };
+      other.client.v_angle = { ...facing };
       sys.linkentity(other);
     };
     sys.linkentity(trig);
@@ -270,10 +279,12 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
           ZERO_VEC3,
           100000,
           0,
-          0,
+          DamageFlags.NO_PROTECTION,
           DamageMod.TELEFRAG,
           sys.timeSeconds,
-          sys.multicast.bind(sys),
+          undefined,
+          undefined,
+          sys,
         );
       });
     };

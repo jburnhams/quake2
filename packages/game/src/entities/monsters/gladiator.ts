@@ -23,10 +23,7 @@ import {
   Solid,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { T_Damage } from '../../combat/damage.js';
-import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs } from '../gibs.js';
-import { rangeTo, RangeCategory, infront } from '../../ai/perception.js';
 import { monster_fire_hit, monster_fire_railgun } from './attack.js';
 import { fire_plasma } from '../xatrix.js';
 import { ItemId } from '../../items/itemlist.js';
@@ -78,13 +75,6 @@ function gladiator_run(self: Entity): void {
   } else {
     self.monsterinfo.current_move = stand_move;
   }
-}
-
-function classifyRange(distance: number): RangeCategory {
-  if (distance <= 80) return RangeCategory.Melee;
-  if (distance <= 500) return RangeCategory.Near;
-  if (distance <= 1000) return RangeCategory.Mid;
-  return RangeCategory.Far;
 }
 
 function gladiator_melee_start(self: Entity): void {

@@ -3,9 +3,9 @@
  *
  * The world spawns first, so its precaches take the first model, sound and image indexes after
  * the map's own models: every entity state the server sends names a model or sound by index, so
- * the order here is the order of the rerelease's. Not ported yet: the status bar layout
- * (G_InitStatusbar, with the HUD stats), sv_gravity from the "gravity" key (the port takes
- * gravity from its options), hub maps, goals, start items and the N64 settings.
+ * the order here is the order of the rerelease's. Applies the map's "gravity" key via
+ * EntitySystem.setGravity. Not ported yet: the status bar layout (G_InitStatusbar, with
+ * the HUD stats), hub maps, goals, start items and the N64 settings.
  */
 import { statusbarLayout } from '../player/statusbar.js';
 import { ConfigStringIndex, DEFAULT_LIGHT_STYLES, MAX_WHEEL_ITEMS } from '@quake2ts/shared';

@@ -1,16 +1,20 @@
 import { describe, it, expect, vi } from 'vitest';
-import { CONTENTS_SOLID, MASK_SHOT, MASK_WATER, TempEntity } from '@quake2ts/shared';
-import { createTestContext, createSpawnRegistry } from '@quake2ts/test-utils';
+import { CONTENTS_SOLID, MASK_SHOT, MASK_WATER, PmFlag, TempEntity } from '@quake2ts/shared';
+import { createTestContext, createSpawnRegistry, createPlayerEntityFactory } from '@quake2ts/test-utils';
 import { applyEntityKeyValues, spawnEntityFromDictionary } from '../../../src/entities/spawn.js';
 import { pierce_trace, type PierceArgs } from '../../../src/combat/lead.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
 import { ItemId } from '../../../src/items/itemlist.js';
+import { EntityFlags } from '../../../src/entities/entity.js';
 import { SP_monster_fixbot } from '../../../src/entities/monsters/fixbot.js';
 import { SP_monster_gladiator } from '../../../src/entities/monsters/gladiator.js';
 import { SP_monster_turret } from '../../../src/entities/monsters/turret.js';
-import { SP_object_repair } from '../../../src/entities/misc.js';
+import { SP_object_repair, registerMiscSpawns } from '../../../src/entities/misc.js';
+import { registerMiscStroggShip } from '../../../src/entities/misc/flyers.js';
+import { SP_worldspawn } from '../../../src/entities/worldspawn.js';
+import { EntitySystem } from '../../../src/entities/system.js';
 
 describe('expansion parity regressions', () => {
   describe('case-insensitive entity key parsing', () => {
@@ -243,6 +247,97 @@ describe('expansion parity regressions', () => {
       const glad = ctx.entities.spawn();
       SP_monster_gladiator(glad, ctx);
       expect(glad.viewheight).toBe(34);
+    });
+  });
+
+  describe('misc_teleporter, misc_nuke, misc_transport, and worldspawn gravity', () => {
+    it('misc_teleporter touch teleports player to dest origin+10 and copies dest yaw', () => {
+      const ctx = createTestContext();
+      const registry = createSpawnRegistry();
+      registerMiscSpawns(registry);
+
+      const dest = spawnEntityFromDictionary(
+        { classname: 'misc_teleporter_dest', targetname: 't1', origin: '200 300 40', angle: '180' },
+        { registry, entities: ctx.entities, health_multiplier: 1 },
+      )!;
+      const pad = spawnEntityFromDictionary(
+        { classname: 'misc_teleporter', target: 't1', origin: '0 0 0' },
+        { registry, entities: ctx.entities, health_multiplier: 1 },
+      )!;
+      expect(pad).toBeDefined();
+      expect(dest).toBeDefined();
+
+      // Find the spawned trigger owned by the pad
+      let trig: any = null;
+      ctx.entities.forEachEntity((e) => {
+        if (e.owner === pad && e.touch) trig = e;
+      });
+      expect(trig).not.toBeNull();
+
+      const player = createPlayerEntityFactory();
+      player.client!.cmd_angles = { x: 0, y: 30, z: 0 };
+      trig.touch(trig, player);
+
+      expect(player.origin).toEqual({ x: 200, y: 300, z: 50 });
+      expect(player.old_origin).toEqual({ x: 200, y: 300, z: 50 });
+      expect(player.angles.y).toBe(180);
+      expect(player.client!.v_angle.y).toBe(180);
+      expect(player.client!.delta_angles.y).toBe(150);
+      expect(player.client!.pm_time).toBe(160);
+      expect(player.client!.pm_flags & PmFlag.TimeTeleport).toBeTruthy();
+    });
+
+    it('misc_nuke telefrags damageable entities even with godmode (NO_PROTECTION)', () => {
+      const ctx = createTestContext();
+      const registry = createSpawnRegistry();
+      registerMiscSpawns(registry);
+
+      const nuke = spawnEntityFromDictionary(
+        { classname: 'misc_nuke', targetname: 'boom' },
+        { registry, entities: ctx.entities, health_multiplier: 1 },
+      )!;
+      const victim = ctx.entities.spawn();
+      victim.takedamage = true;
+      victim.health = 100;
+      victim.flags |= EntityFlags.GodMode;
+
+      nuke.use!(nuke, null, null);
+      expect(victim.health).toBeLessThanOrEqual(0);
+    });
+
+    it('misc_transport spawns with ship model and SPAWNFLAG_TRAIN_START_ON', () => {
+      const ctx = createTestContext();
+      const registry = createSpawnRegistry();
+      registerMiscStroggShip(registry);
+
+      const transport = spawnEntityFromDictionary(
+        { classname: 'misc_transport', target: 'p1', origin: '10 20 30' },
+        { registry, entities: ctx.entities, health_multiplier: 1 },
+      )!;
+      expect(transport).toBeDefined();
+      expect(transport.spawnflags & 1).toBe(1);
+      expect(transport.think).toBeDefined();
+    });
+
+    it('worldspawn gravity key updates levelGravity and round-trips through snapshot/restore', () => {
+      const ctx = createTestContext();
+      const sys = new EntitySystem(
+        ctx.entities.engine,
+        ctx.entities.imports,
+        { x: 0, y: 0, z: -800 },
+        64,
+      );
+      SP_worldspawn(sys.world, { ...ctx, entities: sys, keyValues: { gravity: '400' } });
+      expect(sys.levelGravity).toBe(400);
+
+      const snap = sys.createSnapshot();
+      expect(snap.levelGravity).toBe(400);
+
+      sys.setGravity(800);
+      expect(sys.levelGravity).toBe(800);
+
+      sys.restore(snap);
+      expect(sys.levelGravity).toBe(400);
     });
   });
 });
