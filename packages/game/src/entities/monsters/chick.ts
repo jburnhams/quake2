@@ -479,6 +479,14 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 }
 
+export function SP_monster_chick_heat(self: Entity, context: SpawnContext): void {
+  SP_monster_chick(self, context);
+  self.classname = 'monster_chick_heat';
+  self.skin = 2;
+  context.entities.soundIndex('weapons/railgr1a.wav');
+}
+
 export function registerChickSpawns(registry: SpawnRegistry): void {
   registry.register('monster_chick', SP_monster_chick);
+  registry.register('monster_chick_heat', SP_monster_chick_heat);
 }

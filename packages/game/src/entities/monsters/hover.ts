@@ -21,6 +21,7 @@ import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
 import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
+import { ItemId } from '../../items/itemlist.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -76,15 +77,16 @@ function hover_attack(self: Entity): void {
 function hover_fire(self: Entity, context: any): void {
     if (!self.enemy) return;
 
-    // Fire blaster
+    // Fire blaster (Daedalus fires blaster2)
     const start: Vec3 = {
         x: self.origin.x,
         y: self.origin.y,
         z: self.origin.z + self.viewheight,
     };
     const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
+    const mod = self.mass >= 225 ? DamageMod.BLASTER2 : DamageMod.BLASTER;
 
-    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, DamageMod.BLASTER);
+    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, mod);
 }
 
 function hover_pain(self: Entity): void {
@@ -182,26 +184,53 @@ death_move = {
 
 
 export function SP_monster_hover(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_hover';
+  const isDaedalus = self.classname === 'monster_daedalus';
+  self.classname = isDaedalus ? 'monster_daedalus' : 'monster_hover';
   self.model = 'models/monsters/hover/tris.md2';
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 24 };
+  self.mins = { x: -24, y: -24, z: -24 };
+  self.maxs = { x: 24, y: 24, z: 32 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 240 * context.health_multiplier;
+  self.health = (isDaedalus ? 450 : 240) * context.health_multiplier;
   self.max_health = self.health;
-  self.mass = 200;
+  self.mass = isDaedalus ? 225 : 150;
+  self.yaw_speed = isDaedalus ? 23 : 18;
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
   self.viewheight = 18;
 
+  if (isDaedalus) {
+    if (!('power_armor_type' in context.keyValues)) {
+      self.monsterinfo.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
+    }
+    if (!('power_armor_power' in context.keyValues)) {
+      self.monsterinfo.power_armor_power = 100;
+    }
+    self.sound = context.entities.soundIndex('daedalus/daedidle1.wav');
+    context.entities.soundIndex('daedalus/daedpain1.wav');
+    context.entities.soundIndex('daedalus/daedpain2.wav');
+    context.entities.soundIndex('daedalus/daeddeth1.wav');
+    context.entities.soundIndex('daedalus/daeddeth2.wav');
+    context.entities.soundIndex('daedalus/daedsght1.wav');
+    context.entities.soundIndex('daedalus/daedsrch1.wav');
+    context.entities.soundIndex('daedalus/daedsrch2.wav');
+    context.entities.soundIndex('tank/tnkatck3.wav');
+  } else {
+    self.sound = context.entities.soundIndex('hover/hovidle1.wav');
+  }
+
   self.pain = (self, other, kick, damage) => {
     if (self.health < (self.max_health / 2)) {
+      self.skin |= 1;
       self.monsterinfo.current_move = pain_move;
+    } else {
+      self.skin &= ~1;
     }
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    self.effects = 0;
+    self.monsterinfo.power_armor_type = ItemId.IT_NULL;
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
@@ -221,9 +250,14 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
 
   flymonster_start(self, context.entities);
 
+  if (isDaedalus) {
+    self.skin = 2;
+  }
+
   hover_stand(self);
 }
 
 export function registerHoverSpawns(registry: SpawnRegistry): void {
   registry.register('monster_hover', SP_monster_hover);
+  registry.register('monster_daedalus', SP_monster_hover);
 }
