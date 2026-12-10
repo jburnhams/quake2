@@ -8,11 +8,13 @@
  *
  * Set WRITE_DEMO_ROUTES=1 locally to regenerate `oracle/tests/demo-routes/*.txt` from the demos.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { findRandomValidStart, formatStartPose, LocalHost } from '@quake2ts/server';
+import { deserializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { BUILD_DIR, FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { demoPointsFromBuffer, discoverRetailDemos, readRetailMapBytes, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
@@ -67,8 +69,46 @@ function retailPakForMap(game: string, map: string): string | undefined {
   return undefined;
 }
 
-function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: string[] } {
-  const raw = readFileSync(filePath, 'utf8').split(/\r?\n/);
+function replayToRouteLines(session: ReplaySession): string[] {
+  return session.frames.map((f) => {
+    const c = f.cmd;
+    const base = [
+      c.msec,
+      c.buttons,
+      c.angles.x,
+      c.angles.y,
+      c.angles.z,
+      c.forwardmove,
+      c.sidemove,
+      c.upmove,
+    ].join(' ');
+    return f.commands && f.commands.length > 0 ? `${base} | ${f.commands.join(' | ')}` : base;
+  });
+}
+
+function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: string[]; isQ2Rep: boolean } {
+  const text = readFileSync(filePath, 'utf8');
+  if (filePath.endsWith('.q2rep.json') || filePath.endsWith('.q2rep')) {
+    const session = deserializeReplay(text);
+    const s = session.metadata.start;
+    const start = s ? `${s.origin.x},${s.origin.y},${s.origin.z},${s.yaw}` : '0,0,0,0';
+    return {
+      header: {
+        map: session.metadata.map,
+        game: session.metadata.game ?? 'baseq2',
+        seed: session.metadata.seed ?? 1,
+        start,
+        god: session.metadata.god ?? true,
+        hunt: false,
+        nomonsters: false,
+        source: session.metadata.source,
+        protocol: session.dm2?.protocol,
+      },
+      lines: replayToRouteLines(session),
+      isQ2Rep: true,
+    };
+  }
+  const raw = text.split(/\r?\n/);
   let header: DemoRouteHeader | null = null;
   const lines: string[] = [];
   for (const line of raw) {
@@ -82,7 +122,7 @@ function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: str
     lines.push(trimmed);
   }
   if (!header) throw new Error(`Missing # fuzz header in ${filePath}`);
-  return { header, lines };
+  return { header, lines, isQ2Rep: false };
 }
 
 const MAX_TICKS = Number(process.env.DEMO_ROUTE_TICKS ?? 600);
@@ -132,19 +172,22 @@ describe.skipIf(!process.env.WRITE_DEMO_ROUTES)('generate committed demo usercmd
 
 const committedFiles = existsSync(DEMO_ROUTES_DIR)
   ? readdirSync(DEMO_ROUTES_DIR)
-      .filter((f) => f.endsWith('.txt'))
+      .filter((f) => f.endsWith('.q2rep.json') || f.endsWith('.txt'))
       .sort()
   : [];
 
 describe('committed demo usercmd routes', () => {
-  it('all committed demo routes have valid # fuzz headers and 25 ms usercmd lines', () => {
+  it('all committed demo routes have valid headers and 25 ms usercmd lines', () => {
     expect(committedFiles.length).toBeGreaterThan(0);
     for (const file of committedFiles) {
       const { header, lines } = parseRouteFile(join(DEMO_ROUTES_DIR, file));
       expect(header.map, file).toBeTruthy();
       expect(header.game, file).toBeTruthy();
       expect(lines.length, file).toBeGreaterThan(100);
-      expect(lines.every((l) => l.split(' ').length === 8 && l.startsWith('25 ')), file).toBe(true);
+      expect(
+        lines.every((l) => l.split('|')[0]!.trim().split(/\s+/).length === 8 && l.startsWith('25 ')),
+        file,
+      ).toBe(true);
     }
   });
 
@@ -186,7 +229,7 @@ describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
   () => {
     for (const file of committedFiles) {
       const filePath = join(DEMO_ROUTES_DIR, file);
-      const { header, lines } = parseRouteFile(filePath);
+      const { header, lines, isQ2Rep } = parseRouteFile(filePath);
       if (!OFFICIAL_GAMES.has(header.game)) continue;
       const pakPath = ROUTE_PAKS[file] ?? retailPakForMap(header.game, header.map);
 
@@ -194,24 +237,35 @@ describe.skipIf(!process.env.ORACLE_RETAIL_LOCKSTEP || !existsSync(RGAME_BIN))(
         `lockstep ${file} (${header.game}/${header.map}, ${lines.length} ticks)`,
         () => {
           const ticks = Number(process.env.LOCKSTEP_TICKS ?? lines.length);
-          const opts = {
-            pakPath,
-            route: filePath,
-            god: header.god,
-            start: header.start,
-            tag: `retail-${file.replace(/\.txt$/, '')}`,
-          };
-          const ref = runRerelease(header.map, ticks, opts);
-          const ts = runTsGame(header.map, ticks, opts);
-          const diffs = compareRuns(ref, ts, { game: true, events: true });
-          if (diffs.length > 0) {
-            const sample = diffs
-              .slice(0, 15)
-              .map((d) => `t=${d.tick} [${d.key}] ${d.row}`)
-              .join('\n');
-            throw new Error(`${file}: ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`);
+          let routeArg = filePath;
+          let tempDir: string | null = null;
+          if (isQ2Rep) {
+            tempDir = mkdtempSync(join(tmpdir(), 'q2rep-lockstep-'));
+            routeArg = join(tempDir, `${file.replace(/\.q2rep\.json$/, '')}.txt`);
+            writeFileSync(routeArg, `# fuzz ${JSON.stringify(header)}\n${lines.join('\n')}\n`, 'utf8');
           }
-          expect(diffs).toEqual([]);
+          try {
+            const opts = {
+              pakPath,
+              route: routeArg,
+              god: header.god,
+              start: header.start,
+              tag: `retail-${file.replace(/\.(q2rep\.json|txt)$/, '')}`,
+            };
+            const ref = runRerelease(header.map, ticks, opts);
+            const ts = runTsGame(header.map, ticks, opts);
+            const diffs = compareRuns(ref, ts, { game: true, events: true });
+            if (diffs.length > 0) {
+              const sample = diffs
+                .slice(0, 15)
+                .map((d) => `t=${d.tick} [${d.key}] ${d.row}`)
+                .join('\n');
+              throw new Error(`${file}: ${diffs.length} lockstep diff(s) (first at tick ${diffs[0]!.tick}):\n${sample}`);
+            }
+            expect(diffs).toEqual([]);
+          } finally {
+            if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+          }
         },
         120_000,
       );

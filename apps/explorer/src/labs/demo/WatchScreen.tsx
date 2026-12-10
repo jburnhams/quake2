@@ -105,8 +105,14 @@ function useWatched(path: string, gameId?: string, uploaded?: UploadedDemo | nul
         buf = await library.read(path);
       }
       const demo = readDemo(buf);
-      if (!library.vfs.hasFile(demo.mapName)) throw new Error(`it was recorded on ${demo.mapName}, which no open PAK has`);
-      const map = parseBsp(await library.read(demo.mapName));
+      const fallbackMap = uploaded?.replay ? `maps/${uploaded.replay.metadata.map}.bsp` : undefined;
+      const mapPath = library.vfs.hasFile(demo.mapName)
+        ? demo.mapName
+        : fallbackMap && library.vfs.hasFile(fallbackMap)
+          ? fallbackMap
+          : null;
+      if (!mapPath) throw new Error(`it was recorded on ${demo.mapName}, which no open PAK has`);
+      const map = parseBsp(await library.read(mapPath));
       return { demo, map, world: worldFromMap(map) };
     },
     describeError: (e) => `${uploaded ? uploaded.label : path} cannot be played: ${e instanceof Error ? e.message : String(e)}.`,
