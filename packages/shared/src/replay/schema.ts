@@ -28,6 +28,8 @@ export interface ReplayInitialState {
     armor?: number;
     weaponCmd?: string;
     movedBrushes?: ReplayMovedBrush[];
+    /** Spawn origins of monsters already killed/cleared before tick 0 in mid-level `.dm2` recordings. */
+    removedMonsters?: Array<{ x: number; y: number; z: number }>;
 }
 
 export interface ReplayFrame {

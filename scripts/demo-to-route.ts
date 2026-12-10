@@ -492,6 +492,7 @@ function main(): void {
           god: opts.god,
           clFps: opts.clFps,
           initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
+          demo: opts.format === 'q2rep' ? parsed.demo : undefined,
         });
       } catch (err) {
         console.error(`SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`);

@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "jug2",
     "game": "jugfull",
-    "date": "2026-12-10T08:53:51.181Z",
+    "date": "2026-12-10T09:47:41.470Z",
     "seed": 5489,
     "skill": 1,
     "deathmatch": false,
@@ -32,6 +32,18 @@
             "y": -1424,
             "z": 336
           }
+        }
+      ],
+      "removedMonsters": [
+        {
+          "x": -341,
+          "y": -265,
+          "z": 352
+        },
+        {
+          "x": -80,
+          "y": -321,
+          "z": 352
         }
       ]
     }
@@ -9110,7 +9122,7 @@
           "y": -50.256256103515625,
           "z": 0
         },
-        "forwardmove": 183,
+        "forwardmove": 184,
         "sidemove": -355,
         "upmove": 0,
         "impulse": 0,
@@ -9205,8 +9217,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 185,
-        "sidemove": -355,
+        "forwardmove": 186,
+        "sidemove": -354,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9224,7 +9236,7 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 187,
+        "forwardmove": 188,
         "sidemove": -353,
         "upmove": 0,
         "impulse": 0,
@@ -9300,7 +9312,7 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 195,
+        "forwardmove": 196,
         "sidemove": -349,
         "upmove": 0,
         "impulse": 0,
@@ -9319,8 +9331,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 196,
-        "sidemove": -349,
+        "forwardmove": 197,
+        "sidemove": -348,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9338,8 +9350,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 197,
-        "sidemove": -348,
+        "forwardmove": 198,
+        "sidemove": -347,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9357,7 +9369,7 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 198,
+        "forwardmove": 200,
         "sidemove": -347,
         "upmove": 0,
         "impulse": 0,
@@ -9376,8 +9388,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 200,
-        "sidemove": -347,
+        "forwardmove": 201,
+        "sidemove": -346,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9395,8 +9407,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 200,
-        "sidemove": -346,
+        "forwardmove": 202,
+        "sidemove": -345,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9414,8 +9426,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 201,
-        "sidemove": -346,
+        "forwardmove": 203,
+        "sidemove": -345,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9433,8 +9445,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 202,
-        "sidemove": -345,
+        "forwardmove": 204,
+        "sidemove": -344,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9452,8 +9464,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 202,
-        "sidemove": -345,
+        "forwardmove": 204,
+        "sidemove": -344,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9471,8 +9483,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 202,
-        "sidemove": -345,
+        "forwardmove": 204,
+        "sidemove": -344,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9490,8 +9502,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 203,
-        "sidemove": -345,
+        "forwardmove": 204,
+        "sidemove": -344,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,
@@ -9509,8 +9521,8 @@
           "y": -53.0289306640625,
           "z": 0
         },
-        "forwardmove": 203,
-        "sidemove": -345,
+        "forwardmove": 204,
+        "sidemove": -344,
         "upmove": 0,
         "impulse": 0,
         "lightlevel": 0,

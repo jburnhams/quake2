@@ -394,6 +394,7 @@ function main(): void {
           god: !noGod,
           clFps,
           initialState: parsed.initialState,
+          demo: parsed.demo,
         });
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);
         const replay = deserializeReplay(q2repJson);

@@ -67,4 +67,23 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       });
     }
   }
+
+  if (state.removedMonsters && state.removedMonsters.length > 0 && host.map) {
+    for (const pos of state.removedMonsters) {
+      let best: { ent: Parameters<Parameters<typeof host.map.game.entities.forEachEntity>[0]>[0]; dist: number } | null = null;
+      host.map.game.entities.forEachEntity((ent) => {
+        if (!ent.inUse || !ent.classname?.startsWith('monster_')) return;
+        const d = Math.hypot(ent.origin.x - pos.x, ent.origin.y - pos.y, ent.origin.z - pos.z);
+        if (d <= 64 && (!best || d < best.dist)) {
+          best = { ent, dist: d };
+        }
+      });
+      if (best) {
+        const target = (best as { ent: { inUse: boolean; solid: number } }).ent;
+        host.map.world.unlink(target as never);
+        target.solid = 0;
+        target.inUse = false;
+      }
+    }
+  }
 }
