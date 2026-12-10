@@ -33,7 +33,14 @@ import {
   validateStartPosition,
   type StartPose,
 } from '@quake2ts/server';
-import { MAX_LIGHTSTYLES, type WeaponId } from '@quake2ts/shared';
+import {
+  MAX_LIGHTSTYLES,
+  addReplayFrame,
+  createReplaySession,
+  hashBytesHex,
+  type ReplaySession,
+  type WeaponId,
+} from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
@@ -119,6 +126,17 @@ export type FrameInspection = {
 
 export type PlayerStatus = { health: number; dead: boolean; map: string };
 
+export type ReplayStatus = {
+  active: boolean;
+  frame: number;
+  totalFrames: number;
+  paused: boolean;
+  speed: number;
+  hashMismatch: boolean;
+  recording: boolean;
+  recordedFrames: number;
+};
+
 /** Persistent player state carried across a `gamemap` campaign level transition. */
 export type PlayerCarryState = {
   health: number;
@@ -143,14 +161,18 @@ export type SessionOptions = {
   canvas: HTMLCanvasElement;
   files: FileSource;
   map?: string;
+  gameId?: string;
   spawnpoint?: string;
   /** Custom starting pose (`'random'`, `'x,y,z,yaw'`, or a `StartPose`). */
   start?: 'random' | StartPose | string;
   /** Demo playhead state to adopt when clicking "Play from here" in the demo viewer. */
   takeover?: DemoTakeoverState;
+  /** Deterministic `.q2rep` usercmd replay to play through the live server (supports seamless `takeOver()`). */
+  replay?: ReplaySession;
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
+  onReplayStatus?: (status: ReplayStatus) => void;
   /** Called on `gamemap` or `endgame`. Return `false` to reject a transition and keep the loop running. */
   onChangeLevel?: (transition: LevelTransition) => boolean | void;
 };
@@ -190,6 +212,17 @@ export class GameSession {
   private readonly lightStyles: (string | null | undefined)[] = [];
   /** The game's sound, or null where the browser has no Web Audio. */
   private readonly audio: GameAudio | null;
+  private readonly mapHash: string;
+  private replay: ReplaySession | null = null;
+  private replayActive = false;
+  private replayIndex = 0;
+  private replayPaused = false;
+  private replaySpeed = 1;
+  private replayHashMismatch = false;
+  private recordingSession: ReplaySession | null = null;
+  private recordStartTime = 0;
+  private pendingCommands: string[] = [];
+  private lastReplayStatusKey = '';
 
   private constructor(
     private readonly options: SessionOptions,
@@ -199,7 +232,9 @@ export class GameSession {
     private readonly host: LocalHost,
     /** The game's palette (pics/colormap.pcx): the effects' particles are indices into it. */
     private readonly palette: Uint8Array,
+    mapHash: string,
   ) {
+    this.mapHash = mapHash;
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
     this.audio = GameAudio.create(options.files, host);
@@ -207,14 +242,23 @@ export class GameSession {
     const start = host.player?.angles;
     this.pitch = options.takeover?.angles.x ?? 0;
     this.yaw = start?.y ?? 0;
+    if (options.replay) {
+      this.replay = options.replay;
+      this.replayActive = options.replay.frames.length > 0;
+      this.replayIndex = 0;
+      this.replayHashMismatch = Boolean(
+        options.replay.metadata.mapHash && options.replay.metadata.mapHash !== mapHash,
+      );
+    }
   }
 
   /** Loads the map, prepares and uploads its world, and spawns the player. Throws an Error saying what failed. */
   static async start(options: SessionOptions): Promise<GameSession> {
-    const map = options.map ?? 'demo1';
+    const map = options.replay?.metadata.map ?? options.map ?? 'demo1';
     const gl = options.canvas.getContext('webgl2', { antialias: true });
     if (!gl) throw new Error('This browser has no WebGL 2, which the game is drawn with.');
     const bspBytes = await options.files.readFile(`maps/${map}.bsp`);
+    const mapHash = hashBytesHex(bspBytes);
     const bsp = parseBsp(toArrayBuffer(bspBytes));
     const prepared = await prepareWorld(bsp, options.files);
     const palette = await loadPalette(options.files);
@@ -223,10 +267,22 @@ export class GameSession {
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
+      skill: options.replay?.metadata.skill,
+      deathmatch: options.replay?.metadata.deathmatch,
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
+    if (options.replay?.metadata.seed !== undefined) {
+      host.map.game.random.seed(options.replay.metadata.seed);
+    }
     if (options.carry) applyCarryState(host, options.carry);
-    if (options.takeover) {
+    if (options.replay) {
+      if (options.replay.metadata.start) {
+        applyStartPose(host, options.replay.metadata.start);
+      }
+      if (options.replay.metadata.god && host.player) {
+        host.player.flags |= 0x00000010;
+      }
+    } else if (options.takeover) {
       applyDemoTakeover(host, options.takeover);
     } else if (options.start === 'random') {
       applyStartPose(host, findRandomValidStart(host));
@@ -240,7 +296,7 @@ export class GameSession {
       const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
       if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
     }
-    return new GameSession(options, gl, renderer, world, host, palette);
+    return new GameSession(options, gl, renderer, world, host, palette, mapHash);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -290,12 +346,44 @@ export class GameSession {
     const tick = (now: number) => {
       if (stopped) return;
       if (!this.last) this.last = now;
-      this.owed = Math.min(this.owed + (now - this.last), FRAME_MS * MAX_CATCH_UP_FRAMES);
+      const dt = now - this.last;
+      const speed = this.replayActive ? (this.replayPaused ? 0 : this.replaySpeed) : 1;
+      this.owed = Math.min(this.owed + dt * speed, FRAME_MS * MAX_CATCH_UP_FRAMES * Math.max(1, speed));
       this.last = now;
       const cpuStart = performance.now();
       while (this.owed >= FRAME_MS) {
         this.owed -= FRAME_MS;
-        this.host.frame(this.command());
+        if (this.replayActive && this.replay) {
+          const rf = this.replay.frames[this.replayIndex];
+          if (!rf) {
+            this.replayActive = false;
+            this.syncAnglesFromPlayer();
+            this.reportReplayStatus();
+            break;
+          }
+          if (rf.commands) {
+            for (const c of rf.commands) {
+              try { this.host.command(c); } catch { /* ignore unknown replay cmd */ }
+            }
+          }
+          this.host.frame(rf.cmd);
+          this.replayIndex++;
+          this.syncAnglesFromPlayer();
+        } else {
+          const cmd = this.command();
+          const cmds = this.pendingCommands.length > 0 ? this.pendingCommands.splice(0) : undefined;
+          this.host.frame(cmd);
+          if (this.recordingSession) {
+            const frameIdx = this.recordingSession.frames.length;
+            addReplayFrame(
+              this.recordingSession,
+              { ...cmd, msec: FRAME_MS, sequence: frameIdx, lightlevel: 0, impulse: 0 },
+              frameIdx,
+              this.recordStartTime,
+              cmds,
+            );
+          }
+        }
         const transition = this.takeNextLevel();
         if (transition) {
           const accepted = this.options.onChangeLevel?.(transition);
@@ -308,6 +396,7 @@ export class GameSession {
       }
       this.draw();
       this.report();
+      this.reportReplayStatus();
       this.timings.frame(now, performance.now() - cpuStart);
       if (!stopped) this.raf = requestAnimationFrame(tick);
     };
@@ -329,10 +418,92 @@ export class GameSession {
     this.pitch = 0;
   }
 
+  /**
+   * Seamlessly hands control of the live server+client from replay playback to the player
+   * at the exact current tick — zero reload, full entity/AI/door/RNG state preserved.
+   */
+  takeOver(): void {
+    if (!this.replayActive) return;
+    if (this.replay?.metadata.god && this.host.player) {
+      this.host.player.flags &= ~0x00000010;
+    }
+    this.replayActive = false;
+    this.replayPaused = false;
+    this.replaySpeed = 1;
+    this.syncAnglesFromPlayer();
+    this.reportReplayStatus();
+  }
+
+  setReplayPaused(paused: boolean): void {
+    this.replayPaused = paused;
+    this.reportReplayStatus();
+  }
+
+  setReplaySpeed(speed: number): void {
+    this.replaySpeed = Math.max(0.25, Math.min(8, speed));
+    this.reportReplayStatus();
+  }
+
+  startRecording(): void {
+    const player = this.host.player;
+    this.recordStartTime = Date.now();
+    this.pendingCommands.length = 0;
+    this.recordingSession = createReplaySession(this.options.map ?? 'demo1', 1, {
+      game: this.options.gameId ?? 'baseq2',
+      mapHash: this.mapHash,
+      skill: 1,
+      deathmatch: false,
+      source: 'recorded',
+      ...(player
+        ? { start: { origin: { ...player.origin }, yaw: this.yaw } }
+        : {}),
+    });
+    this.reportReplayStatus();
+  }
+
+  stopRecording(): ReplaySession | null {
+    const out = this.recordingSession;
+    this.recordingSession = null;
+    this.pendingCommands.length = 0;
+    this.reportReplayStatus();
+    return out;
+  }
+
+  private syncAnglesFromPlayer(): void {
+    const ps = this.host.player?.client?.ps;
+    if (ps?.viewangles) {
+      this.pitch = Math.max(-89, Math.min(89, ps.viewangles.x));
+      this.yaw = ps.viewangles.y;
+    } else if (this.host.player) {
+      this.yaw = this.host.player.angles.y;
+    }
+  }
+
+  private reportReplayStatus(): void {
+    if (!this.options.onReplayStatus) return;
+    const status: ReplayStatus = {
+      active: this.replayActive,
+      frame: this.replayIndex,
+      totalFrames: this.replay?.frames.length ?? 0,
+      paused: this.replayPaused,
+      speed: this.replaySpeed,
+      hashMismatch: this.replayHashMismatch,
+      recording: this.recordingSession !== null,
+      recordedFrames: this.recordingSession?.frames.length ?? 0,
+    };
+    const key = `${status.active}:${status.frame}:${status.paused}:${status.speed}:${status.recording}:${status.recordedFrames}`;
+    if (key === this.lastReplayStatusKey) return;
+    this.lastReplayStatusKey = key;
+    this.options.onReplayStatus(status);
+  }
+
   key(code: string, down: boolean): void {
     if (down) {
       const bound = KEY_COMMANDS[code];
-      if (bound && !this.keys.has(code) && this.host.player) this.host.command(bound);
+      if (bound && !this.keys.has(code) && this.host.player) {
+        this.host.command(bound);
+        if (this.recordingSession) this.pendingCommands.push(bound);
+      }
       this.keys.add(code);
       this.pressed.add(code);
     } else this.keys.delete(code);
