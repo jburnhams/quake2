@@ -10,6 +10,26 @@ export interface ReplayStartPose {
     preserveDeltaAngles?: boolean;
 }
 
+export interface ReplayMovedBrush {
+    /** Submodel name (e.g. `'*44'`). */
+    model: string;
+    /** Displaced origin at replay tick 0. */
+    origin: { x: number; y: number; z: number };
+}
+
+/**
+ * Known mid-level world and player state derived from a `.dm2` recording (or mid-level save)
+ * applied to `LocalHost` before tick 0 so replays starting mid-level match open doors,
+ * initial player velocity, and starting weapon/vitals.
+ */
+export interface ReplayInitialState {
+    velocity?: { x: number; y: number; z: number };
+    health?: number;
+    armor?: number;
+    weaponCmd?: string;
+    movedBrushes?: ReplayMovedBrush[];
+}
+
 export interface ReplayFrame {
     /**
      * The server frame number this command was executed on.
@@ -65,6 +85,8 @@ export interface ReplayMetadata {
     gravity?: { x: number; y: number; z: number };
     /** Optional custom starting pose (e.g. from random-start or demo conversion). */
     start?: ReplayStartPose;
+    /** Optional mid-level world & player state derived from `.dm2` frame 0. */
+    initialState?: ReplayInitialState;
     /** Whether godmode was enabled for this recording. */
     god?: boolean;
     /** Provenance note (e.g. `'recorded'` or source `.dm2` path). */

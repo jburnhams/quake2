@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
-import { findRandomValidStart, formatStartPose, LocalHost } from '@quake2ts/server';
-import { deserializeReplay, type ReplaySession } from '@quake2ts/shared';
+import { applyReplayInitialState, findRandomValidStart, formatStartPose, LocalHost } from '@quake2ts/server';
+import { deserializeReplay, type ReplayInitialState, type ReplaySession } from '@quake2ts/shared';
 import { BUILD_DIR, FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { demoPointsFromBuffer, discoverRetailDemos, readRetailMapBytes, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
@@ -86,7 +86,12 @@ function replayToRouteLines(session: ReplaySession): string[] {
   });
 }
 
-function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: string[]; isQ2Rep: boolean } {
+function parseRouteFile(filePath: string): {
+  header: DemoRouteHeader;
+  lines: string[];
+  isQ2Rep: boolean;
+  initialState?: ReplayInitialState;
+} {
   const text = readFileSync(filePath, 'utf8');
   if (filePath.endsWith('.q2rep.json') || filePath.endsWith('.q2rep')) {
     const session = deserializeReplay(text);
@@ -106,6 +111,7 @@ function parseRouteFile(filePath: string): { header: DemoRouteHeader; lines: str
       },
       lines: replayToRouteLines(session),
       isQ2Rep: true,
+      initialState: session.metadata.initialState,
     };
   }
   const raw = text.split(/\r?\n/);
@@ -193,7 +199,7 @@ describe('committed demo usercmd routes', () => {
 
   for (const file of committedFiles) {
     const filePath = join(DEMO_ROUTES_DIR, file);
-    const { header, lines } = parseRouteFile(filePath);
+    const { header, lines, initialState } = parseRouteFile(filePath);
     const mapBytes = readRetailMap(header.game, header.map);
 
     it.skipIf(!mapBytes)(`replays ${file} (${header.game}/${header.map}, ${lines.length} ticks)`, () => {
@@ -206,6 +212,7 @@ describe('committed demo usercmd routes', () => {
       player.angles = { x: 0, y: syaw!, z: 0 };
       if (header.god) player.flags |= 0x00000010;
       host.map.world.link(player);
+      if (initialState) applyReplayInitialState(host, initialState);
 
       for (let t = 0; t < lines.length; t++) {
         host.frame(routeCommand(lines[t]!, t));

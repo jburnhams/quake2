@@ -205,6 +205,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
               const nextId = e.currentTarget.value;
               const nextGame = resolveCatalogGame(catalog, nextId);
               pendingTransition.current = null;
+              setActiveReplay(null);
               setFinished(null);
               const next = new URLSearchParams(searchParams);
               next.set('game', nextId);
@@ -226,6 +227,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             value={mapName}
             onChange={(e) => {
               pendingTransition.current = null;
+              setActiveReplay(null);
               setFinished(null);
               setMapParam(e.currentTarget.value);
             }}

@@ -31,6 +31,11 @@ describe('q2rep replay format', () => {
       skill: 2,
       mapHash: '0123456789abcdef',
       start: { origin: { x: 100, y: -200, z: 32 }, yaw: 90 },
+      initialState: {
+        velocity: { x: -300, y: 15, z: 0 },
+        weaponCmd: 'use shotgun',
+        movedBrushes: [{ model: '*44', origin: { x: 0, y: -66, z: 0 } }],
+      },
       god: true,
       source: 'test.dm2',
     });
@@ -65,6 +70,9 @@ describe('q2rep replay format', () => {
     expect(parsed.metadata.skill).toBe(2);
     expect(parsed.metadata.mapHash).toBe('0123456789abcdef');
     expect(parsed.metadata.start).toEqual({ origin: { x: 100, y: -200, z: 32 }, yaw: 90 });
+    expect(parsed.metadata.initialState?.velocity).toEqual({ x: -300, y: 15, z: 0 });
+    expect(parsed.metadata.initialState?.weaponCmd).toBe('use shotgun');
+    expect(parsed.metadata.initialState?.movedBrushes).toEqual([{ model: '*44', origin: { x: 0, y: -66, z: 0 } }]);
     expect(parsed.frames).toHaveLength(1);
     expect(parsed.frames[0]!.commands).toEqual(['use shotgun']);
     expect(parsed.frames[0]!.stateHash).toBe(123456);
