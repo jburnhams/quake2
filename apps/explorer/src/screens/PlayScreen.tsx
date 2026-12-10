@@ -323,6 +323,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         <NativeSelect
           aria-label="Engine gameplay ruleset"
           value={ruleset}
+          disabled={activeReplay !== null}
           onChange={(e) => {
             setRuleset(e.currentTarget.value === 'v321' ? 'v321' : 'rerelease');
             setRunNonce((n) => n + 1);
