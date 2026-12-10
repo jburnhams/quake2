@@ -174,6 +174,8 @@ export type SessionOptions = {
   takeover?: DemoTakeoverState;
   /** Deterministic `.q2rep` usercmd replay to play through the live server (supports seamless `takeOver()`). */
   replay?: ReplaySession;
+  /** Client physics/usercmd rate in Hz (`40` default for rerelease, or `60`/`90`/`120`/`125` for classic Q2). */
+  clientFps?: number;
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -225,6 +227,7 @@ export class GameSession {
   private replaySpeed = 1;
   private replayHashMismatch = false;
   private replayDm2: DemoTimeline | null = null;
+  private clientMsec = FRAME_MS;
   private recordingSession: ReplaySession | null = null;
   private recordStartTime = 0;
   private pendingCommands: string[] = [];
@@ -241,6 +244,9 @@ export class GameSession {
     mapHash: string,
   ) {
     this.mapHash = mapHash;
+    if (options.clientFps && options.clientFps > 0) {
+      this.clientMsec = Math.max(1, Math.min(FRAME_MS, Math.round(1000 / options.clientFps)));
+    }
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
     this.audio = GameAudio.create(options.files, host);
@@ -376,8 +382,13 @@ export class GameSession {
       this.owed = Math.min(this.owed + dt * speed, FRAME_MS * MAX_CATCH_UP_FRAMES * Math.max(1, speed));
       this.last = now;
       const cpuStart = performance.now();
-      while (this.owed >= FRAME_MS) {
-        this.owed -= FRAME_MS;
+      while (true) {
+        const stepMs =
+          this.replayActive && this.replay
+            ? (this.replay.frames[this.replayIndex]?.cmd.msec || this.replay.metadata.tickMs || FRAME_MS)
+            : this.clientMsec;
+        if (this.owed < stepMs) break;
+        this.owed -= stepMs;
         if (this.replayActive && this.replay) {
           const rf = this.replay.frames[this.replayIndex];
           if (!rf) {
@@ -394,18 +405,18 @@ export class GameSession {
               try { this.host.command(c); } catch { /* ignore unknown replay cmd */ }
             }
           }
-          this.host.frame(rf.cmd);
+          this.host.stepClientCmd({ ...rf.cmd, msec: stepMs });
           this.replayIndex++;
           this.syncAnglesFromPlayer();
         } else {
           const cmd = this.command();
           const cmds = this.pendingCommands.length > 0 ? this.pendingCommands.splice(0) : undefined;
-          this.host.frame(cmd);
+          this.host.stepClientCmd({ ...cmd, msec: stepMs });
           if (this.recordingSession) {
             const frameIdx = this.recordingSession.frames.length;
             addReplayFrame(
               this.recordingSession,
-              { ...cmd, msec: FRAME_MS, sequence: frameIdx, lightlevel: 0, impulse: 0 },
+              { ...cmd, msec: stepMs, sequence: frameIdx, lightlevel: 0, impulse: 0 },
               frameIdx,
               this.recordStartTime,
               cmds,
@@ -472,15 +483,20 @@ export class GameSession {
     this.reportReplayStatus();
   }
 
+  setClientFps(fps: number): void {
+    this.clientMsec = Math.max(1, Math.min(FRAME_MS, Math.round(1000 / Math.max(1, fps))));
+  }
+
   startRecording(): void {
     const player = this.host.player;
     this.recordStartTime = Date.now();
     this.pendingCommands.length = 0;
-    this.recordingSession = createReplaySession(this.options.map ?? 'demo1', 1, {
+    this.recordingSession = createReplaySession(this.options.map ?? 'demo1', 5489, {
       game: this.options.gameId ?? 'baseq2',
       mapHash: this.mapHash,
       skill: 1,
       deathmatch: false,
+      tickMs: this.clientMsec,
       source: 'recorded',
       ...(player
         ? { start: { origin: { ...player.origin }, yaw: this.yaw } }

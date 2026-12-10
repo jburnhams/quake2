@@ -310,12 +310,13 @@ export interface RecordedDemoRoute {
   readonly lines: string[];
   readonly medianError: number;
   readonly maxError: number;
+  readonly tickMs?: number;
   readonly initialState?: ReplayInitialState;
 }
 
 /**
- * Generates 40 Hz usercmd route lines (in fuzz-case format) by steering a LocalHost player along
- * a recorded demo's trajectory using `followDemo`.
+ * Generates usercmd route lines (40 Hz default, or custom `clFps` such as 60/90/120/125 Hz)
+ * by steering a LocalHost player along a recorded demo's trajectory using `followDemo`.
  */
 export function recordDemoUsercmds(opts: {
   id: string;
@@ -327,8 +328,12 @@ export function recordDemoUsercmds(opts: {
   maxTicks?: number;
   god?: boolean;
   initialState?: ReplayInitialState;
+  /** Client command rate in Hz (default 40 -> 25 ms; e.g. 125 -> 8 ms for classic Q2 physics). */
+  clFps?: number;
 }): RecordedDemoRoute {
   const { id, game, map, protocol, mapBytes, points, initialState } = opts;
+  const cmdMsec = opts.clFps && opts.clFps > 0 ? Math.max(1, Math.min(25, Math.round(1000 / opts.clFps))) : 25;
+  const stepSec = cmdMsec / 1000;
   const p0 = points[0]!;
   const startOrigin = { x: Math.round(p0.origin.x), y: Math.round(p0.origin.y), z: Math.round(p0.origin.z) };
   const startYaw = Math.round(p0.yaw);
@@ -349,22 +354,23 @@ export function recordDemoUsercmds(opts: {
     applyReplayInitialState(host, initialState);
   }
 
-  const durationTicks = Math.max(1, Math.floor((points.at(-1)!.time || 0) / 0.025));
+  const durationTicks = Math.max(1, Math.floor((points.at(-1)!.time || 0) / stepSec));
   const ticks = Math.min(opts.maxTicks ?? durationTicks, durationTicks);
   const lines: string[] = [];
   const errors: number[] = [];
 
   let lastWeaponFrameIdx = -1;
+  const sampleEvery = Math.max(1, Math.round(0.5 / stepSec));
   for (let t = 0; t < ticks; t++) {
     const player = host.player!;
-    const time = t * 0.025;
+    const time = t * stepSec;
     const jumpHeld = ((player.client?.pm_flags ?? 0) & PMF_JUMP_HELD) !== 0;
-    const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld);
+    const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld, cmdMsec);
     const look = host.look(c.pitch, c.yaw);
     const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
     const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
     lastWeaponFrameIdx = frameIdx;
-    const baseLine = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
+    const baseLine = [cmdMsec, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
     const line = wpnCmd ? `${baseLine} | ${wpnCmd}` : baseLine;
     lines.push(line);
     if (wpnCmd) {
@@ -374,9 +380,9 @@ export function recordDemoUsercmds(opts: {
         // ignore if player doesn't own the weapon yet
       }
     }
-    host.frame(parseRouteCmd(line, t));
-    if ((t + 1) % 20 === 0) {
-      const target = demoAt(points, (t + 1) * 0.025);
+    host.stepClientCmd(parseRouteCmd(line, t));
+    if ((t + 1) % sampleEvery === 0) {
+      const target = demoAt(points, (t + 1) * stepSec);
       const now = host.player!.origin;
       errors.push(Math.hypot(now.x - target.origin.x, now.y - target.origin.y));
     }
@@ -396,6 +402,7 @@ export function recordDemoUsercmds(opts: {
     lines,
     medianError,
     maxError,
+    ...(cmdMsec !== 25 ? { tickMs: cmdMsec } : {}),
     ...(initialState ? { initialState } : {}),
   };
 }
@@ -454,6 +461,7 @@ export function followDemo(
   onGround: boolean,
   vel?: { x: number; y: number; z: number },
   jumpHeld = false,
+  cmdMsec = 25,
 ): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
   const ahead = demoAt(points, time + 0.15);
@@ -468,12 +476,13 @@ export function followDemo(
   const aimYaw = (now.yaw * Math.PI) / 180;
 
   // Optimal Quake II air-strafe: when airborne and the demo runner is actually strafe-jumping
-  // well above normal 300 u/s run speed (>330 u/s), angle wishdir at cos(θ) = (300 - 7.5) / |vel| off velocity.
+  // well above normal 300 u/s run speed (>330 u/s), angle wishdir at cos(θ) = (300 - accelspeed) / |vel|.
   if (!onGround && vel && dm2Speed > 330 && liveSpeed > 150 && liveSpeed < dm2Speed - 5) {
     const velYaw = Math.atan2(vel.y, vel.x);
     const desiredTurn = normalizeAngleRad(moveYaw - velYaw);
     if (Math.abs(desiredTurn) < 1.6) {
-      const cosOpt = Math.min(1, Math.max(0, 292.5 / liveSpeed));
+      const accelSpeed = (cmdMsec / 1000) * 300;
+      const cosOpt = Math.min(1, Math.max(0, (300 - accelSpeed) / liveSpeed));
       const thetaOpt = Math.acos(cosOpt);
       const sign = desiredTurn >= 0 ? 1 : -1;
       const strafeAngle = Math.max(thetaOpt, Math.min(Math.abs(desiredTurn), Math.PI * 0.5));

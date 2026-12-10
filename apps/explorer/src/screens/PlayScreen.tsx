@@ -101,6 +101,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [runNonce, setRunNonce] = React.useState(0);
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
+  const [clientFps, setClientFps] = React.useState<number>(40);
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
 
@@ -298,6 +299,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             ))}
           </NativeSelect>
         ) : null}
+        <NativeSelect
+          aria-label="Client physics rate (cl_maxfps)"
+          value={String(clientFps)}
+          onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
+        >
+          <option value="40">40 Hz (Rerelease)</option>
+          <option value="60">60 Hz</option>
+          <option value="90">90 Hz</option>
+          <option value="125">125 Hz (Classic)</option>
+        </NativeSelect>
         <Button
           size="sm"
           variant="ghost"
@@ -347,6 +358,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             start={startParam || undefined}
             takeover={activeTakeover}
             replay={activeReplay ?? undefined}
+            clientFps={clientFps}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
@@ -385,6 +397,7 @@ function Game({
   start,
   takeover,
   replay,
+  clientFps,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -397,6 +410,7 @@ function Game({
   start?: string;
   takeover?: DemoTakeoverState;
   replay?: ReplaySession;
+  clientFps: number;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -427,6 +441,7 @@ function Game({
       start: pending ? undefined : start,
       takeover: pending ? undefined : takeover,
       replay: pending ? undefined : replay,
+      clientFps,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
@@ -451,6 +466,9 @@ function Game({
   }, [library, gameId, map, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
+  React.useEffect(() => {
+    session?.setClientFps(clientFps);
+  }, [session, clientFps]);
 
   React.useEffect(() => {
     const el = canvas.current;
