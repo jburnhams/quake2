@@ -168,8 +168,10 @@ export function verifyQ2RepAgainstDm2(
     }
   });
 
-  const tickSec = (replay.metadata.tickMs ?? 25) / 1000;
+  const defaultTickMs = replay.metadata.tickMs ?? 25;
   const dm2Frames = demo.frames;
+  let elapsedMs = 0;
+  let lastSampledIdx = -1;
 
   for (let t = 0; t < replay.frames.length; t++) {
     const rf = replay.frames[t]!;
@@ -182,12 +184,15 @@ export function verifyQ2RepAgainstDm2(
         }
       }
     }
-    host.frame(rf.cmd);
+    const msec = rf.cmd.msec || defaultTickMs;
+    host.stepClientCmd({ ...rf.cmd, msec });
+    elapsedMs += msec;
 
-    // Sample at 10 Hz boundaries (every 4 ticks at 40 Hz)
-    const time = (t + 1) * tickSec;
-    const dm2Idx = Math.round(time / 0.1);
-    if ((t + 1) % 4 !== 0 || dm2Idx < 0 || dm2Idx >= dm2Frames.length) continue;
+    // Sample at 10 Hz boundaries (every 100 ms of elapsed client time)
+    const time = elapsedMs / 1000;
+    const dm2Idx = Math.floor(elapsedMs / 100);
+    if (dm2Idx <= lastSampledIdx || dm2Idx < 0 || dm2Idx >= dm2Frames.length) continue;
+    lastSampledIdx = dm2Idx;
 
     const dm2Frame = dm2Frames[dm2Idx]!;
     const dm2P = dm2Frame.player;
@@ -328,6 +333,7 @@ function main(): void {
   const paks: string[] = [];
   let mapOverride: string | undefined;
   let maxTicks = 600;
+  let clFps: number | undefined;
   let noGod = false;
   let verbose = false;
 
@@ -337,6 +343,7 @@ function main(): void {
     else if (a === '--pak') paks.push(resolve(argv[++i]!));
     else if (a === '--map') mapOverride = resolve(argv[++i]!);
     else if (a === '--ticks' || a === '-t') maxTicks = Number(argv[++i]!);
+    else if (a === '--fps') clFps = Number(argv[++i]!);
     else if (a === '--all') maxTicks = 0;
     else if (a === '--no-god') noGod = true;
     else if (a === '--verbose' || a === '-v') verbose = true;
@@ -385,6 +392,7 @@ function main(): void {
           points: parsed.points,
           maxTicks: maxTicks > 0 ? maxTicks : undefined,
           god: !noGod,
+          clFps,
           initialState: parsed.initialState,
         });
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);

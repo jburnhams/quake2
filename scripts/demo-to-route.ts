@@ -49,6 +49,7 @@ export interface CliOptions {
   god: boolean;
   format: OutputFormat;
   embedDm2: boolean;
+  clFps?: number;
   verify: boolean;
   dryRun: boolean;
   help: boolean;
@@ -120,6 +121,11 @@ export function parseCliArgs(argv: string[]): CliOptions {
       explicitFormat = true;
     } else if (arg === '--no-embed-dm2') {
       opts.embedDm2 = false;
+    } else if (arg === '--fps') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 10 || n > 1000) throw new Error(`Invalid --fps value: ${raw}`);
+      opts.clFps = Math.round(n);
     } else if (arg === '--verify') {
       opts.verify = true;
     } else if (arg === '--dry-run') {
@@ -327,6 +333,9 @@ export function formatQ2RepFile(
 ): string {
   const session = parseRouteTextToReplay(formatRouteFile(route, source, god));
   session.metadata.mapHash = hashBytesHex(mapBytes);
+  if (route.tickMs) {
+    session.metadata.tickMs = route.tickMs;
+  }
   if (route.initialState) {
     session.metadata.initialState = route.initialState;
   }
@@ -481,6 +490,7 @@ function main(): void {
           points: parsed.points,
           maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
           god: opts.god,
+          clFps: opts.clFps,
           initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
         });
       } catch (err) {
