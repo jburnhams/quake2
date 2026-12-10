@@ -444,8 +444,9 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
       velocity[2] = downV[2];
     }
 
-    // step down stairs and slopes
+    // step down stairs and slopes (rerelease [Paril-KEX]; omitted in classic v3.21)
     if (
+      !tune.classic321 &&
       pmFlags & PmFlag.OnGround &&
       !(pmFlags & PmFlag.OnLadder) &&
       (waterlevel < WATER_WAIST || (!(cmdButtons & PlayerButton.Jump) && velocity[2] <= 0))
@@ -698,7 +699,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
         if (!(pmFlags & PmFlag.OnGround)) {
           // just hit the ground
-          if (!tune.n64Physics && velocity[2] >= 100 && groundPlaneNormal[2] >= 0.9 && !(pmFlags & PmFlag.Ducked)) {
+          if (!tune.n64Physics && !tune.classic321 && velocity[2] >= 100 && groundPlaneNormal[2] >= 0.9 && !(pmFlags & PmFlag.Ducked)) {
             pmFlags |= PmFlag.TimeTrick;
             pmTime = 64;
           }

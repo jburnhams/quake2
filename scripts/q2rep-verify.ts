@@ -145,6 +145,7 @@ export function verifyQ2RepAgainstDm2(
     seed: replay.metadata.seed,
     skill: replay.metadata.skill,
     deathmatch: replay.metadata.deathmatch,
+    ruleset: replay.metadata.ruleset,
   });
   host.loadMap(mapName);
 
@@ -359,6 +360,7 @@ function main(): void {
   let mapOverride: string | undefined;
   let maxTicks = 600;
   let clFps: number | undefined;
+  let ruleset: 'rerelease' | 'v321' | undefined;
   let optimize = false;
   let optIters: number | undefined;
   let noGod = false;
@@ -371,6 +373,13 @@ function main(): void {
     else if (a === '--map') mapOverride = resolve(argv[++i]!);
     else if (a === '--ticks' || a === '-t') maxTicks = Number(argv[++i]!);
     else if (a === '--fps') clFps = Number(argv[++i]!);
+    else if (a === '--ruleset') {
+      const val = argv[++i]!;
+      if (val !== 'rerelease' && val !== 'v321') {
+        throw new Error(`Invalid --ruleset value: ${val} (expected "rerelease" or "v321")`);
+      }
+      ruleset = val;
+    }
     else if (a === '--optimize') optimize = true;
     else if (a === '--opt-iters') optIters = Number(argv[++i]!);
     else if (a === '--all') maxTicks = 0;
@@ -422,11 +431,12 @@ function main(): void {
           maxTicks: maxTicks > 0 ? maxTicks : undefined,
           god: !noGod,
           clFps,
+          ruleset,
           initialState: parsed.initialState,
           demo: parsed.demo,
         };
         const route = optimize
-          ? optimizeDemoUsercmds({ ...recOpts, iterations: optIters })
+          ? optimizeDemoUsercmds({ ...recOpts, iterations: optIters, verbose })
           : recordDemoUsercmds(recOpts);
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);
         const replay = deserializeReplay(q2repJson);

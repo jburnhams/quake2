@@ -84,3 +84,37 @@ describe('func_explosive', () => {
         expect(vi.mocked(context.entities.spawn).mock.calls.length - spawned).toBeGreaterThanOrEqual(10);
     });
 });
+
+describe('misc_explobox ruleset', () => {
+    it('uses 0.75s barrel_burn fuse for sub-90 damage under rerelease ruleset', () => {
+        const registry = new SpawnRegistry();
+        registerExplosiveSpawns(registry);
+        const context = createTestContext();
+        (context.entities as any).ruleset = 'rerelease';
+        (context.entities as any).timeSeconds = 10.0;
+        const barrel = spawnEntity(context.entities, createEntityFactory({ classname: 'misc_explobox' }));
+        registry.get('misc_explobox')?.(barrel, context);
+        const attacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
+
+        barrel.die?.(barrel, attacker, attacker, 10, { x: 0, y: 0, z: 0 } as any);
+
+        expect(barrel.timestamp).toBeCloseTo(10.75, 5);
+        expect(barrel.takedamage).toBe(true);
+    });
+
+    it('uses classic 0.20s barrel_delay fuse for lethal hits under v321 ruleset', () => {
+        const registry = new SpawnRegistry();
+        registerExplosiveSpawns(registry);
+        const context = createTestContext();
+        (context.entities as any).ruleset = 'v321';
+        (context.entities as any).timeSeconds = 10.0;
+        const barrel = spawnEntity(context.entities, createEntityFactory({ classname: 'misc_explobox' }));
+        registry.get('misc_explobox')?.(barrel, context);
+        const attacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
+
+        barrel.die?.(barrel, attacker, attacker, 10, { x: 0, y: 0, z: 0 } as any);
+
+        expect(barrel.nextthink).toBeCloseTo(10.2, 5);
+        expect(barrel.takedamage).toBe(false);
+    });
+});

@@ -8,7 +8,7 @@
  * spawn the entity lump, then let the player in.
  */
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
-import type { CollisionModel, UserCommand, Vec3 } from '@quake2ts/shared';
+import type { CollisionModel, GameRuleset, UserCommand, Vec3 } from '@quake2ts/shared';
 import { areasConnectedPoints, ConfigStringIndex, inPHS, inPVS, ServerCommand, setAreaPortalState, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
@@ -39,6 +39,8 @@ export interface LocalHostOptions {
   readonly seed?: number;
   /** Deathmatch rules (the deathmatch cvar): no monsters, DM spawn spots, items respawn. Default off. */
   readonly deathmatch?: boolean;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  readonly ruleset?: GameRuleset;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
   readonly entityString?: (raw: string) => string;
   /**
@@ -265,6 +267,7 @@ export class LocalHost {
         gravity: { x: 0, y: 0, z: -800 },
         deathmatch: this.options.deathmatch ?? false,
         skill: this.options.skill ?? 1,
+        ruleset: this.options.ruleset ?? 'rerelease',
         plugins: this.options.plugins,
       },
     );

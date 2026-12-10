@@ -102,8 +102,21 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
   const [clientFps, setClientFps] = React.useState<number>(40);
+  const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>(
+    () => activeReplay?.metadata.ruleset ?? 'rerelease',
+  );
+  const [replayPlaying, setReplayPlaying] = React.useState<boolean>(() => activeReplay !== null);
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
+
+  React.useEffect(() => {
+    if (activeReplay) {
+      setRuleset(activeReplay.metadata.ruleset ?? 'rerelease');
+      setReplayPlaying(true);
+    } else {
+      setReplayPlaying(false);
+    }
+  }, [activeReplay]);
 
   React.useEffect(() => {
     const stashed = consumeStashedReplay();
@@ -311,6 +324,19 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="90">90 Hz</option>
           <option value="125">125 Hz (Classic)</option>
         </NativeSelect>
+        <NativeSelect
+          aria-label="Engine gameplay ruleset"
+          value={ruleset}
+          disabled={replayPlaying}
+          onChange={(e) => {
+            setActiveReplay(null);
+            setRuleset(e.currentTarget.value === 'v321' ? 'v321' : 'rerelease');
+            setRunNonce((n) => n + 1);
+          }}
+        >
+          <option value="rerelease">Rerelease rules</option>
+          <option value="v321">Classic v3.21 rules</option>
+        </NativeSelect>
         <Button
           size="sm"
           variant="ghost"
@@ -361,6 +387,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             takeover={activeTakeover}
             replay={activeReplay ?? undefined}
             clientFps={clientFps}
+            ruleset={ruleset}
+            onReplayActiveChange={setReplayPlaying}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
@@ -400,6 +428,8 @@ function Game({
   takeover,
   replay,
   clientFps,
+  ruleset,
+  onReplayActiveChange,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -413,6 +443,8 @@ function Game({
   takeover?: DemoTakeoverState;
   replay?: ReplaySession;
   clientFps: number;
+  ruleset: 'rerelease' | 'v321';
+  onReplayActiveChange: (active: boolean) => void;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -433,7 +465,10 @@ function Game({
     let cancelled = false;
     fit(el);
     const pending = pendingTransition.current?.map === map ? pendingTransition.current : null;
-    if (pending) pendingTransition.current = null;
+    if (pending) {
+      pendingTransition.current = null;
+      onReplayActiveChange(false);
+    }
     GameSession.start({
       canvas: el,
       files: library.vfs,
@@ -444,10 +479,14 @@ function Game({
       takeover: pending ? undefined : takeover,
       replay: pending ? undefined : replay,
       clientFps,
+      ruleset,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
-      onReplayStatus: setReplayStatus,
+      onReplayStatus: (s) => {
+        setReplayStatus(s);
+        onReplayActiveChange(s.active);
+      },
       onChangeLevel,
     })
       .then((session) => {

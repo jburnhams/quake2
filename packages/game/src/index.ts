@@ -44,6 +44,8 @@ export interface GameCreateOptions {
   xatrix?: boolean;
   random?: RandomGenerator;
   maxEntities?: number;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  ruleset?: 'rerelease' | 'v321';
   /** Optional mod plugins (the TS equivalent of a mod's `gamex86.dll`). */
   plugins?: readonly GameModPlugin[];
 }
@@ -298,7 +300,19 @@ export function createGame(
       serverCommand
   };
 
-  const entities = new EntitySystem(engine, systemImports, gravity, options.maxEntities, undefined, deathmatch, skill, rng, coop);
+  const entities = new EntitySystem(
+    engine,
+    systemImports,
+    gravity,
+    options.maxEntities,
+    undefined,
+    deathmatch,
+    skill,
+    rng,
+    coop,
+    options.friendlyFire ?? false,
+    options.ruleset ?? 'rerelease',
+  );
   (entities as any)._game = {
       // Lazy proxy or partial implementation of GameExports needed by EntitySystem consumers (like weapons)
       // This is circular, so we must be careful.
@@ -551,7 +565,7 @@ export function createGame(
         };
       },
       pointcontents: (point) => pointcontents(point),
-    });
+    }, entities.ruleset === 'v321' ? { classic321: true } : undefined);
 
     P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
     if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {

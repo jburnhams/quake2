@@ -246,6 +246,7 @@ export class EntitySystem {
   readonly deathmatch: boolean;
   readonly skill: number;
   readonly coop: boolean;
+  readonly ruleset: 'rerelease' | 'v321';
   /** The numbers monsters see and hear by (id's unless a lab changes them). */
   aiSenses: AiSenses = { ...ID_AI_SENSES };
   /** ai_movement_disabled: monsters turn but never step. */
@@ -318,13 +319,15 @@ export class EntitySystem {
     skill?: number,
     random?: RandomGenerator,
     coop?: boolean,
-    readonly friendlyFire: boolean = false
+    readonly friendlyFire: boolean = false,
+    ruleset: 'rerelease' | 'v321' = 'rerelease'
   ) {
     this.pool = new EntityPool(maxEntities);
     this.engine = engine;
     this.deathmatch = deathmatch ?? false;
     this.coop = coop ?? false;
     this.skill = skill ?? 1; // Default to medium
+    this.ruleset = ruleset;
     this.random = random ?? createRandomGenerator();
     this.spatialGrid = new SpatialGrid();
 

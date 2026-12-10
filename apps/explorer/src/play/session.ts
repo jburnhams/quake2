@@ -179,6 +179,8 @@ export type SessionOptions = {
   replay?: ReplaySession;
   /** Client physics/usercmd rate in Hz (`40` default for rerelease, or `60`/`90`/`120`/`125` for classic Q2). */
   clientFps?: number;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  ruleset?: 'rerelease' | 'v321';
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -245,6 +247,7 @@ export class GameSession {
     /** The game's palette (pics/colormap.pcx): the effects' particles are indices into it. */
     private readonly palette: Uint8Array,
     mapHash: string,
+    private readonly effectiveRuleset: 'rerelease' | 'v321',
   ) {
     this.mapHash = mapHash;
     if (options.clientFps && options.clientFps > 0) {
@@ -289,12 +292,16 @@ export class GameSession {
     const palette = await loadPalette(options.files);
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
+    const effectiveRuleset: 'rerelease' | 'v321' = options.replay
+      ? (options.replay.metadata.ruleset ?? 'rerelease')
+      : (options.ruleset ?? 'rerelease');
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
       seed: options.replay?.metadata.seed,
       skill: options.replay?.metadata.skill,
       deathmatch: options.replay?.metadata.deathmatch,
+      ruleset: effectiveRuleset,
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
@@ -330,7 +337,7 @@ export class GameSession {
       const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
       if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
     }
-    return new GameSession(options, gl, renderer, world, host, palette, mapHash);
+    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -570,6 +577,7 @@ export class GameSession {
       skill: 1,
       deathmatch: false,
       tickMs: this.clientMsec,
+      ...(this.effectiveRuleset !== 'rerelease' ? { ruleset: this.effectiveRuleset } : {}),
       source: 'recorded',
       ...(player
         ? { start: { origin: { ...player.origin }, yaw: this.yaw, preserveDeltaAngles: true } }

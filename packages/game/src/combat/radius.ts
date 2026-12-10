@@ -59,12 +59,13 @@ export function T_RadiusDamage(
   inflictor: Entity, attacker: Entity | null, damage: number, ignore: Entity | null, radius: number, dflags: number, mod: DamageMod,
   sys: EntitySystem,
 ): void {
-  const from = center(inflictor, sys);
+  const classic321 = sys.ruleset === 'v321';
+  const from = classic321 ? inflictor.origin : center(inflictor, sys);
   for (const ent of findradius(from, radius, sys)) {
     if (ent === ignore) continue;
     if (!ent.takedamage) continue;
     let v: Vec3;
-    if (ent.solid === Solid.Bsp && sys.isLinked(ent)) v = closestPointToBox(from, ent.absmin, ent.absmax);
+    if (!classic321 && ent.solid === Solid.Bsp && sys.isLinked(ent)) v = closestPointToBox(from, ent.absmin, ent.absmax);
     else v = {
       x: f(ent.origin.x + f(f(ent.mins.x + ent.maxs.x) * 0.5)),
       y: f(ent.origin.y + f(f(ent.mins.y + ent.maxs.y) * 0.5)),
@@ -75,7 +76,7 @@ export function T_RadiusDamage(
     if (points <= 0) continue;
     if (!CanDamage(ent, inflictor, sys)) continue;
     const dir = fnormalized(fsub(ent.origin, from));
-    const point = closestPointToBox(from, ent.absmin, ent.absmax);
+    const point = classic321 ? from : closestPointToBox(from, ent.absmin, ent.absmax);
     const pts = Math.trunc(points);
     T_Damage(ent as unknown as Damageable, inflictor as unknown as Damageable, attacker as unknown as Damageable, dir, point, dir, pts, pts,
       dflags | DamageFlags.RADIUS, mod, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
