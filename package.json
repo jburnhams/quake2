@@ -46,6 +46,7 @@
     "test:webgl": "pnpm -r --if-present test:webgl",
     "audit:entities": "node scripts/audit-entities.mjs",
     "demo:to-route": "tsx scripts/demo-to-route.ts",
+    "q2rep:verify": "tsx scripts/q2rep-verify.ts",
     "prepublishOnly": "pnpm run build && pnpm run test"
   },
   "dependencies": {

@@ -123,10 +123,14 @@ export function parseRouteTextToReplay(text: string): ReplaySession {
     if (typeof meta.start === 'string') {
         const parts = meta.start.split(',').map(Number);
         if (parts.length >= 4 && parts.every(Number.isFinite)) {
-            start = { origin: { x: parts[0]!, y: parts[1]!, z: parts[2]! }, yaw: parts[3]! };
+            start = {
+                origin: { x: parts[0]!, y: parts[1]!, z: parts[2]! },
+                yaw: parts[3]!,
+                preserveDeltaAngles: true,
+            };
         }
     } else if (meta.start && typeof meta.start === 'object') {
-        start = meta.start;
+        start = { ...meta.start, preserveDeltaAngles: meta.start.preserveDeltaAngles ?? true };
     }
 
     return {
