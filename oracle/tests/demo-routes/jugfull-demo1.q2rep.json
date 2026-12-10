@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "jug14",
     "game": "jugfull",
-    "date": "2026-12-10T07:32:49.332Z",
+    "date": "2026-12-10T08:23:20.431Z",
     "seed": 1,
     "skill": 1,
     "deathmatch": false,
@@ -20,7 +20,44 @@
     },
     "god": true,
     "source": "jugfull/demos/demo1.dm2",
-    "mapHash": "ab572e56aa63bbb8"
+    "mapHash": "ab572e56aa63bbb8",
+    "initialState": {
+      "armor": 200,
+      "movedBrushes": [
+        {
+          "model": "*12",
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": -384
+          }
+        },
+        {
+          "model": "*38",
+          "origin": {
+            "x": -2,
+            "y": 448,
+            "z": 280
+          }
+        },
+        {
+          "model": "*39",
+          "origin": {
+            "x": -2,
+            "y": 448,
+            "z": 353
+          }
+        },
+        {
+          "model": "*40",
+          "origin": {
+            "x": 0,
+            "y": -134,
+            "z": -16
+          }
+        }
+      ]
+    }
   },
   "frames": [
     {

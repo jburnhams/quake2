@@ -21,7 +21,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LocalHost, applyStartPose } from '@quake2ts/server';
+import { LocalHost, applyReplayInitialState, applyStartPose } from '@quake2ts/server';
 import {
   decodeDm2Base64,
   deserializeReplay,
@@ -141,6 +141,9 @@ export function verifyQ2RepAgainstDm2(
   }
   if (replay.metadata.god && !opts?.forceNoGod) {
     player0.flags |= 0x00000010; // FL_GODMODE
+  }
+  if (replay.metadata.initialState) {
+    applyReplayInitialState(host, replay.metadata.initialState);
   }
 
   const errXy: number[] = [];
@@ -382,6 +385,7 @@ function main(): void {
           points: parsed.points,
           maxTicks: maxTicks > 0 ? maxTicks : undefined,
           god: !noGod,
+          initialState: parsed.initialState,
         });
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);
         const replay = deserializeReplay(q2repJson);

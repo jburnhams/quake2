@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "zwaste1",
     "game": "zaero",
-    "date": "2026-12-10T07:32:44.140Z",
+    "date": "2026-12-10T08:23:15.406Z",
     "seed": 1,
     "skill": 1,
     "deathmatch": false,
@@ -20,7 +20,28 @@
     },
     "god": true,
     "source": "zaero/demos/zdemo3.dm2",
-    "mapHash": "9f7c44ea5eada487"
+    "mapHash": "9f7c44ea5eada487",
+    "initialState": {
+      "armor": 200,
+      "movedBrushes": [
+        {
+          "model": "*1",
+          "origin": {
+            "x": 864,
+            "y": -448,
+            "z": 588
+          }
+        },
+        {
+          "model": "*15",
+          "origin": {
+            "x": 186,
+            "y": -48,
+            "z": 84
+          }
+        }
+      ]
+    }
   },
   "frames": [
     {

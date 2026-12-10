@@ -35,6 +35,8 @@ export interface LocalHostOptions {
   /** Reads a game file (for example "maps/demo1.bsp") from the mounted paks, or undefined if absent. */
   readonly readFile: (path: string) => Uint8Array | undefined;
   readonly skill?: number;
+  /** Deterministic PRNG seed applied before map entities spawn and settle. */
+  readonly seed?: number;
   /** Deathmatch rules (the deathmatch cvar): no monsters, DM spawn spots, items respawn. Default off. */
   readonly deathmatch?: boolean;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
@@ -268,6 +270,9 @@ export class LocalHost {
     game.entities.reserveClientSlots(1);
     game.init(0);
     world.setWorldEntity(game.entities.world);
+    if (this.options.seed !== undefined) {
+      game.random.seed(this.options.seed);
+    }
     this.options.beforeSpawn?.(game);
 
     const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;

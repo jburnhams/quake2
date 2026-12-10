@@ -1,0 +1,70 @@
+import type { ReplayInitialState } from '@quake2ts/shared';
+import type { LocalHost } from './localHost.js';
+
+/**
+ * Applies known mid-level world & player state (initial velocity, starting weapon/vitals,
+ * and already-open doors/plats/movers derived from `.dm2` frame 0) to `LocalHost`
+ * immediately before tick 0 of a `.q2rep` replay.
+ */
+export function applyReplayInitialState(host: LocalHost, state: ReplayInitialState): void {
+  const player = host.player;
+  if (player) {
+    if (state.velocity) {
+      player.velocity = {
+        x: state.velocity.x,
+        y: state.velocity.y,
+        z: state.velocity.z,
+      };
+    }
+    if (typeof state.health === 'number' && state.health > 0) {
+      player.health = state.health;
+    }
+    if (state.weaponCmd) {
+      const weaponName = state.weaponCmd.replace(/^use\s+/i, '').trim();
+      if (weaponName) {
+        try {
+          host.command(`give ${weaponName}`);
+          host.command(state.weaponCmd);
+        } catch {
+          // ignore if weapon name isn't recognized by current mod
+        }
+      }
+    }
+  }
+
+  if (state.movedBrushes && state.movedBrushes.length > 0 && host.map) {
+    const byModel = new Map<string, { x: number; y: number; z: number }>();
+    for (const b of state.movedBrushes) {
+      byModel.set(b.model, b.origin);
+    }
+
+    const openedTargets = new Set<string>();
+    host.map.game.entities.forEachEntity((ent) => {
+      if (!ent.inUse || !ent.model) return;
+      const targetOrigin = byModel.get(ent.model);
+      if (!targetOrigin) return;
+      ent.origin = { x: targetOrigin.x, y: targetOrigin.y, z: targetOrigin.z };
+      ent.old_origin = { x: targetOrigin.x, y: targetOrigin.y, z: targetOrigin.z };
+      if (ent.moveinfo) {
+        // STATE_TOP = 0 in Quake II door/plat moveinfo
+        ent.moveinfo.state = 0;
+      }
+      if (ent.target) {
+        openedTargets.add(ent.target);
+      }
+      host.map!.world.link(ent);
+    });
+
+    // Open any func_areaportal linked to a displaced door so sound/PVS isn't blocked.
+    if (openedTargets.size > 0) {
+      host.map.game.entities.forEachEntity((ent) => {
+        if (!ent.inUse || ent.classname !== 'func_areaportal') return;
+        if (!ent.targetname || !openedTargets.has(ent.targetname)) return;
+        const portalNum = (ent as { style?: number; portalnum?: number }).style || (ent as { portalnum?: number }).portalnum || 0;
+        if (portalNum > 0) {
+          host.map!.game.entities.engine.setAreaPortalState?.(portalNum, true);
+        }
+      });
+    }
+  }
+}

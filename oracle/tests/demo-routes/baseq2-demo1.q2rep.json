@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "base2",
     "game": "baseq2",
-    "date": "2026-12-10T07:32:26.432Z",
+    "date": "2026-12-10T08:22:56.980Z",
     "seed": 1,
     "skill": 1,
     "deathmatch": false,
@@ -20,7 +20,27 @@
     },
     "god": true,
     "source": "baseq2/demos/demo1.dm2",
-    "mapHash": "8684065143a800e3"
+    "mapHash": "8684065143a800e3",
+    "initialState": {
+      "movedBrushes": [
+        {
+          "model": "*42",
+          "origin": {
+            "x": 0,
+            "y": -66,
+            "z": 0
+          }
+        },
+        {
+          "model": "*43",
+          "origin": {
+            "x": 0,
+            "y": 66,
+            "z": 0
+          }
+        }
+      ]
+    }
   },
   "frames": [
     {

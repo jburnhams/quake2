@@ -8,8 +8,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PakArchive } from '@quake2ts/engine';
-import { LocalHost } from '@quake2ts/server';
-import type { UserCommand } from '@quake2ts/shared';
+import { applyReplayInitialState, LocalHost } from '@quake2ts/server';
+import type { ReplayInitialState, ReplayMovedBrush, UserCommand } from '@quake2ts/shared';
 import { FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { readDemo, type DemoTimeline } from '../../apps/explorer/src/labs/demo/timeline';
 
@@ -86,6 +86,53 @@ const PMF_JUMP_HELD = 2;
 
 let loaded: DemoPoint[] | undefined;
 
+/** Derives known mid-level world and player state from frame 0 of a `.dm2` recording. */
+export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialState | undefined {
+  const f0 = demo.frames[0];
+  if (!f0) return undefined;
+  const p = f0.player;
+  const state: ReplayInitialState = {};
+
+  if (Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z) > 1) {
+    state.velocity = {
+      x: Math.round(p.velocity.x * 8) / 8,
+      y: Math.round(p.velocity.y * 8) / 8,
+      z: Math.round(p.velocity.z * 8) / 8,
+    };
+  }
+  const health = p.stats[1];
+  if (typeof health === 'number' && health > 0 && health !== 100) {
+    state.health = health;
+  }
+  const armor = p.stats[5];
+  if (typeof armor === 'number' && armor > 0) {
+    state.armor = armor;
+  }
+  const gunModel = p.gun_index > 0 ? demo.modelName(p.gun_index) : undefined;
+  const weaponCmd = useCmdForViewmodel(gunModel);
+  if (weaponCmd && weaponCmd !== 'use blaster') {
+    state.weaponCmd = weaponCmd;
+  }
+
+  const movedBrushes: ReplayMovedBrush[] = [];
+  for (const ent of f0.entities.values()) {
+    const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
+    if (!model || !model.startsWith('*')) continue;
+    if (Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1) {
+      movedBrushes.push({
+        model,
+        origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+      });
+    }
+  }
+  if (movedBrushes.length > 0) {
+    movedBrushes.sort((a, b) => a.model.localeCompare(b.model));
+    state.movedBrushes = movedBrushes;
+  }
+
+  return Object.keys(state).length > 0 ? state : undefined;
+}
+
 /** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 25–36). */
 export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   protocol: number;
@@ -93,6 +140,7 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   mapPath: string;
   duration: number;
   points: DemoPoint[];
+  initialState?: ReplayInitialState;
 } {
   const demo: DemoTimeline = readDemo(buffer);
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
@@ -134,7 +182,15 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
       ...(weaponCmd ? { weaponCmd } : {}),
     };
   });
-  return { protocol: demo.protocol, map, mapPath: demo.mapName, duration: demo.duration, points };
+  const initialState = extractInitialStateFromDemo(demo);
+  return {
+    protocol: demo.protocol,
+    map,
+    mapPath: demo.mapName,
+    duration: demo.duration,
+    points,
+    ...(initialState ? { initialState } : {}),
+  };
 }
 
 /** The attract loop's player, a point a frame. */
@@ -254,6 +310,7 @@ export interface RecordedDemoRoute {
   readonly lines: string[];
   readonly medianError: number;
   readonly maxError: number;
+  readonly initialState?: ReplayInitialState;
 }
 
 /**
@@ -269,8 +326,9 @@ export function recordDemoUsercmds(opts: {
   points: DemoPoint[];
   maxTicks?: number;
   god?: boolean;
+  initialState?: ReplayInitialState;
 }): RecordedDemoRoute {
-  const { id, game, map, protocol, mapBytes, points } = opts;
+  const { id, game, map, protocol, mapBytes, points, initialState } = opts;
   const p0 = points[0]!;
   const startOrigin = { x: Math.round(p0.origin.x), y: Math.round(p0.origin.y), z: Math.round(p0.origin.z) };
   const startYaw = Math.round(p0.yaw);
@@ -286,6 +344,9 @@ export function recordDemoUsercmds(opts: {
   player0.angles = { x: 0, y: startYaw, z: 0 };
   if (opts.god !== false) player0.flags |= 0x00000010; // FL_GODMODE
   host.map.world.link(player0);
+  if (initialState) {
+    applyReplayInitialState(host, initialState);
+  }
 
   const durationTicks = Math.max(1, Math.floor((points.at(-1)!.time || 0) / 0.025));
   const ticks = Math.min(opts.maxTicks ?? durationTicks, durationTicks);
@@ -324,7 +385,17 @@ export function recordDemoUsercmds(opts: {
   const medianError = sorted[Math.floor(sorted.length / 2)] ?? 0;
   const maxError = sorted[sorted.length - 1] ?? 0;
 
-  return { id, game, map, protocol, start, lines, medianError, maxError };
+  return {
+    id,
+    game,
+    map,
+    protocol,
+    start,
+    lines,
+    medianError,
+    maxError,
+    ...(initialState ? { initialState } : {}),
+  };
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

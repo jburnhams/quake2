@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "ztomb1",
     "game": "zaero",
-    "date": "2026-12-10T07:32:45.434Z",
+    "date": "2026-12-10T08:23:16.640Z",
     "seed": 1,
     "skill": 1,
     "deathmatch": false,
@@ -20,7 +20,11 @@
     },
     "god": true,
     "source": "zaero/demos/zdemo4.dm2",
-    "mapHash": "44920662f5124398"
+    "mapHash": "44920662f5124398",
+    "initialState": {
+      "armor": 200,
+      "weaponCmd": "use rocket launcher"
+    }
   },
   "frames": [
     {

@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "rdm6",
     "game": "rogue",
-    "date": "2026-12-10T07:32:34.920Z",
+    "date": "2026-12-10T08:23:06.803Z",
     "seed": 1,
     "skill": 1,
     "deathmatch": false,
@@ -20,7 +20,10 @@
     },
     "god": true,
     "source": "rogue/demos/demo3.dm2",
-    "mapHash": "448701d7d08db74c"
+    "mapHash": "448701d7d08db74c",
+    "initialState": {
+      "armor": 118
+    }
   },
   "frames": [
     {

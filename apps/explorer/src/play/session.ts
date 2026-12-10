@@ -26,6 +26,7 @@ import {
 } from '@quake2ts/engine';
 import {
   LocalHost,
+  applyReplayInitialState,
   applyStartPose,
   findRandomValidStart,
   isValidStartPose,
@@ -282,13 +283,11 @@ export class GameSession {
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
+      seed: options.replay?.metadata.seed,
       skill: options.replay?.metadata.skill,
       deathmatch: options.replay?.metadata.deathmatch,
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
-    if (options.replay?.metadata.seed !== undefined) {
-      host.map.game.random.seed(options.replay.metadata.seed);
-    }
     if (options.carry) applyCarryState(host, options.carry);
     if (options.replay) {
       const start = options.replay.metadata.start;
@@ -304,6 +303,9 @@ export class GameSession {
       }
       if (options.replay.metadata.god && host.player) {
         host.player.flags |= 0x00000010;
+      }
+      if (options.replay.metadata.initialState) {
+        applyReplayInitialState(host, options.replay.metadata.initialState);
       }
     } else if (options.takeover) {
       applyDemoTakeover(host, options.takeover);
@@ -379,6 +381,9 @@ export class GameSession {
         if (this.replayActive && this.replay) {
           const rf = this.replay.frames[this.replayIndex];
           if (!rf) {
+            if (this.replay.metadata.god && this.host.player) {
+              this.host.player.flags &= ~0x00000010;
+            }
             this.replayActive = false;
             this.syncAnglesFromPlayer();
             this.reportReplayStatus();
@@ -538,7 +543,7 @@ export class GameSession {
   key(code: string, down: boolean): void {
     if (down) {
       const bound = KEY_COMMANDS[code];
-      if (bound && !this.keys.has(code) && this.host.player) {
+      if (!this.replayActive && bound && !this.keys.has(code) && this.host.player) {
         this.host.command(bound);
         if (this.recordingSession) this.pendingCommands.push(bound);
       }
