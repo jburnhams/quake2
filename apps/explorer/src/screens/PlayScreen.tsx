@@ -105,12 +105,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>(
     () => activeReplay?.metadata.ruleset ?? 'rerelease',
   );
+  const [replayPlaying, setReplayPlaying] = React.useState<boolean>(() => activeReplay !== null);
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
 
   React.useEffect(() => {
     if (activeReplay) {
       setRuleset(activeReplay.metadata.ruleset ?? 'rerelease');
+      setReplayPlaying(true);
+    } else {
+      setReplayPlaying(false);
     }
   }, [activeReplay]);
 
@@ -323,8 +327,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         <NativeSelect
           aria-label="Engine gameplay ruleset"
           value={ruleset}
-          disabled={activeReplay !== null}
+          disabled={replayPlaying}
           onChange={(e) => {
+            setActiveReplay(null);
             setRuleset(e.currentTarget.value === 'v321' ? 'v321' : 'rerelease');
             setRunNonce((n) => n + 1);
           }}
@@ -383,6 +388,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             replay={activeReplay ?? undefined}
             clientFps={clientFps}
             ruleset={ruleset}
+            onReplayActiveChange={setReplayPlaying}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
@@ -423,6 +429,7 @@ function Game({
   replay,
   clientFps,
   ruleset,
+  onReplayActiveChange,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -437,6 +444,7 @@ function Game({
   replay?: ReplaySession;
   clientFps: number;
   ruleset: 'rerelease' | 'v321';
+  onReplayActiveChange: (active: boolean) => void;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -457,7 +465,10 @@ function Game({
     let cancelled = false;
     fit(el);
     const pending = pendingTransition.current?.map === map ? pendingTransition.current : null;
-    if (pending) pendingTransition.current = null;
+    if (pending) {
+      pendingTransition.current = null;
+      onReplayActiveChange(false);
+    }
     GameSession.start({
       canvas: el,
       files: library.vfs,
@@ -472,7 +483,10 @@ function Game({
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
-      onReplayStatus: setReplayStatus,
+      onReplayStatus: (s) => {
+        setReplayStatus(s);
+        onReplayActiveChange(s.active);
+      },
       onChangeLevel,
     })
       .then((session) => {
