@@ -2,9 +2,9 @@ import { ProtocolHandler, ParsedFrameHeader, ParsedServerData } from './types.js
 import {
     ServerCommand,
     U_ORIGIN1, U_ORIGIN2, U_ANGLE2, U_ANGLE3, U_FRAME8, U_EVENT, U_REMOVE, U_MOREBITS1,
-    U_NUMBER16, U_ORIGIN3, U_ANGLE1, U_MODEL, U_RENDERFX8, U_EFFECTS8, U_MOREBITS2,
+    U_NUMBER16, U_ORIGIN3, U_ANGLE1, U_MODEL, U_RENDERFX8, U_ALPHA, U_EFFECTS8, U_MOREBITS2,
     U_SKIN8, U_FRAME16, U_RENDERFX16, U_EFFECTS16, U_MODEL2, U_MODEL3, U_MODEL4, U_MOREBITS3,
-    U_OLDORIGIN, U_SKIN16, U_SOUND, U_SOLID,
+    U_OLDORIGIN, U_SKIN16, U_SOUND, U_SOLID, U_SCALE,
 } from '@quake2ts/shared';
 import { EntityState, ProtocolPlayerState, createEmptyProtocolPlayerState } from '../state.js';
 import { StreamingBuffer } from '../../stream/streamingBuffer.js';
@@ -305,6 +305,17 @@ export class EnhancedProtocolHandler implements ProtocolHandler {
             if (bits & Q2PRO_U_ALPHA) to.alpha = stream.readByte() / 255.0;
             if (bitsHigh & Q2PRO_U_SCALE_HIGH) to.scale = stream.readByte() / 16.0;
         }
+
+        // Translate Q2PRO-specific bits to canonical @quake2ts/shared U_* flags so applyEntityDelta
+        // does not confuse Q2PRO_U_ANGLE16 (bit 13) with rerelease U_ALPHA (bit 13).
+        let canonicalBits =
+            bits & ~(Q2PRO_U_ANGLE16 | Q2PRO_U_MODEL16 | Q2PRO_U_MOREFX8 | Q2PRO_U_ALPHA | Q2PRO_U_MOREBITS4);
+        if (this.extensions) {
+            if (bits & Q2PRO_U_ALPHA) canonicalBits |= U_ALPHA;
+            if (bitsHigh & Q2PRO_U_SCALE_HIGH) canonicalBits |= U_SCALE;
+        }
+        to.bits = canonicalBits;
+        to.bitsHigh = 0;
     }
 
     parsePlayerState(stream: StreamingBuffer, extraflags: number = 0): ProtocolPlayerState {
@@ -502,25 +513,29 @@ function readVarInt64(stream: StreamingBuffer): bigint {
     return v;
 }
 
-function readExtCoord(stream: StreamingBuffer): number {
-    const b0 = stream.readByte();
-    const b1 = stream.readByte();
-    const b2 = stream.readByte();
-    let v = b0 | (b1 << 8) | (b2 << 16);
-    if (v & 0x800000) v |= ~0xffffff;
-    return v * 0.125;
+export function readExtCoord(stream: StreamingBuffer): number {
+    let v = stream.readShort() & 0xffff;
+    if (v & 1) {
+        v |= stream.readByte() << 16;
+        let s = v >>> 1;
+        if (s & 0x400000) s |= ~0x7fffff;
+        return s * 0.125;
+    }
+    let s = v >>> 1;
+    if (s & 0x4000) s |= ~0x7fff;
+    return s * 0.125;
 }
 
 function readDeltaCoord23(stream: StreamingBuffer, from: number): number {
-    const b0 = stream.readByte();
-    if (b0 & 1) {
-        const b1 = stream.readByte();
-        const b2 = stream.readByte();
-        let v = ((b0 | (b1 << 8) | (b2 << 16)) >>> 1);
-        if (v & 0x400000) v |= ~0x7fffff;
-        return v * 0.125;
+    let v = stream.readShort() & 0xffff;
+    if (v & 1) {
+        v |= stream.readByte() << 16;
+        let s = v >>> 1;
+        if (s & 0x400000) s |= ~0x7fffff;
+        return s * 0.125;
     }
-    const delta = (b0 << 24) >> 25;
+    let delta = v >>> 1;
+    if (delta & 0x4000) delta |= ~0x7fff;
     return from + delta * 0.125;
 }
 

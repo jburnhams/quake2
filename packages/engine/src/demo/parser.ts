@@ -24,6 +24,7 @@ import {
     SVC_ENHANCED_SETTING,
     SVC_ENHANCED_CONFIGSTRINGSTREAM,
     SVC_ENHANCED_BASELINESTREAM,
+    readExtCoord,
 } from './protocol/enhanced.js';
 import { EntityState, ProtocolPlayerState, createEmptyEntityState, createEmptyProtocolPlayerState, MutableVec3, FrameData, FogData, DamageIndicator } from './state.js';
 
@@ -135,6 +136,7 @@ export class NetworkMessageParser {
 
   private protocolHandler: ProtocolHandler;
   private isDemo: number = RECORD_CLIENT;
+  private inZPacket: boolean = false;
 
   constructor(stream: StreamingBuffer | BinaryStream, handler?: NetworkMessageHandler, strictMode: boolean = false) {
     if (stream instanceof BinaryStream) {
@@ -310,9 +312,15 @@ export class NetworkMessageParser {
   private readAngle(): number { return this.stream.readByte() * (360.0 / 256); }
 
   private readPos(out: MutableVec3): void {
-      out.x = this.stream.readShort() * 0.125;
-      out.y = this.stream.readShort() * 0.125;
-      out.z = this.stream.readShort() * 0.125;
+      if (this.protocolHandler instanceof EnhancedProtocolHandler && this.protocolHandler.extensions2) {
+          out.x = readExtCoord(this.stream);
+          out.y = readExtCoord(this.stream);
+          out.z = readExtCoord(this.stream);
+      } else {
+          out.x = this.stream.readShort() * 0.125;
+          out.y = this.stream.readShort() * 0.125;
+          out.z = this.stream.readShort() * 0.125;
+      }
   }
 
   private readDir(out: MutableVec3): void {
@@ -477,14 +485,25 @@ export class NetworkMessageParser {
   }
 
   private parseZPacket(): void {
+      if (this.inZPacket) {
+          throw new Error('svc_zpacket recursively entered');
+      }
       const inlen = this.stream.readShort() & 0xffff;
-      const _outlen = this.stream.readShort() & 0xffff;
+      const outlen = this.stream.readShort() & 0xffff;
+      const MAX_ZPACKET_OUTLEN = 0x8000;
+      if (outlen > MAX_ZPACKET_OUTLEN) {
+          throw new Error(`svc_zpacket invalid output length: ${outlen}`);
+      }
       const compressed = this.stream.readData(inlen);
       const decompressed = pako.inflate(compressed);
+      if (decompressed.byteLength !== outlen) {
+          throw new Error(`svc_zpacket length mismatch: expected ${outlen}, got ${decompressed.byteLength}`);
+      }
       const innerStream = new BinaryStream(
           decompressed.buffer.slice(decompressed.byteOffset, decompressed.byteOffset + decompressed.byteLength) as ArrayBuffer
       );
       const innerParser = new NetworkMessageParser(innerStream, this.handler, this.strictMode);
+      innerParser.inZPacket = true;
       innerParser.setProtocolHandler(this.protocolHandler);
       innerParser.parseMessage();
       this.errorCount += innerParser.getErrorCount();
@@ -515,22 +534,32 @@ export class NetworkMessageParser {
       const maxConfigStrings = enhanced ? enhanced.maxConfigStrings : 2080;
 
       if (cmd === SVC_ENHANCED_GAMESTATE || cmd === SVC_ENHANCED_CONFIGSTRINGSTREAM) {
+          let terminated = false;
           while (this.stream.hasBytes(2)) {
               const index = this.stream.readShort() & 0xffff;
-              if (index === maxConfigStrings) break;
+              if (index === maxConfigStrings) {
+                  terminated = true;
+                  break;
+              }
               const str = this.stream.readString();
               if (this.handler) this.handler.onConfigString(index, str);
           }
+          if (!terminated) throw new Error('Buffer underflow');
       }
 
       if (cmd === SVC_ENHANCED_GAMESTATE || cmd === SVC_ENHANCED_BASELINESTREAM) {
+          let terminated = false;
           while (this.stream.hasBytes(2)) {
               const bits = this.protocolHandler.parseEntityBits(this.stream);
-              if (bits.number === 0) break;
+              if (bits.number === 0) {
+                  terminated = true;
+                  break;
+              }
               const entity = createEmptyEntityState();
               this.protocolHandler.parseDelta(createEmptyEntityState(), entity, bits.number, bits.bits, bits.bitsHigh, this.stream);
               if (this.handler) this.handler.onSpawnBaseline(entity);
           }
+          if (!terminated) throw new Error('Buffer underflow');
       }
   }
 

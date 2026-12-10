@@ -40,12 +40,16 @@ export class DemoValidator {
     const firstCmd = view.getUint8(4);
 
     // A Quake 2 3.00 demo uses svc_serverdata = 7 with protocol 25.
+    // Minimum serverdata header: cmd(1) + protocol(4) + serverCount(4) + attractLoop(1) + gameDir(>=1) + playerNum(2) + levelName(>=1) = 14 bytes.
     if (firstCmd === 7 && length >= 5) {
       const proto = view.getInt32(5, true);
       if (UNSUPPORTED_PROTOCOLS[proto]) {
         return { valid: false, error: new UnsupportedProtocolError(proto).message };
       }
       if (proto === 25) {
+        if (length < 14) {
+          return { valid: false, error: 'Incomplete protocol 25 serverdata header' };
+        }
         return { valid: true, version: 25 };
       }
     }
