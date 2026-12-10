@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "ztomb1",
     "game": "zaero",
-    "date": "2026-12-10T08:53:44.093Z",
+    "date": "2026-12-10T09:47:36.298Z",
     "seed": 5489,
     "skill": 1,
     "deathmatch": false,
@@ -23,7 +23,14 @@
     "mapHash": "44920662f5124398",
     "initialState": {
       "armor": 200,
-      "weaponCmd": "use rocket launcher"
+      "weaponCmd": "use rocket launcher",
+      "removedMonsters": [
+        {
+          "x": -545,
+          "y": -2241,
+          "z": 16
+        }
+      ]
     }
   },
   "frames": [

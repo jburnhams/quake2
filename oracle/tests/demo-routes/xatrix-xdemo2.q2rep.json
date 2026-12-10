@@ -4,7 +4,7 @@
     "version": "2.0",
     "map": "refinery",
     "game": "xatrix",
-    "date": "2026-12-10T08:53:29.706Z",
+    "date": "2026-12-10T09:47:26.143Z",
     "seed": 5489,
     "skill": 1,
     "deathmatch": false,
@@ -61,6 +61,18 @@
             "y": 0,
             "z": 0
           }
+        }
+      ],
+      "removedMonsters": [
+        {
+          "x": -40,
+          "y": -224,
+          "z": 88
+        },
+        {
+          "x": 40,
+          "y": -704,
+          "z": 80
         }
       ]
     }

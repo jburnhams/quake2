@@ -133,6 +133,55 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   return Object.keys(state).length > 0 ? state : undefined;
 }
 
+/**
+ * Detects map-spawned monsters along the `.dm2` player's path that were already cleared/absent
+ * in the `.dm2` recording (for mid-level demo starts like `xatrix-xdemo1` and `zaero-zdemo2`).
+ */
+export function detectRemovedMonstersForDemo(
+  demo: DemoTimeline,
+  host: LocalHost,
+): Array<{ x: number; y: number; z: number }> {
+  const dm2Monsters: Array<{ time: number; x: number; y: number; z: number }> = [];
+  for (const fr of demo.frames) {
+    for (const ent of fr.entities.values()) {
+      const m = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
+      if (!m || !m.includes('models/monsters/')) continue;
+      dm2Monsters.push({ time: fr.time, x: ent.origin.x, y: ent.origin.y, z: ent.origin.z });
+    }
+  }
+
+  const removed: Array<{ x: number; y: number; z: number }> = [];
+  host.map.game.entities.forEachEntity((ent) => {
+    if (!ent.inUse || !ent.classname?.startsWith('monster_')) return;
+    // Only consider monsters whose spawn point the .dm2 player actually walks near (<256u)
+    let nearTime = -1;
+    for (const fr of demo.frames) {
+      const p = fr.player.origin;
+      if (Math.hypot(p.x - ent.origin.x, p.y - ent.origin.y, p.z - ent.origin.z) < 256) {
+        nearTime = fr.time;
+        break;
+      }
+    }
+    if (nearTime < 0) return;
+
+    // Check if any .dm2 monster was present within 96u of this spawn before or when the player arrived
+    const seenInDm2 = dm2Monsters.some(
+      (m) =>
+        m.time <= nearTime + 0.5 &&
+        Math.hypot(m.x - ent.origin.x, m.y - ent.origin.y, m.z - ent.origin.z) < 96,
+    );
+    if (!seenInDm2) {
+      removed.push({
+        x: Math.round(ent.origin.x),
+        y: Math.round(ent.origin.y),
+        z: Math.round(ent.origin.z),
+      });
+    }
+  });
+
+  return removed;
+}
+
 /** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 25–36). */
 export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   protocol: number;
@@ -141,6 +190,7 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   duration: number;
   points: DemoPoint[];
   initialState?: ReplayInitialState;
+  demo: DemoTimeline;
 } {
   const demo: DemoTimeline = readDemo(buffer);
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
@@ -190,6 +240,7 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
     duration: demo.duration,
     points,
     ...(initialState ? { initialState } : {}),
+    demo,
   };
 }
 
@@ -328,10 +379,13 @@ export function recordDemoUsercmds(opts: {
   maxTicks?: number;
   god?: boolean;
   initialState?: ReplayInitialState;
+  /** Optional parsed DemoTimeline used to detect already-cleared monsters in mid-level demos. */
+  demo?: DemoTimeline;
   /** Client command rate in Hz (default 40 -> 25 ms; e.g. 125 -> 8 ms for classic Q2 physics). */
   clFps?: number;
 }): RecordedDemoRoute {
-  const { id, game, map, protocol, mapBytes, points, initialState } = opts;
+  const { id, game, map, protocol, mapBytes, points } = opts;
+  let initialState = opts.initialState ? { ...opts.initialState } : undefined;
   const cmdMsec = opts.clFps && opts.clFps > 0 ? Math.max(1, Math.min(25, Math.round(1000 / opts.clFps))) : 25;
   const stepSec = cmdMsec / 1000;
   const p0 = points[0]!;
@@ -350,6 +404,12 @@ export function recordDemoUsercmds(opts: {
   player0.angles = { x: 0, y: startYaw, z: 0 };
   if (opts.god !== false) player0.flags |= 0x00000010; // FL_GODMODE
   host.map.world.link(player0);
+  if (opts.demo) {
+    const removedMonsters = detectRemovedMonstersForDemo(opts.demo, host);
+    if (removedMonsters.length > 0) {
+      initialState = { ...(initialState ?? {}), removedMonsters };
+    }
+  }
   if (initialState) {
     applyReplayInitialState(host, initialState);
   }
