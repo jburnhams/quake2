@@ -306,7 +306,7 @@ export function formatRouteFile(route: RecordedDemoRoute, source: string, god: b
   const header = JSON.stringify({
     map: route.map,
     game: route.game,
-    seed: 1,
+    seed: 5489,
     start: route.start,
     god,
     hunt: false,
