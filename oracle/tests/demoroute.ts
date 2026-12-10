@@ -337,6 +337,7 @@ export function recordDemoUsercmds(opts: {
 
   const host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
+    seed: 5489,
   });
   host.loadMap(map);
   const player0 = host.player!;
@@ -357,7 +358,8 @@ export function recordDemoUsercmds(opts: {
   for (let t = 0; t < ticks; t++) {
     const player = host.player!;
     const time = t * 0.025;
-    const c = followDemo(points, time, player.origin, !!player.groundentity);
+    const jumpHeld = ((player.client?.pm_flags ?? 0) & PMF_JUMP_HELD) !== 0;
+    const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld);
     const look = host.look(c.pitch, c.yaw);
     const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
     const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
@@ -433,16 +435,25 @@ const BUTTON_ATTACK = 1 << 0;
 const BUTTON_JUMP = 1 << 3;
 const BUTTON_CROUCH = 1 << 4;
 
+function normalizeAngleRad(a: number): number {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+
 /**
  * Computes the 40 Hz usercmd that steers a player at `pos` along the recorded `.dm2` trajectory
- * using lookahead pursuit, real rerelease `PlayerButton.Jump` / `PlayerButton.Crouch` + `upmove`
- * for swimming/ladders, and `PlayerButton.Attack` firing.
+ * using lookahead pursuit, optimal Quake II air-strafing (`cos(θ) = (300 - 7.5) / |vel|`),
+ * frame-exact `BUTTON_JUMP` release for bunny-hopping & double-jumps, `BUTTON_CROUCH`,
+ * `upmove` for swimming/ladders, and `BUTTON_ATTACK` firing.
  */
 export function followDemo(
   points: DemoPoint[],
   time: number,
   pos: { x: number; y: number; z: number },
   onGround: boolean,
+  vel?: { x: number; y: number; z: number },
+  jumpHeld = false,
 ): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
   const ahead = demoAt(points, time + 0.15);
@@ -450,16 +461,35 @@ export function followDemo(
   const dx = ahead.origin.x - pos.x;
   const dy = ahead.origin.y - pos.y;
   const d = Math.hypot(dx, dy);
-  const speed = Math.min(400, d * 8);
-  const moveYaw = Math.atan2(dy, dx);
+  const dm2Speed = Math.hypot(now.velocity.x, now.velocity.y);
+  const liveSpeed = vel ? Math.hypot(vel.x, vel.y) : 0;
+  let speed = Math.min(400, d * 8);
+  let moveYaw = Math.atan2(dy, dx);
   const aimYaw = (now.yaw * Math.PI) / 180;
-  const rel = moveYaw - aimYaw;
 
-  const wantJump =
-    !now.ducked &&
-    ((onGround && (now.jumping || ahead.origin.z - pos.z > 20)) ||
-      (!onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8));
+  // Optimal Quake II air-strafe: when airborne and the demo runner is actually strafe-jumping
+  // well above normal 300 u/s run speed (>330 u/s), angle wishdir at cos(θ) = (300 - 7.5) / |vel| off velocity.
+  if (!onGround && vel && dm2Speed > 330 && liveSpeed > 150 && liveSpeed < dm2Speed - 5) {
+    const velYaw = Math.atan2(vel.y, vel.x);
+    const desiredTurn = normalizeAngleRad(moveYaw - velYaw);
+    if (Math.abs(desiredTurn) < 1.6) {
+      const cosOpt = Math.min(1, Math.max(0, 292.5 / liveSpeed));
+      const thetaOpt = Math.acos(cosOpt);
+      const sign = desiredTurn >= 0 ? 1 : -1;
+      const strafeAngle = Math.max(thetaOpt, Math.min(Math.abs(desiredTurn), Math.PI * 0.5));
+      moveYaw = velYaw + sign * strafeAngle;
+      speed = 400;
+    }
+  }
+
+  const rel = moveYaw - aimYaw;
   const wantCrouch = !!now.ducked;
+
+  // Frame-exact jump & double-jump: only press BUTTON_JUMP when on ground & JumpHeld is clear
+  // (or swimming up), and release immediately in mid-air so JumpHeld resets before landing/ledge contact.
+  const wantGroundJump = onGround && !jumpHeld && (now.jumping || ahead.origin.z - pos.z > 20);
+  const wantSwimUp = !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
+  const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
   let buttons = 0;
   if (now.firing) buttons |= BUTTON_ATTACK;
