@@ -193,8 +193,10 @@ describe('committed demo usercmd routes', () => {
       expect(
         lines.every((l) => {
           const parts = l.split('|')[0]!.trim().split(/\s+/);
-          const msec = Number(parts[0]);
-          return parts.length === 8 && Number.isInteger(msec) && msec >= 1 && msec <= 25;
+          if (parts.length !== 8) return false;
+          const nums = parts.map(Number);
+          const msec = nums[0]!;
+          return nums.every((n) => Number.isFinite(n)) && Number.isInteger(msec) && msec >= 1 && msec <= 25;
         }),
         file,
       ).toBe(true);
@@ -219,7 +221,15 @@ describe('committed demo usercmd routes', () => {
       if (initialState) applyReplayInitialState(host, initialState);
 
       for (let t = 0; t < lines.length; t++) {
-        host.stepClientCmd(routeCommand(lines[t]!, t));
+        const raw = lines[t]!;
+        const parts = raw.split('|');
+        for (let k = 1; k < parts.length; k++) {
+          const c = parts[k]!.trim();
+          if (c) {
+            try { host.command(c); } catch { /* ignore */ }
+          }
+        }
+        host.stepClientCmd(routeCommand(raw, t));
       }
 
       const endPos = host.player!.origin;

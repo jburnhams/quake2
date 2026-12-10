@@ -38,6 +38,8 @@ export interface PmoveTuning {
   readonly jumpSpeed: number;
   /** pm_config.n64_physics: no trick jumps or ducking, a landing pause after every fall. */
   readonly n64Physics?: boolean;
+  /** Classic Quake II v3.20/3.21 movement: omits rerelease stair step-down and PMF_TIME_TRICK. */
+  readonly classic321?: boolean;
 }
 
 /** The game as it ships. */

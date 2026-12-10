@@ -102,9 +102,17 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
   const [clientFps, setClientFps] = React.useState<number>(40);
-  const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>('rerelease');
+  const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>(
+    () => activeReplay?.metadata.ruleset ?? 'rerelease',
+  );
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
+
+  React.useEffect(() => {
+    if (activeReplay) {
+      setRuleset(activeReplay.metadata.ruleset ?? 'rerelease');
+    }
+  }, [activeReplay]);
 
   React.useEffect(() => {
     const stashed = consumeStashedReplay();

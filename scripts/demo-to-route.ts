@@ -155,6 +155,12 @@ export function parseCliArgs(argv: string[]): CliOptions {
   if (!explicitFormat && (opts.out.toLowerCase().endsWith('.q2rep') || opts.out.toLowerCase().endsWith('.q2rep.json'))) {
     opts.format = 'q2rep';
   }
+  if (opts.ruleset === 'v321' && opts.format !== 'q2rep') {
+    throw new Error('--ruleset v321 requires --format q2rep (text .txt routes do not preserve ruleset metadata)');
+  }
+  if (opts.ruleset === 'v321' && opts.verify) {
+    throw new Error('--verify uses the rerelease C++ oracle and cannot be combined with --ruleset v321');
+  }
 
   return opts;
 }

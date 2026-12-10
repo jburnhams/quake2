@@ -132,8 +132,10 @@ export function weapon_grenade_fire(ent: Entity, held: boolean, sys: EntitySyste
   if (fireState.is_quad) damage *= fireState.damage_multiplier;
 
   // Paril: kill sideways angle on grenades; limit upwards angle so you don't throw behind you
+  // (Classic v3.21 uses raw pitch without the -62.5 deg clamp.)
   const v = client.v_angle ?? ent.angles;
-  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 2, y: 0, z: -14 }, sys);
+  const pitch = sys.ruleset === 'v321' ? v.x : Math.max(-62.5, v.x);
+  const { start, dir } = projectSource(ent, { x: pitch, y: v.y, z: v.z }, { x: 2, y: 0, z: -14 }, sys);
 
   const timerMs = ms(client.grenade_time) - ms(sys.timeSeconds);
   const speed = Math.trunc(ent.health <= 0

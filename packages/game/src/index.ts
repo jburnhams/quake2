@@ -565,7 +565,7 @@ export function createGame(
         };
       },
       pointcontents: (point) => pointcontents(point),
-    });
+    }, entities.ruleset === 'v321' ? { classic321: true } : undefined);
 
     P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
     if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {
