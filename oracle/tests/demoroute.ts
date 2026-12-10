@@ -64,12 +64,12 @@ const VIEWMODEL_TO_USE_CMD: readonly [RegExp, string][] = [
   [/v_hyperb/i, 'use hyperblaster'],
   [/v_rail/i, 'use railgun'],
   [/v_bfg/i, 'use bfg10k'],
-  [/v_ripper/i, 'use ionripper'],
-  [/v_boomer/i, 'use phalanx'],
+  [/v_boomer|v_ripper/i, 'use ionripper'],
+  [/v_shotx/i, 'use phalanx'],
   [/v_etfrifle/i, 'use etf rifle'],
-  [/v_plasma/i, 'use plasma beam'],
-  [/v_prox/i, 'use prox launcher'],
-  [/v_disint/i, 'use disruptor'],
+  [/v_beamer|v_plasma/i, 'use plasma beam'],
+  [/v_plaunch|v_prox/i, 'use prox launcher'],
+  [/v_dist|v_disint/i, 'use disruptor'],
   [/v_blast/i, 'use blaster'],
 ];
 
@@ -87,17 +87,17 @@ const PMF_JUMP_HELD = 2;
 let loaded: DemoPoint[] | undefined;
 
 const VIEWMODEL_TO_AMMO: readonly [RegExp, string][] = [
+  [/v_shotx/i, 'magslugs'],
   [/v_shotg/i, 'shells'],
   [/v_machn/i, 'bullets'],
   [/v_chain(?!f)/i, 'bullets'],
   [/v_launch|v_handgr/i, 'grenades'],
   [/v_rocket/i, 'rockets'],
-  [/v_hyperb|v_bfg|v_ripper|v_plasma/i, 'cells'],
+  [/v_hyperb|v_bfg|v_boomer|v_ripper|v_beamer|v_plasma/i, 'cells'],
   [/v_rail/i, 'slugs'],
-  [/v_boomer/i, 'magslugs'],
   [/v_etfrifle/i, 'flechettes'],
-  [/v_prox/i, 'prox'],
-  [/v_disint/i, 'disruptor'],
+  [/v_plaunch|v_prox/i, 'prox'],
+  [/v_dist|v_disint/i, 'disruptor'],
 ];
 
 function ammoNameForViewmodel(model: string | undefined): string | undefined {
@@ -163,16 +163,20 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     }
   }
 
-  // If the recording included svc_inventory, capture exact weapon & ammo counts from it too.
-  if (demo.initialInventory) {
-    for (let i = 0; i < demo.initialInventory.length; i++) {
-      const count = demo.initialInventory[i]!;
-      if (count <= 0) continue;
+  // Only use svc_inventory as authoritative initial state when captured on frame 0;
+  // allow explicit 0 ammo counts on frame 0 to override later inferred ammo counts.
+  if (demo.initialInventory && demo.initialInventory.serverFrame === f0.serverFrame) {
+    const counts = demo.initialInventory.counts;
+    for (let i = 0; i < counts.length; i++) {
+      const count = counts[i]!;
       const itemName = demo.itemName(i)?.trim().toLowerCase();
       if (!itemName || itemName === 'blaster') continue;
       if (KNOWN_AMMO_NAMES.has(itemName)) {
-        ammo[itemName] = count;
-      } else if (/shotgun|machinegun|chaingun|launcher|hyperblaster|railgun|bfg|ripper|phalanx|rifle|plasma|disruptor|chainfist/.test(itemName)) {
+        if (count >= 0) ammo[itemName] = count;
+      } else if (
+        count > 0 &&
+        /shotgun|machinegun|chaingun|launcher|hyperblaster|railgun|bfg|ripper|phalanx|rifle|plasma|disruptor|chainfist/.test(itemName)
+      ) {
         giveSet.add(itemName);
       }
     }

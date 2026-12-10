@@ -18,6 +18,14 @@ export function peekStashedReplay(): { replay: ReplaySession; label: string } | 
   return { replay: stashedReplay, label: stashedLabel ?? `${stashedReplay.metadata.map}.q2rep.json` };
 }
 
+export function consumeStashedReplayWithLabel(): { replay: ReplaySession; label: string } | null {
+  if (!stashedReplay) return null;
+  const out = { replay: stashedReplay, label: stashedLabel ?? `${stashedReplay.metadata.map}.q2rep.json` };
+  stashedReplay = null;
+  stashedLabel = null;
+  return out;
+}
+
 export function consumeStashedReplay(): ReplaySession | null {
   const r = stashedReplay;
   stashedReplay = null;

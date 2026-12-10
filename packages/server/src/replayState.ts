@@ -57,16 +57,6 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         }
       }
     }
-    if (state.ammo && player.client?.inventory.ammo) {
-      const invAmmo = player.client.inventory.ammo;
-      for (const [name, count] of Object.entries(state.ammo)) {
-        const ammoType = AMMO_NAME_TO_TYPE[name.toLowerCase()];
-        if (ammoType !== undefined && Number.isFinite(count) && count >= 0) {
-          const cap = invAmmo.caps[ammoType] ?? count;
-          invAmmo.counts[ammoType] = Math.min(cap, Math.round(count));
-        }
-      }
-    }
     const targetWeaponCmd = state.weaponCmd ?? (state.giveItems && state.giveItems.length > 0 ? 'use blaster' : undefined);
     if (targetWeaponCmd) {
       const weaponName = targetWeaponCmd.replace(/^use\s+/i, '').trim();
@@ -76,6 +66,17 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
           host.command(targetWeaponCmd);
         } catch {
           // ignore if weapon name isn't recognized by current mod
+        }
+      }
+    }
+    // Restore exact ammo counts AFTER all weapon grants so Pickup_Weapon does not inflate them.
+    if (state.ammo && player.client?.inventory.ammo) {
+      const invAmmo = player.client.inventory.ammo;
+      for (const [name, count] of Object.entries(state.ammo)) {
+        const ammoType = AMMO_NAME_TO_TYPE[name.toLowerCase()];
+        if (ammoType !== undefined && Number.isFinite(count) && count >= 0) {
+          const cap = invAmmo.caps[ammoType] ?? count;
+          invAmmo.counts[ammoType] = Math.min(cap, Math.round(count));
         }
       }
     }

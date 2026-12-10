@@ -42,7 +42,7 @@ import { formatStartPose } from '@quake2ts/server';
 import { decodeDm2Base64, deserializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
-import { peekStashedReplay, stashReplayForNavigation } from '../../play/replayBridge';
+import { consumeStashedReplayWithLabel, stashReplayForNavigation } from '../../play/replayBridge';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
@@ -134,7 +134,7 @@ export function WatchScreen() {
   const [camera, setCamera] = useSearchParam<WatchCamera>('camera', { default: 'eyes', parse: parseCamera });
   const [uploaded, setUploaded] = React.useState<UploadedDemo | null>(() => {
     if (!embeddedParam) return null;
-    const stashed = peekStashedReplay();
+    const stashed = consumeStashedReplayWithLabel();
     if (!stashed?.replay.dm2) return null;
     try {
       return {

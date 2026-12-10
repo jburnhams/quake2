@@ -140,16 +140,18 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       setFinished(null);
       pendingTransition.current = null;
       setActiveReplay(parsed);
-      if (parsed.metadata.map && parsed.metadata.map !== mapName) {
+      const mapChanged = Boolean(parsed.metadata.map && parsed.metadata.map !== mapName);
+      const gameChanged = Boolean(parsed.metadata.game && parsed.metadata.game !== activeGame?.id);
+      if (mapChanged || gameChanged) {
         const next = new URLSearchParams(searchParams);
-        next.set('map', parsed.metadata.map);
+        if (parsed.metadata.map) next.set('map', parsed.metadata.map);
         if (parsed.metadata.game) next.set('game', parsed.metadata.game);
         next.delete('start');
         setSearchParams(next);
       }
       setRunNonce((n) => n + 1);
     },
-    [mapName, searchParams, setSearchParams],
+    [activeGame?.id, mapName, searchParams, setSearchParams],
   );
 
   const setMapParam = React.useCallback(

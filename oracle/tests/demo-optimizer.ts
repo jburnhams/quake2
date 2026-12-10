@@ -244,13 +244,32 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
   const start = `${startOrigin.x},${startOrigin.y},${startOrigin.z},${startYaw}`;
   const mapPath = `maps/${map}.bsp`;
 
-  const host = new LocalHost({
+  const createHost = (): LocalHost => {
+    const h = new LocalHost({
+      readFile: (p) => (p === mapPath ? mapBytes : undefined),
+      seed: 5489,
+    });
+    h.loadMap(map);
+    const p = h.player!;
+    p.origin = { ...startOrigin };
+    p.old_origin = { ...startOrigin };
+    p.angles = { x: 0, y: startYaw, z: 0 };
+    if (opts.god !== false) p.flags |= 0x00000010;
+    h.map.world.link(p);
+    if (initialState) {
+      applyReplayInitialState(h, initialState);
+    }
+    return h;
+  };
+
+  let host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
     seed: 5489,
   });
   host.loadMap(map);
   const player0 = host.player!;
   player0.origin = { ...startOrigin };
+  player0.old_origin = { ...startOrigin };
   player0.angles = { x: 0, y: startYaw, z: 0 };
   if (opts.god !== false) player0.flags |= 0x00000010;
   host.map.world.link(player0);
@@ -274,26 +293,32 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
   const rand = mulberry32(1337);
   let windowsOptimized = 0;
 
-  // Keep a small ring of recent checkpoints so we can rewind ~0.4s before any divergence.
-  const checkpoints: Array<{
-    tick: number;
-    save: ReturnType<typeof host.map.game.createSave>;
-    timing: ReturnType<typeof host.snapshotTiming>;
-  }> = [];
-  const pushCheckpoint = (tick: number) => {
-    checkpoints.push({
-      tick,
-      save: host.map.game.createSave(map, 1, tick * stepSec),
-      timing: host.snapshotTiming(),
-    });
-    if (checkpoints.length > 3) checkpoints.shift();
+  // Replay exact prefix on a fresh LocalHost so every SA trial preserves 100% of entity
+  // callbacks (think/touch/use/moveinfo), PRNG state, and player.client movement state.
+  const createHostAtPrefix = (prefixLines: readonly string[]): LocalHost => {
+    const trialHost = createHost();
+    for (let i = 0; i < prefixLines.length; i++) {
+      const raw = prefixLines[i]!;
+      const parts = raw.split('|');
+      for (let k = 1; k < parts.length; k++) {
+        const c = parts[k]!.trim();
+        if (c) {
+          try { trialHost.command(c); } catch { /* ignore */ }
+        }
+      }
+      trialHost.stepClientCmd(parseRouteCmd(raw, i));
+    }
+    return trialHost;
   };
-  const restoreCheckpoint = (cp: (typeof checkpoints)[number]) => {
-    host.map.game.loadSave(cp.save);
-    host.restoreTiming(cp.timing);
+
+  const checkpointTicks: number[] = [0];
+  const pushCheckpointTick = (tick: number) => {
+    checkpointTicks.push(tick);
+    if (checkpointTicks.length > 3) checkpointTicks.shift();
   };
 
   const rolloutWindow = (
+    targetHost: LocalHost,
     startTick: number,
     endTick: number,
     genome: WindowGenome,
@@ -305,7 +330,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     let finalCost = 0;
 
     for (let t = startTick; t < endTick; t++) {
-      const player = host.player!;
+      const player = targetHost.player!;
       const time = t * stepSec;
       const jumpHeld = ((player.client?.pm_flags ?? 0) & PMF_JUMP_HELD) !== 0;
       const c = followDemoParameterized(
@@ -319,7 +344,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         t - startTick,
         genome,
       );
-      const look = host.look(c.pitch, c.yaw);
+      const look = targetHost.look(c.pitch, c.yaw);
       const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
       const wpnCmd = frameIdx !== lastWpnIdx ? points[frameIdx]?.weaponCmd : undefined;
       lastWpnIdx = frameIdx;
@@ -328,16 +353,16 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
       if (recordLines) recordLines.push(line);
       if (wpnCmd) {
         try {
-          host.command(wpnCmd);
+          targetHost.command(wpnCmd);
         } catch {
           // ignore
         }
       }
-      host.stepClientCmd(parseRouteCmd(line, t));
+      targetHost.stepClientCmd(parseRouteCmd(line, t));
 
       if ((t - startTick + 1) % sampleStride === 0 || t === endTick - 1) {
         const target = demoAt(points, (t + 1) * stepSec);
-        const now = host.player!.origin;
+        const now = targetHost.player!.origin;
         const dXy = Math.hypot(now.x - target.origin.x, now.y - target.origin.y);
         const dZ = Math.abs(now.z - target.origin.z);
         const cStep = dXy * dXy + 4 * dZ * dZ;
@@ -349,14 +374,13 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     return (samples > 0 ? sumCost / samples : 0) + 2 * finalCost;
   };
 
-  pushCheckpoint(0);
   let t = 0;
   let cooldownUntilTick = 0;
   let lastWeaponFrameIdx = -1;
 
   while (t < totalTicks) {
     if (t > 0 && t % checkpointStride === 0) {
-      pushCheckpoint(t);
+      pushCheckpointTick(t);
     }
     const player = host.player!;
     const time = t * stepSec;
@@ -386,14 +410,15 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
       const err3d = Math.hypot(now.x - target.origin.x, now.y - target.origin.y, now.z - target.origin.z);
       const errZ = Math.abs(now.z - target.origin.z);
       if (err3d > triggerError || errZ > 16) {
-        const cp = checkpoints[0]!;
-        const startTick = cp.tick;
+        const startTick = checkpointTicks[0]!;
         const endTick = Math.min(totalTicks, startTick + windowTicks);
+        const prefix = lines.slice(0, startTick);
 
-        // Evaluate baseline genome
-        restoreCheckpoint(cp);
+        // Evaluate baseline genome on a clean deterministic prefix replay
+        const baseHost = createHostAtPrefix(prefix);
         let curGenome: WindowGenome = { ...DEFAULT_GENOME };
-        const baselineCost = rolloutWindow(startTick, endTick, curGenome);
+        const baselineCost = rolloutWindow(baseHost, startTick, endTick, curGenome);
+        baseHost.map.game.shutdown();
         let curCost = baselineCost;
         let bestGenome: WindowGenome = { ...curGenome };
         let bestCost = curCost;
@@ -405,8 +430,9 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
           const temp = tStart * Math.pow(tEnd / tStart, frac);
           const scale = 1 - 0.6 * frac;
           const cand = mutateGenome(curGenome, rand, endTick - startTick, scale);
-          restoreCheckpoint(cp);
-          const candCost = rolloutWindow(startTick, endTick, cand);
+          const trialHost = createHostAtPrefix(prefix);
+          const candCost = rolloutWindow(trialHost, startTick, endTick, cand);
+          trialHost.map.game.shutdown();
           const delta = candCost - curCost;
           if (delta < 0 || rand() < Math.exp(-delta / temp)) {
             curGenome = cand;
@@ -421,12 +447,13 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         // Only adopt the optimized genome if it beats the greedy baseline by at least 10%.
         const winningGenome = bestCost < baselineCost * 0.9 ? bestGenome : DEFAULT_GENOME;
         lines.length = startTick;
-        restoreCheckpoint(cp);
-        rolloutWindow(startTick, endTick, winningGenome, lines);
+        host.map.game.shutdown();
+        host = createHostAtPrefix(prefix);
+        rolloutWindow(host, startTick, endTick, winningGenome, lines);
         t = endTick;
         lastWeaponFrameIdx = Math.min(points.length - 1, Math.floor((Math.max(0, t - 1) * stepSec) / 0.1));
-        checkpoints.length = 0;
-        pushCheckpoint(t);
+        checkpointTicks.length = 0;
+        pushCheckpointTick(t);
         cooldownUntilTick = t + Math.round(0.4 / stepSec);
         windowsOptimized++;
       }

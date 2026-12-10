@@ -35,11 +35,14 @@ import {
   type StartPose,
 } from '@quake2ts/server';
 import {
+  AmmoType,
   MAX_LIGHTSTYLES,
   addReplayFrame,
   createReplaySession,
   decodeDm2Base64,
   hashBytesHex,
+  type ReplayInitialState,
+  type ReplayMovedBrush,
   type ReplaySession,
   type WeaponId,
 } from '@quake2ts/shared';
@@ -491,6 +494,76 @@ export class GameSession {
     const player = this.host.player;
     this.recordStartTime = Date.now();
     this.pendingCommands.length = 0;
+
+    let initialState: ReplayInitialState | undefined;
+    if (player) {
+      const state: ReplayInitialState = {};
+      if (Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) > 0.01) {
+        state.velocity = { x: player.velocity.x, y: player.velocity.y, z: player.velocity.z };
+      }
+      if (player.health > 0) state.health = player.health;
+      const inv = player.client?.inventory;
+      if (inv?.armor && inv.armor.armorCount > 0) {
+        state.armor = inv.armor.armorCount;
+        const aType = String(inv.armor.armorType ?? '').toLowerCase();
+        if (aType.includes('body')) state.armorType = 'body';
+        else if (aType.includes('combat')) state.armorType = 'combat';
+        else state.armorType = 'jacket';
+      }
+      const weaponCmdMap: Record<string, string> = {
+        blaster: 'use blaster',
+        shotgun: 'use shotgun',
+        super_shotgun: 'use super shotgun',
+        machinegun: 'use machinegun',
+        chaingun: 'use chaingun',
+        grenade_launcher: 'use grenade launcher',
+        hand_grenade: 'use grenades',
+        rocket_launcher: 'use rocket launcher',
+        hyperblaster: 'use hyperblaster',
+        railgun: 'use railgun',
+        bfg10k: 'use bfg10k',
+      };
+      if (inv?.currentWeapon) {
+        const wCmd = weaponCmdMap[String(inv.currentWeapon).toLowerCase()];
+        if (wCmd && wCmd !== 'use blaster') state.weaponCmd = wCmd;
+      }
+      if (inv?.ownedWeapons) {
+        const giveItems: string[] = [];
+        for (const w of inv.ownedWeapons) {
+          const wCmd = weaponCmdMap[String(w).toLowerCase()];
+          if (wCmd && wCmd !== 'use blaster' && wCmd !== state.weaponCmd) {
+            giveItems.push(wCmd.replace(/^use\s+/i, ''));
+          }
+        }
+        if (giveItems.length > 0) state.giveItems = giveItems.sort();
+      }
+      if (inv?.ammo?.counts) {
+        const ammoNames: [AmmoType, string][] = [
+          [AmmoType.Bullets, 'bullets'],
+          [AmmoType.Shells, 'shells'],
+          [AmmoType.Cells, 'cells'],
+          [AmmoType.Grenades, 'grenades'],
+          [AmmoType.Rockets, 'rockets'],
+          [AmmoType.Slugs, 'slugs'],
+        ];
+        const ammo: Record<string, number> = {};
+        for (const [type, name] of ammoNames) {
+          const count = inv.ammo.counts[type];
+          if (typeof count === 'number' && Number.isFinite(count)) ammo[name] = count;
+        }
+        if (Object.keys(ammo).length > 0) state.ammo = ammo;
+      }
+      const movedBrushes: ReplayMovedBrush[] = [];
+      this.host.map?.game.entities.forEachEntity((ent) => {
+        if (!ent.inUse || !ent.model || !ent.model.startsWith('*')) return;
+        if (Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1) {
+          movedBrushes.push({ model: ent.model, origin: { ...ent.origin } });
+        }
+      });
+      if (movedBrushes.length > 0) state.movedBrushes = movedBrushes;
+      if (Object.keys(state).length > 0) initialState = state;
+    }
+
     this.recordingSession = createReplaySession(this.options.map ?? 'demo1', 5489, {
       game: this.options.gameId ?? 'baseq2',
       mapHash: this.mapHash,
@@ -499,8 +572,9 @@ export class GameSession {
       tickMs: this.clientMsec,
       source: 'recorded',
       ...(player
-        ? { start: { origin: { ...player.origin }, yaw: this.yaw } }
+        ? { start: { origin: { ...player.origin }, yaw: this.yaw, preserveDeltaAngles: true } }
         : {}),
+      ...(initialState ? { initialState } : {}),
     });
     this.reportReplayStatus();
   }

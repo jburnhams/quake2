@@ -72,7 +72,8 @@ export interface Q2RepVerifyReport {
   readonly maxErrZ: number;
   readonly medianYawErr: number;
   readonly duckMatchPct: number;
-  readonly weaponMatchPct: number;
+  readonly weaponMatchPct: number | null;
+  readonly weaponSamples: number;
   readonly movers: MoverCheckSummary;
   readonly firstSpike32: DivergenceSpike | null;
   readonly peakSpike: DivergenceSpike | null;
@@ -96,6 +97,27 @@ function normalizeWeaponTag(model: string | undefined): string | null {
   const m = VIEWMODEL_NAME_RE.exec(model);
   return m ? m[1]!.toLowerCase() : null;
 }
+
+const WEAPON_ID_TO_TAG: Record<string, string> = {
+  blaster: 'blast',
+  shotgun: 'shotg',
+  super_shotgun: 'shotg2',
+  machinegun: 'machn',
+  chaingun: 'chain',
+  grenade_launcher: 'launch',
+  hand_grenade: 'handgr',
+  rocket_launcher: 'rocket',
+  hyperblaster: 'hyperb',
+  railgun: 'rail',
+  bfg10k: 'bfg',
+  ionripper: 'boomer',
+  phalanx: 'shotx',
+  etf_rifle: 'etfrifle',
+  plasma_beam: 'beamer',
+  prox_launcher: 'plaunch',
+  disruptor: 'dist',
+  chainfist: 'chainf',
+};
 
 /**
  * Replays `replay` on a fresh `LocalHost` and compares every 10 Hz frame against its embedded `.dm2`.
@@ -217,7 +239,8 @@ export function verifyQ2RepAgainstDm2(
     if (dm2Ducked === liveDucked) duckMatches++;
 
     const dm2Gun = dm2P.gun_index > 0 ? normalizeWeaponTag(demo.modelName(dm2P.gun_index)) : null;
-    const liveGun = normalizeWeaponTag(liveP.client?.pers.weapon?.viewModel);
+    const liveWeaponId = liveP.client?.inventory.currentWeapon;
+    const liveGun = liveWeaponId ? (WEAPON_ID_TO_TAG[String(liveWeaponId).toLowerCase()] ?? null) : null;
     if (dm2Gun && liveGun) {
       weaponSamples++;
       if (dm2Gun === liveGun) weaponMatches++;
@@ -294,7 +317,8 @@ export function verifyQ2RepAgainstDm2(
     maxErrZ: sortedZ.at(-1) ?? 0,
     medianYawErr: percentile(sortedYaw, 0.5),
     duckMatchPct: duckSamples > 0 ? (duckMatches / duckSamples) * 100 : 100,
-    weaponMatchPct: weaponSamples > 0 ? (weaponMatches / weaponSamples) * 100 : 100,
+    weaponMatchPct: weaponSamples > 0 ? (weaponMatches / weaponSamples) * 100 : null,
+    weaponSamples,
     movers: {
       samples: moverSamples,
       matched: moverMatches,
@@ -321,7 +345,7 @@ function formatReportLine(r: Q2RepVerifyReport): string {
     `max=${r.maxErr3d.toFixed(1)}u`.padEnd(12),
     `maxZ=${r.maxErrZ.toFixed(0)}u`.padEnd(10),
     `duck=${r.duckMatchPct.toFixed(0)}%`.padEnd(10),
-    `wpn=${r.weaponMatchPct.toFixed(0)}%`.padEnd(9),
+    `wpn=${r.weaponMatchPct !== null ? `${r.weaponMatchPct.toFixed(0)}%` : 'n/a'}`.padEnd(9),
     `movers=${moverStr}`.padEnd(18),
     `>32u: ${spikeStr}`,
   ].join(' ');

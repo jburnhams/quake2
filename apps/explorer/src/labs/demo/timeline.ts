@@ -106,8 +106,8 @@ export interface DemoTimeline {
   imageName(index: number): string | undefined;
   /** What an item index (CS_ITEMS) names: "Shotgun", "Grenades", "Shells". */
   itemName(index: number): string | undefined;
-  /** First `svc_inventory` snapshot received in the demo, if the player opened inventory. */
-  readonly initialInventory?: readonly number[];
+  /** First `svc_inventory` snapshot received in the demo (with its serverFrame), if opened. */
+  readonly initialInventory?: { readonly serverFrame: number; readonly counts: readonly number[] };
 }
 
 /**
@@ -119,7 +119,7 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
   let protocol = 0;
   let levelName = '';
   let playerNum = 0;
-  let initialInventory: number[] | undefined;
+  let initialInventory: { serverFrame: number; counts: number[] } | undefined;
   const strings = new Map<number, string>();
   const baselines = new Map<number, EntityState>();
   const read: FrameData[] = [];
@@ -193,7 +193,10 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
           };
         case 'onInventory':
           return (inv: number[]) => {
-            if (!initialInventory) initialInventory = [...inv];
+            const frame = read.at(-1);
+            if (!initialInventory && frame) {
+              initialInventory = { serverFrame: frame.serverFrame, counts: [...inv] };
+            }
           };
         default:
           return ignore;
