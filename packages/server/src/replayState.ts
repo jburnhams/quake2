@@ -28,12 +28,13 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         }
       }
     }
-    if (state.weaponCmd) {
-      const weaponName = state.weaponCmd.replace(/^use\s+/i, '').trim();
+    const targetWeaponCmd = state.weaponCmd ?? (state.giveItems && state.giveItems.length > 0 ? 'use blaster' : undefined);
+    if (targetWeaponCmd) {
+      const weaponName = targetWeaponCmd.replace(/^use\s+/i, '').trim();
       if (weaponName) {
         try {
-          host.command(`give ${weaponName}`);
-          host.command(state.weaponCmd);
+          if (state.weaponCmd) host.command(`give ${weaponName}`);
+          host.command(targetWeaponCmd);
         } catch {
           // ignore if weapon name isn't recognized by current mod
         }

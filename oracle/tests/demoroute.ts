@@ -510,7 +510,7 @@ export function demoAt(points: DemoPoint[], time: number): DemoPoint {
     pitch: lerp(a.pitch, b.pitch, k),
     yaw: lerpYaw(a.yaw, b.yaw, k),
     ducked: a.ducked || b.ducked,
-    jumping: a.jumping || b.jumping,
+    jumping: a.jumping,
     firing: a.firing,
   };
 }
@@ -573,7 +573,7 @@ export function followDemo(
 
   // Frame-exact jump & double-jump: only press BUTTON_JUMP when on ground & JumpHeld is clear
   // (or swimming up), and release immediately in mid-air so JumpHeld resets before landing/ledge contact.
-  const wantGroundJump = onGround && !jumpHeld && (now.jumping || ahead.origin.z - pos.z > 20);
+  const wantGroundJump = onGround && !jumpHeld && (now.jumping || now.origin.z - pos.z > 20);
   const wantSwimUp = !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
