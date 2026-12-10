@@ -70,24 +70,27 @@ export function parseCliArgs(argv: string[]): CliOptions {
     help: false,
   };
 
+  const requireVal = (flag: string, v: string | undefined): string => {
+    if (!v || v.startsWith('-')) throw new Error(`Missing value for ${flag}`);
+    return v;
+  };
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '-h' || arg === '--help') {
       opts.help = true;
     } else if (arg === '--out' || arg === '-o') {
-      opts.out = resolve(argv[++i] ?? '');
+      opts.out = resolve(requireVal(arg, argv[++i]));
     } else if (arg === '--gamedir') {
-      opts.gamedir = resolve(argv[++i] ?? '');
+      opts.gamedir = resolve(requireVal(arg, argv[++i]));
     } else if (arg === '--game' || arg === '-g') {
-      opts.game = argv[++i];
+      opts.game = requireVal(arg, argv[++i]);
     } else if (arg === '--pak') {
-      const p = argv[++i];
-      if (p) opts.paks.push(resolve(p));
+      opts.paks.push(resolve(requireVal(arg, argv[++i])));
     } else if (arg === '--map') {
-      const m = argv[++i];
-      if (m) opts.mapOverride = resolve(m);
+      opts.mapOverride = resolve(requireVal(arg, argv[++i]));
     } else if (arg === '--ticks' || arg === '-t') {
-      const raw = argv[++i];
+      const raw = requireVal(arg, argv[++i]);
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --ticks value: ${raw}`);
       opts.maxTicks = Math.floor(n);
@@ -364,113 +367,125 @@ function main(): void {
   const usedIds = new Set<string>();
   const verifyPaks: Record<string, string> = {};
   const tempVerifyDir = opts.verify ? mkdtempSync(join(tmpdir(), 'q2-demo-routes-')) : null;
-  const verifyDir = opts.verify && (opts.dryRun || singleFileOut)
-    ? tempVerifyDir!
-    : opts.out;
-
-  for (const demo of demos) {
-    let demoBytes: Uint8Array;
-    let parsed: ReturnType<typeof demoPointsFromBuffer>;
-    try {
-      demoBytes = demo.readBytes();
-      parsed = demoPointsFromBuffer(
-        demoBytes.buffer.slice(demoBytes.byteOffset, demoBytes.byteOffset + demoBytes.byteLength) as ArrayBuffer,
-      );
-    } catch (err) {
-      console.error(`SKIP  ${demo.source}: failed to parse demo (${err instanceof Error ? err.message : String(err)})`);
-      skipped++;
-      continue;
-    }
-
-    if (parsed.points.length < 2) {
-      console.error(`SKIP  ${demo.source}: demo contains fewer than 2 player frames (${parsed.points.length})`);
-      skipped++;
-      continue;
-    }
-
-    const resolved = resolveMapForDemo(parsed.map, {
-      gamedir: opts.gamedir,
-      game: opts.game,
-      paks: opts.paks,
-      mapOverride: opts.mapOverride,
-      fromPak: demo.fromPak,
-    });
-    if (!resolved) {
-      console.error(`SKIP  ${demo.source}: map maps/${parsed.map}.bsp not found in ${opts.gamedir}`);
-      skipped++;
-      continue;
-    }
-
-    const baseId = opts.game ? `${sanitizeId(opts.game)}-${demo.id}` : `${sanitizeId(resolved.game)}-${demo.id}`;
-    let id = baseId;
-    let suffix = 2;
-    while (usedIds.has(id)) {
-      id = `${baseId}-${suffix++}`;
-    }
-    usedIds.add(id);
-
-    const route = recordDemoUsercmds({
-      id,
-      game: resolved.game,
-      map: parsed.map,
-      protocol: parsed.protocol,
-      mapBytes: resolved.mapBytes,
-      points: parsed.points,
-      maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
-      god: opts.god,
-    });
-
-    const content = formatRouteFile(route, demo.source, opts.god);
-    const outPath = singleFileOut ? opts.out : join(opts.out, `${id}.txt`);
-    const routeFileName = `${id}.txt`;
-    if (!opts.dryRun) {
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, content, 'utf8');
-    }
-    if (opts.verify) {
-      if (verifyDir !== opts.out) {
-        writeFileSync(join(verifyDir, routeFileName), content, 'utf8');
-      }
-      if (resolved.pakPath) {
-        verifyPaks[routeFileName] = resolved.pakPath;
-      } else if (tempVerifyDir) {
-        const synthPak = join(tempVerifyDir, `${id}.pak`);
-        writeSingleEntryPak(synthPak, `maps/${parsed.map}.bsp`, resolved.mapBytes);
-        verifyPaks[routeFileName] = synthPak;
-      }
-    }
-
-    console.log(
-      `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
-    );
-    converted++;
-  }
-
   let verifyExit = 0;
-  if (opts.verify && converted > 0) {
-    if (!existsSync(RGAME_BIN)) {
-      console.error(`\nSKIP verify: ${RGAME_BIN} not found (build oracle/build/q2rgame first).`);
-    } else {
-      console.log(`\nRunning C++ rerelease lockstep verification on ${converted} route(s)...`);
-      const res = spawnSync(
-        'pnpm',
-        ['run', 'test:oracle', 'oracle/tests/retail-demos.oracle.test.ts', '-t', 'lockstep '],
-        {
-          cwd: REPO_ROOT,
-          stdio: 'inherit',
-          env: {
-            ...process.env,
-            ORACLE_RETAIL_LOCKSTEP: '1',
-            ROUTES_DIR: verifyDir,
-            ROUTE_PAKS_JSON: JSON.stringify(verifyPaks),
-          },
-        },
+
+  try {
+    for (const demo of demos) {
+      let parsed: ReturnType<typeof demoPointsFromBuffer>;
+      try {
+        const demoBytes = demo.readBytes();
+        parsed = demoPointsFromBuffer(
+          demoBytes.buffer.slice(demoBytes.byteOffset, demoBytes.byteOffset + demoBytes.byteLength) as ArrayBuffer,
+        );
+      } catch (err) {
+        console.error(`SKIP  ${demo.source}: failed to parse demo (${err instanceof Error ? err.message : String(err)})`);
+        skipped++;
+        continue;
+      }
+
+      if (parsed.points.length < 2) {
+        console.error(`SKIP  ${demo.source}: demo contains fewer than 2 player frames (${parsed.points.length})`);
+        skipped++;
+        continue;
+      }
+
+      let resolved: ResolvedMap | null;
+      try {
+        resolved = resolveMapForDemo(parsed.map, {
+          gamedir: opts.gamedir,
+          game: opts.game,
+          paks: opts.paks,
+          mapOverride: opts.mapOverride,
+          fromPak: demo.fromPak,
+        });
+      } catch (err) {
+        console.error(`SKIP  ${demo.source}: failed to resolve map (${err instanceof Error ? err.message : String(err)})`);
+        skipped++;
+        continue;
+      }
+      if (!resolved) {
+        console.error(`SKIP  ${demo.source}: map maps/${parsed.map}.bsp not found in ${opts.gamedir}`);
+        skipped++;
+        continue;
+      }
+
+      const baseId = opts.game ? `${sanitizeId(opts.game)}-${demo.id}` : `${sanitizeId(resolved.game)}-${demo.id}`;
+      let id = baseId;
+      let suffix = 2;
+      while (usedIds.has(id)) {
+        id = `${baseId}-${suffix++}`;
+      }
+      usedIds.add(id);
+
+      let route: RecordedDemoRoute;
+      try {
+        route = recordDemoUsercmds({
+          id,
+          game: resolved.game,
+          map: parsed.map,
+          protocol: parsed.protocol,
+          mapBytes: resolved.mapBytes,
+          points: parsed.points,
+          maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
+          god: opts.god,
+        });
+      } catch (err) {
+        console.error(`SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`);
+        skipped++;
+        continue;
+      }
+
+      const content = formatRouteFile(route, demo.source, opts.god);
+      const outPath = singleFileOut ? opts.out : join(opts.out, `${id}.txt`);
+      const routeFileName = `${id}.txt`;
+      if (!opts.dryRun) {
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, content, 'utf8');
+      }
+      if (opts.verify && tempVerifyDir) {
+        writeFileSync(join(tempVerifyDir, routeFileName), content, 'utf8');
+        if (resolved.pakPath) {
+          verifyPaks[routeFileName] = resolved.pakPath;
+        } else {
+          const synthPak = join(tempVerifyDir, `${id}.pak`);
+          writeSingleEntryPak(synthPak, `maps/${parsed.map}.bsp`, resolved.mapBytes);
+          verifyPaks[routeFileName] = synthPak;
+        }
+      }
+
+      console.log(
+        `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
       );
-      verifyExit = res.status ?? 1;
+      converted++;
     }
-  }
-  if (tempVerifyDir) {
-    rmSync(tempVerifyDir, { recursive: true, force: true });
+
+    if (opts.verify && converted > 0) {
+      if (!existsSync(RGAME_BIN)) {
+        console.error(`\nFAIL verify: ${RGAME_BIN} not found (build oracle/build/q2rgame first).`);
+        verifyExit = 1;
+      } else {
+        console.log(`\nRunning C++ rerelease lockstep verification on ${converted} route(s)...`);
+        const res = spawnSync(
+          'npx',
+          ['vitest', 'run', '-c', 'oracle/vitest.config.ts', 'oracle/tests/retail-demos.oracle.test.ts', '-t', 'lockstep '],
+          {
+            cwd: REPO_ROOT,
+            stdio: 'inherit',
+            env: {
+              ...process.env,
+              ORACLE_RETAIL_LOCKSTEP: '1',
+              ROUTES_DIR: tempVerifyDir!,
+              ROUTE_PAKS_JSON: JSON.stringify(verifyPaks),
+            },
+          },
+        );
+        verifyExit = res.status ?? 1;
+      }
+    }
+  } finally {
+    if (tempVerifyDir) {
+      rmSync(tempVerifyDir, { recursive: true, force: true });
+    }
   }
 
   console.log(`\nDone: ${converted} converted, ${skipped} skipped.`);

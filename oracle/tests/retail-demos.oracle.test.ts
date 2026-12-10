@@ -275,7 +275,7 @@ describe.skipIf(!process.env.ORACLE_DEMO_FUZZ || !existsSync(RGAME_BIN))(
       const filePath = join(DEMO_ROUTES_DIR, file);
       const { header, lines } = parseRouteFile(filePath);
       if (!OFFICIAL_GAMES.has(header.game)) continue;
-      const pakPath = retailPakForMap(header.game, header.map);
+      const pakPath = ROUTE_PAKS[file] ?? retailPakForMap(header.game, header.map);
 
       it.skipIf(!pakPath)(
         `fuzz ${file} (${header.game}/${header.map})`,

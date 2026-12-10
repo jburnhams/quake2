@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import {
@@ -7,7 +8,9 @@ import {
   convertDemoBuffer,
   formatRouteFile,
   parseCliArgs,
+  resolveMapForDemo,
 } from '../../scripts/demo-to-route';
+import { demoPointsFromBuffer } from './demoroute';
 import { FULL_PAK_PATH } from './oracle';
 
 const PAK_PATH = resolve(__dirname, '../../pak.pak');
@@ -38,6 +41,39 @@ describe('demo-to-route CLI helpers', () => {
     expect(parseCliArgs(['x.dm2', '--all']).maxTicks).toBe(0);
     expect(() => parseCliArgs(['--ticks', '-5'])).toThrow();
     expect(() => parseCliArgs(['--unknown'])).toThrow();
+    expect(() => parseCliArgs(['--out'])).toThrow(/Missing value for --out/);
+    expect(() => parseCliArgs(['--gamedir', '--verify'])).toThrow(/Missing value for --gamedir/);
+  });
+
+  it('resolves maps with precedence and infers game from archive location', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'q2-resolve-map-'));
+    try {
+      const xatrixDir = join(dir, 'xatrix');
+      mkdirSync(xatrixDir, { recursive: true });
+      const xatrixPak = join(xatrixDir, 'pak0.pak');
+      const xMap = new Uint8Array([1, 2, 3, 4]);
+      const headerSize = 12;
+      const pakBuf = Buffer.alloc(headerSize + xMap.length + 64);
+      pakBuf.write('PACK', 0, 'ascii');
+      pakBuf.writeInt32LE(headerSize + xMap.length, 4);
+      pakBuf.writeInt32LE(64, 8);
+      Buffer.from(xMap).copy(pakBuf, headerSize);
+      pakBuf.write('maps/xswamp.bsp', headerSize + xMap.length, 'ascii');
+      pakBuf.writeInt32LE(headerSize, headerSize + xMap.length + 56);
+      pakBuf.writeInt32LE(xMap.length, headerSize + xMap.length + 60);
+      writeFileSync(xatrixPak, pakBuf);
+
+      const fromArchive = resolveMapForDemo('xswamp', { gamedir: dir, paks: [], fromPak: xatrixPak });
+      expect(fromArchive?.game).toBe('xatrix');
+      expect(Array.from(fromArchive?.mapBytes ?? [])).toEqual([1, 2, 3, 4]);
+
+      const explicitGame = resolveMapForDemo('xswamp', { gamedir: dir, game: 'custom', paks: [], fromPak: xatrixPak });
+      expect(explicitGame?.game).toBe('custom');
+
+      expect(resolveMapForDemo('nonexistent', { gamedir: dir, paks: [] })).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('collects .dm2 entries from a .pak archive and formats # fuzz route files', () => {
@@ -84,9 +120,12 @@ describe('demo-to-route CLI helpers', () => {
         'pak0.pak',
         buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer,
       );
-      const demo = inputs.find((i) => i.id === 'demo1') ?? inputs[0]!;
+      const demo = inputs.find((i) => i.id.endsWith('-q2demo1') || i.id.endsWith('-demo1')) ?? inputs[0]!;
       const demoBytes = demo.readBytes();
-      const mapBytes = pak.readFile('maps/demo1.bsp');
+      const parsed = demoPointsFromBuffer(
+        demoBytes.buffer.slice(demoBytes.byteOffset, demoBytes.byteOffset + demoBytes.byteLength) as ArrayBuffer,
+      );
+      const mapBytes = pak.readFile(`maps/${parsed.map}.bsp`);
 
       const route = convertDemoBuffer({
         id: demo.id,
@@ -96,7 +135,7 @@ describe('demo-to-route CLI helpers', () => {
         maxTicks: 40,
         god: true,
       });
-      expect(route.map).toMatch(/^demo\d+$/);
+      expect(route.map).toBe(parsed.map);
       expect(route.lines).toHaveLength(40);
       expect(route.lines.every((l) => l.startsWith('25 ') && l.split(' ').length === 8)).toBe(true);
     },
