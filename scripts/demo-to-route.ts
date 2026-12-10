@@ -34,6 +34,7 @@ import {
   serializeReplay,
 } from '@quake2ts/shared';
 import { demoPointsFromBuffer, recordDemoUsercmds, type RecordedDemoRoute } from '../oracle/tests/demoroute';
+import { optimizeDemoUsercmds } from '../oracle/tests/demo-optimizer';
 import { BUILD_DIR, RETAIL_GAMEDIR } from '../oracle/tests/oracle';
 
 export type OutputFormat = 'txt' | 'q2rep';
@@ -50,6 +51,8 @@ export interface CliOptions {
   format: OutputFormat;
   embedDm2: boolean;
   clFps?: number;
+  optimize: boolean;
+  optIters?: number;
   verify: boolean;
   dryRun: boolean;
   help: boolean;
@@ -80,6 +83,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     god: true,
     format: 'txt',
     embedDm2: true,
+    optimize: false,
     verify: false,
     dryRun: false,
     help: false,
@@ -126,6 +130,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 10 || n > 1000) throw new Error(`Invalid --fps value: ${raw}`);
       opts.clFps = Math.round(n);
+    } else if (arg === '--optimize') {
+      opts.optimize = true;
+    } else if (arg === '--opt-iters') {
+      opts.optIters = Number(requireVal(arg, argv[++i]));
     } else if (arg === '--verify') {
       opts.verify = true;
     } else if (arg === '--dry-run') {
@@ -481,7 +489,7 @@ function main(): void {
 
       let route: RecordedDemoRoute;
       try {
-        route = recordDemoUsercmds({
+        const recordOpts = {
           id,
           game: resolved.game,
           map: parsed.map,
@@ -493,7 +501,10 @@ function main(): void {
           clFps: opts.clFps,
           initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
           demo: opts.format === 'q2rep' ? parsed.demo : undefined,
-        });
+        };
+        route = opts.optimize
+          ? optimizeDemoUsercmds({ ...recordOpts, iterations: opts.optIters })
+          : recordDemoUsercmds(recordOpts);
       } catch (err) {
         console.error(`SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`);
         skipped++;

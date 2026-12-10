@@ -520,6 +520,24 @@ export class LocalHost {
     for (let i = 0; i < frames; i++) this.frame(cmd);
   }
 
+  /** Snapshots host frame/clock counters alongside `game.createSave()` for exact rewind/replay. */
+  snapshotTiming(): { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean } {
+    return {
+      frameNumber: this.frameNumber,
+      timeMs: this.timeMs,
+      clientMsecAccum: this.clientMsecAccum,
+      sentFrame: this.sentFrame,
+    };
+  }
+
+  /** Restores host frame/clock counters alongside `game.loadSave()`. */
+  restoreTiming(t: { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean }): void {
+    this.frameNumber = t.frameNumber;
+    this.timeMs = t.timeMs;
+    this.clientMsecAccum = t.clientMsecAccum;
+    this.sentFrame = t.sentFrame;
+  }
+
   /** Where the player's feet are: origin plus mins.z. */
   playerFeet(): Vec3 | undefined {
     const p = this.player;
