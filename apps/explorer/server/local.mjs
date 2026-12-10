@@ -25,6 +25,7 @@ const KNOWN_GAMES = {
   zaero: { name: 'Zaero', description: 'Unofficial Mission Pack (Team Evolve)', order: 4 },
   jugfull: { name: 'Juggernaut', description: 'The New Story for Quake II (Canopy Games)', order: 5 },
   smd: { name: 'Strogg Must Die', description: 'Single-player campaign mod', order: 6 },
+  q2dq2: { name: 'Quake II Done Quick 2', description: 'Full campaign Hard speedrun demos and recams (Q2dQ2)', order: 7 },
   demo: { name: 'Quake II Demo', description: 'Shareware demo (demo1)', order: 99 },
 };
 
