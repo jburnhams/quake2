@@ -15,6 +15,8 @@
  *   --ticks <N>        Max 40 Hz ticks per demo (default: 600; 0 = full demo)
  *   --all              Alias for --ticks 0 (record full demo duration)
  *   --no-god           Disable godmode in the generated route header
+ *   --format <fmt>     Output format: txt (default) or q2rep (.q2rep.json with embedded .dm2)
+ *   --no-embed-dm2     When --format q2rep, omit the embedded raw .dm2 bytes
  *   --verify           Run C++ rerelease lockstep on each generated route (if q2rgame is built)
  *   --dry-run          Parse and convert without writing output files
  *   -h, --help         Show this help
@@ -25,8 +27,16 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PakArchive } from '@quake2ts/engine';
+import {
+  encodeDm2Base64,
+  hashBytesHex,
+  parseRouteTextToReplay,
+  serializeReplay,
+} from '@quake2ts/shared';
 import { demoPointsFromBuffer, recordDemoUsercmds, type RecordedDemoRoute } from '../oracle/tests/demoroute';
 import { BUILD_DIR, RETAIL_GAMEDIR } from '../oracle/tests/oracle';
+
+export type OutputFormat = 'txt' | 'q2rep';
 
 export interface CliOptions {
   inputs: string[];
@@ -37,6 +47,8 @@ export interface CliOptions {
   mapOverride?: string;
   maxTicks: number;
   god: boolean;
+  format: OutputFormat;
+  embedDm2: boolean;
   verify: boolean;
   dryRun: boolean;
   help: boolean;
@@ -65,10 +77,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
     paks: [],
     maxTicks: 600,
     god: true,
+    format: 'txt',
+    embedDm2: true,
     verify: false,
     dryRun: false,
     help: false,
   };
+  let explicitFormat = false;
 
   const requireVal = (flag: string, v: string | undefined): string => {
     if (!v || v.startsWith('-')) throw new Error(`Missing value for ${flag}`);
@@ -98,6 +113,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
       opts.maxTicks = 0;
     } else if (arg === '--no-god') {
       opts.god = false;
+    } else if (arg === '--format' || arg === '-f') {
+      const raw = requireVal(arg, argv[++i]).toLowerCase();
+      if (raw !== 'txt' && raw !== 'q2rep') throw new Error(`Invalid --format value: ${raw} (expected txt or q2rep)`);
+      opts.format = raw;
+      explicitFormat = true;
+    } else if (arg === '--no-embed-dm2') {
+      opts.embedDm2 = false;
     } else if (arg === '--verify') {
       opts.verify = true;
     } else if (arg === '--dry-run') {
@@ -107,6 +129,10 @@ export function parseCliArgs(argv: string[]): CliOptions {
     } else {
       opts.inputs.push(resolve(arg));
     }
+  }
+
+  if (!explicitFormat && (opts.out.toLowerCase().endsWith('.q2rep') || opts.out.toLowerCase().endsWith('.q2rep.json'))) {
+    opts.format = 'q2rep';
   }
 
   return opts;
@@ -291,6 +317,26 @@ export function formatRouteFile(route: RecordedDemoRoute, source: string, god: b
   return `# fuzz ${header}\n${route.lines.join('\n')}\n`;
 }
 
+/** Formats a recorded route as a `.q2rep.json` v2 replay (optionally embedding the original `.dm2` bytes). */
+export function formatQ2RepFile(
+  route: RecordedDemoRoute,
+  source: string,
+  god: boolean,
+  mapBytes: Uint8Array,
+  dm2Bytes?: Uint8Array,
+): string {
+  const session = parseRouteTextToReplay(formatRouteFile(route, source, god));
+  session.metadata.mapHash = hashBytesHex(mapBytes);
+  if (dm2Bytes) {
+    session.dm2 = {
+      protocol: route.protocol,
+      encoding: 'base64',
+      data: encodeDm2Base64(dm2Bytes),
+    };
+  }
+  return serializeReplay(session);
+}
+
 /** Converts a single `.dm2` buffer into a `RecordedDemoRoute` given its map bytes. */
 export function convertDemoBuffer(opts: {
   id: string;
@@ -333,6 +379,8 @@ Options:
   -t, --ticks <N>       Max 40 Hz ticks per demo (default: 600; 0 = full demo)
   --all                 Record full demo duration (same as --ticks 0)
   --no-god              Disable godmode in the generated route header
+  -f, --format <fmt>    Output format: txt (default) or q2rep (.q2rep.json with embedded .dm2)
+  --no-embed-dm2        When --format q2rep, omit the embedded raw .dm2 bytes
   --verify              Run C++ rerelease lockstep on each route (requires oracle/build/q2rgame)
   --dry-run             Convert and print stats without writing files
   -h, --help            Show this help
@@ -356,9 +404,10 @@ function main(): void {
     process.exit(1);
   }
 
-  const singleFileOut = opts.out.toLowerCase().endsWith('.txt');
+  const outLower = opts.out.toLowerCase();
+  const singleFileOut = outLower.endsWith('.txt') || outLower.endsWith('.q2rep') || outLower.endsWith('.q2rep.json');
   if (singleFileOut && demos.length > 1) {
-    console.error(`--out ${opts.out} is a single .txt file, but ${demos.length} demos were found. Pass a directory instead.`);
+    console.error(`--out ${opts.out} is a single file, but ${demos.length} demos were found. Pass a directory instead.`);
     process.exit(1);
   }
 
@@ -371,9 +420,10 @@ function main(): void {
 
   try {
     for (const demo of demos) {
+      let demoBytes: Uint8Array;
       let parsed: ReturnType<typeof demoPointsFromBuffer>;
       try {
-        const demoBytes = demo.readBytes();
+        demoBytes = demo.readBytes();
         parsed = demoPointsFromBuffer(
           demoBytes.buffer.slice(demoBytes.byteOffset, demoBytes.byteOffset + demoBytes.byteLength) as ArrayBuffer,
         );
@@ -435,15 +485,20 @@ function main(): void {
         continue;
       }
 
-      const content = formatRouteFile(route, demo.source, opts.god);
-      const outPath = singleFileOut ? opts.out : join(opts.out, `${id}.txt`);
+      const txtContent = formatRouteFile(route, demo.source, opts.god);
+      const content =
+        opts.format === 'q2rep'
+          ? formatQ2RepFile(route, demo.source, opts.god, resolved.mapBytes, opts.embedDm2 ? demoBytes : undefined)
+          : txtContent;
+      const defaultExt = opts.format === 'q2rep' ? '.q2rep.json' : '.txt';
+      const outPath = singleFileOut ? opts.out : join(opts.out, `${id}${defaultExt}`);
       const routeFileName = `${id}.txt`;
       if (!opts.dryRun) {
         mkdirSync(dirname(outPath), { recursive: true });
         writeFileSync(outPath, content, 'utf8');
       }
       if (opts.verify && tempVerifyDir) {
-        writeFileSync(join(tempVerifyDir, routeFileName), content, 'utf8');
+        writeFileSync(join(tempVerifyDir, routeFileName), txtContent, 'utf8');
         if (resolved.pakPath) {
           verifyPaks[routeFileName] = resolved.pakPath;
         } else {

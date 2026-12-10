@@ -39,8 +39,10 @@ import {
 } from 'strata-react';
 import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
 import { formatStartPose } from '@quake2ts/server';
-import { Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
+import { decodeDm2Base64, deserializeReplay, type ReplaySession } from '@quake2ts/shared';
+import { FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
+import { peekStashedReplay, stashReplayForNavigation } from '../../play/replayBridge';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
@@ -80,30 +82,43 @@ function useDemoFiles(): string[] {
   );
 }
 
+type UploadedDemo = { id: string; label: string; bytes: Uint8Array; replay?: ReplaySession };
+
 /** The recording and the map it was made on, read whole; null when no open PAK has the file. */
-function useWatched(path: string, gameId?: string): Load<Watched | null> {
+function useWatched(path: string, gameId?: string, uploaded?: UploadedDemo | null): Load<Watched | null> {
   const demoPak = useDemoPak(undefined, gameId);
   const { library, version } = useLibrary();
   return useLoad({
-    queryKey: ['watch', version, path],
+    queryKey: ['watch', version, uploaded ? `uploaded:${uploaded.id}` : path],
     enabled: demoPak.status !== 'loading',
     staleTime: Infinity,
     retry: false,
     queryFn: async () => {
-      if (!library.vfs.hasFile(path)) return null;
-      const demo = readDemo(await library.read(path));
+      let buf: ArrayBuffer;
+      if (uploaded) {
+        buf = uploaded.bytes.buffer.slice(
+          uploaded.bytes.byteOffset,
+          uploaded.bytes.byteOffset + uploaded.bytes.byteLength,
+        ) as ArrayBuffer;
+      } else {
+        if (!library.vfs.hasFile(path)) return null;
+        buf = await library.read(path);
+      }
+      const demo = readDemo(buf);
       if (!library.vfs.hasFile(demo.mapName)) throw new Error(`it was recorded on ${demo.mapName}, which no open PAK has`);
       const map = parseBsp(await library.read(demo.mapName));
       return { demo, map, world: worldFromMap(map) };
     },
-    describeError: (e) => `${path} cannot be played: ${e instanceof Error ? e.message : String(e)}.`,
+    describeError: (e) => `${uploaded ? uploaded.label : path} cannot be played: ${e instanceof Error ? e.message : String(e)}.`,
   });
 }
 
 export function WatchScreen() {
   const workspace = useWorkspaceState(WATCH_PATH);
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameParam = searchParams.get('game') ?? '';
+  const embeddedParam = searchParams.get('embedded') === '1';
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
@@ -111,9 +126,65 @@ export function WatchScreen() {
   const [rawPath, setPath] = useSearchParam<string>('demo', { default: '' });
   const path = rawPath || (catalog && !files.includes(DEFAULT_DEMO) ? files[0] ?? DEFAULT_DEMO : DEFAULT_DEMO);
   const [camera, setCamera] = useSearchParam<WatchCamera>('camera', { default: 'eyes', parse: parseCamera });
-  const watched = useWatched(path, activeGame?.id);
+  const [uploaded, setUploaded] = React.useState<UploadedDemo | null>(() => {
+    if (!embeddedParam) return null;
+    const stashed = peekStashedReplay();
+    if (!stashed?.replay.dm2) return null;
+    try {
+      return {
+        id: `stashed-${Date.now()}`,
+        label: stashed.label,
+        bytes: decodeDm2Base64(stashed.replay.dm2),
+        replay: stashed.replay,
+      };
+    } catch {
+      return null;
+    }
+  });
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const watched = useWatched(path, activeGame?.id, uploaded);
   const [muted, setMuted] = React.useState(false);
   const choices = files.includes(path) ? files : [path, ...files];
+
+  const handleOpenFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    const lower = file.name.toLowerCase();
+    try {
+      if (lower.endsWith('.dm2')) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        setUploaded({ id: `${file.name}-${Date.now()}`, label: file.name, bytes });
+      } else {
+        const text = await file.text();
+        const replay = deserializeReplay(text);
+        if (replay.dm2) {
+          const bytes = decodeDm2Base64(replay.dm2);
+          setUploaded({ id: `${file.name}-${Date.now()}`, label: file.name, bytes, replay });
+        } else {
+          // Usercmd-only .q2rep: hand off straight to /play for live deterministic playback + takeover
+          stashReplayForNavigation(replay, file.name);
+          const game = replay.metadata.game ?? activeGame?.id;
+          const qs = new URLSearchParams({ map: replay.metadata.map });
+          if (game) qs.set('game', game);
+          navigate(`/play?${qs.toString()}`);
+        }
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const playLiveReplay = () => {
+    if (!uploaded?.replay) return;
+    stashReplayForNavigation(uploaded.replay, uploaded.label);
+    const game = uploaded.replay.metadata.game ?? activeGame?.id;
+    const qs = new URLSearchParams({ map: uploaded.replay.metadata.map });
+    if (game) qs.set('game', game);
+    navigate(`/play?${qs.toString()}`);
+  };
 
   return (
     <div className="h-dvh">
@@ -138,7 +209,7 @@ export function WatchScreen() {
               ))}
             </NativeSelect>
           ) : null}
-          <p className="type-body-sm text-muted-foreground">{path}</p>
+          <p className="type-body-sm text-muted-foreground">{uploaded ? uploaded.label : path}</p>
           <div className="ms-auto flex items-center gap-2">
             <TextLink to={activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore'}>Explorer</TextLink>
             <ColorSchemeChoice compact />
@@ -148,7 +219,13 @@ export function WatchScreen() {
           <Pane id="controls" name="Controls" size={320} min={260} max={480} collapsible>
             <div className="grid gap-4 p-3">
               <Field label="Recording" hint="Every .dm2 in the open PAKs (protocols 25–36: retail 3.00–3.21, mission packs, R1Q2, Q2PRO, and rerelease).">
-                <NativeSelect value={path} onChange={(e) => setPath(e.currentTarget.value)}>
+                <NativeSelect
+                  value={path}
+                  onChange={(e) => {
+                    setUploaded(null);
+                    setPath(e.currentTarget.value);
+                  }}
+                >
                   {choices.map((f) => (
                     <option key={f} value={f}>
                       {f}
@@ -156,6 +233,33 @@ export function WatchScreen() {
                   ))}
                 </NativeSelect>
               </Field>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".dm2,.q2rep,.json,.txt"
+                  className="hidden"
+                  onChange={handleOpenFile}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <FolderOpen className="size-4" />
+                  Open .q2rep / .dm2
+                </Button>
+                {uploaded?.replay ? (
+                  <Button
+                    size="sm"
+                    onClick={playLiveReplay}
+                  >
+                    <Gamepad2 className="size-4" />
+                    Play live &amp; take over
+                  </Button>
+                ) : null}
+              </div>
+              {uploadError ? <p className="type-body-sm text-destructive">{uploadError}</p> : null}
               <ChoiceGroup legend="Camera" name="camera" value={camera} onChange={(v) => setCamera(v as WatchCamera)} choices={CAMERAS} />
               <Toggle className="justify-self-start" label="Mute" icon={VolumeX} pressed={muted} onChange={setMuted} />
               {watched.status === 'ready' && watched.data ? <Facts demo={watched.data.demo} /> : null}
@@ -175,7 +279,7 @@ export function WatchScreen() {
                 </EmptyState>
               }
             >
-              {(w) => <Player key={path} watched={w!} camera={camera} muted={muted} gameId={activeGame?.id} />}
+              {(w) => <Player key={uploaded ? uploaded.id : path} watched={w!} camera={camera} muted={muted} gameId={activeGame?.id} />}
             </DataView>
           </Pane>
         </Split>

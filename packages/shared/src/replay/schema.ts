@@ -1,5 +1,10 @@
 import { UserCommand } from '../protocol/usercmd.js';
 
+export interface ReplayStartPose {
+    origin: { x: number; y: number; z: number };
+    yaw: number;
+}
+
 export interface ReplayFrame {
     /**
      * The server frame number this command was executed on.
@@ -17,26 +22,74 @@ export interface ReplayFrame {
     timestamp: number;
 
     /**
+     * Console commands (e.g. `use Shotgun`, `invuse`) executed on this tick before `cmd`.
+     */
+    commands?: string[];
+
+    /**
      * The hash of the game state AFTER this frame was executed.
      * Optional for backward compatibility or lightweight recording.
      */
     stateHash?: number;
 }
 
+export interface ReplayMetadata {
+    /** Format identifier (`'q2rep'` for v2 usercmd replays). */
+    format?: 'q2rep';
+    /** Schema version (`'2.0'`, or `'1.0'` for legacy recordings). */
+    version: string;
+    /** Engine/package version string that recorded this replay. */
+    engineVersion?: string;
+    /** Map short name (e.g. `'demo2'`, `'base1'`). */
+    map: string;
+    /** Quake II game/mod directory (e.g. `'baseq2'`, `'xatrix'`, `'rogue'`). */
+    game?: string;
+    /** Deterministic 64-bit FNV-1a hex hash of `maps/<map>.bsp` for exact-asset verification. */
+    mapHash?: string;
+    /** ISO timestamp when recorded. */
+    date: string;
+    /** Deterministic PRNG seed used by the game simulation. */
+    seed?: number;
+    /** Skill level (`0` = easy, `1` = medium, `2` = hard, `3` = nightmare). */
+    skill?: number;
+    /** Whether deathmatch rules were active. */
+    deathmatch?: boolean;
+    /** Simulation tick duration in milliseconds (`25` for 40 Hz rerelease). */
+    tickMs?: number;
+    /** World gravity vector. */
+    gravity?: { x: number; y: number; z: number };
+    /** Optional custom starting pose (e.g. from random-start or demo conversion). */
+    start?: ReplayStartPose;
+    /** Whether godmode was enabled for this recording. */
+    god?: boolean;
+    /** Provenance note (e.g. `'recorded'` or source `.dm2` path). */
+    source?: string;
+}
+
+export interface EmbeddedDm2 {
+    /** Original `.dm2` protocol version (25–36 or rerelease), if known. */
+    protocol?: number;
+    /** Binary encoding of `data` (`'base64'`). */
+    encoding: 'base64';
+    /** Base64-encoded `.dm2` demo payload for packet-based playback and scrubbing. */
+    data: string;
+}
+
 export interface ReplaySession {
     /**
      * Metadata about the recording.
      */
-    metadata: {
-        map: string;
-        date: string;
-        version: string;
-        seed?: number; // Random seed
-        gravity?: { x: number, y: number, z: number }; // Capture gravity
-    };
+    metadata: ReplayMetadata;
 
     /**
      * The sequence of inputs.
      */
     frames: ReplayFrame[];
+
+    /**
+     * Optional embedded `.dm2` server-to-client packet stream so a single `.q2rep`
+     * file can support both live usercmd simulation (with seamless takeover) and
+     * packet-based `.dm2` playback/scrubbing.
+     */
+    dm2?: EmbeddedDm2;
 }
