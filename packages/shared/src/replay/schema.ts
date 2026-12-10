@@ -26,9 +26,13 @@ export interface ReplayInitialState {
     velocity?: { x: number; y: number; z: number };
     health?: number;
     armor?: number;
+    /** Armor tier derived from `STAT_ARMOR_ICON` (`'jacket'`, `'combat'`, or `'body'`). */
+    armorType?: 'jacket' | 'combat' | 'body';
     weaponCmd?: string;
     /** Extra weapons/ammo (e.g. `'grenades'`, `'shotgun'`) carried over into a mid-campaign `.dm2`. */
     giveItems?: string[];
+    /** Exact starting ammo counts keyed by Quake II ammo name (`shells`, `bullets`, `grenades`, `rockets`, `cells`, `slugs`). */
+    ammo?: Record<string, number>;
     movedBrushes?: ReplayMovedBrush[];
     /** Spawn origins of monsters already killed/cleared before tick 0 in mid-level `.dm2` recordings. */
     removedMonsters?: Array<{ x: number; y: number; z: number }>;

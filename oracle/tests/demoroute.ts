@@ -86,7 +86,33 @@ const PMF_JUMP_HELD = 2;
 
 let loaded: DemoPoint[] | undefined;
 
-/** Derives known mid-level world and player state from frame 0 of a `.dm2` recording. */
+const VIEWMODEL_TO_AMMO: readonly [RegExp, string][] = [
+  [/v_shotg/i, 'shells'],
+  [/v_machn/i, 'bullets'],
+  [/v_chain(?!f)/i, 'bullets'],
+  [/v_launch|v_handgr/i, 'grenades'],
+  [/v_rocket/i, 'rockets'],
+  [/v_hyperb|v_bfg|v_ripper|v_plasma/i, 'cells'],
+  [/v_rail/i, 'slugs'],
+  [/v_boomer/i, 'magslugs'],
+  [/v_etfrifle/i, 'flechettes'],
+  [/v_prox/i, 'prox'],
+  [/v_disint/i, 'disruptor'],
+];
+
+function ammoNameForViewmodel(model: string | undefined): string | undefined {
+  if (!model) return undefined;
+  for (const [re, ammo] of VIEWMODEL_TO_AMMO) {
+    if (re.test(model)) return ammo;
+  }
+  return undefined;
+}
+
+const KNOWN_AMMO_NAMES = new Set([
+  'bullets', 'shells', 'cells', 'grenades', 'rockets', 'slugs', 'magslugs', 'flechettes', 'prox', 'disruptor',
+]);
+
+/** Derives known mid-level world and player state from a `.dm2` recording. */
 export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialState | undefined {
   const f0 = demo.frames[0];
   if (!f0) return undefined;
@@ -107,6 +133,12 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   const armor = p.stats[5];
   if (typeof armor === 'number' && armor > 0) {
     state.armor = armor;
+    const armorIcon = p.stats[4] ? demo.imageName(p.stats[4]) : undefined;
+    if (armorIcon) {
+      if (/body/i.test(armorIcon)) state.armorType = 'body';
+      else if (/combat/i.test(armorIcon)) state.armorType = 'combat';
+      else if (/jacket/i.test(armorIcon)) state.armorType = 'jacket';
+    }
   }
   const gunModel = p.gun_index > 0 ? demo.modelName(p.gun_index) : undefined;
   const weaponCmd = useCmdForViewmodel(gunModel);
@@ -114,21 +146,46 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     state.weaponCmd = weaponCmd;
   }
 
-  // Collect any non-blaster weapons/grenades used in the demo so mid-campaign carry-overs
-  // (e.g. grenades, shotgun, rocket launcher) are available in LocalHost from tick 0.
+  // Collect any non-blaster weapons/grenades and first-seen ammo counts across the demo
+  // so mid-campaign carry-overs are available in LocalHost from tick 0.
   const giveSet = new Set<string>();
+  const ammo: Record<string, number> = {};
   for (const fr of demo.frames) {
     const m = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
     const cmd = useCmdForViewmodel(m);
     if (cmd && cmd !== 'use blaster') {
       giveSet.add(cmd.replace(/^use\s+/i, '').trim());
     }
+    const ammoName = ammoNameForViewmodel(m);
+    const count = fr.player.stats[3];
+    if (ammoName && ammo[ammoName] === undefined && typeof count === 'number' && count > 0) {
+      ammo[ammoName] = count;
+    }
   }
+
+  // If the recording included svc_inventory, capture exact weapon & ammo counts from it too.
+  if (demo.initialInventory) {
+    for (let i = 0; i < demo.initialInventory.length; i++) {
+      const count = demo.initialInventory[i]!;
+      if (count <= 0) continue;
+      const itemName = demo.itemName(i)?.trim().toLowerCase();
+      if (!itemName || itemName === 'blaster') continue;
+      if (KNOWN_AMMO_NAMES.has(itemName)) {
+        ammo[itemName] = count;
+      } else if (/shotgun|machinegun|chaingun|launcher|hyperblaster|railgun|bfg|ripper|phalanx|rifle|plasma|disruptor|chainfist/.test(itemName)) {
+        giveSet.add(itemName);
+      }
+    }
+  }
+
   if (weaponCmd && weaponCmd !== 'use blaster') {
     giveSet.delete(weaponCmd.replace(/^use\s+/i, '').trim());
   }
   if (giveSet.size > 0) {
     state.giveItems = [...giveSet].sort();
+  }
+  if (Object.keys(ammo).length > 0) {
+    state.ammo = ammo;
   }
 
   const movedBrushes: ReplayMovedBrush[] = [];
