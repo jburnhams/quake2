@@ -5,11 +5,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PakArchive } from '@quake2ts/engine';
 import type { Vec3 } from '@quake2ts/shared';
 
-export const ORACLE_DIR = resolve(__dirname, '..');
+export const ORACLE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const BUILD_DIR = join(ORACLE_DIR, 'build');
 export const PAK_PATH = resolve(ORACLE_DIR, '../pak.pak');
 /** The whole demo pak0.pak (scripts/fetch-paks.sh), with demo2 and demo3: only demo1 is in pak.pak. */
