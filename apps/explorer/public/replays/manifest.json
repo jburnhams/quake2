@@ -1,0 +1,37 @@
+[
+  {
+    "id": "trial-q2demo1-proto31",
+    "label": "Quake II 3.14 Attract Demo (demo2)",
+    "map": "demo2",
+    "file": "trial-q2demo1-proto31.q2rep.json",
+    "hasDm2": true
+  },
+  {
+    "id": "trial-q2dq2-demo1",
+    "label": "Quake II Done Quick 2 — Outer Base (demo1)",
+    "map": "demo1",
+    "file": "trial-q2dq2-demo1.q2rep.json",
+    "hasDm2": true
+  },
+  {
+    "id": "trial-q2dq2-demo2",
+    "label": "Quake II Done Quick 2 — Installation (demo2)",
+    "map": "demo2",
+    "file": "trial-q2dq2-demo2.q2rep.json",
+    "hasDm2": true
+  },
+  {
+    "id": "trial-q2dq2-demo3",
+    "label": "Quake II Done Quick 2 — Comm Center (demo3)",
+    "map": "demo3",
+    "file": "trial-q2dq2-demo3.q2rep.json",
+    "hasDm2": true
+  },
+  {
+    "id": "trial-demo1-proto25",
+    "label": "Quake II 3.00 Demo 1 (demo3, proto 25)",
+    "map": "demo3",
+    "file": "trial-demo1-proto25.q2rep.json",
+    "hasDm2": false
+  }
+]

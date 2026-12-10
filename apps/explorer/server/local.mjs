@@ -31,10 +31,10 @@ const KNOWN_GAMES = {
 
 const ALLOWED_LOOSE_EXTS = new Set([
   '.bsp', '.wal', '.pcx', '.tga', '.md2', '.md3', '.sp2',
-  '.wav', '.ogg', '.dm2', '.cin', '.lst', '.txt', '.ent', '.shader', '.def',
+  '.wav', '.ogg', '.dm2', '.q2rep', '.json', '.cin', '.lst', '.txt', '.ent', '.shader', '.def',
 ]);
 const SKIPPED_LOOSE_DIRS = new Set(['save', 'scrnshot', 'screenshots', 'logs']);
-const ASSET_SUBDIRS = new Set(['maps', 'models', 'textures', 'sound', 'pics', 'sprites', 'demos', 'music', 'players', 'video', 'env', 'scripts']);
+const ASSET_SUBDIRS = new Set(['maps', 'models', 'textures', 'sound', 'pics', 'sprites', 'demos', 'replays', 'music', 'players', 'video', 'env', 'scripts']);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

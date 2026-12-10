@@ -58,6 +58,26 @@ export const EMBED_PATH = '/embed/play';
 
 type PendingTransition = { map: string; spawnpoint?: string; carry?: PlayerCarryState };
 
+type BuiltinReplayEntry = { id: string; label: string; map: string; file: string; hasDm2: boolean };
+
+function useBuiltinReplays(): BuiltinReplayEntry[] {
+  const [entries, setEntries] = React.useState<BuiltinReplayEntry[]>([]);
+  React.useEffect(() => {
+    let cancelled = false;
+    const base = import.meta.env.BASE_URL ?? '/';
+    fetch(`${base}replays/manifest.json`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: unknown) => {
+        if (!cancelled && Array.isArray(data)) setEntries(data as BuiltinReplayEntry[]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return entries;
+}
+
 export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -82,6 +102,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
   const replayFileInput = React.useRef<HTMLInputElement>(null);
+  const builtinReplays = useBuiltinReplays();
 
   React.useEffect(() => {
     const stashed = consumeStashedReplay();
@@ -111,6 +132,24 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     if (library.vfs.hasFile(`maps/${preferred}.bsp`)) return preferred;
     return availableMaps[0]?.name ?? 'demo1';
   }, [mapParam, activeGame, library, version, availableMaps]);
+
+  const activateReplay = React.useCallback(
+    (parsed: ReplaySession) => {
+      setReplayError(null);
+      setFinished(null);
+      pendingTransition.current = null;
+      setActiveReplay(parsed);
+      if (parsed.metadata.map && parsed.metadata.map !== mapName) {
+        const next = new URLSearchParams(searchParams);
+        next.set('map', parsed.metadata.map);
+        if (parsed.metadata.game) next.set('game', parsed.metadata.game);
+        next.delete('start');
+        setSearchParams(next);
+      }
+      setRunNonce((n) => n + 1);
+    },
+    [mapName, searchParams, setSearchParams],
+  );
 
   const setMapParam = React.useCallback(
     (nextMap: string) => {
@@ -226,24 +265,37 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             e.target.value = '';
             if (!file) return;
             try {
-              const parsed = deserializeReplay(await file.text());
-              setReplayError(null);
-              setFinished(null);
-              pendingTransition.current = null;
-              setActiveReplay(parsed);
-              if (parsed.metadata.map && parsed.metadata.map !== mapName) {
-                const next = new URLSearchParams(searchParams);
-                next.set('map', parsed.metadata.map);
-                if (parsed.metadata.game) next.set('game', parsed.metadata.game);
-                next.delete('start');
-                setSearchParams(next);
-              }
-              setRunNonce((n) => n + 1);
+              activateReplay(deserializeReplay(await file.text()));
             } catch (err) {
               setReplayError(err instanceof Error ? err.message : String(err));
             }
           }}
         />
+        {builtinReplays.length > 0 ? (
+          <NativeSelect
+            aria-label="Built-in replay"
+            value=""
+            onChange={async (e) => {
+              const file = e.currentTarget.value;
+              if (!file) return;
+              try {
+                const base = import.meta.env.BASE_URL ?? '/';
+                const res = await fetch(`${base}replays/${encodeURIComponent(file)}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                activateReplay(deserializeReplay(await res.text()));
+              } catch (err) {
+                setReplayError(err instanceof Error ? err.message : String(err));
+              }
+            }}
+          >
+            <option value="">Replays…</option>
+            {builtinReplays.map((r) => (
+              <option key={r.id} value={r.file}>
+                {r.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
         <Button
           size="sm"
           variant="ghost"
