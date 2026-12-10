@@ -15,7 +15,7 @@
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
-import { useLocation, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   Alert,
   Button,
@@ -29,11 +29,13 @@ import {
   Toggle,
   format,
 } from 'strata-react';
-import { Maximize, RotateCcw, Shuffle, VolumeX } from 'lucide-react';
+import { Circle, Film, Gamepad2, Maximize, Pause, Play, RotateCcw, Shuffle, Square, Upload, VolumeX } from 'lucide-react';
+import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
-import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus } from '../play/session';
+import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
+import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
 import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
@@ -56,8 +58,29 @@ export const EMBED_PATH = '/embed/play';
 
 type PendingTransition = { map: string; spawnpoint?: string; carry?: PlayerCarryState };
 
+type BuiltinReplayEntry = { id: string; label: string; map: string; file: string; hasDm2: boolean };
+
+function useBuiltinReplays(): BuiltinReplayEntry[] {
+  const [entries, setEntries] = React.useState<BuiltinReplayEntry[]>([]);
+  React.useEffect(() => {
+    let cancelled = false;
+    const base = import.meta.env.BASE_URL ?? '/';
+    fetch(`${base}replays/manifest.json`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: unknown) => {
+        if (!cancelled && Array.isArray(data)) setEntries(data as BuiltinReplayEntry[]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return entries;
+}
+
 export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameParam = searchParams.get('game') ?? '';
   const mapParam = searchParams.get('map') ?? '';
@@ -76,6 +99,19 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const pendingTransition = React.useRef<PendingTransition | null>(null);
   const [finished, setFinished] = React.useState<{ title: string; detail: string } | null>(null);
   const [runNonce, setRunNonce] = React.useState(0);
+  const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
+  const [replayError, setReplayError] = React.useState<string | null>(null);
+  const [clientFps, setClientFps] = React.useState<number>(40);
+  const replayFileInput = React.useRef<HTMLInputElement>(null);
+  const builtinReplays = useBuiltinReplays();
+
+  React.useEffect(() => {
+    const stashed = consumeStashedReplay();
+    if (stashed) {
+      setActiveReplay(stashed);
+      setRunNonce((n) => n + 1);
+    }
+  }, [location.key]);
 
   const availableMaps = React.useMemo(() => {
     if (activeGame && activeGame.maps.length > 0) {
@@ -97,6 +133,26 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     if (library.vfs.hasFile(`maps/${preferred}.bsp`)) return preferred;
     return availableMaps[0]?.name ?? 'demo1';
   }, [mapParam, activeGame, library, version, availableMaps]);
+
+  const activateReplay = React.useCallback(
+    (parsed: ReplaySession) => {
+      setReplayError(null);
+      setFinished(null);
+      pendingTransition.current = null;
+      setActiveReplay(parsed);
+      const mapChanged = Boolean(parsed.metadata.map && parsed.metadata.map !== mapName);
+      const gameChanged = Boolean(parsed.metadata.game && parsed.metadata.game !== activeGame?.id);
+      if (mapChanged || gameChanged) {
+        const next = new URLSearchParams(searchParams);
+        if (parsed.metadata.map) next.set('map', parsed.metadata.map);
+        if (parsed.metadata.game) next.set('game', parsed.metadata.game);
+        next.delete('start');
+        setSearchParams(next);
+      }
+      setRunNonce((n) => n + 1);
+    },
+    [activeGame?.id, mapName, searchParams, setSearchParams],
+  );
 
   const setMapParam = React.useCallback(
     (nextMap: string) => {
@@ -152,6 +208,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
               const nextId = e.currentTarget.value;
               const nextGame = resolveCatalogGame(catalog, nextId);
               pendingTransition.current = null;
+              setActiveReplay(null);
               setFinished(null);
               const next = new URLSearchParams(searchParams);
               next.set('game', nextId);
@@ -173,6 +230,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             value={mapName}
             onChange={(e) => {
               pendingTransition.current = null;
+              setActiveReplay(null);
               setFinished(null);
               setMapParam(e.currentTarget.value);
             }}
@@ -202,6 +260,68 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <Shuffle className="size-3.5" />
           Random start
         </Button>
+        <input
+          ref={replayFileInput}
+          type="file"
+          accept=".q2rep,.json,.txt"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            try {
+              activateReplay(deserializeReplay(await file.text()));
+            } catch (err) {
+              setReplayError(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+        {builtinReplays.length > 0 ? (
+          <NativeSelect
+            aria-label="Built-in replay"
+            value=""
+            onChange={async (e) => {
+              const file = e.currentTarget.value;
+              if (!file) return;
+              try {
+                const base = import.meta.env.BASE_URL ?? '/';
+                const res = await fetch(`${base}replays/${encodeURIComponent(file)}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                activateReplay(deserializeReplay(await res.text()));
+              } catch (err) {
+                setReplayError(err instanceof Error ? err.message : String(err));
+              }
+            }}
+          >
+            <option value="">Replays…</option>
+            {builtinReplays.map((r) => (
+              <option key={r.id} value={r.file}>
+                {r.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
+        <NativeSelect
+          aria-label="Client physics rate (cl_maxfps)"
+          value={String(clientFps)}
+          onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
+        >
+          <option value="40">40 Hz (Rerelease)</option>
+          <option value="60">60 Hz</option>
+          <option value="90">90 Hz</option>
+          <option value="125">125 Hz (Classic)</option>
+        </NativeSelect>
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => replayFileInput.current?.click()}
+        >
+          <Upload className="size-3.5" />
+          Load replay
+        </Button>
+        {replayError ? (
+          <span className="type-body-sm text-destructive">{replayError}</span>
+        ) : null}
         <p className="type-body-sm text-muted-foreground">
           The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
@@ -239,14 +359,28 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             map={mapName}
             start={startParam || undefined}
             takeover={activeTakeover}
+            replay={activeReplay ?? undefined}
+            clientFps={clientFps}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
               pendingTransition.current = null;
               setTakeoverCleared(true);
+              setActiveReplay(null);
               setFinished(null);
               setRunNonce((n) => n + 1);
             }}
+            onWatchDm2={
+              activeReplay?.dm2
+                ? () => {
+                    stashReplayForNavigation(activeReplay);
+                    const game = activeReplay.metadata.game ?? activeGame?.id;
+                    const qs = new URLSearchParams({ embedded: '1' });
+                    if (game) qs.set('game', game);
+                    navigate(`/watch?${qs.toString()}`);
+                  }
+                : undefined
+            }
             onChangeLevel={handleTransition}
           />
         )}
@@ -264,9 +398,12 @@ function Game({
   map,
   start,
   takeover,
+  replay,
+  clientFps,
   pendingTransition,
   finished,
   onRestartFresh,
+  onWatchDm2,
   onChangeLevel,
 }: {
   embed: boolean;
@@ -274,15 +411,19 @@ function Game({
   map: string;
   start?: string;
   takeover?: DemoTakeoverState;
+  replay?: ReplaySession;
+  clientFps: number;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
+  onWatchDm2?: () => void;
   onChangeLevel: (transition: LevelTransition) => boolean;
 }) {
   const { library } = useLibrary();
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const [state, setState] = React.useState<GameState>({ phase: 'loading' });
   const [status, setStatus] = React.useState<PlayerStatus | null>(null);
+  const [replayStatus, setReplayStatus] = React.useState<ReplayStatus | null>(null);
   const [captured, setCaptured] = React.useState(false);
   const [muted, setMuted] = React.useState(false);
 
@@ -297,12 +438,16 @@ function Game({
       canvas: el,
       files: library.vfs,
       map,
+      gameId,
       spawnpoint: pending?.spawnpoint,
       start: pending ? undefined : start,
       takeover: pending ? undefined : takeover,
+      replay: pending ? undefined : replay,
+      clientFps,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
+      onReplayStatus: setReplayStatus,
       onChangeLevel,
     })
       .then((session) => {
@@ -323,6 +468,9 @@ function Game({
   }, [library, gameId, map, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
+  React.useEffect(() => {
+    session?.setClientFps(clientFps);
+  }, [session, clientFps]);
 
   React.useEffect(() => {
     const el = canvas.current;
@@ -389,10 +537,108 @@ function Game({
           </Status>
         ) : null}
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
+        {session && !embed && !replayStatus?.active ? (
+          <Button
+            className="pointer-events-auto"
+            size="sm"
+            variant={replayStatus?.recording ? 'destructive' : 'ghost'}
+            onPress={() => {
+              if (replayStatus?.recording) {
+                const rec = session.stopRecording();
+                if (rec && rec.frames.length > 0) {
+                  const blob = new Blob([serializeReplay(rec)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${rec.metadata.map}-${Date.now()}.q2rep.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }
+              } else {
+                session.startRecording();
+              }
+            }}
+          >
+            {replayStatus?.recording ? (
+              <>
+                <Square className="size-3.5 fill-current" />
+                Stop &amp; Save ({replayStatus.recordedFrames})
+              </>
+            ) : (
+              <>
+                <Circle className="size-3.5 text-red-500" />
+                Record .q2rep
+              </>
+            )}
+          </Button>
+        ) : null}
         {session ? (
           <Toggle className="pointer-events-auto ms-auto" size="sm" label="Mute" icon={VolumeX} iconOnly pressed={muted} onChange={setMuted} />
         ) : null}
       </div>
+      {session && replayStatus?.active ? (
+        <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center gap-3 border-t border-border bg-background/90 px-4 py-2 backdrop-blur-sm">
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => session.setReplayPaused(!replayStatus.paused)}
+          >
+            {replayStatus.paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+            {replayStatus.paused ? 'Resume' : 'Pause'}
+          </Button>
+          <div className="min-w-0 flex-1">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full bg-primary transition-[width]"
+                style={{ width: `${replayStatus.totalFrames > 0 ? Math.min(100, (replayStatus.frame / replayStatus.totalFrames) * 100) : 0}%` }}
+              />
+            </div>
+          </div>
+          <span className="type-mono text-xs text-muted-foreground">
+            {replayStatus.frame}/{replayStatus.totalFrames} ({(replayStatus.frame * 0.025).toFixed(1)}s)
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              const speeds = [0.5, 1, 2, 4];
+              const next = speeds[(speeds.indexOf(replayStatus.speed) + 1) % speeds.length]!;
+              session.setReplaySpeed(next);
+            }}
+          >
+            {replayStatus.speed}×
+          </Button>
+          {replayStatus.dm2DeltaUnits !== undefined ? (
+            <Status tone={replayStatus.dm2DeltaUnits > 32 ? 'warning' : 'success'}>
+              {`Δ vs .dm2: ${replayStatus.dm2DeltaUnits.toFixed(1)}u`}
+            </Status>
+          ) : null}
+          {replayStatus.hashMismatch ? (
+            <Status tone="warning">Map hash mismatch</Status>
+          ) : null}
+          {onWatchDm2 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={onWatchDm2}
+            >
+              <Film className="size-4" />
+              Watch .dm2
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="default"
+            onPress={() => {
+              session.takeOver();
+              capture();
+            }}
+          >
+            <Gamepad2 className="size-4" />
+            Take over now
+          </Button>
+        </div>
+      ) : null}
       {finished ? (
         <div className="absolute inset-0 grid place-items-center p-4">
           <div className="grid max-w-sm gap-3 rounded-surface border border-border bg-popover p-4 text-popover-foreground shadow-overlay">
@@ -416,7 +662,7 @@ function Game({
             Loading {map}…
           </p>
         </div>
-      ) : !captured ? (
+      ) : !captured && !replayStatus?.active ? (
         <div className="absolute inset-0 grid place-items-center p-4">
           <div className="grid max-w-sm gap-3 rounded-surface border border-border bg-popover p-4 text-popover-foreground shadow-overlay">
             {embed ? (

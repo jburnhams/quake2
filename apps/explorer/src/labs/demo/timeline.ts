@@ -30,7 +30,7 @@ import { monsterFlashSound } from './flash-sounds';
 export const FRAME_SECONDS = 0.1;
 
 /** q_shared.h's configstring layout for protocols 26 to 34. */
-const CS = { name: 0, models: 32, sounds: 288, lights: 800, playerSkins: 1312 } as const;
+const CS = { name: 0, models: 32, sounds: 288, images: 544, lights: 800, items: 1056, playerSkins: 1312 } as const;
 const MAX_LIGHTSTYLES = 256;
 /** A modelindex of 255 is the client's own model (CL_AddPacketEntities), from CS_PLAYERSKINS. */
 const CUSTOM_MODEL = 255;
@@ -102,6 +102,12 @@ export interface DemoTimeline {
   readonly events: readonly DemoVisualEvent[];
   /** What a sound index (an entity's loop sound) names: "world/amb7.wav". */
   soundName(index: number): string | undefined;
+  /** What an image index (STAT_ARMOR_ICON, STAT_AMMO_ICON, ...) names: "i_combatarmor". */
+  imageName(index: number): string | undefined;
+  /** What an item index (CS_ITEMS) names: "Shotgun", "Grenades", "Shells". */
+  itemName(index: number): string | undefined;
+  /** First `svc_inventory` snapshot received in the demo (with its serverFrame), if opened. */
+  readonly initialInventory?: { readonly serverFrame: number; readonly counts: readonly number[] };
 }
 
 /**
@@ -113,6 +119,7 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
   let protocol = 0;
   let levelName = '';
   let playerNum = 0;
+  let initialInventory: { serverFrame: number; counts: number[] } | undefined;
   const strings = new Map<number, string>();
   const baselines = new Map<number, EntityState>();
   const read: FrameData[] = [];
@@ -183,6 +190,13 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
             });
             const sound = tempEntitySound(type, pos, pos2);
             if (sound) hear(sound);
+          };
+        case 'onInventory':
+          return (inv: number[]) => {
+            const frame = read.at(-1);
+            if (!initialInventory && frame) {
+              initialInventory = { serverFrame: frame.serverFrame, counts: [...inv] };
+            }
           };
         default:
           return ignore;
@@ -261,6 +275,9 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
       }))
       .filter((e) => e.time >= 0),
     soundName: (index) => strings.get(CS.sounds + index) || undefined,
+    imageName: (index) => strings.get(CS.images + index) || undefined,
+    itemName: (index) => strings.get(CS.items + index) || undefined,
+    ...(initialInventory ? { initialInventory } : {}),
   };
 }
 

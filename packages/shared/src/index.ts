@@ -12,6 +12,7 @@ export * from './bsp/fromBsp.js';
 export * from './protocol/cvar.js';
 export * from './protocol/configstrings.js';
 export * as Replay from './replay/index.js';
+export * from './replay/index.js';
 export * from './protocol/contracts.js';
 export * from './pmove/types.js';
 export * from './pmove/constants.js';

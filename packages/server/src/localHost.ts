@@ -35,6 +35,8 @@ export interface LocalHostOptions {
   /** Reads a game file (for example "maps/demo1.bsp") from the mounted paks, or undefined if absent. */
   readonly readFile: (path: string) => Uint8Array | undefined;
   readonly skill?: number;
+  /** Deterministic PRNG seed applied before map entities spawn and settle. */
+  readonly seed?: number;
   /** Deathmatch rules (the deathmatch cvar): no monsters, DM spawn spots, items respawn. Default off. */
   readonly deathmatch?: boolean;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
@@ -118,6 +120,7 @@ export class LocalHost {
   private sentFrame = false;
   private settling = false;
   private timeMs = 0;
+  private clientMsecAccum = 0;
   private readonly configstrings = new Map<number, string>();
   /** Model names by index; index 1 is the world, then the submodels, as SV_SpawnServer lays them out. */
   private models: string[] = [];
@@ -193,6 +196,7 @@ export class LocalHost {
     this.entityEvents = [];
     this.frameNumber = 0;
     this.timeMs = 0;
+    this.clientMsecAccum = 0;
     this.sentFrame = false;
 
     let game: GameExports | null = null;
@@ -268,6 +272,9 @@ export class LocalHost {
     game.entities.reserveClientSlots(1);
     game.init(0);
     world.setWorldEntity(game.entities.world);
+    if (this.options.seed !== undefined) {
+      game.random.seed(this.options.seed);
+    }
     this.options.beforeSpawn?.(game);
 
     const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;
@@ -450,6 +457,55 @@ export class LocalHost {
   }
 
   /**
+   * Executes one client `usercmd` (`ClientThink` / `Pmove`) using `cmd.msec` (supporting custom
+   * `cl_maxfps` such as 60 / 90 / 120 / 125 Hz where `cmd.msec < 25`), advancing the 40 Hz server
+   * world (`game.frame`) whenever accumulated client time reaches 25 ms.
+   * At the default 40 Hz (`cmd.msec = 25`), this is identical to `frame(cmd)`.
+   */
+  stepClientCmd(cmd?: Partial<UserCommand>, beforeGameFrame?: () => void): GameFrameResult<GameStateSnapshot> | null {
+    const msec = Math.max(1, Math.min(255, Math.round(cmd?.msec ?? FRAME_MSEC)));
+    if (msec === FRAME_MSEC && this.clientMsecAccum === 0) {
+      return this.frame(cmd, beforeGameFrame);
+    }
+    const { game } = this.map;
+    const command = {
+      buttons: 0,
+      angles: this.player?.client?.cmd_angles ?? { x: 0, y: 0, z: 0 },
+      forwardmove: 0,
+      sidemove: 0,
+      upmove: 0,
+      ...cmd,
+      msec,
+    } as UserCommand;
+    if (this.sentFrame) {
+      game.prepFrame();
+      this.sentFrame = false;
+    }
+    const player = this.player;
+    if (player) game.clientThink(player, command);
+    this.clientMsecAccum += msec;
+
+    let result: GameFrameResult<GameStateSnapshot> | null = null;
+    while (this.clientMsecAccum >= FRAME_MSEC) {
+      this.clientMsecAccum -= FRAME_MSEC;
+      this.frameNumber += 1;
+      this.timeMs += FRAME_MSEC;
+      beforeGameFrame?.();
+      result = game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+      this.sentFrame = !this.settling;
+      if (this.sentFrame) {
+        game.entities.forEachEntity((e) => {
+          if (e.inUse && e.event) this.entityEvents.push({ entity: e.index, event: e.event, origin: { ...e.origin } });
+        });
+        if (this.entityEvents.length > MAX_QUEUED_EVENTS) {
+          this.entityEvents.splice(0, this.entityEvents.length - MAX_QUEUED_EVENTS);
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
    * The usercmd angles that give the player a view in world space: the game adds the client's
    * delta_angles (set at spawn from the spot's facing), so a client sends the view minus them.
    */
@@ -462,6 +518,24 @@ export class LocalHost {
   run(seconds: number, cmd?: Partial<UserCommand>): void {
     const frames = Math.round((seconds * 1000) / FRAME_MSEC);
     for (let i = 0; i < frames; i++) this.frame(cmd);
+  }
+
+  /** Snapshots host frame/clock counters alongside `game.createSave()` for exact rewind/replay. */
+  snapshotTiming(): { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean } {
+    return {
+      frameNumber: this.frameNumber,
+      timeMs: this.timeMs,
+      clientMsecAccum: this.clientMsecAccum,
+      sentFrame: this.sentFrame,
+    };
+  }
+
+  /** Restores host frame/clock counters alongside `game.loadSave()`. */
+  restoreTiming(t: { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean }): void {
+    this.frameNumber = t.frameNumber;
+    this.timeMs = t.timeMs;
+    this.clientMsecAccum = t.clientMsecAccum;
+    this.sentFrame = t.sentFrame;
   }
 
   /** Where the player's feet are: origin plus mins.z. */
