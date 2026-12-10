@@ -80,19 +80,37 @@ export function deltaPlayerState(from: ProtocolPlayerState, read: ProtocolPlayer
   if (!read) return clonePlayerState(from);
   if (read.bits === undefined) return clonePlayerState(read);
   const flags = read.bits;
+  const extra = read.extraBits;
   const to = clonePlayerState(from);
   if (flags & 1) to.pm_type = read.pm_type;
-  if (flags & 2) to.origin = vec(read.origin);
-  if (flags & 4) to.velocity = vec(read.velocity);
+  if (extra !== undefined) {
+    // R1Q2 / Q2PRO: PS_M_ORIGIN / PS_M_VELOCITY / PS_VIEWANGLES carry X/Y only; Z is on EPS_*.
+    if (flags & 2) { to.origin.x = read.origin.x; to.origin.y = read.origin.y; }
+    if (extra & 8) to.origin.z = read.origin.z;
+    if (flags & 4) { to.velocity.x = read.velocity.x; to.velocity.y = read.velocity.y; }
+    if (extra & 4) to.velocity.z = read.velocity.z;
+  } else {
+    if (flags & 2) to.origin = vec(read.origin);
+    if (flags & 4) to.velocity = vec(read.velocity);
+  }
   if (flags & 8) to.pm_time = read.pm_time;
   if (flags & 16) to.pm_flags = read.pm_flags;
   if (flags & 32) to.gravity = read.gravity;
   if (flags & 64) to.delta_angles = vec(read.delta_angles);
   if (flags & 128) to.viewoffset = vec(read.viewoffset);
-  if (flags & 256) to.viewangles = vec(read.viewangles);
+  if (extra !== undefined) {
+    if (flags & 256) { to.viewangles.x = read.viewangles.x; to.viewangles.y = read.viewangles.y; }
+    if (extra & 16) to.viewangles.z = read.viewangles.z;
+  } else {
+    if (flags & 256) to.viewangles = vec(read.viewangles);
+  }
   if (flags & 512) to.kick_angles = vec(read.kick_angles);
   if (flags & 4096) to.gun_index = read.gun_index;
-  if (flags & 8192) {
+  if (extra !== undefined) {
+    if (flags & 8192) to.gun_frame = read.gun_frame;
+    if (extra & 1) to.gun_offset = vec(read.gun_offset);
+    if (extra & 2) to.gun_angles = vec(read.gun_angles);
+  } else if (flags & 8192) {
     to.gun_frame = read.gun_frame;
     to.gun_offset = vec(read.gun_offset);
     to.gun_angles = vec(read.gun_angles);
@@ -104,6 +122,7 @@ export function deltaPlayerState(from: ProtocolPlayerState, read: ProtocolPlayer
   const statbits = read.statbits ?? 0;
   for (let i = 0; i < 32; i++) if (statbits & (1 << i)) to.stats[i] = read.stats[i];
   to.bits = read.bits;
+  to.extraBits = read.extraBits;
   to.statbits = read.statbits;
   return to;
 }

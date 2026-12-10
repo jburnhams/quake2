@@ -190,10 +190,18 @@ export function readDemo(buffer: ArrayBuffer): DemoTimeline {
     },
   });
   const reader = new DemoReader(buffer);
+  let activeHandler: ReturnType<NetworkMessageParser['getProtocolHandler']> | null = null;
   for (let block = reader.readNextBlock(); block; block = reader.readNextBlock()) {
     const parser = new NetworkMessageParser(block.data, handler);
-    parser.setProtocolVersion(protocol);
+    if (activeHandler) {
+      parser.setProtocolHandler(activeHandler);
+    } else {
+      parser.setProtocolVersion(protocol);
+    }
     parser.parseMessage(); // throws UnsupportedProtocolError on svc_serverdata for a format it does not read
+    if (parser.getProtocolVersion() !== 0) {
+      activeHandler = parser.getProtocolHandler();
+    }
   }
   if (read.length === 0) throw new Error('The demo has no frames to play.');
 

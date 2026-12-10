@@ -65,15 +65,28 @@ describe('q2demo1.dm2 (Quake 2 3.14, protocol 31)', () => {
 describe('demo1.dm2 (Quake 2 3.00, protocol 25)', () => {
   const demo = () => fromPak(resolve(__dirname, '../../../../../pak.pak'), 'demos/demo1.dm2');
 
-  it('is refused by the parser, not read as 3.20', () => {
-    const reader = new DemoReader(demo());
-    const parser = new NetworkMessageParser(reader.readNextBlock()!.data, {} as NetworkMessageHandler);
-    expect(() => parser.parseMessage()).toThrow(UnsupportedProtocolError);
+  it('reads all 583 frames cleanly with zero errors', () => {
+    const { protocol, frames, errors } = readDemo(demo());
+    expect(protocol).toBe(25);
+    expect(errors).toBe(0);
+    expect(frames.length).toBe(583);
+
+    const history = new ClientFrames();
+    let previous = -1;
+    for (const frame of frames) {
+      expect(frame.serverFrame).toBeGreaterThan(previous);
+      previous = frame.serverFrame;
+      const parsed = history.parse(frame, new Map());
+      expect(parsed.valid).toBe(true);
+      expect(parsed.entities.size).toBeGreaterThan(0);
+      const o = parsed.playerState.origin;
+      expect(Math.abs(o.x) + Math.abs(o.y) + Math.abs(o.z)).toBeGreaterThan(0);
+    }
   });
 
-  it('fails validation with the reason', () => {
+  it('passes validation with version 25', () => {
     const result = DemoValidator.validate(demo(), 'demo1.dm2');
-    expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/3\.00 demos \(protocol 25\) are not supported/);
+    expect(result.valid).toBe(true);
+    expect(result.version).toBe(25);
   });
 });

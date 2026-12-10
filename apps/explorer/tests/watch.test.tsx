@@ -16,13 +16,13 @@ describe('the demo player', () => {
     expect(screen.getByRole('radio', { name: /Through the player's eyes/ })).toBeChecked();
   });
 
-  it('offers the recordings in the open PAKs, and says why a 3.00 one cannot play', async () => {
+  it('offers the recordings in the open PAKs and parses a 3.00 demo', async () => {
     const { router } = render();
     const select = await screen.findByRole('combobox', { name: 'Recording' });
     await screen.findByRole('option', { name: 'demos/demo1.dm2' });
     await userEvent.selectOptions(select, 'demos/demo1.dm2');
     expect(router.state.location.search).toBe('?demo=demos%2Fdemo1.dm2');
-    expect(await screen.findByText(/demos\/demo1\.dm2 cannot be played: Quake 2 3\.00 demos \(protocol 25\) are not supported/)).toBeInTheDocument();
+    expect(await screen.findByText(/it was recorded on maps\/demo3\.bsp, which no open PAK has/)).toBeInTheDocument();
   });
 
   it('keeps the camera in the URL', async () => {

@@ -79,8 +79,14 @@ describe.skipIf(!existsSync(FULL_PAK))('q2demo1.dm2', () => {
 });
 
 describe('demo1.dm2 in the committed pak.pak', () => {
-  it('is refused, saying which version it is', () => {
-    expect(() => readDemo(file(open(demoPak), 'demos/demo1.dm2'))).toThrow(/3\.00 demos \(protocol 25\) are not supported/);
+  it('reads all 583 frames of the 3.00 (protocol 25) recording', () => {
+    const timeline = readDemo(file(open(demoPak), 'demos/demo1.dm2'));
+    expect(timeline.protocol).toBe(25);
+    expect(timeline.mapName).toBe('maps/demo3.bsp');
+    expect(timeline.frames.length).toBe(583);
+    const v = viewAt(timeline, 0);
+    expect(v.health).toBe(100);
+    expect(v.weapon?.model).toBe('models/weapons/v_shotg/tris.md2');
   });
 });
 

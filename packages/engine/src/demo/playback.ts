@@ -67,6 +67,7 @@ export class DemoPlaybackController {
   private callbacks?: DemoPlaybackCallbacks;
 
   private currentProtocolVersion: number = 0;
+  private currentProtocolHandler: ReturnType<NetworkMessageParser['getProtocolHandler']> | null = null;
   /**
    * The frames read so far, for their player states: a recorded frame carries only the fields
    * that changed since the frame it deltas from (CL_ParsePlayerstate), so the accessors and the
@@ -120,6 +121,7 @@ export class DemoPlaybackController {
     this.transitionState(PlaybackState.Stopped);
     this.accumulatedTime = 0;
     this.currentProtocolVersion = 0;
+    this.currentProtocolHandler = null;
     this.playerFrames.reset();
     this.currentFrameIndex = -1;
     this.snapshots.clear();
@@ -155,6 +157,7 @@ export class DemoPlaybackController {
     }
     this.accumulatedTime = 0;
     this.currentProtocolVersion = 0;
+    this.currentProtocolHandler = null;
     this.playerFrames.reset();
     this.currentFrameIndex = -1;
     this.lastFrameData = null;
@@ -363,11 +366,13 @@ export class DemoPlaybackController {
           this.reader.reset();
           this.currentFrameIndex = -1;
           this.currentProtocolVersion = 0;
+    this.currentProtocolHandler = null;
           this.playerFrames.reset();
       } else if (startIndex === -1) {
           this.reader.reset();
           this.currentFrameIndex = -1;
           this.currentProtocolVersion = 0;
+    this.currentProtocolHandler = null;
           this.playerFrames.reset();
       }
 
@@ -380,6 +385,7 @@ export class DemoPlaybackController {
                this.reader.reset();
                this.currentFrameIndex = -1;
                this.currentProtocolVersion = 0;
+    this.currentProtocolHandler = null;
                this.playerFrames.reset();
           }
       }
@@ -451,9 +457,16 @@ export class DemoPlaybackController {
           };
 
           const parser = new NetworkMessageParser(block.data, proxyHandler);
-          parser.setProtocolVersion(this.currentProtocolVersion);
+          if (this.currentProtocolHandler && this.currentProtocolVersion !== 0) {
+              parser.setProtocolHandler(this.currentProtocolHandler);
+          } else {
+              parser.setProtocolVersion(this.currentProtocolVersion);
+          }
           parser.parseMessage();
           this.currentProtocolVersion = parser.getProtocolVersion();
+          if (this.currentProtocolVersion !== 0) {
+              this.currentProtocolHandler = parser.getProtocolHandler();
+          }
 
           // Snapshot capture
           if (this.callbacks?.onCaptureSnapshot && this.currentFrameIndex % this.snapshotInterval === 0 && this.currentFrameIndex > 0) {

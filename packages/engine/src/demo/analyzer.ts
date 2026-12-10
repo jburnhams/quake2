@@ -185,6 +185,7 @@ export class DemoAnalyzer {
         };
 
         // We need to loop through frames
+        let activeHandler: ReturnType<NetworkMessageParser['getProtocolHandler']> | null = null;
         while (reader.hasMore()) {
             const block = reader.readNextBlock();
             if (!block) break;
@@ -193,9 +194,16 @@ export class DemoAnalyzer {
             currentTime = currentFrameIndex * frameDuration;
 
             const parser = new NetworkMessageParser(block.data, handler);
-            parser.setProtocolVersion(protocolVersion);
+            if (activeHandler && protocolVersion !== 0 && typeof parser.setProtocolHandler === 'function') {
+                parser.setProtocolHandler(activeHandler);
+            } else {
+                parser.setProtocolVersion(protocolVersion);
+            }
             parser.parseMessage();
             protocolVersion = parser.getProtocolVersion();
+            if (protocolVersion !== 0 && typeof parser.getProtocolHandler === 'function') {
+                activeHandler = parser.getProtocolHandler();
+            }
         }
 
         // Finalize stats
