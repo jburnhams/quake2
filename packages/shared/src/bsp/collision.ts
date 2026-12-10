@@ -1138,7 +1138,7 @@ function floodAreaConnections(model: CollisionModel): void {
       for (let j = 0; j < area.numAreaPortals; j++) {
         const portal: CollisionAreaPortal | undefined = areaPortals[area.firstAreaPortal + j];
         if (!portal) continue;
-        if (!areaState.portalOpen[portal.portalNumber]) continue;
+        if (portal.portalNumber > 0 && !areaState.portalOpen[portal.portalNumber]) continue;
         const other = portal.otherArea;
         if (other > 0 && other < areas.length && areaState.floodNum[other] === 0) {
           areaState.floodNum[other] = floodNum;
@@ -1163,8 +1163,8 @@ export function setAreaPortalState(model: CollisionModel, portalNum: number, ope
 export function areasConnected(model: CollisionModel, area1: number, area2: number): boolean {
   const { areas, areaState } = model;
   if (!areas || !areaState || areas.length === 0) return true;
-  if (area1 <= 0 || area2 <= 0 || area1 >= areas.length || area2 >= areas.length) return false;
   if (area1 === area2) return true;
+  if (area1 <= 0 || area2 <= 0 || area1 >= areas.length || area2 >= areas.length) return false;
   return areaState.floodNum[area1] !== 0 && areaState.floodNum[area1] === areaState.floodNum[area2];
 }
 

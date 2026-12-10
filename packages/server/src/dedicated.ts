@@ -2,7 +2,7 @@ import { WebSocketNetDriver } from './net/nodeWsDriver.js';
 import { createGame, GameExports, GameImports, GameEngine, Entity, MulticastType, GameStateSnapshot, Solid } from '@quake2ts/game';
 import { Client, createClient, ClientState, COMMAND_MSEC } from './client.js';
 import { ClientMessageParser, type MoveCommands } from './protocol.js';
-import { BinaryWriter, ServerCommand, BinaryStream, UserCommand, traceBox, CollisionModel, UPDATE_BACKUP, MAX_CONFIGSTRINGS, MAX_EDICTS, EntityState, CollisionEntityIndex, inPVS, inPHS, blockSequenceCrcByte, NetDriver, ConfigStringIndex } from '@quake2ts/shared';
+import { BinaryWriter, ServerCommand, BinaryStream, UserCommand, traceBox, CollisionModel, UPDATE_BACKUP, MAX_CONFIGSTRINGS, MAX_EDICTS, EntityState, CollisionEntityIndex, inPVS, inPHS, blockSequenceCrcByte, NetDriver, ConfigStringIndex, areasConnectedPoints, collisionModelFromBsp, setAreaPortalState } from '@quake2ts/shared';
 import { parseBsp, PakArchive } from '@quake2ts/engine';
 import fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -307,86 +307,7 @@ export class DedicatedServer implements GameEngine {
 
             const bspMap = parseBsp(arrayBuffer);
             this.sv.entityString = bspMap.entities.raw;
-
-            // Convert BspMap to CollisionModel manually
-            const planes = bspMap.planes.map(p => {
-                const normal = { x: p.normal[0], y: p.normal[1], z: p.normal[2] };
-                let signbits = 0;
-                if (normal.x < 0) signbits |= 1;
-                if (normal.y < 0) signbits |= 2;
-                if (normal.z < 0) signbits |= 4;
-                return {
-                    normal,
-                    dist: p.dist,
-                    type: p.type,
-                    signbits
-                };
-            });
-
-            const nodes = bspMap.nodes.map(n => ({
-                plane: planes[n.planeIndex],
-                children: n.children
-            }));
-
-            const leafBrushes: number[] = [];
-            const leaves = bspMap.leafs.map((l, i) => {
-                const brushes = bspMap.leafLists.leafBrushes[i];
-                const firstLeafBrush = leafBrushes.length;
-                leafBrushes.push(...brushes);
-                return {
-                    contents: l.contents,
-                    cluster: l.cluster,
-                    area: l.area,
-                    firstLeafBrush,
-                    numLeafBrushes: brushes.length
-                };
-            });
-
-            const brushes = bspMap.brushes.map(b => {
-                const sides = [];
-                for (let i = 0; i < b.numSides; i++) {
-                    const sideIndex = b.firstSide + i;
-                    const bspSide = bspMap.brushSides[sideIndex];
-                    const plane = planes[bspSide.planeIndex];
-                    const texInfo = bspMap.texInfo[bspSide.texInfo];
-                    const surfaceFlags = texInfo ? texInfo.flags : 0;
-
-                    sides.push({
-                        plane,
-                        surfaceFlags
-                    });
-                }
-                return {
-                    contents: b.contents,
-                    sides,
-                    checkcount: 0
-                };
-            });
-
-            const bmodels = bspMap.models.map(m => ({
-                mins: { x: m.mins[0], y: m.mins[1], z: m.mins[2] },
-                maxs: { x: m.maxs[0], y: m.maxs[1], z: m.maxs[2] },
-                origin: { x: m.origin[0], y: m.origin[1], z: m.origin[2] },
-                headnode: m.headNode
-            }));
-
-            let visibility;
-            if (bspMap.visibility) {
-                visibility = {
-                    numClusters: bspMap.visibility.numClusters,
-                    clusters: bspMap.visibility.clusters
-                };
-            }
-
-            this.sv.collisionModel = {
-                planes,
-                nodes,
-                leaves,
-                brushes,
-                leafBrushes,
-                bmodels,
-                visibility
-            };
+            this.sv.collisionModel = collisionModelFromBsp(bspMap);
 
             console.log(`Map loaded successfully.`);
         } catch (e) {
@@ -488,6 +409,7 @@ export class DedicatedServer implements GameEngine {
             unicast: (ent, reliable, event, ...args) => this.unicast(ent, reliable, event, ...args),
             configstring: (index, value) => this.SV_SetConfigString(index, value),
             serverCommand: (cmd) => { console.log(`Server command: ${cmd}`); },
+            areasConnected: (p1, p2) => (this.sv.collisionModel ? areasConnectedPoints(p1, p2, this.sv.collisionModel) : true),
             setLagCompensation: (active, client, lagMs) => this.setLagCompensation(active, client, lagMs)
         };
 
@@ -1386,6 +1308,12 @@ export class DedicatedServer implements GameEngine {
                 }
             });
             this.backup.clear();
+        }
+    }
+
+    setAreaPortalState(portalNum: number, open: boolean): void {
+        if (this.sv.collisionModel) {
+            setAreaPortalState(this.sv.collisionModel, portalNum, open);
         }
     }
 }
