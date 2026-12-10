@@ -27,6 +27,8 @@ export interface ReplayInitialState {
     health?: number;
     armor?: number;
     weaponCmd?: string;
+    /** Extra weapons/ammo (e.g. `'grenades'`, `'shotgun'`) carried over into a mid-campaign `.dm2`. */
+    giveItems?: string[];
     movedBrushes?: ReplayMovedBrush[];
     /** Spawn origins of monsters already killed/cleared before tick 0 in mid-level `.dm2` recordings. */
     removedMonsters?: Array<{ x: number; y: number; z: number }>;
