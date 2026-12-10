@@ -114,6 +114,23 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     state.weaponCmd = weaponCmd;
   }
 
+  // Collect any non-blaster weapons/grenades used in the demo so mid-campaign carry-overs
+  // (e.g. grenades, shotgun, rocket launcher) are available in LocalHost from tick 0.
+  const giveSet = new Set<string>();
+  for (const fr of demo.frames) {
+    const m = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
+    const cmd = useCmdForViewmodel(m);
+    if (cmd && cmd !== 'use blaster') {
+      giveSet.add(cmd.replace(/^use\s+/i, '').trim());
+    }
+  }
+  if (weaponCmd && weaponCmd !== 'use blaster') {
+    giveSet.delete(weaponCmd.replace(/^use\s+/i, '').trim());
+  }
+  if (giveSet.size > 0) {
+    state.giveItems = [...giveSet].sort();
+  }
+
   const movedBrushes: ReplayMovedBrush[] = [];
   for (const ent of f0.entities.values()) {
     const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;

@@ -19,6 +19,15 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
     if (typeof state.health === 'number' && state.health > 0) {
       player.health = state.health;
     }
+    if (state.giveItems && state.giveItems.length > 0) {
+      for (const item of state.giveItems) {
+        try {
+          host.command(`give ${item}`);
+        } catch {
+          // ignore unknown item name for current mod
+        }
+      }
+    }
     if (state.weaponCmd) {
       const weaponName = state.weaponCmd.replace(/^use\s+/i, '').trim();
       if (weaponName) {
