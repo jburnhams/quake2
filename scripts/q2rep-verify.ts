@@ -426,7 +426,7 @@ function main(): void {
           demo: parsed.demo,
         };
         const route = optimize
-          ? optimizeDemoUsercmds({ ...recOpts, iterations: optIters })
+          ? optimizeDemoUsercmds({ ...recOpts, iterations: optIters, verbose })
           : recordDemoUsercmds(recOpts);
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);
         const replay = deserializeReplay(q2repJson);

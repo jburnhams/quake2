@@ -30,9 +30,18 @@ interface WindowGenome {
   strafeBiasRad: number;
   strafeThreshold: number;
   jumpShiftSec: number;
-  extraJumpTick: number; // -1 = disabled
+  /** Up to 3 explicit jump trigger ticks within the window (-1 = disabled). */
+  j1: number;
+  j2: number;
+  j3: number;
+  /** Piecewise heading offsets (radians) for first and second halves of the window. */
+  steer1: number;
+  steer2: number;
+  /** Explicit fire trigger tick (-1 = use dm2 firing signal). */
+  fireTick: number;
   fireShiftSec: number;
   firePitchBias: number;
+  fireYawBias: number;
 }
 
 const DEFAULT_GENOME: WindowGenome = {
@@ -41,9 +50,15 @@ const DEFAULT_GENOME: WindowGenome = {
   strafeBiasRad: 0,
   strafeThreshold: 330,
   jumpShiftSec: 0,
-  extraJumpTick: -1,
+  j1: -1,
+  j2: -1,
+  j3: -1,
+  steer1: 0,
+  steer2: 0,
+  fireTick: -1,
   fireShiftSec: 0,
   firePitchBias: 0,
+  fireYawBias: 0,
 };
 
 function mulberry32(seed: number): () => number {
@@ -94,6 +109,7 @@ function followDemoParameterized(
   jumpHeld: boolean,
   cmdMsec: number,
   localTick: number,
+  windowTicks: number,
   g: WindowGenome,
 ): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
@@ -107,10 +123,11 @@ function followDemoParameterized(
   const dm2Speed = Math.hypot(now.velocity.x, now.velocity.y);
   const liveSpeed = Math.hypot(vel.x, vel.y);
   let speed = Math.min(400, d * g.kp);
-  let moveYaw = Math.atan2(dy, dx);
+  const steerBias = localTick < windowTicks * 0.5 ? g.steer1 : g.steer2;
+  let moveYaw = Math.atan2(dy, dx) + steerBias;
   const aimYaw = (now.yaw * Math.PI) / 180;
 
-  if (!onGround && dm2Speed > g.strafeThreshold && liveSpeed > 140 && liveSpeed < dm2Speed + 20) {
+  if (!onGround && dm2Speed > g.strafeThreshold && liveSpeed > 140 && liveSpeed < dm2Speed + 30) {
     const velYaw = Math.atan2(vel.y, vel.x);
     const desiredTurn = normalizeAngleRad(moveYaw - velYaw);
     if (Math.abs(desiredTurn) < 1.6) {
@@ -126,16 +143,27 @@ function followDemoParameterized(
 
   const rel = moveYaw - aimYaw;
   const wantCrouch = !!now.ducked;
-  const wantExtraJump = g.extraJumpTick >= 0 && Math.abs(localTick - g.extraJumpTick) <= 1;
+  const hasExplicitJumps = g.j1 >= 0 || g.j2 >= 0 || g.j3 >= 0;
+  const wantExplicitJump =
+    (g.j1 >= 0 && localTick >= g.j1 && localTick <= g.j1 + 3) ||
+    (g.j2 >= 0 && localTick >= g.j2 && localTick <= g.j2 + 3) ||
+    (g.j3 >= 0 && localTick >= g.j3 && localTick <= g.j3 + 3);
   const wantGroundJump =
     onGround &&
     !jumpHeld &&
-    (jumpSample.jumping || now.origin.z - pos.z > 20 || wantExtraJump);
+    (hasExplicitJumps
+      ? wantExplicitJump
+      : jumpSample.jumping || now.origin.z - pos.z > 20);
   const wantSwimUp = !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
+  const wantFire =
+    g.fireTick >= 0
+      ? localTick >= g.fireTick && localTick <= g.fireTick + 2
+      : fireSample.firing;
+
   let buttons = 0;
-  if (fireSample.firing) buttons |= BUTTON_ATTACK;
+  if (wantFire) buttons |= BUTTON_ATTACK;
   if (wantJump) buttons |= BUTTON_JUMP;
   if (wantCrouch) buttons |= BUTTON_CROUCH;
 
@@ -144,7 +172,8 @@ function followDemoParameterized(
   else if (wantJump) up = 200;
   else if (!onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) up = -200;
 
-  const pitch = fireSample.firing ? clamp(now.pitch + g.firePitchBias, -89, 89) : now.pitch;
+  const pitch = wantFire ? clamp(now.pitch + g.firePitchBias, -89, 89) : now.pitch;
+  const yaw = wantFire ? now.yaw + g.fireYawBias : now.yaw;
 
   return {
     forward: Math.round(speed * Math.cos(rel)),
@@ -152,16 +181,28 @@ function followDemoParameterized(
     up,
     buttons,
     pitch,
-    yaw: now.yaw,
+    yaw,
   };
 }
 
-function mutateGenome(base: WindowGenome, rand: () => number, windowTicks: number, scale: number): WindowGenome {
+function mutateJumpTick(cur: number, rand: () => number, windowTicks: number, scale: number): number {
+  if (rand() < 0.15) return -1;
+  if (cur < 0) return Math.floor(rand() * windowTicks);
+  return Math.floor(clamp(cur + (rand() * 2 - 1) * scale * windowTicks * 0.4, 0, windowTicks - 1));
+}
+
+function mutateGenome(
+  base: WindowGenome,
+  rand: () => number,
+  windowTicks: number,
+  scale: number,
+  hasFiring: boolean,
+): WindowGenome {
   const g: WindowGenome = { ...base };
-  // Perturb 1 to 3 dimensions per proposal for clean local + jump exploration.
   const numMutations = 1 + Math.floor(rand() * 3);
+  const dimCount = hasFiring ? 14 : 10;
   for (let m = 0; m < numMutations; m++) {
-    const pick = Math.floor(rand() * 8);
+    const pick = Math.floor(rand() * dimCount);
     const jitter = () => (rand() * 2 - 1) * scale;
     switch (pick) {
       case 0:
@@ -180,26 +221,129 @@ function mutateGenome(base: WindowGenome, rand: () => number, windowTicks: numbe
         g.jumpShiftSec = clamp(g.jumpShiftSec + jitter() * 0.2, -0.25, 0.25);
         break;
       case 5:
-        g.extraJumpTick =
-          rand() < 0.25
-            ? -1
-            : Math.floor(
-                clamp(
-                  (g.extraJumpTick < 0 ? rand() * windowTicks : g.extraJumpTick + jitter() * windowTicks * 0.5),
-                  0,
-                  windowTicks - 1,
-                ),
-              );
+        g.j1 = mutateJumpTick(g.j1, rand, windowTicks, scale);
         break;
       case 6:
-        g.fireShiftSec = clamp(g.fireShiftSec + jitter() * 0.2, -0.25, 0.25);
+        g.j2 = mutateJumpTick(g.j2, rand, windowTicks, scale);
         break;
       case 7:
-        g.firePitchBias = clamp(g.firePitchBias + jitter() * 18, -25, 25);
+        g.j3 = mutateJumpTick(g.j3, rand, windowTicks, scale);
+        break;
+      case 8:
+        g.steer1 = clamp(g.steer1 + jitter() * 0.5, -0.8, 0.8);
+        break;
+      case 9:
+        g.steer2 = clamp(g.steer2 + jitter() * 0.5, -0.8, 0.8);
+        break;
+      case 10:
+        g.fireTick = mutateJumpTick(g.fireTick, rand, windowTicks, scale);
+        break;
+      case 11:
+        g.fireShiftSec = clamp(g.fireShiftSec + jitter() * 0.25, -0.3, 0.3);
+        break;
+      case 12:
+        g.firePitchBias = clamp(g.firePitchBias + jitter() * 25, -45, 45);
+        break;
+      case 13:
+        g.fireYawBias = clamp(g.fireYawBias + jitter() * 25, -45, 45);
         break;
     }
   }
   return g;
+}
+
+interface FastPlayerSnapshot {
+  origin: { x: number; y: number; z: number };
+  old_origin: { x: number; y: number; z: number };
+  velocity: { x: number; y: number; z: number };
+  angles: { x: number; y: number; z: number };
+  mins: { x: number; y: number; z: number };
+  maxs: { x: number; y: number; z: number };
+  viewheight: number;
+  waterlevel: number;
+  watertype: number;
+  groundentity: unknown;
+  groundentity_linkcount: number;
+  flags: number;
+  health: number;
+  clientFields: Record<string, unknown>;
+  hostFrame: number;
+  hostSentFrame: boolean;
+  hostTimeMs: number;
+  hostMsecAccum: number;
+}
+
+function captureFastPlayerSnapshot(host: LocalHost): FastPlayerSnapshot {
+  const p = host.player!;
+  const c = p.client as unknown as Record<string, unknown>;
+  const clientFields: Record<string, unknown> = {
+    pm_flags: c.pm_flags,
+    pm_time: c.pm_time,
+    pm_type: c.pm_type,
+    buttons: c.buttons,
+    oldbuttons: c.oldbuttons,
+    latched_buttons: c.latched_buttons,
+    v_angle: c.v_angle ? { ...(c.v_angle as object) } : undefined,
+    cmd_angles: c.cmd_angles ? { ...(c.cmd_angles as object) } : undefined,
+    delta_angles: c.delta_angles ? { ...(c.delta_angles as object) } : undefined,
+    ps: c.ps ? structuredClone(c.ps) : undefined,
+    weaponstate: c.weaponstate,
+    weapon_think_time: c.weapon_think_time,
+    next_drown_time: c.next_drown_time,
+    old_waterlevel: c.old_waterlevel,
+    fall_time: c.fall_time,
+    fall_value: c.fall_value,
+  };
+  const h = host as unknown as Record<string, unknown>;
+  return {
+    origin: { ...p.origin },
+    old_origin: { ...p.old_origin },
+    velocity: { ...p.velocity },
+    angles: { ...p.angles },
+    mins: { ...p.mins },
+    maxs: { ...p.maxs },
+    viewheight: p.viewheight,
+    waterlevel: p.waterlevel,
+    watertype: p.watertype,
+    groundentity: p.groundentity,
+    groundentity_linkcount: p.groundentity_linkcount,
+    flags: p.flags,
+    health: p.health,
+    clientFields,
+    hostFrame: h.frameNumber as number,
+    hostSentFrame: h.sentFrame as boolean,
+    hostTimeMs: h.timeMs as number,
+    hostMsecAccum: h.clientMsecAccum as number,
+  };
+}
+
+function restoreFastPlayerSnapshot(host: LocalHost, snap: FastPlayerSnapshot): void {
+  const p = host.player!;
+  p.origin = { ...snap.origin };
+  p.old_origin = { ...snap.old_origin };
+  p.velocity = { ...snap.velocity };
+  p.angles = { ...snap.angles };
+  p.mins = { ...snap.mins };
+  p.maxs = { ...snap.maxs };
+  p.viewheight = snap.viewheight;
+  p.waterlevel = snap.waterlevel;
+  p.watertype = snap.watertype;
+  p.groundentity = snap.groundentity as typeof p.groundentity;
+  p.groundentity_linkcount = snap.groundentity_linkcount;
+  p.flags = snap.flags;
+  p.health = snap.health;
+  const c = p.client as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(snap.clientFields)) {
+    if (v !== undefined) {
+      c[k] = typeof v === 'object' && v !== null ? structuredClone(v) : v;
+    }
+  }
+  const h = host as unknown as Record<string, unknown>;
+  h.frameNumber = snap.hostFrame;
+  h.sentFrame = snap.hostSentFrame;
+  h.timeMs = snap.hostTimeMs;
+  h.clientMsecAccum = snap.hostMsecAccum;
+  host.map.world.link(p);
 }
 
 export interface OptimizeDemoOptions {
@@ -222,6 +366,8 @@ export interface OptimizeDemoOptions {
   windowSec?: number;
   /** Max windows to optimize per demo so batch runs stay bounded (default: 8). */
   maxWindows?: number;
+  /** Log per-window SA progress to stderr. */
+  verbose?: boolean;
 }
 
 /**
@@ -323,11 +469,13 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     endTick: number,
     genome: WindowGenome,
     recordLines?: string[],
+    recordErrors?: Map<number, number>,
   ): number => {
     let lastWpnIdx = Math.min(points.length - 1, Math.floor((Math.max(0, startTick - 1) * stepSec) / 0.1));
     let sumCost = 0;
     let samples = 0;
     let finalCost = 0;
+    const winLen = Math.max(1, endTick - startTick);
 
     for (let t = startTick; t < endTick; t++) {
       const player = targetHost.player!;
@@ -342,6 +490,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         jumpHeld,
         cmdMsec,
         t - startTick,
+        winLen,
         genome,
       );
       const look = targetHost.look(c.pitch, c.yaw);
@@ -369,6 +518,9 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         sumCost += cStep;
         samples++;
         finalCost = cStep;
+        if (recordErrors) {
+          recordErrors.set(t + 1, Math.hypot(dXy, dZ));
+        }
       }
     }
     return (samples > 0 ? sumCost / samples : 0) + 2 * finalCost;
@@ -377,6 +529,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
   let t = 0;
   let cooldownUntilTick = 0;
   let lastWeaponFrameIdx = -1;
+  const errorByTick = new Map<number, number>();
 
   while (t < totalTicks) {
     if (t > 0 && t % checkpointStride === 0) {
@@ -404,15 +557,43 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     t++;
 
     // Check for divergence every 0.1s
-    if (t >= cooldownUntilTick && windowsOptimized < maxWindows && t % sampleStride === 0) {
+    if (t % sampleStride === 0) {
       const target = demoAt(points, t * stepSec);
       const now = host.player!.origin;
       const err3d = Math.hypot(now.x - target.origin.x, now.y - target.origin.y, now.z - target.origin.z);
       const errZ = Math.abs(now.z - target.origin.z);
-      if (err3d > triggerError || errZ > 16) {
+      errorByTick.set(t, err3d);
+
+      if (t >= cooldownUntilTick && windowsOptimized < maxWindows && (err3d > triggerError || errZ > 16)) {
         const startTick = checkpointTicks[0]!;
         const endTick = Math.min(totalTicks, startTick + windowTicks);
         const prefix = lines.slice(0, startTick);
+
+        // Check whether the .dm2 fires a weapon inside this window AND a shootable barrel or
+        // button is nearby (e.g. demo2's Blaster barrel-jump). Only those windows need full-world
+        // `createHostAtPrefix` per SA trial; all other windows can use fast in-memory player
+        // snapshot/restore (~10x faster) and then verify the top-3 candidates on a fresh LocalHost.
+        let hasFiring = false;
+        for (let st = startTick * stepSec; st <= endTick * stepSec; st += 0.1) {
+          if (demoAt(points, st).firing) {
+            hasFiring = true;
+            break;
+          }
+        }
+        let needsFullWorldFire = false;
+        if (hasFiring) {
+          const pWin = demoAt(points, ((startTick + endTick) * 0.5) * stepSec).origin;
+          host.map.game.entities.forEachEntity((e) => {
+            if (needsFullWorldFire) return;
+            if (e.classname !== 'misc_explobox' && !(e.classname === 'func_button' && e.health > 0)) return;
+            const cx = (e.absmin.x !== 0 || e.absmax.x !== 0) ? (e.absmin.x + e.absmax.x) / 2 : e.origin.x;
+            const cy = (e.absmin.y !== 0 || e.absmax.y !== 0) ? (e.absmin.y + e.absmax.y) / 2 : e.origin.y;
+            const cz = (e.absmin.z !== 0 || e.absmax.z !== 0) ? (e.absmin.z + e.absmax.z) / 2 : e.origin.z;
+            if (Math.hypot(cx - pWin.x, cy - pWin.y, cz - pWin.z) < 420) {
+              needsFullWorldFire = true;
+            }
+          });
+        }
 
         // Evaluate baseline genome on a clean deterministic prefix replay
         const baseHost = createHostAtPrefix(prefix);
@@ -422,34 +603,104 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         let curCost = baselineCost;
         let bestGenome: WindowGenome = { ...curGenome };
         let bestCost = curCost;
+        const topCandidates: Array<{ cost: number; genome: WindowGenome }> = [];
+        const recordTop = (cost: number, genome: WindowGenome) => {
+          topCandidates.push({ cost, genome: { ...genome } });
+          topCandidates.sort((a, b) => a.cost - b.cost);
+          if (topCandidates.length > 3) topCandidates.length = 3;
+        };
 
         const tStart = Math.max(200, curCost * 0.25);
         const tEnd = 5;
-        for (let iter = 0; iter < iterations; iter++) {
-          const frac = iter / Math.max(1, iterations - 1);
-          const temp = tStart * Math.pow(tEnd / tStart, frac);
-          const scale = 1 - 0.6 * frac;
-          const cand = mutateGenome(curGenome, rand, endTick - startTick, scale);
-          const trialHost = createHostAtPrefix(prefix);
-          const candCost = rolloutWindow(trialHost, startTick, endTick, cand);
-          trialHost.map.game.shutdown();
-          const delta = candCost - curCost;
-          if (delta < 0 || rand() < Math.exp(-delta / temp)) {
-            curGenome = cand;
-            curCost = candCost;
-            if (candCost < bestCost) {
-              bestGenome = cand;
-              bestCost = candCost;
+        const winStartMs = Date.now();
+        let itersRun = 0;
+
+        if (!needsFullWorldFire) {
+          const fastHost = createHostAtPrefix(prefix);
+          const snap = captureFastPlayerSnapshot(fastHost);
+          for (let iter = 0; iter < iterations; iter++) {
+            itersRun = iter + 1;
+            const frac = iter / Math.max(1, iterations - 1);
+            const temp = tStart * Math.pow(tEnd / tStart, frac);
+            const scale = 1 - 0.6 * frac;
+            const cand = mutateGenome(curGenome, rand, endTick - startTick, scale, hasFiring);
+            restoreFastPlayerSnapshot(fastHost, snap);
+            const candCost = rolloutWindow(fastHost, startTick, endTick, cand);
+            const delta = candCost - curCost;
+            if (delta < 0 || rand() < Math.exp(-delta / temp)) {
+              curGenome = cand;
+              curCost = candCost;
+              if (candCost < bestCost) {
+                bestGenome = cand;
+                bestCost = candCost;
+                recordTop(candCost, cand);
+                if (bestCost < 400) break;
+              }
+            }
+          }
+          fastHost.map.game.shutdown();
+        } else {
+          // Barrel-jump / shootable-button windows run full-world prefix replays so explosions
+          // and triggers are simulated faithfully on every SA trial.
+          const maxFiring = startTick * stepSec < 4.5 ? 60 : 25;
+          const firingIters = Math.min(iterations, maxFiring);
+          for (let iter = 0; iter < firingIters; iter++) {
+            itersRun = iter + 1;
+            const frac = iter / Math.max(1, firingIters - 1);
+            const temp = tStart * Math.pow(tEnd / tStart, frac);
+            const scale = 1 - 0.6 * frac;
+            const cand = mutateGenome(curGenome, rand, endTick - startTick, scale, true);
+            const trialHost = createHostAtPrefix(prefix);
+            const candCost = rolloutWindow(trialHost, startTick, endTick, cand);
+            trialHost.map.game.shutdown();
+            const delta = candCost - curCost;
+            if (delta < 0 || rand() < Math.exp(-delta / temp)) {
+              curGenome = cand;
+              curCost = candCost;
+              if (candCost < bestCost) {
+                bestGenome = cand;
+                bestCost = candCost;
+                recordTop(candCost, cand);
+                if (bestCost < 400) break;
+              }
             }
           }
         }
 
-        // Only adopt the optimized genome if it beats the greedy baseline by at least 10%.
-        const winningGenome = bestCost < baselineCost * 0.9 ? bestGenome : DEFAULT_GENOME;
+        // Verify the top candidates on a fresh LocalHost so world/mover/monster interactions
+        // match 100% deterministically, and adopt only if the best verified candidate beats the
+        // baseline by at least 10%.
+        let winningGenome: WindowGenome = DEFAULT_GENOME;
+        let verifiedCost = baselineCost;
+        if (topCandidates.length > 0 && bestCost < baselineCost * 0.9) {
+          for (const cand of topCandidates) {
+            const verifyHost = createHostAtPrefix(prefix);
+            const vCost = rolloutWindow(verifyHost, startTick, endTick, cand.genome);
+            verifyHost.map.game.shutdown();
+            if (vCost < verifiedCost) {
+              verifiedCost = vCost;
+              if (vCost < baselineCost * 0.9) {
+                winningGenome = cand.genome;
+              }
+            }
+          }
+        }
+        if (opts.verbose) {
+          const adopted = winningGenome !== DEFAULT_GENOME ? 'ADOPTED' : 'kept-base';
+          console.error(
+            `  [SA ${id}] win#${windowsOptimized + 1} ${(startTick * stepSec).toFixed(1)}s..${(endTick * stepSec).toFixed(1)}s ` +
+              `(${needsFullWorldFire ? 'fire' : 'fast'}, ${itersRun} iters, ${((Date.now() - winStartMs) / 1000).toFixed(1)}s): ` +
+              `base=${baselineCost.toFixed(0)} -> best=${bestCost.toFixed(0)} (ver=${verifiedCost.toFixed(0)}) ${adopted}`,
+          );
+        }
+
         lines.length = startTick;
+        for (const k of errorByTick.keys()) {
+          if (k > startTick) errorByTick.delete(k);
+        }
         host.map.game.shutdown();
         host = createHostAtPrefix(prefix);
-        rolloutWindow(host, startTick, endTick, winningGenome, lines);
+        rolloutWindow(host, startTick, endTick, winningGenome, lines, errorByTick);
         t = endTick;
         lastWeaponFrameIdx = Math.min(points.length - 1, Math.floor((Math.max(0, t - 1) * stepSec) / 0.1));
         checkpointTicks.length = 0;
@@ -460,13 +711,9 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     }
   }
 
-  // Compute summary stats over final route
-  const errors: number[] = [];
-  const sampleEvery = Math.max(1, Math.round(0.5 / stepSec));
-  // Quick error estimate from final pass
   host.map.game.shutdown();
 
-  const sorted = [...errors].sort((a, b) => a - b);
+  const sorted = [...errorByTick.values()].sort((a, b) => a - b);
   return {
     id,
     game,
