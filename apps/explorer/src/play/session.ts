@@ -38,6 +38,7 @@ import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
+import { applyDemoTakeover, type DemoTakeoverState } from '../labs/demo/takeover';
 
 const FRAME_MS = 25;
 const MAX_CATCH_UP_FRAMES = 8;
@@ -145,6 +146,8 @@ export type SessionOptions = {
   spawnpoint?: string;
   /** Custom starting pose (`'random'`, `'x,y,z,yaw'`, or a `StartPose`). */
   start?: 'random' | StartPose | string;
+  /** Demo playhead state to adopt when clicking "Play from here" in the demo viewer. */
+  takeover?: DemoTakeoverState;
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -202,6 +205,7 @@ export class GameSession {
     this.audio = GameAudio.create(options.files, host);
     this.scene = new PlayScene(host, { audio: this.audio?.effects });
     const start = host.player?.angles;
+    this.pitch = options.takeover?.angles.x ?? 0;
     this.yaw = start?.y ?? 0;
   }
 
@@ -222,7 +226,9 @@ export class GameSession {
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
-    if (options.start === 'random') {
+    if (options.takeover) {
+      applyDemoTakeover(host, options.takeover);
+    } else if (options.start === 'random') {
       applyStartPose(host, findRandomValidStart(host));
     } else if (typeof options.start === 'string') {
       const parsed = parseStartPose(options.start);
