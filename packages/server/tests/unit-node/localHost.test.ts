@@ -245,3 +245,21 @@ describe('LocalHost: map demo1', () => {
     expect(nose.z).toBeCloseTo(bolt.velocity.z / speed, 3);
   });
 });
+
+describe('LocalHost gameplay ruleset', () => {
+  it.each([
+    { ruleset: undefined, expected: 'rerelease' },
+    { ruleset: 'rerelease', expected: 'rerelease' },
+    { ruleset: 'v321', expected: 'v321' },
+  ] as const)('uses $expected when configured with $ruleset, including after a map reload', ({ ruleset, expected }) => {
+    const host = new LocalHost({ readFile, ruleset });
+    host.loadMap('demo1');
+    try {
+      expect(host.map.game.entities.ruleset).toBe(expected);
+      host.loadMap('demo1');
+      expect(host.map.game.entities.ruleset).toBe(expected);
+    } finally {
+      host.map.game.shutdown();
+    }
+  });
+});

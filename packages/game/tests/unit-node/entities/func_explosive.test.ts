@@ -102,19 +102,34 @@ describe('misc_explobox ruleset', () => {
         expect(barrel.takedamage).toBe(true);
     });
 
-    it('uses classic 0.20s barrel_delay fuse for lethal hits under v321 ruleset', () => {
+    it.each([10, 90, 200])('delays classic lethal hits of %i damage and keeps the original attacker', (damage) => {
         const registry = new SpawnRegistry();
         registerExplosiveSpawns(registry);
         const context = createTestContext();
-        (context.entities as any).ruleset = 'v321';
-        (context.entities as any).timeSeconds = 10.0;
+        Object.assign(context.entities, { ruleset: 'v321', isLinked: () => false });
         const barrel = spawnEntity(context.entities, createEntityFactory({ classname: 'misc_explobox' }));
-        registry.get('misc_explobox')?.(barrel, context);
+        registry.get('misc_explobox')!(barrel, context);
         const attacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
+        const secondAttacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
+        const point = { x: 0, y: 0, z: 0 };
 
-        barrel.die?.(barrel, attacker, attacker, 10, { x: 0, y: 0, z: 0 } as any);
-
-        expect(barrel.nextthink).toBeCloseTo(10.2, 5);
+        barrel.die!(barrel, attacker, attacker, damage, point);
+        const due = context.entities.timeSeconds + 0.2;
+        expect(barrel.nextthink).toBeCloseTo(due, 5);
         expect(barrel.takedamage).toBe(false);
+        expect(context.entities.multicast).not.toHaveBeenCalled();
+
+        context.entities.beginFrame(due - 0.1);
+        barrel.die!(barrel, secondAttacker, secondAttacker, damage, point);
+        expect(barrel.nextthink).toBeCloseTo(due, 5);
+        expect(barrel.activator).toBe(attacker);
+        expect(context.entities.multicast).not.toHaveBeenCalled();
+
+        context.entities.beginFrame(due);
+        barrel.think!(barrel);
+        expect(context.entities.multicast).toHaveBeenCalledWith(
+            expect.anything(), expect.anything(), expect.anything(), TempEntity.EXPLOSION1, expect.anything(),
+        );
+        expect(barrel.inUse).toBe(false);
     });
 });

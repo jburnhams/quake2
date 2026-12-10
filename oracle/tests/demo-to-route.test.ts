@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { deserializeReplay } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import {
   collectDemoInputs,
   convertDemoBuffer,
+  formatQ2RepFile,
   formatRouteFile,
   parseCliArgs,
   resolveMapForDemo,
@@ -43,6 +45,45 @@ describe('demo-to-route CLI helpers', () => {
     expect(() => parseCliArgs(['--unknown'])).toThrow();
     expect(() => parseCliArgs(['--out'])).toThrow(/Missing value for --out/);
     expect(() => parseCliArgs(['--gamedir', '--verify'])).toThrow(/Missing value for --gamedir/);
+  });
+
+  it('accepts classic rules with explicit or inferred q2rep output', () => {
+    expect(parseCliArgs(['x.dm2', '--ruleset', 'v321', '--format', 'q2rep'])).toMatchObject({
+      ruleset: 'v321', format: 'q2rep',
+    });
+    expect(parseCliArgs(['x.dm2', '--ruleset', 'v321', '--out', 'x.q2rep.json'])).toMatchObject({
+      ruleset: 'v321', format: 'q2rep',
+    });
+    expect(parseCliArgs(['x.dm2', '--ruleset', 'rerelease', '--verify'])).toMatchObject({
+      ruleset: 'rerelease', verify: true, format: 'txt',
+    });
+  });
+
+  it.each([
+    { args: ['--ruleset'], error: /Missing value for --ruleset/ },
+    { args: ['--ruleset', 'classic'], error: /Invalid --ruleset value: classic/ },
+    { args: ['--ruleset', 'v321'], error: /requires --format q2rep/ },
+    { args: ['--ruleset', 'v321', '--format', 'q2rep', '--verify'], error: /rerelease C\+\+ oracle/ },
+  ])('rejects unsupported ruleset arguments: $args', ({ args, error }) => {
+    expect(() => parseCliArgs(['x.dm2', ...args])).toThrow(error);
+  });
+
+  it.each([
+    { ruleset: undefined, expected: undefined },
+    { ruleset: 'rerelease', expected: undefined },
+    { ruleset: 'v321', expected: 'v321' },
+  ] as const)('serializes $ruleset as $expected replay metadata', ({ ruleset, expected }) => {
+    const json = formatQ2RepFile({
+      id: 'demo1', game: 'baseq2', map: 'demo1', protocol: 34,
+      start: '144,-336,33,0', lines: ['8 0 0 0 0 200 0 0'],
+      medianError: 0, maxError: 0, ruleset, tickMs: 8,
+    }, 'sample.dm2', false, Uint8Array.of(1, 2, 3));
+
+    const replay = deserializeReplay(json);
+    expect(replay.metadata.ruleset).toBe(expected);
+    if (!expected) expect(replay.metadata).not.toHaveProperty('ruleset');
+    expect(replay.metadata.tickMs).toBe(8);
+    expect(replay.frames[0]?.cmd.msec).toBe(8);
   });
 
   it('resolves maps with precedence and infers game from archive location', () => {

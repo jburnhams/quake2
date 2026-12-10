@@ -3,7 +3,9 @@ import { deflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { screen, within } from '@testing-library/react';
+import { createReplaySession, serializeReplay } from '@quake2ts/shared';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { renderRoutes } from 'strata-react/testing';
 import { routes } from '../src/routes';
@@ -114,6 +116,23 @@ describe('play', () => {
   it('says why the game cannot start where there is no WebGL 2', async () => {
     renderRoutes(routes, { route: '/play', toasts: false });
     expect(await screen.findByRole('alert')).toHaveTextContent(/This browser has no WebGL 2/);
+  });
+
+  it('updates the ruleset selector for classic and legacy replay uploads', async () => {
+    const { container } = renderRoutes(routes, { route: '/play', toasts: false });
+    const ruleset = await screen.findByRole('combobox', { name: 'Engine gameplay ruleset' });
+    const replayInput = container.querySelector<HTMLInputElement>('input[accept=".q2rep,.json,.txt"]')!;
+    const replayFile = (classic: boolean) => {
+      const session = createReplaySession('demo1', 5489, classic ? { ruleset: 'v321' } : {});
+      return new File([serializeReplay(session)], classic ? 'classic.q2rep' : 'legacy.q2rep');
+    };
+
+    expect(ruleset).toHaveValue('rerelease');
+    await userEvent.upload(replayInput, replayFile(true));
+    await waitFor(() => expect(ruleset).toHaveValue('v321'));
+
+    await userEvent.upload(replayInput, replayFile(false));
+    await waitFor(() => expect(ruleset).toHaveValue('rerelease'));
   });
 
   it('serves the same game for an iframe at /embed/play, without the page strip', async () => {

@@ -3,6 +3,7 @@ import { makeLeafModel, makeBrushFromMinsMaxs, createTraceRunner } from '@quake2
 import {
   DEFAULT_PMOVE_TUNING,
   PlayerButton,
+  PmFlag,
   PmType,
   runPmove,
   type PmoveCmd,
@@ -77,6 +78,27 @@ describe('runPmove tuning', () => {
     expect(Math.max(...blocked.map((s) => s.origin.z))).toBeLessThan(25);
     expect(climbed.at(-1)!.origin.x).toBeGreaterThan(600);
     expect(Math.max(...climbed.map((s) => s.origin.z))).toBeCloseTo(24.125 + 24, 0);
+  });
+
+  it('walks off a small drop in classic mode and snaps down in rerelease', () => {
+    const ledge = makeBrushFromMinsMaxs({ x: -64, y: -64, z: 0 }, { x: 0, y: 64, z: 12 });
+    const stairs = { ...imports, trace: createTraceRunner(makeLeafModel([floor, ledge])) };
+    // At x=14 the player's box still overlaps the ledge; the next command clears its edge.
+    const before: PmoveState = {
+      ...start,
+      origin: { x: 14, y: 0, z: 36.125 },
+      velocity: { x: 300, y: 0, z: 0 },
+      pmFlags: PmFlag.OnGround,
+    };
+    const classic = runPmove(before, stairs, { classic321: true });
+    const rerelease = runPmove(before, stairs);
+
+    expect(classic.origin.x).toBeGreaterThan(16);
+    expect(rerelease.origin.x).toBeCloseTo(classic.origin.x, 1);
+    expect(classic.origin.z).toBeCloseTo(36.125, 1);
+    expect(classic.pmFlags & PmFlag.OnGround).toBe(0);
+    expect(rerelease.origin.z).toBeCloseTo(24.125, 0);
+    expect(rerelease.pmFlags & PmFlag.OnGround).toBe(PmFlag.OnGround);
   });
 
   it('keeps the defaults frozen', () => {
