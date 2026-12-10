@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { findRandomValidStart, formatStartPose, LocalHost } from '@quake2ts/server';
-import { BUILD_DIR, RETAIL_GAMEDIR, retailPakPath } from './oracle';
+import { BUILD_DIR, FULL_PAK_PATH, RETAIL_GAMEDIR, retailPakPath } from './oracle';
 import { demoPointsFromBuffer, discoverRetailDemos, readRetailMapBytes, recordDemoUsercmds } from './demoroute';
 import { routeCommand } from './route';
 import { compareRuns } from './compare';
@@ -36,27 +36,33 @@ interface DemoRouteHeader {
 }
 
 const pakCache = new Map<string, PakArchive>();
+function readFromPakCached(pakPath: string, mapPath: string): Uint8Array | undefined {
+  if (!existsSync(pakPath)) return undefined;
+  let pak = pakCache.get(pakPath);
+  if (!pak) {
+    const buf = readFileSync(pakPath);
+    pak = PakArchive.fromArrayBuffer(pakPath, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    pakCache.set(pakPath, pak);
+  }
+  try {
+    return pak.readFile(mapPath);
+  } catch {
+    return undefined;
+  }
+}
+
 function readRetailMap(game: string, map: string): Uint8Array | undefined {
-  return readRetailMapBytes(game, `maps/${map}.bsp`);
+  return readRetailMapBytes(game, `maps/${map}.bsp`) ?? readFromPakCached(FULL_PAK_PATH, `maps/${map}.bsp`);
 }
 
 function retailPakForMap(game: string, map: string): string | undefined {
   const mapPath = `maps/${map}.bsp`;
-  for (const g of game === 'baseq2' ? ['baseq2'] : [game, 'baseq2']) {
-    const p = retailPakPath(g, 'pak0.pak');
-    if (!existsSync(p)) continue;
-    let pak = pakCache.get(p);
-    if (!pak) {
-      const buf = readFileSync(p);
-      pak = PakArchive.fromArrayBuffer(p, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-      pakCache.set(p, pak);
-    }
-    try {
-      pak.readFile(mapPath);
-      return p;
-    } catch {
-      // not in this pak
-    }
+  const candidates = [
+    ...(game === 'baseq2' ? [retailPakPath('baseq2', 'pak0.pak')] : [retailPakPath(game, 'pak0.pak'), retailPakPath('baseq2', 'pak0.pak')]),
+    ...(game === 'baseq2' ? [FULL_PAK_PATH] : []),
+  ];
+  for (const p of candidates) {
+    if (readFromPakCached(p, mapPath)) return p;
   }
   return undefined;
 }

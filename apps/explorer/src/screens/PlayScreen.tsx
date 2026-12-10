@@ -15,7 +15,7 @@
 // than through useHotkeys (which binds single presses to actions); they only reach the game while
 // the pointer is captured, so typing elsewhere on the page never moves the player.
 import * as React from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import {
   Alert,
   Button,
@@ -34,6 +34,7 @@ import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../libra
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus } from '../play/session';
+import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
 
@@ -56,10 +57,17 @@ export const EMBED_PATH = '/embed/play';
 type PendingTransition = { map: string; spawnpoint?: string; carry?: PlayerCarryState };
 
 export function PlayScreen({ embed = false }: { embed?: boolean }) {
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameParam = searchParams.get('game') ?? '';
   const mapParam = searchParams.get('map') ?? '';
   const startParam = searchParams.get('start') ?? '';
+  const locationTakeover = (location.state as { takeover?: DemoTakeoverState } | null)?.takeover;
+  const [takeoverCleared, setTakeoverCleared] = React.useState(false);
+  React.useEffect(() => {
+    setTakeoverCleared(false);
+  }, [location.key]);
+  const activeTakeover = takeoverCleared ? undefined : locationTakeover;
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
@@ -230,10 +238,12 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             gameId={activeGame?.id}
             map={mapName}
             start={startParam || undefined}
+            takeover={activeTakeover}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
               pendingTransition.current = null;
+              setTakeoverCleared(true);
               setFinished(null);
               setRunNonce((n) => n + 1);
             }}
@@ -253,6 +263,7 @@ function Game({
   gameId,
   map,
   start,
+  takeover,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -262,6 +273,7 @@ function Game({
   gameId?: string;
   map: string;
   start?: string;
+  takeover?: DemoTakeoverState;
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -287,6 +299,7 @@ function Game({
       map,
       spawnpoint: pending?.spawnpoint,
       start: pending ? undefined : start,
+      takeover: pending ? undefined : takeover,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,

@@ -9,7 +9,7 @@
  */
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
 import type { CollisionModel, UserCommand, Vec3 } from '@quake2ts/shared';
-import { ConfigStringIndex, inPHS, inPVS, ServerCommand, type TempEntity } from '@quake2ts/shared';
+import { areasConnectedPoints, ConfigStringIndex, inPHS, inPVS, ServerCommand, setAreaPortalState, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
   createLocalPlayerClient,
@@ -211,6 +211,7 @@ export class LocalHost {
       },
       pointcontents: (p) => world.pointContents(p),
       inPHS: (p1, p2) => inPHS(p1, p2, model),
+      areasConnected: (p1, p2) => areasConnectedPoints(p1, p2, model),
       linkentity: (ent) => world.link(ent),
       unlinkentity: (ent) => world.unlink(ent),
       setmodel: (ent, modelName) => {
@@ -250,6 +251,7 @@ export class LocalHost {
       sound: (ent, channel, name, volume, attenuation, timeofs) => this.startSound(ent, channel, name, volume, attenuation, timeofs),
       imageIndex: (n) => this.imageIndex(n),
       configstring: (index, value) => this.configstrings.set(index, value),
+      setAreaPortalState: (portalNum, open) => setAreaPortalState(model, portalNum, open),
     };
     this.options.instrument?.(imports, engine);
     game = createGame(

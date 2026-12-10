@@ -6,6 +6,8 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/formats';
 import { CUSTOM_WEAPON, frameIndexAt, lerpAngle, readDemo, viewAt } from '../src/labs/demo/timeline';
+import { captureDemoTakeover } from '../src/labs/demo/takeover';
+import { WeaponId } from '@quake2ts/shared';
 import { demoPak } from './setup';
 
 const FULL_PAK = resolve(import.meta.dirname, '../../../.paks/baseq2/pak0.pak');
@@ -87,6 +89,12 @@ describe('demo1.dm2 in the committed pak.pak', () => {
     const v = viewAt(timeline, 0);
     expect(v.health).toBe(100);
     expect(v.weapon?.model).toBe('models/weapons/v_shotg/tris.md2');
+
+    const takeover = captureDemoTakeover(timeline, 4.0);
+    expect(takeover.health).toBeGreaterThan(0);
+    expect(takeover.ownedWeapons).toContain(WeaponId.Shotgun);
+    expect(takeover.ownedWeapons).toContain(WeaponId.Machinegun);
+    expect(takeover.ammoByType.length).toBeGreaterThan(0);
   });
 });
 

@@ -41,6 +41,22 @@ export interface CollisionBmodel {
   headnode: number;
 }
 
+export interface CollisionArea {
+  readonly numAreaPortals: number;
+  readonly firstAreaPortal: number;
+}
+
+export interface CollisionAreaPortal {
+  readonly portalNumber: number;
+  readonly otherArea: number;
+}
+
+export interface CollisionAreaState {
+  portalOpen: Uint8Array;
+  floodNum: Int32Array;
+  floodValid: number;
+}
+
 export interface CollisionModel {
   planes: CollisionPlane[];
   nodes: CollisionNode[];
@@ -49,6 +65,9 @@ export interface CollisionModel {
   leafBrushes: number[];
   bmodels: CollisionBmodel[];
   visibility?: CollisionVisibility;
+  areas?: readonly CollisionArea[];
+  areaPortals?: readonly CollisionAreaPortal[];
+  areaState?: CollisionAreaState;
 }
 
 export interface CollisionVisibilityCluster {
@@ -70,6 +89,8 @@ export interface CollisionLumpData {
   leafBrushes: number[];
   bmodels: Array<{ mins: Vec3; maxs: Vec3; origin: Vec3; headnode: number }>;
   visibility?: CollisionVisibility;
+  areas?: readonly CollisionArea[];
+  areaPortals?: readonly CollisionAreaPortal[];
 }
 
 export interface TraceResult {
@@ -159,7 +180,7 @@ export function buildCollisionModel(lumps: CollisionLumpData): CollisionModel {
     headnode: model.headnode,
   }));
 
-  return {
+  const model: CollisionModel = {
     planes,
     nodes,
     leaves,
@@ -167,7 +188,22 @@ export function buildCollisionModel(lumps: CollisionLumpData): CollisionModel {
     leafBrushes: lumps.leafBrushes,
     bmodels,
     visibility: lumps.visibility,
+    areas: lumps.areas,
+    areaPortals: lumps.areaPortals,
   };
+  if (lumps.areas && lumps.areas.length > 0 && lumps.areaPortals) {
+    let maxPortal = 0;
+    for (const p of lumps.areaPortals) {
+      if (p.portalNumber > maxPortal) maxPortal = p.portalNumber;
+    }
+    model.areaState = {
+      portalOpen: new Uint8Array(Math.max(maxPortal + 1, 1024)),
+      floodNum: new Int32Array(lumps.areas.length),
+      floodValid: 0,
+    };
+    floodAreaConnections(model);
+  }
+  return model;
 }
 
 export function computePlaneSignBits(normal: Vec3): number {
@@ -1080,6 +1116,65 @@ export function inPHS(p1: Vec3, p2: Vec3, model: CollisionModel, headnode = 0): 
   const cluster2 = clusterForPoint(p2, model, headnode);
 
   return clusterVisible(visibility, cluster1, cluster2, true);
+}
+
+/** CM_FloodArea_r + CM_FloodAreaConnections (qcommon/cmodel.c). */
+function floodAreaConnections(model: CollisionModel): void {
+  const { areas, areaPortals, areaState } = model;
+  if (!areas || !areaPortals || !areaState) return;
+  areaState.floodValid++;
+  areaState.floodNum.fill(0);
+  let floodNum = 0;
+
+  for (let i = 1; i < areas.length; i++) {
+    if (areaState.floodNum[i] !== 0) continue;
+    floodNum++;
+    const stack = [i];
+    areaState.floodNum[i] = floodNum;
+    while (stack.length > 0) {
+      const areaIdx = stack.pop()!;
+      const area: CollisionArea | undefined = areas[areaIdx];
+      if (!area) continue;
+      for (let j = 0; j < area.numAreaPortals; j++) {
+        const portal: CollisionAreaPortal | undefined = areaPortals[area.firstAreaPortal + j];
+        if (!portal) continue;
+        if (portal.portalNumber > 0 && !areaState.portalOpen[portal.portalNumber]) continue;
+        const other = portal.otherArea;
+        if (other > 0 && other < areas.length && areaState.floodNum[other] === 0) {
+          areaState.floodNum[other] = floodNum;
+          stack.push(other);
+        }
+      }
+    }
+  }
+}
+
+/** CM_SetAreaPortalState (qcommon/cmodel.c): open or close an area portal and recompute flood connectivity. */
+export function setAreaPortalState(model: CollisionModel, portalNum: number, open: boolean): void {
+  const { areaState } = model;
+  if (!areaState || portalNum < 0 || portalNum >= areaState.portalOpen.length) return;
+  const next = open ? 1 : 0;
+  if (areaState.portalOpen[portalNum] === next) return;
+  areaState.portalOpen[portalNum] = next;
+  floodAreaConnections(model);
+}
+
+/** CM_AreasConnected (qcommon/cmodel.c): whether two BSP area indices are connected through open portals. */
+export function areasConnected(model: CollisionModel, area1: number, area2: number): boolean {
+  const { areas, areaState } = model;
+  if (!areas || !areaState || areas.length === 0) return true;
+  if (area1 === area2) return true;
+  if (area1 <= 0 || area2 <= 0 || area1 >= areas.length || area2 >= areas.length) return false;
+  return areaState.floodNum[area1] !== 0 && areaState.floodNum[area1] === areaState.floodNum[area2];
+}
+
+/** Point-based wrapper around CM_AreasConnected using leaf area indices. */
+export function areasConnectedPoints(p1: Vec3, p2: Vec3, model: CollisionModel, headnode = 0): boolean {
+  if (!model.areas || !model.areaState || model.areas.length === 0) return true;
+  const leaf1 = model.leaves[findLeafIndex(p1, model, headnode)];
+  const leaf2 = model.leaves[findLeafIndex(p2, model, headnode)];
+  if (!leaf1 || !leaf2) return true;
+  return areasConnected(model, leaf1.area, leaf2.area);
 }
 
 export interface CollisionEntityLink {

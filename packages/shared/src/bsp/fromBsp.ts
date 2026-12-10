@@ -48,5 +48,7 @@ export function collisionModelFromBsp(bsp: BspMap): CollisionModel {
     visibility: bsp.visibility
       ? { numClusters: bsp.visibility.numClusters, clusters: bsp.visibility.clusters }
       : undefined,
+    areas: bsp.areas,
+    areaPortals: bsp.areaPortals,
   });
 }

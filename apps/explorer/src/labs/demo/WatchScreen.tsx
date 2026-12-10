@@ -12,8 +12,10 @@
 // muzzle flashes, explosions and other temporary effects, and the player's own model (the demo keeps
 // players/ outside its PAK), which is a box here.
 import * as React from 'react';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
+  Button,
+  ButtonLink,
   ChoiceGroup,
   ColorSchemeChoice,
   DataView,
@@ -36,13 +38,15 @@ import {
   type Load,
 } from 'strata-react';
 import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
-import { VolumeX } from 'lucide-react';
+import { formatStartPose } from '@quake2ts/server';
+import { Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
 import { worldFromMap, type LabWorld } from '../world';
 import { DemoAudio } from './sound';
+import { captureDemoTakeover } from './takeover';
 import { FRAME_SECONDS, effectsAt, readDemo, viewAt, type DemoTimeline } from './timeline';
 
 export const WATCH_PATH = '/watch';
@@ -171,7 +175,7 @@ export function WatchScreen() {
                 </EmptyState>
               }
             >
-              {(w) => <Player key={path} watched={w!} camera={camera} muted={muted} />}
+              {(w) => <Player key={path} watched={w!} camera={camera} muted={muted} gameId={activeGame?.id} />}
             </DataView>
           </Pane>
         </Split>
@@ -196,7 +200,7 @@ function Facts({ demo }: { demo: DemoTimeline }) {
 
 const parseTenths = (raw: string) => (/^\d+$/.test(raw) ? raw : undefined);
 
-function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCamera; muted: boolean }) {
+function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: WatchCamera; muted: boolean; gameId?: string }) {
   const { demo, map, world } = watched;
   const { library } = useLibrary();
   const [audio, setAudio] = React.useState<DemoAudio | null>(null);
@@ -243,8 +247,23 @@ function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCam
     },
     [eyes, view.origin],
   );
+  const navigate = useNavigate();
   const lightStyles = React.useMemo(() => demo.lightStyles, [demo]);
   const units = (n: number, unit: string) => `${format.integer.format(Math.round(n))} ${unit}`;
+  const startNewHereUrl = React.useMemo(() => {
+    const mapShortName = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
+    const params = new URLSearchParams({
+      map: mapShortName,
+      start: formatStartPose({ origin: view.origin, yaw: view.angles.y }),
+    });
+    if (gameId) params.set('game', gameId);
+    return `/play?${params.toString()}`;
+  }, [demo.mapName, view.origin, view.angles.y, gameId]);
+
+  const handlePlayFromHere = React.useCallback(() => {
+    const takeover = captureDemoTakeover(demo, clock.time);
+    navigate(startNewHereUrl, { state: { takeover } });
+  }, [demo, clock.time, navigate, startNewHereUrl]);
 
   return (
     // a browser lets the page make sound only after a press on it: the first one (play, most often) does
@@ -265,7 +284,18 @@ function Player({ watched, camera, muted }: { watched: Watched; camera: WatchCam
         lightStyles={lightStyles}
         timeSeconds={clock.time}
       />
-      <LabPlayer clock={clock} label="The recording" frame={FRAME_SECONDS} precision="ms" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <LabPlayer clock={clock} label="The recording" frame={FRAME_SECONDS} precision="ms" />
+        </div>
+        <Button size="sm" variant="default" onClick={handlePlayFromHere}>
+          <Gamepad2 className="size-4" />
+          Play from here
+        </Button>
+        <ButtonLink to={startNewHereUrl} size="sm" variant="ghost" icon={RotateCcw}>
+          Start new game here
+        </ButtonLink>
+      </div>
       <MetricStrip label="The player at the playhead">
         <Metric label="Health" value={format.integer.format(view.health)} />
         <Metric label="Armour" value={format.integer.format(view.armor)} />

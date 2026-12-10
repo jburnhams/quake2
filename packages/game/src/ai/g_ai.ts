@@ -561,7 +561,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     const temp = sub(client.origin, self.origin);
     if (len(temp) > (sys.aiSenses ?? ID_AI_SENSES).hearingRange) return false; // too far to hear
 
-    // (the C also checks gi.AreasConnected here; area portals are not ported yet)
+    if (!sys.areasConnected(self.origin, client.origin)) return false;
 
     self.ideal_yaw = vectoyaw(temp);
     if (!(mi.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);

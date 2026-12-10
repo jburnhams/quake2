@@ -274,6 +274,11 @@ export class EntitySystem {
     return this.imports.inPHS ? this.imports.inPHS(p1, p2) : true;
   }
 
+  /** gi.AreasConnected (by world points), or true when the engine gives none. */
+  areasConnected(p1: Vec3, p2: Vec3): boolean {
+    return this.imports.areasConnected ? this.imports.areasConnected(p1, p2) : true;
+  }
+
   get areaEdicts() {
       return this.imports.areaEdicts;
   }
