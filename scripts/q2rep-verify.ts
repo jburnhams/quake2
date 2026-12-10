@@ -30,6 +30,7 @@ import {
 } from '@quake2ts/shared';
 import { readDemo, type DemoTimeline } from '../apps/explorer/src/labs/demo/timeline';
 import { demoPointsFromBuffer, recordDemoUsercmds } from '../oracle/tests/demoroute';
+import { optimizeDemoUsercmds } from '../oracle/tests/demo-optimizer';
 import { RETAIL_GAMEDIR } from '../oracle/tests/oracle';
 import { collectDemoInputs, formatQ2RepFile, resolveMapForDemo } from './demo-to-route';
 
@@ -334,6 +335,8 @@ function main(): void {
   let mapOverride: string | undefined;
   let maxTicks = 600;
   let clFps: number | undefined;
+  let optimize = false;
+  let optIters: number | undefined;
   let noGod = false;
   let verbose = false;
 
@@ -344,6 +347,8 @@ function main(): void {
     else if (a === '--map') mapOverride = resolve(argv[++i]!);
     else if (a === '--ticks' || a === '-t') maxTicks = Number(argv[++i]!);
     else if (a === '--fps') clFps = Number(argv[++i]!);
+    else if (a === '--optimize') optimize = true;
+    else if (a === '--opt-iters') optIters = Number(argv[++i]!);
     else if (a === '--all') maxTicks = 0;
     else if (a === '--no-god') noGod = true;
     else if (a === '--verbose' || a === '-v') verbose = true;
@@ -383,7 +388,7 @@ function main(): void {
           console.error(`SKIP ${demo.source}: map maps/${parsed.map}.bsp not found`);
           continue;
         }
-        const route = recordDemoUsercmds({
+        const recOpts = {
           id: demo.id,
           game: resolved.game,
           map: parsed.map,
@@ -395,7 +400,10 @@ function main(): void {
           clFps,
           initialState: parsed.initialState,
           demo: parsed.demo,
-        });
+        };
+        const route = optimize
+          ? optimizeDemoUsercmds({ ...recOpts, iterations: optIters })
+          : recordDemoUsercmds(recOpts);
         const q2repJson = formatQ2RepFile(route, demo.source, !noGod, resolved.mapBytes, dm2Bytes);
         const replay = deserializeReplay(q2repJson);
         reports.push(verifyQ2RepAgainstDm2(replay, resolved.mapBytes, demo.source, { forceNoGod: noGod }));
