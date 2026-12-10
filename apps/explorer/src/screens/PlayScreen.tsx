@@ -534,6 +534,11 @@ function Game({
           >
             {replayStatus.speed}×
           </Button>
+          {replayStatus.dm2DeltaUnits !== undefined ? (
+            <Status tone={replayStatus.dm2DeltaUnits > 32 ? 'warning' : 'success'}>
+              {`Δ vs .dm2: ${replayStatus.dm2DeltaUnits.toFixed(1)}u`}
+            </Status>
+          ) : null}
           {replayStatus.hashMismatch ? (
             <Status tone="warning">Map hash mismatch</Status>
           ) : null}

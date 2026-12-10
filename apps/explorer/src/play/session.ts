@@ -37,6 +37,7 @@ import {
   MAX_LIGHTSTYLES,
   addReplayFrame,
   createReplaySession,
+  decodeDm2Base64,
   hashBytesHex,
   type ReplaySession,
   type WeaponId,
@@ -46,6 +47,7 @@ import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
 import { applyDemoTakeover, type DemoTakeoverState } from '../labs/demo/takeover';
+import { readDemo, type DemoTimeline } from '../labs/demo/timeline';
 
 const FRAME_MS = 25;
 const MAX_CATCH_UP_FRAMES = 8;
@@ -135,6 +137,8 @@ export type ReplayStatus = {
   hashMismatch: boolean;
   recording: boolean;
   recordedFrames: number;
+  /** Live 3D distance (in Quake units) between LocalHost player and embedded `.dm2` player, when present. */
+  dm2DeltaUnits?: number;
 };
 
 /** Persistent player state carried across a `gamemap` campaign level transition. */
@@ -219,6 +223,7 @@ export class GameSession {
   private replayPaused = false;
   private replaySpeed = 1;
   private replayHashMismatch = false;
+  private replayDm2: DemoTimeline | null = null;
   private recordingSession: ReplaySession | null = null;
   private recordStartTime = 0;
   private pendingCommands: string[] = [];
@@ -249,6 +254,16 @@ export class GameSession {
       this.replayHashMismatch = Boolean(
         options.replay.metadata.mapHash && options.replay.metadata.mapHash !== mapHash,
       );
+      if (options.replay.dm2) {
+        try {
+          const bytes = decodeDm2Base64(options.replay.dm2);
+          this.replayDm2 = readDemo(
+            bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          );
+        } catch {
+          this.replayDm2 = null;
+        }
+      }
     }
   }
 
@@ -276,8 +291,16 @@ export class GameSession {
     }
     if (options.carry) applyCarryState(host, options.carry);
     if (options.replay) {
-      if (options.replay.metadata.start) {
-        applyStartPose(host, options.replay.metadata.start);
+      const start = options.replay.metadata.start;
+      if (start) {
+        if (start.preserveDeltaAngles && host.player) {
+          host.player.origin = { ...start.origin };
+          host.player.old_origin = { ...start.origin };
+          host.player.angles = { x: 0, y: start.yaw, z: 0 };
+          host.map.world.link(host.player);
+        } else {
+          applyStartPose(host, start);
+        }
       }
       if (options.replay.metadata.god && host.player) {
         host.player.flags |= 0x00000010;
@@ -481,6 +504,19 @@ export class GameSession {
 
   private reportReplayStatus(): void {
     if (!this.options.onReplayStatus) return;
+    let dm2DeltaUnits: number | undefined;
+    if (this.replayActive && this.replayDm2 && this.host.player) {
+      const tickSec = (this.replay?.metadata.tickMs ?? FRAME_MS) / 1000;
+      const idx = Math.min(
+        this.replayDm2.frames.length - 1,
+        Math.max(0, Math.round((this.replayIndex * tickSec) / 0.1)),
+      );
+      const dm2P = this.replayDm2.frames[idx]?.player;
+      if (dm2P) {
+        const live = this.host.player.origin;
+        dm2DeltaUnits = Math.hypot(live.x - dm2P.origin.x, live.y - dm2P.origin.y, live.z - dm2P.origin.z);
+      }
+    }
     const status: ReplayStatus = {
       active: this.replayActive,
       frame: this.replayIndex,
@@ -490,8 +526,10 @@ export class GameSession {
       hashMismatch: this.replayHashMismatch,
       recording: this.recordingSession !== null,
       recordedFrames: this.recordingSession?.frames.length ?? 0,
+      ...(dm2DeltaUnits !== undefined ? { dm2DeltaUnits } : {}),
     };
-    const key = `${status.active}:${status.frame}:${status.paused}:${status.speed}:${status.recording}:${status.recordedFrames}`;
+    const deltaKey = dm2DeltaUnits !== undefined ? dm2DeltaUnits.toFixed(1) : '';
+    const key = `${status.active}:${status.frame}:${status.paused}:${status.speed}:${status.recording}:${status.recordedFrames}:${deltaKey}`;
     if (key === this.lastReplayStatusKey) return;
     this.lastReplayStatusKey = key;
     this.options.onReplayStatus(status);

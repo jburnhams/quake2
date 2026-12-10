@@ -42,11 +42,51 @@ export interface DemoPoint {
   /** Degrees. */
   pitch: number;
   yaw: number;
+  /** True when the recorded player is crouching (`PMF_DUCKED` or low viewoffset). */
+  ducked?: boolean;
+  /** True when the recorded player is jumping (`PMF_JUMP_HELD` or strong upward impulse). */
+  jumping?: boolean;
+  /** True when the recorded player fired a weapon during this frame. */
+  firing?: boolean;
+  /** Quake II `use <weapon>` command when the recorded player switched weapons on this frame. */
+  weaponCmd?: string;
 }
+
+const VIEWMODEL_TO_USE_CMD: readonly [RegExp, string][] = [
+  [/v_shotg2/i, 'use super shotgun'],
+  [/v_shotg/i, 'use shotgun'],
+  [/v_machn/i, 'use machinegun'],
+  [/v_chainf/i, 'use chainfist'],
+  [/v_chain/i, 'use chaingun'],
+  [/v_launch/i, 'use grenade launcher'],
+  [/v_handgr/i, 'use grenades'],
+  [/v_rocket/i, 'use rocket launcher'],
+  [/v_hyperb/i, 'use hyperblaster'],
+  [/v_rail/i, 'use railgun'],
+  [/v_bfg/i, 'use bfg10k'],
+  [/v_ripper/i, 'use ionripper'],
+  [/v_boomer/i, 'use phalanx'],
+  [/v_etfrifle/i, 'use etf rifle'],
+  [/v_plasma/i, 'use plasma beam'],
+  [/v_prox/i, 'use prox launcher'],
+  [/v_disint/i, 'use disruptor'],
+  [/v_blast/i, 'use blaster'],
+];
+
+function useCmdForViewmodel(model: string | undefined): string | undefined {
+  if (!model) return undefined;
+  for (const [re, cmd] of VIEWMODEL_TO_USE_CMD) {
+    if (re.test(model)) return cmd;
+  }
+  return undefined;
+}
+
+const PMF_DUCKED = 1;
+const PMF_JUMP_HELD = 2;
 
 let loaded: DemoPoint[] | undefined;
 
-/** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 26, 31, 32, 34). */
+/** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 25–36). */
 export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   protocol: number;
   map: string;
@@ -56,13 +96,44 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
 } {
   const demo: DemoTimeline = readDemo(buffer);
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
-  const points: DemoPoint[] = demo.frames.map((fr) => ({
-    time: fr.time,
-    origin: { ...fr.player.origin },
-    velocity: { ...fr.player.velocity },
-    pitch: fr.player.viewangles.x,
-    yaw: fr.player.viewangles.y,
-  }));
+
+  // Index player muzzle flashes by frame time (10 Hz buckets) so we can emit BUTTON_ATTACK.
+  const fireTimes = new Set<number>();
+  for (const ev of demo.events) {
+    if (ev.kind === 'flash' && !ev.monster && ev.entity === demo.viewer) {
+      fireTimes.add(Math.round(ev.time * 10));
+    }
+  }
+
+  let lastWeaponCmd: string | undefined;
+  const points: DemoPoint[] = demo.frames.map((fr, idx) => {
+    const nextFr = demo.frames[idx + 1];
+    const ducked = (fr.player.pm_flags & PMF_DUCKED) !== 0 || fr.player.viewoffset.z < 10;
+    const dzNext = nextFr ? nextFr.player.origin.z - fr.player.origin.z : 0;
+    const jumping =
+      (fr.player.pm_flags & PMF_JUMP_HELD) !== 0 ||
+      fr.player.velocity.z > 180 ||
+      (dzNext > 20 && fr.player.velocity.z > 80);
+    const firing = fireTimes.has(Math.round(fr.time * 10));
+    const gunModel = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
+    const cmd = useCmdForViewmodel(gunModel);
+    let weaponCmd: string | undefined;
+    if (cmd && cmd !== lastWeaponCmd) {
+      if (lastWeaponCmd !== undefined) weaponCmd = cmd;
+      lastWeaponCmd = cmd;
+    }
+    return {
+      time: fr.time,
+      origin: { ...fr.player.origin },
+      velocity: { ...fr.player.velocity },
+      pitch: fr.player.viewangles.x,
+      yaw: fr.player.viewangles.y,
+      ducked,
+      jumping,
+      firing,
+      ...(weaponCmd ? { weaponCmd } : {}),
+    };
+  });
   return { protocol: demo.protocol, map, mapPath: demo.mapName, duration: demo.duration, points };
 }
 
@@ -221,13 +292,25 @@ export function recordDemoUsercmds(opts: {
   const lines: string[] = [];
   const errors: number[] = [];
 
+  let lastWeaponFrameIdx = -1;
   for (let t = 0; t < ticks; t++) {
     const player = host.player!;
     const time = t * 0.025;
     const c = followDemo(points, time, player.origin, !!player.groundentity);
     const look = host.look(c.pitch, c.yaw);
-    const line = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, 0].join(' ');
+    const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
+    const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
+    lastWeaponFrameIdx = frameIdx;
+    const baseLine = [25, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
+    const line = wpnCmd ? `${baseLine} | ${wpnCmd}` : baseLine;
     lines.push(line);
+    if (wpnCmd) {
+      try {
+        host.command(wpnCmd);
+      } catch {
+        // ignore if player doesn't own the weapon yet
+      }
+    }
     host.frame(parseRouteCmd(line, t));
     if ((t + 1) % 20 === 0) {
       const target = demoAt(points, (t + 1) * 0.025);
@@ -269,16 +352,30 @@ export function demoAt(points: DemoPoint[], time: number): DemoPoint {
     velocity: { x: lerp(a.velocity.x, b.velocity.x, k), y: lerp(a.velocity.y, b.velocity.y, k), z: lerp(a.velocity.z, b.velocity.z, k) },
     pitch: lerp(a.pitch, b.pitch, k),
     yaw: lerpYaw(a.yaw, b.yaw, k),
+    ducked: a.ducked || b.ducked,
+    jumping: a.jumping || b.jumping,
+    firing: a.firing,
   };
 }
 
+const BUTTON_ATTACK = 1 << 0;
+const BUTTON_JUMP = 1 << 3;
+const BUTTON_CROUCH = 1 << 4;
+
 /**
- * The usercmd that steers a player at `pos` (on the ground or not) toward where the demo's player
- * will be 0.15 s from `time`, looking the way the demo's player looked.
+ * Computes the 40 Hz usercmd that steers a player at `pos` along the recorded `.dm2` trajectory
+ * using lookahead pursuit, real rerelease `PlayerButton.Jump` / `PlayerButton.Crouch` + `upmove`
+ * for swimming/ladders, and `PlayerButton.Attack` firing.
  */
-export function followDemo(points: DemoPoint[], time: number, pos: { x: number; y: number; z: number }, onGround: boolean): { forward: number; side: number; buttons: number; pitch: number; yaw: number } {
+export function followDemo(
+  points: DemoPoint[],
+  time: number,
+  pos: { x: number; y: number; z: number },
+  onGround: boolean,
+): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
   const ahead = demoAt(points, time + 0.15);
+
   const dx = ahead.origin.x - pos.x;
   const dy = ahead.origin.y - pos.y;
   const d = Math.hypot(dx, dy);
@@ -286,12 +383,32 @@ export function followDemo(points: DemoPoint[], time: number, pos: { x: number; 
   const moveYaw = Math.atan2(dy, dx);
   const aimYaw = (now.yaw * Math.PI) / 180;
   const rel = moveYaw - aimYaw;
-  // the demo's player rose off the ground faster than a step: it jumped
-  const jump = onGround && now.velocity.z > 200;
+
+  const wantJump =
+    !now.ducked &&
+    ((onGround && (now.jumping || ahead.origin.z - pos.z > 20)) ||
+      (!onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8));
+  const wantCrouch = !!now.ducked;
+
+  let buttons = 0;
+  if (now.firing) buttons |= BUTTON_ATTACK;
+  if (wantJump) buttons |= BUTTON_JUMP;
+  if (wantCrouch) buttons |= BUTTON_CROUCH;
+
+  let up = 0;
+  if (wantCrouch) {
+    up = -200;
+  } else if (wantJump) {
+    up = 200;
+  } else if (!onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) {
+    up = -200;
+  }
+
   return {
     forward: Math.round(speed * Math.cos(rel)),
     side: Math.round(-speed * Math.sin(rel)),
-    buttons: jump ? 2 : 0,
+    up,
+    buttons,
     pitch: now.pitch,
     yaw: now.yaw,
   };

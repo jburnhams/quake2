@@ -3,6 +3,11 @@ import { UserCommand } from '../protocol/usercmd.js';
 export interface ReplayStartPose {
     origin: { x: number; y: number; z: number };
     yaw: number;
+    /**
+     * When true, keep the map spawn's `delta_angles` (matching C++ `--start` / `recordDemoUsercmds`)
+     * instead of overwriting `delta_angles.y = yaw` via `applyStartPose`.
+     */
+    preserveDeltaAngles?: boolean;
 }
 
 export interface ReplayFrame {
