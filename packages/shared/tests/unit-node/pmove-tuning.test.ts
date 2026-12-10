@@ -3,6 +3,7 @@ import { makeLeafModel, makeBrushFromMinsMaxs, createTraceRunner } from '@quake2
 import {
   DEFAULT_PMOVE_TUNING,
   PlayerButton,
+  PmFlag,
   PmType,
   runPmove,
   type PmoveCmd,
@@ -77,6 +78,39 @@ describe('runPmove tuning', () => {
     expect(Math.max(...blocked.map((s) => s.origin.z))).toBeLessThan(25);
     expect(climbed.at(-1)!.origin.x).toBeGreaterThan(600);
     expect(Math.max(...climbed.map((s) => s.origin.z))).toBeCloseTo(24.125 + 24, 0);
+  });
+
+  it('walks down a shallow ledge immediately only with rerelease movement', () => {
+    const ledge = makeBrushFromMinsMaxs({ x: -64, y: -64, z: 0 }, { x: 0, y: 64, z: 12 });
+    const stairs = { ...imports, trace: createTraceRunner(makeLeafModel([floor, ledge])) };
+    const onLedge: PmoveState = {
+      ...start,
+      origin: { x: 15, y: 0, z: 36.125 },
+      velocity: { x: 300, y: 0, z: 0 },
+      pmFlags: PmFlag.OnGround,
+    };
+    const rerelease = runPmove(onLedge, stairs);
+    const classic = runPmove(onLedge, stairs, { classic321: true });
+
+    expect(rerelease.origin.x).toBeGreaterThan(16);
+    expect(classic.origin.x).toBeCloseTo(rerelease.origin.x);
+    expect(rerelease.origin.z).toBeCloseTo(24.125, 0);
+    expect(classic.origin.z).toBeCloseTo(36.125);
+    expect(classic.pmFlags & PmFlag.OnGround).toBe(0);
+  });
+
+  it('grounds an upward moving player without starting a trick jump timer in classic mode', () => {
+    const touchingFloor: PmoveState = {
+      ...start,
+      velocity: { x: 0, y: 0, z: 120 },
+      cmd: { ...cmd(), forwardmove: 0, msec: 1 },
+    };
+    const rerelease = runPmove(touchingFloor, imports);
+    const classic = runPmove(touchingFloor, imports, { classic321: true });
+
+    expect(rerelease.pmFlags & PmFlag.TimeTrick).toBe(PmFlag.TimeTrick);
+    expect(classic.pmFlags & PmFlag.TimeTrick).toBe(0);
+    expect(classic.pmFlags & PmFlag.OnGround).toBe(PmFlag.OnGround);
   });
 
   it('keeps the defaults frozen', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestContext, spawnEntity, createPlayerEntityFactory } from '@quake2ts/test-utils';
+import { createGame } from '@quake2ts/game';
+import { createGameImportsAndEngine, createTestContext, spawnEntity, createPlayerEntityFactory } from '@quake2ts/test-utils';
 import { T_Damage, type Damageable } from '../../../src/combat/damage.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
 
@@ -30,6 +31,26 @@ describe('T_Damage without options', () => {
     const { b, hit } = setup(true, true);
     hit();
     expect(b.health).toBeLessThan(100);
+  });
+
+  it.each([
+    { friendlyFire: undefined, health: 100 },
+    { friendlyFire: false, health: 100 },
+    { friendlyFire: true, health: 80 },
+  ])('honors friendlyFire=$friendlyFire with a real game entity system', ({ friendlyFire, health }) => {
+    const { imports, engine } = createGameImportsAndEngine();
+    const game = createGame(imports, engine, { gravity: { x: 0, y: 0, z: -800 }, coop: true, friendlyFire });
+    try {
+      const attacker = spawnEntity(game.entities, createPlayerEntityFactory());
+      const target = spawnEntity(game.entities, createPlayerEntityFactory({ health: 100, takedamage: true }));
+
+      T_Damage(target as unknown as Damageable, attacker as unknown as Damageable, attacker as unknown as Damageable,
+        ZERO, ZERO, ZERO, 20, 0, 0, DamageMod.RAILGUN, 0, undefined, undefined, game.entities);
+
+      expect(target.health).toBe(health);
+    } finally {
+      game.shutdown();
+    }
   });
 
   it("calls the game's script hooks", () => {

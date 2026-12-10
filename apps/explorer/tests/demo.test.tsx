@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
+import userEvent from '@testing-library/user-event';
+import type { ReplaySession } from '@quake2ts/shared';
 import { renderRoutes } from 'strata-react/testing';
 import { routes } from '../src/routes';
 import { ARCHIVE_MEMBER, demoSource, fetchDemoPak } from '../src/library/demo';
@@ -111,6 +113,43 @@ describe('the intro', () => {
 });
 
 describe('play', () => {
+  it('updates and locks the ruleset selector when loading classic and legacy replays', async () => {
+    const classic: ReplaySession = {
+      metadata: { version: '2.0', map: 'demo1', date: '2026-01-01T00:00:00Z', ruleset: 'v321' },
+      frames: [],
+    };
+    const legacy: ReplaySession = {
+      metadata: { version: '1.0', map: 'demo1', date: '2026-01-01T00:00:00Z' },
+      frames: [],
+    };
+    server.use(
+      http.get('*/replays/manifest.json', () => HttpResponse.json([
+        { id: 'classic', label: 'Classic', map: 'demo1', file: 'classic.q2rep.json', hasDm2: false },
+        { id: 'legacy', label: 'Legacy', map: 'demo1', file: 'legacy.q2rep.json', hasDm2: false },
+      ])),
+      http.get('*/replays/classic.q2rep.json', () => HttpResponse.json(classic)),
+      http.get('*/replays/legacy.q2rep.json', () => HttpResponse.json(legacy)),
+    );
+    renderRoutes(routes, { route: '/play', toasts: false });
+    const user = userEvent.setup();
+    const rules = await screen.findByRole('combobox', { name: 'Engine gameplay ruleset' });
+    const replays = await screen.findByRole('combobox', { name: 'Built-in replay' });
+
+    expect(rules).toBeEnabled();
+    expect(rules).toHaveValue('rerelease');
+    await user.selectOptions(rules, 'v321');
+    expect(rules).toHaveValue('v321');
+    await user.selectOptions(rules, 'rerelease');
+
+    await user.selectOptions(replays, 'classic.q2rep.json');
+    await screen.findByRole('option', { name: 'Classic v3.21 rules', selected: true });
+    expect(rules).toBeDisabled();
+
+    await user.selectOptions(replays, 'legacy.q2rep.json');
+    await screen.findByRole('option', { name: 'Rerelease rules', selected: true });
+    expect(rules).toBeDisabled();
+  });
+
   it('says why the game cannot start where there is no WebGL 2', async () => {
     renderRoutes(routes, { route: '/play', toasts: false });
     expect(await screen.findByRole('alert')).toHaveTextContent(/This browser has no WebGL 2/);

@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { deserializeReplay } from '@quake2ts/shared';
 import { PakArchive } from '@quake2ts/engine';
 import {
   collectDemoInputs,
   convertDemoBuffer,
+  formatQ2RepFile,
   formatRouteFile,
   parseCliArgs,
   resolveMapForDemo,
@@ -43,6 +45,36 @@ describe('demo-to-route CLI helpers', () => {
     expect(() => parseCliArgs(['--unknown'])).toThrow();
     expect(() => parseCliArgs(['--out'])).toThrow(/Missing value for --out/);
     expect(() => parseCliArgs(['--gamedir', '--verify'])).toThrow(/Missing value for --gamedir/);
+  });
+
+  it('accepts classic only for a q2rep export without rerelease verification', () => {
+    expect(parseCliArgs(['x.dm2', '--out', 'x.q2rep.json', '--ruleset', 'v321']))
+      .toMatchObject({ format: 'q2rep', ruleset: 'v321' });
+    expect(parseCliArgs(['x.dm2', '--ruleset', 'rerelease', '--verify']))
+      .toMatchObject({ ruleset: 'rerelease', verify: true });
+    expect(() => parseCliArgs(['x.dm2', '--ruleset', 'classic'])).toThrow(/Invalid --ruleset/);
+    expect(() => parseCliArgs(['x.dm2', '--ruleset'])).toThrow(/Missing value for --ruleset/);
+    expect(() => parseCliArgs(['x.dm2', '--ruleset', 'v321'])).toThrow(/requires --format q2rep/);
+    expect(() => parseCliArgs(['x.dm2', '--out', 'x.q2rep', '--ruleset', 'v321', '--verify']))
+      .toThrow(/cannot be combined with --ruleset v321/);
+  });
+
+  it.each([
+    { ruleset: 'v321', saved: 'v321' },
+    { ruleset: 'rerelease', saved: undefined },
+    { ruleset: undefined, saved: undefined },
+  ] as const)('writes $ruleset replay metadata with the original command timing', ({ ruleset, saved }) => {
+    const result = formatQ2RepFile({
+      id: 'sample', game: 'baseq2', map: 'demo1', protocol: 34,
+      start: '144,-336,33,0',
+      lines: ['8 0 0 0 0 200 0 0', '8 0 0 0 0 200 0 0'],
+      medianError: 0, maxError: 0, tickMs: 8, ruleset,
+    }, 'sample.dm2', false, new Uint8Array([1, 2, 3]));
+    const replay = deserializeReplay(result);
+    if (saved) expect(replay.metadata.ruleset).toBe(saved);
+    else expect(replay.metadata).not.toHaveProperty('ruleset');
+    expect(replay.metadata.tickMs).toBe(8);
+    expect(replay.frames.map(({ cmd, timestamp }) => [cmd.msec, timestamp])).toEqual([[8, 0], [8, 8]]);
   });
 
   it('resolves maps with precedence and infers game from archive location', () => {

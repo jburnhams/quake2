@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
-import { MASK_PLAYERSOLID, CONTENTS_SOLID, MZ_BLASTER, TempEntity, angleVectors, type Vec3 } from '@quake2ts/shared';
+import { MASK_PLAYERSOLID, CONTENTS_SOLID, MZ_BLASTER, PmFlag, TempEntity, angleVectors, type Vec3 } from '@quake2ts/shared';
 import { MulticastType, Solid } from '@quake2ts/game';
 import { LocalHost, tokenizeCommand } from '../../src/localHost.js';
 
@@ -22,6 +22,31 @@ describe('LocalHost: map demo1', () => {
     warnings.length = 0;
     host = new LocalHost({ readFile, onWarning: (m) => warnings.push(m) });
     host.command('map demo1');
+  });
+
+  it('uses rerelease movement by default and preserves classic movement across map loads', () => {
+    function groundWhileMovingUp(local: LocalHost): number {
+      local.run(0.5);
+      const player = local.player!;
+      // Approach the floor with upward velocity, the condition for rerelease trick timing.
+      player.client!.pm_flags &= ~PmFlag.OnGround;
+      player.velocity = { x: 0, y: 0, z: 120 };
+      local.stepClientCmd({ msec: 1 });
+      expect(player.client!.pm_flags & PmFlag.OnGround).toBe(PmFlag.OnGround);
+      return player.client!.pm_flags & PmFlag.TimeTrick;
+    }
+
+    expect(groundWhileMovingUp(host)).toBe(PmFlag.TimeTrick);
+
+    const classic = new LocalHost({ readFile, ruleset: 'v321' });
+    try {
+      classic.loadMap('demo1');
+      expect(groundWhileMovingUp(classic)).toBe(0);
+      classic.loadMap('demo1');
+      expect(groundWhileMovingUp(classic)).toBe(0);
+    } finally {
+      classic.map.game.shutdown();
+    }
   });
 
   it('spawns the entity lump, with brush entities sized from their submodels', () => {

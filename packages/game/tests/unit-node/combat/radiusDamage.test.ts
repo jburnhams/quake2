@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { T_RadiusDamage, DamageFlags, DamageMod, EntitySystem } from '@quake2ts/game';
-import { createEntityFactory, createTestContext, spawnEntity, TestContext } from '@quake2ts/test-utils';
+import { T_RadiusDamage, DamageFlags, DamageMod, MulticastType, Solid, type EntitySystem } from '@quake2ts/game';
+import { createEntityFactory, createTestContext, spawnEntity, type TestContext } from '@quake2ts/test-utils';
+
+import { T_RadiusDamage as damageFromBlast } from '../../../src/combat/radius.js';
+import { ServerCommand } from '@quake2ts/shared';
 
 describe('T_RadiusDamage', () => {
   let entitySystem: EntitySystem;
@@ -85,5 +88,38 @@ describe('T_RadiusDamage', () => {
     const expectedDamage = (100 - 0.5 * 10) * 0.5;
     expect(hits[0].appliedDamage).toBe(expectedDamage);
     expect(attacker.health).toBe(100 - expectedDamage);
+  });
+});
+
+describe('projectile splash damage rulesets', () => {
+  const at = (x: number) => ({ x, y: 0, z: 0 });
+
+  it.each([
+    { ruleset: 'rerelease', radius: 59, health: 10, impactX: 40 },
+    { ruleset: 'v321', radius: 60, health: 30, impactX: 0 },
+    { ruleset: 'v321', radius: 59, health: 100, impactX: null },
+  ] as const)('applies $ruleset splash damage to a linked brush at radius $radius', ({ ruleset, radius, health, impactX }) => {
+    const { entities, imports } = createTestContext();
+    Object.assign(entities, { ruleset, isLinked: () => true });
+    const inflictor = spawnEntity(entities, createEntityFactory({
+      origin: at(0), absmin: at(10), absmax: at(30),
+    }));
+    const brush = spawnEntity(entities, createEntityFactory({
+      solid: Solid.Bsp, origin: at(60), mins: at(-20), maxs: at(20),
+      absmin: at(40), absmax: at(80), health: 100, takedamage: true,
+    }));
+
+    damageFromBlast(inflictor, null, 100, null, radius, DamageFlags.NONE, DamageMod.R_SPLASH, entities);
+
+    // The brush is exactly at the edge of the classic radius. Rerelease measures
+    // damage from the blast box center (20) to the nearest brush face (40).
+    expect(brush.health).toBe(health);
+    if (impactX === null) {
+      expect(imports.multicast).not.toHaveBeenCalled();
+    } else {
+      expect(imports.multicast).toHaveBeenCalledWith(
+        at(impactX), MulticastType.Pvs, ServerCommand.temp_entity, expect.any(Number), at(impactX), expect.anything(),
+      );
+    }
   });
 });

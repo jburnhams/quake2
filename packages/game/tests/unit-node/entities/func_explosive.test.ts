@@ -102,7 +102,7 @@ describe('misc_explobox ruleset', () => {
         expect(barrel.takedamage).toBe(true);
     });
 
-    it('uses classic 0.20s barrel_delay fuse for lethal hits under v321 ruleset', () => {
+    it.each([10, 90, 150])('keeps the classic 0.20s fuse after a lethal hit of %i damage and a second hit', (damage) => {
         const registry = new SpawnRegistry();
         registerExplosiveSpawns(registry);
         const context = createTestContext();
@@ -112,9 +112,14 @@ describe('misc_explobox ruleset', () => {
         registry.get('misc_explobox')?.(barrel, context);
         const attacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
 
-        barrel.die?.(barrel, attacker, attacker, 10, { x: 0, y: 0, z: 0 } as any);
+        const hitPoint = { x: 0, y: 0, z: 0 };
+        barrel.die!(barrel, attacker, attacker, damage, hitPoint);
+        Object.assign(context.entities, { timeSeconds: 10.1 });
+        const secondAttacker = spawnEntity(context.entities, createEntityFactory({ classname: 'player' }));
+        barrel.die!(barrel, secondAttacker, secondAttacker, 150, hitPoint);
 
         expect(barrel.nextthink).toBeCloseTo(10.2, 5);
         expect(barrel.takedamage).toBe(false);
+        expect(barrel.activator).toBe(attacker);
     });
 });
