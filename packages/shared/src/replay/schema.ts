@@ -1,5 +1,13 @@
 import { UserCommand } from '../protocol/usercmd.js';
 
+/**
+ * Engine gameplay ruleset version.
+ * - `'rerelease'` (default): 2023 Quake II Rerelease behavior (40 Hz, `barrel_burn` 0.75s fuse, etc.).
+ * - `'v321'`: Classic Quake II v3.20/3.21 behavior (0.20s `barrel_delay` fuse, etc.) for exact
+ *   playback of original v3.20/3.21 `.dm2` demos and speedruns.
+ */
+export type GameRuleset = 'rerelease' | 'v321';
+
 export interface ReplayStartPose {
     origin: { x: number; y: number; z: number };
     yaw: number;
@@ -97,6 +105,8 @@ export interface ReplayMetadata {
     initialState?: ReplayInitialState;
     /** Whether godmode was enabled for this recording. */
     god?: boolean;
+    /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+    ruleset?: GameRuleset;
     /** Provenance note (e.g. `'recorded'` or source `.dm2` path). */
     source?: string;
 }

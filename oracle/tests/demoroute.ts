@@ -440,6 +440,7 @@ export interface RecordedDemoRoute {
   readonly medianError: number;
   readonly maxError: number;
   readonly tickMs?: number;
+  readonly ruleset?: 'rerelease' | 'v321';
   readonly initialState?: ReplayInitialState;
 }
 
@@ -461,6 +462,8 @@ export function recordDemoUsercmds(opts: {
   demo?: DemoTimeline;
   /** Client command rate in Hz (default 40 -> 25 ms; e.g. 125 -> 8 ms for classic Q2 physics). */
   clFps?: number;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  ruleset?: 'rerelease' | 'v321';
 }): RecordedDemoRoute {
   const { id, game, map, protocol, mapBytes, points } = opts;
   let initialState = opts.initialState ? { ...opts.initialState } : undefined;
@@ -475,6 +478,7 @@ export function recordDemoUsercmds(opts: {
   const host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
     seed: 5489,
+    ruleset: opts.ruleset,
   });
   host.loadMap(map);
   const player0 = host.player!;
@@ -541,6 +545,7 @@ export function recordDemoUsercmds(opts: {
     medianError,
     maxError,
     ...(cmdMsec !== 25 ? { tickMs: cmdMsec } : {}),
+    ...(opts.ruleset && opts.ruleset !== 'rerelease' ? { ruleset: opts.ruleset } : {}),
     ...(initialState ? { initialState } : {}),
   };
 }

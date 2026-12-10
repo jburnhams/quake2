@@ -183,7 +183,7 @@ const committedFiles = existsSync(DEMO_ROUTES_DIR)
   : [];
 
 describe('committed demo usercmd routes', () => {
-  it('all committed demo routes have valid headers and 25 ms usercmd lines', () => {
+  it('all committed demo routes have valid headers and 1-25 ms usercmd lines', () => {
     expect(committedFiles.length).toBeGreaterThan(0);
     for (const file of committedFiles) {
       const { header, lines } = parseRouteFile(join(DEMO_ROUTES_DIR, file));
@@ -191,7 +191,11 @@ describe('committed demo usercmd routes', () => {
       expect(header.game, file).toBeTruthy();
       expect(lines.length, file).toBeGreaterThan(100);
       expect(
-        lines.every((l) => l.split('|')[0]!.trim().split(/\s+/).length === 8 && l.startsWith('25 ')),
+        lines.every((l) => {
+          const parts = l.split('|')[0]!.trim().split(/\s+/);
+          const msec = Number(parts[0]);
+          return parts.length === 8 && Number.isInteger(msec) && msec >= 1 && msec <= 25;
+        }),
         file,
       ).toBe(true);
     }
@@ -215,7 +219,7 @@ describe('committed demo usercmd routes', () => {
       if (initialState) applyReplayInitialState(host, initialState);
 
       for (let t = 0; t < lines.length; t++) {
-        host.frame(routeCommand(lines[t]!, t));
+        host.stepClientCmd(routeCommand(lines[t]!, t));
       }
 
       const endPos = host.player!.origin;

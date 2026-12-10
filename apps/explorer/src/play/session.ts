@@ -179,6 +179,8 @@ export type SessionOptions = {
   replay?: ReplaySession;
   /** Client physics/usercmd rate in Hz (`40` default for rerelease, or `60`/`90`/`120`/`125` for classic Q2). */
   clientFps?: number;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  ruleset?: 'rerelease' | 'v321';
   carry?: PlayerCarryState;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
@@ -295,6 +297,7 @@ export class GameSession {
       seed: options.replay?.metadata.seed,
       skill: options.replay?.metadata.skill,
       deathmatch: options.replay?.metadata.deathmatch,
+      ruleset: options.replay?.metadata.ruleset ?? options.ruleset,
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
@@ -570,6 +573,11 @@ export class GameSession {
       skill: 1,
       deathmatch: false,
       tickMs: this.clientMsec,
+      ...(this.options.ruleset && this.options.ruleset !== 'rerelease'
+        ? { ruleset: this.options.ruleset }
+        : this.replay?.metadata.ruleset && this.replay.metadata.ruleset !== 'rerelease'
+          ? { ruleset: this.replay.metadata.ruleset }
+          : {}),
       source: 'recorded',
       ...(player
         ? { start: { origin: { ...player.origin }, yaw: this.yaw, preserveDeltaAngles: true } }

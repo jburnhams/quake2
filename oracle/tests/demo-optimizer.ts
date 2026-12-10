@@ -358,6 +358,8 @@ export interface OptimizeDemoOptions {
   initialState?: ReplayInitialState;
   demo?: DemoTimeline;
   clFps?: number;
+  /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
+  ruleset?: 'rerelease' | 'v321';
   /** Simulated annealing iterations per divergence window (default: 60). */
   iterations?: number;
   /** 3D error threshold (units) that triggers window optimization (default: 24). */
@@ -394,6 +396,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     const h = new LocalHost({
       readFile: (p) => (p === mapPath ? mapBytes : undefined),
       seed: 5489,
+      ruleset: opts.ruleset,
     });
     h.loadMap(map);
     const p = h.player!;
@@ -411,6 +414,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
   let host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
     seed: 5489,
+    ruleset: opts.ruleset,
   });
   host.loadMap(map);
   const player0 = host.player!;
@@ -724,6 +728,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     medianError: sorted[Math.floor(sorted.length / 2)] ?? 0,
     maxError: sorted[sorted.length - 1] ?? 0,
     ...(cmdMsec !== 25 ? { tickMs: cmdMsec } : {}),
+    ...(opts.ruleset && opts.ruleset !== 'rerelease' ? { ruleset: opts.ruleset } : {}),
     ...(initialState ? { initialState } : {}),
     windowsOptimized,
   };

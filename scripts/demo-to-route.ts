@@ -51,6 +51,7 @@ export interface CliOptions {
   format: OutputFormat;
   embedDm2: boolean;
   clFps?: number;
+  ruleset?: 'rerelease' | 'v321';
   optimize: boolean;
   optIters?: number;
   verify: boolean;
@@ -130,6 +131,12 @@ export function parseCliArgs(argv: string[]): CliOptions {
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 10 || n > 1000) throw new Error(`Invalid --fps value: ${raw}`);
       opts.clFps = Math.round(n);
+    } else if (arg === '--ruleset') {
+      const raw = requireVal(arg, argv[++i]);
+      if (raw !== 'rerelease' && raw !== 'v321') {
+        throw new Error(`Invalid --ruleset value: ${raw} (expected rerelease or v321)`);
+      }
+      opts.ruleset = raw;
     } else if (arg === '--optimize') {
       opts.optimize = true;
     } else if (arg === '--opt-iters') {
@@ -344,6 +351,9 @@ export function formatQ2RepFile(
   if (route.tickMs) {
     session.metadata.tickMs = route.tickMs;
   }
+  if (route.ruleset && route.ruleset !== 'rerelease') {
+    session.metadata.ruleset = route.ruleset;
+  }
   if (route.initialState) {
     session.metadata.initialState = route.initialState;
   }
@@ -499,6 +509,7 @@ function main(): void {
           maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
           god: opts.god,
           clFps: opts.clFps,
+          ruleset: opts.ruleset,
           initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
           demo: opts.format === 'q2rep' ? parsed.demo : undefined,
         };

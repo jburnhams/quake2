@@ -197,6 +197,16 @@ function barrel_delay(self: Entity, attacker: Entity | null, damage: number, sys
   // allow "dead" barrels waiting to explode to still receive knockback
   if (self.think && (barrelBurnThinks.has(self.think) || barrelExplodeThinks.has(self.think))) return;
 
+  if (sys.ruleset === 'v321') {
+    // Classic Quake II v3.20/3.21 (g_misc.c barrel_delay): all lethal hits explode after
+    // 2 * FRAMETIME (0.20s) — required for exact v3.21 barrel-jump demos like Q2dQ2 base2.
+    self.takedamage = false;
+    self.nextthink = sys.timeSeconds + 0.2;
+    self.think = barrelExplodeThink(sys);
+    self.activator = attacker;
+    return;
+  }
+
   // allow big booms to immediately blow up barrels (rockets, rail, other explosions) because it feels good and powerful
   if (damage >= 90) {
     self.think = barrelExplodeThink(sys);

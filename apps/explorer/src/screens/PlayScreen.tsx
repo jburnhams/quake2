@@ -102,6 +102,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
   const [clientFps, setClientFps] = React.useState<number>(40);
+  const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>('rerelease');
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
 
@@ -311,6 +312,17 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="90">90 Hz</option>
           <option value="125">125 Hz (Classic)</option>
         </NativeSelect>
+        <NativeSelect
+          aria-label="Engine gameplay ruleset"
+          value={ruleset}
+          onChange={(e) => {
+            setRuleset(e.currentTarget.value === 'v321' ? 'v321' : 'rerelease');
+            setRunNonce((n) => n + 1);
+          }}
+        >
+          <option value="rerelease">Rerelease rules</option>
+          <option value="v321">Classic v3.21 rules</option>
+        </NativeSelect>
         <Button
           size="sm"
           variant="ghost"
@@ -361,6 +373,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             takeover={activeTakeover}
             replay={activeReplay ?? undefined}
             clientFps={clientFps}
+            ruleset={ruleset}
             pendingTransition={pendingTransition}
             finished={finished}
             onRestartFresh={() => {
@@ -400,6 +413,7 @@ function Game({
   takeover,
   replay,
   clientFps,
+  ruleset,
   pendingTransition,
   finished,
   onRestartFresh,
@@ -413,6 +427,7 @@ function Game({
   takeover?: DemoTakeoverState;
   replay?: ReplaySession;
   clientFps: number;
+  ruleset: 'rerelease' | 'v321';
   pendingTransition: React.RefObject<PendingTransition | null>;
   finished: { title: string; detail: string } | null;
   onRestartFresh: () => void;
@@ -444,6 +459,7 @@ function Game({
       takeover: pending ? undefined : takeover,
       replay: pending ? undefined : replay,
       clientFps,
+      ruleset,
       carry: pending?.carry,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
