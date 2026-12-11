@@ -70,15 +70,18 @@ export function fClipVelocity(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
 
 /** distance_between_boxes (q_vec3.h): the squares and the sum are floats. */
 export function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
+  const f = Math.fround;
   let d = 0;
   for (const k of ['x', 'y', 'z'] as const) {
-    if (amax[k] < bmin[k]) {
-      const e = Math.fround(amax[k] - bmin[k]);
-      d = Math.fround(d + Math.fround(e * e));
-    } else if (amin[k] > bmax[k]) {
-      const e = Math.fround(amin[k] - bmax[k]);
-      d = Math.fround(d + Math.fround(e * e));
+    // The bounds are vec3_t floats in C: round them before comparing and subtracting.
+    const alo = f(amin[k]), ahi = f(amax[k]), blo = f(bmin[k]), bhi = f(bmax[k]);
+    if (ahi < blo) {
+      const e = f(ahi - blo);
+      d = f(d + f(e * e));
+    } else if (alo > bhi) {
+      const e = f(alo - bhi);
+      d = f(d + f(e * e));
     }
   }
-  return Math.fround(Math.sqrt(d));
+  return f(Math.sqrt(d));
 }

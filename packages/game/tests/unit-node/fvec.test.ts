@@ -20,17 +20,22 @@ describe('fvectoangles', () => {
 describe('distanceBetweenBoxes', () => {
   it('rounds each difference, square and the sum to float, as q_vec3.h does', () => {
     const f = Math.fround;
-    const a = { x: f(0.1), y: f(0.3), z: 0 };
-    const b = { x: f(10.7), y: f(20.9), z: 5 };
-    const lo = { x: f(30.37), y: f(40.11), z: 0 };
-    const hi = { x: f(31.37), y: f(41.11), z: 1 };
-    let d = 0;
-    for (const [p, q] of [[b.x, lo.x], [b.y, lo.y]] as const) {
-      const e = f(q - p);
-      d = f(d + f(e * e));
-    }
-    const got = distanceBetweenBoxes(a, b, lo, hi);
-    expect(got).toBe(f(Math.sqrt(d)));
-    expect(Math.fround(got)).toBe(got);
+    // Gaps chosen so that dropping the rounding of the difference, a square or the sum each changes the float result.
+    const gaps = [
+      [60.189796447753906, 25.536529541015625],
+      [73.47746276855469, 2.381636142730713],
+      [93.78384399414062, 39.869972229003906],
+    ].map(([a, b]) => [f(a), f(b)]);
+    const es = gaps.map(([a, b]) => f(a - b));
+    const full = f(Math.sqrt(es.reduce((d, e) => f(d + f(e * e)), 0)));
+    expect(f(Math.sqrt(gaps.reduce((d, [a, b]) => f(d + f((a - b) * (a - b))), 0)))).not.toBe(full);
+    expect(f(Math.sqrt(es.reduce((d, e) => f(d + e * e), 0)))).not.toBe(full);
+    expect(f(Math.sqrt(es.reduce((d, e) => d + f(e * e), 0)))).not.toBe(full);
+    // a is the lower box on x and z (amax < bmin) and the upper on y (amin > bmax).
+    const amax = { x: gaps[0][1], y: 0, z: gaps[2][1] };
+    const bmin = { x: gaps[0][0], y: 0, z: gaps[2][0] };
+    const amin = { x: -1000, y: gaps[1][0], z: -1000 };
+    const bmax = { x: 1000, y: gaps[1][1], z: 1000 };
+    expect(distanceBetweenBoxes(amin, amax, bmin, bmax)).toBe(full);
   });
 });
