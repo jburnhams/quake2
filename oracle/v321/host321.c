@@ -1,0 +1,764 @@
+/*
+ * Headless host for unmodified Quake II v3.21 game (GetGameAPI from .id-source/full/game/*.c)
+ * + v3.21 qcommon/pmove.c + v3.21 cmodel.c (via world_shim.c).
+ *
+ * Usage:
+ *   q2game321 <bsp_path> <mapname> <ticks> <out.jsonl> [route=<file>] [god=1] [start=x,y,z,yaw] [nomonsters=1] [skill=N] [deathmatch=N]
+ *
+ * Unlike the 40 Hz rerelease (q2rgame), v3.21 runs the server game loop at 10 Hz (FRAMETIME = 0.1s,
+ * 100 ms per ge->RunFrame()), while running ge->ClientThink(player, &cmd) on every client usercmd
+ * (supporting 1..25 ms commands such as 125 Hz / 8 ms speedrun inputs).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <math.h>
+#include <ctype.h>
+
+#include "g_local.h"
+#include "cm_shim.h"
+#include "world_shim.h"
+
+extern void Pmove(pmove_t *pmove);
+extern game_export_t *GetGameAPI(game_import_t *import);
+
+/* ---- Game API pointers ---- */
+static game_import_t gi_local;
+static game_export_t *ge = NULL;
+
+#define EDICT(n) ((edict_t *)((byte *)ge->edicts + (size_t)(n) * (size_t)ge->edict_size))
+#define EDICT_NUM(e) ((int)(((byte *)(e) - (byte *)ge->edicts) / (size_t)ge->edict_size))
+
+/* ---- Tag allocator ---- */
+typedef struct tag_block_s {
+	int tag;
+	struct tag_block_s *prev, *next;
+} tag_block_t;
+
+static tag_block_t *tag_head = NULL;
+
+static void *PF_TagMalloc(int size, int tag) {
+	tag_block_t *b = (tag_block_t *)calloc(1, sizeof(tag_block_t) + (size_t)size);
+	if (!b) { fprintf(stderr, "PF_TagMalloc OOM (%d)\n", size); exit(3); }
+	b->tag = tag;
+	b->next = tag_head;
+	if (tag_head) tag_head->prev = b;
+	tag_head = b;
+	return (void *)(b + 1);
+}
+
+static void PF_TagFree(void *block) {
+	if (!block) return;
+	tag_block_t *b = ((tag_block_t *)block) - 1;
+	if (b->prev) b->prev->next = b->next;
+	else tag_head = b->next;
+	if (b->next) b->next->prev = b->prev;
+	free(b);
+}
+
+static void PF_FreeTags(int tag) {
+	tag_block_t *b = tag_head;
+	while (b) {
+		tag_block_t *next = b->next;
+		if (b->tag == tag) {
+			if (b->prev) b->prev->next = b->next;
+			else tag_head = b->next;
+			if (b->next) b->next->prev = b->prev;
+			free(b);
+		}
+		b = next;
+	}
+}
+
+/* ---- Cvars ---- */
+#define MAX_CVARS 128
+static cvar_t cvars[MAX_CVARS];
+static int num_cvars = 0;
+
+static cvar_t *PF_cvar(char *var_name, char *value, int flags) {
+	for (int i = 0; i < num_cvars; i++) {
+		if (!strcmp(cvars[i].name, var_name)) return &cvars[i];
+	}
+	if (num_cvars >= MAX_CVARS) { fprintf(stderr, "MAX_CVARS exceeded\n"); exit(3); }
+	cvar_t *c = &cvars[num_cvars++];
+	memset(c, 0, sizeof(*c));
+	c->name = strdup(var_name);
+	c->string = strdup(value ? value : "");
+	c->value = value ? (float)atof(value) : 0.0f;
+	c->flags = flags;
+	return c;
+}
+
+static cvar_t *PF_cvar_set(char *var_name, char *value) {
+	cvar_t *c = PF_cvar(var_name, value, 0);
+	free(c->string);
+	c->string = strdup(value ? value : "");
+	c->value = value ? (float)atof(value) : 0.0f;
+	c->modified = true;
+	return c;
+}
+
+/* ---- Configstrings & precache tables ---- */
+static char configstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
+
+static void PF_configstring(int index, char *val) {
+	if (index < 0 || index >= MAX_CONFIGSTRINGS) return;
+	strncpy(configstrings[index], val ? val : "", MAX_QPATH - 1);
+	configstrings[index][MAX_QPATH - 1] = '\0';
+}
+
+static int find_index(const char *name, int start, int max) {
+	if (!name || !name[0]) return 0;
+	for (int i = 1; i < max; i++) {
+		if (!configstrings[start + i][0]) {
+			strncpy(configstrings[start + i], name, MAX_QPATH - 1);
+			configstrings[start + i][MAX_QPATH - 1] = '\0';
+			return i;
+		}
+		if (!strcmp(configstrings[start + i], name)) return i;
+	}
+	return 0;
+}
+
+static int PF_modelindex(char *name) { return find_index(name, CS_MODELS, MAX_MODELS); }
+static int PF_soundindex(char *name) { return find_index(name, CS_SOUNDS, MAX_SOUNDS); }
+static int PF_imageindex(char *name) { return find_index(name, CS_IMAGES, MAX_IMAGES); }
+
+/* ---- Inline models & world entity table ---- */
+#define MAX_INLINE_MODELS 256
+typedef struct {
+	vec3_t mins, maxs;
+	int headnode;
+} inline_model_t;
+
+static inline_model_t inline_models[MAX_INLINE_MODELS];
+static int num_inline_models = 0;
+
+static qboolean linked_flag[MAX_EDICTS];
+static int linked_areatype[MAX_EDICTS];
+
+static void PF_linkentity(edict_t *ent);
+
+static void PF_setmodel(edict_t *ent, char *name) {
+	if (!name) return;
+	ent->s.modelindex = PF_modelindex(name);
+	if (name[0] == '*') {
+		int idx = atoi(name + 1);
+		if (idx > 0 && idx < num_inline_models) {
+			VectorCopy(inline_models[idx].mins, ent->mins);
+			VectorCopy(inline_models[idx].maxs, ent->maxs);
+			PF_linkentity(ent);
+		}
+	}
+}
+
+static void PF_unlinkentity(edict_t *ent) {
+	int n = EDICT_NUM(ent);
+	if (n >= 0 && n < MAX_EDICTS) {
+		linked_flag[n] = false;
+		linked_areatype[n] = 0;
+	}
+	ent->area.prev = ent->area.next = NULL;
+}
+
+static void PF_linkentity(edict_t *ent) {
+	int n = EDICT_NUM(ent);
+	if (n < 0 || n >= MAX_EDICTS) return;
+	if (ent == EDICT(0)) return;
+
+	VectorSubtract(ent->maxs, ent->mins, ent->size);
+
+	if (ent->solid == SOLID_BSP && (ent->s.angles[0] || ent->s.angles[1] || ent->s.angles[2])) {
+		float max = 0;
+		for (int i = 0; i < 3; i++) {
+			float v = fabsf(ent->mins[i]);
+			if (v > max) max = v;
+			v = fabsf(ent->maxs[i]);
+			if (v > max) max = v;
+		}
+		for (int i = 0; i < 3; i++) {
+			ent->absmin[i] = ent->s.origin[i] - max;
+			ent->absmax[i] = ent->s.origin[i] + max;
+		}
+	} else {
+		VectorAdd(ent->s.origin, ent->mins, ent->absmin);
+		VectorAdd(ent->s.origin, ent->maxs, ent->absmax);
+	}
+
+	ent->absmin[0] -= 1; ent->absmin[1] -= 1; ent->absmin[2] -= 1;
+	ent->absmax[0] += 1; ent->absmax[1] += 1; ent->absmax[2] += 1;
+
+	ent->num_clusters = 0;
+	ent->areanum = 0;
+	ent->areanum2 = 0;
+
+	int leafs[128], topnode = 0;
+	int num_leafs = ws_box_leafnums(ent->absmin, ent->absmax, leafs, 128, &topnode);
+	for (int i = 0; i < num_leafs; i++) {
+		int area = ws_leaf_area(leafs[i]);
+		if (area) {
+			if (ent->areanum && ent->areanum != area) ent->areanum2 = area;
+			else ent->areanum = area;
+		}
+	}
+	if (num_leafs >= 128) {
+		ent->num_clusters = -1;
+		ent->headnode = topnode;
+	} else {
+		ent->num_clusters = 0;
+		for (int i = 0; i < num_leafs; i++) {
+			int cluster = ws_leaf_cluster(leafs[i]);
+			if (cluster == -1) continue;
+			int j;
+			for (j = 0; j < ent->num_clusters; j++) {
+				if (ent->clusternums[j] == cluster) break;
+			}
+			if (j == ent->num_clusters) {
+				if (ent->num_clusters == MAX_ENT_CLUSTERS) {
+					ent->num_clusters = -1;
+					ent->headnode = topnode;
+					break;
+				}
+				ent->clusternums[ent->num_clusters++] = cluster;
+			}
+		}
+	}
+
+	if (!ent->linkcount) {
+		VectorCopy(ent->s.origin, ent->s.old_origin);
+	}
+	ent->linkcount++;
+
+	if (ent->solid == SOLID_NOT) {
+		linked_flag[n] = false;
+		linked_areatype[n] = 0;
+		return;
+	}
+	linked_flag[n] = true;
+	linked_areatype[n] = (ent->solid == SOLID_TRIGGER) ? AREA_TRIGGERS : AREA_SOLID;
+	ent->area.prev = (link_t *)1; /* non-NULL sentinel for linked check */
+}
+
+static int PF_BoxEdicts(vec3_t mins, vec3_t maxs, edict_t **list, int maxcount, int areatype) {
+	int count = 0;
+	for (int i = 1; i < ge->num_edicts && count < maxcount; i++) {
+		if (!linked_flag[i] || linked_areatype[i] != areatype) continue;
+		edict_t *e = EDICT(i);
+		if (!e->inuse) continue;
+		if (e->absmin[0] > maxs[0] || e->absmin[1] > maxs[1] || e->absmin[2] > maxs[2] ||
+		    e->absmax[0] < mins[0] || e->absmax[1] < mins[1] || e->absmax[2] < mins[2])
+			continue;
+		list[count++] = e;
+	}
+	return count;
+}
+
+static int headnode_for_entity(edict_t *ent) {
+	if (ent->solid == SOLID_BSP) {
+		const char *m = configstrings[CS_MODELS + ent->s.modelindex];
+		if (m[0] == '*') {
+			int idx = atoi(m + 1);
+			if (idx > 0 && idx < num_inline_models) return inline_models[idx].headnode;
+		}
+	}
+	return ws_headnode_for_box(ent->mins, ent->maxs, (ent->svflags & SVF_MONSTER) ? CONTENTS_MONSTER : CONTENTS_SOLID);
+}
+
+static trace_t shim_to_trace(const shim_trace_t *st, edict_t *ent) {
+	static csurface_t surfs[256];
+	static int surf_idx = 0;
+	csurface_t *s = &surfs[(surf_idx++) & 255];
+	memset(s, 0, sizeof(*s));
+	s->flags = st->surfaceFlags;
+	s->value = st->surfaceValue;
+
+	trace_t tr;
+	memset(&tr, 0, sizeof(tr));
+	tr.allsolid = st->allsolid ? true : false;
+	tr.startsolid = st->startsolid ? true : false;
+	tr.fraction = st->fraction;
+	VectorCopy(st->endpos, tr.endpos);
+	VectorCopy(st->normal, tr.plane.normal);
+	tr.plane.dist = st->dist;
+	tr.plane.type = (byte)st->type;
+	tr.plane.signbits = (byte)st->signbits;
+	tr.surface = s;
+	tr.contents = st->contents;
+	tr.ent = ent;
+	return tr;
+}
+
+static trace_t PF_trace(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, edict_t *passedict, int contentmask) {
+	vec3_t zero = {0, 0, 0};
+	if (!mins) mins = zero;
+	if (!maxs) maxs = zero;
+
+	shim_trace_t st;
+	ws_trace(start, end, mins, maxs, 0, contentmask, NULL, NULL, &st);
+	trace_t clip = shim_to_trace(&st, EDICT(0));
+	if (clip.fraction == 0.0f) return clip;
+
+	vec3_t boxmins, boxmaxs;
+	for (int i = 0; i < 3; i++) {
+		if (end[i] > start[i]) {
+			boxmins[i] = start[i] + mins[i] - 1;
+			boxmaxs[i] = end[i] + maxs[i] + 1;
+		} else {
+			boxmins[i] = end[i] + mins[i] - 1;
+			boxmaxs[i] = start[i] + maxs[i] + 1;
+		}
+	}
+
+	edict_t *touchlist[MAX_EDICTS];
+	int num = PF_BoxEdicts(boxmins, boxmaxs, touchlist, MAX_EDICTS, AREA_SOLID);
+	for (int i = 0; i < num; i++) {
+		edict_t *touch = touchlist[i];
+		if (touch->solid == SOLID_NOT) continue;
+		if (touch == passedict) continue;
+		if (clip.allsolid) return clip;
+		if (passedict) {
+			if (touch->owner == passedict) continue;
+			if (passedict->owner == touch) continue;
+		}
+		if (!(contentmask & CONTENTS_DEADMONSTER) && (touch->svflags & SVF_DEADMONSTER)) continue;
+
+		int headnode = headnode_for_entity(touch);
+		const float *angles = (touch->solid == SOLID_BSP) ? touch->s.angles : zero;
+		shim_trace_t est;
+		ws_trace(start, end, mins, maxs, headnode, contentmask, touch->s.origin, angles, &est);
+		if (est.allsolid || est.startsolid || est.fraction < clip.fraction) {
+			qboolean had_startsolid = clip.startsolid;
+			clip = shim_to_trace(&est, touch);
+			if (had_startsolid) clip.startsolid = true;
+		}
+	}
+	return clip;
+}
+
+static int PF_pointcontents(vec3_t p) {
+	vec3_t zero = {0, 0, 0};
+	int contents = ws_point_contents(p, 0, NULL, NULL);
+	edict_t *touch[MAX_EDICTS];
+	int num = PF_BoxEdicts(p, p, touch, MAX_EDICTS, AREA_SOLID);
+	for (int i = 0; i < num; i++) {
+		edict_t *hit = touch[i];
+		int headnode = headnode_for_entity(hit);
+		const float *angles = (hit->solid == SOLID_BSP) ? hit->s.angles : zero;
+		contents |= ws_point_contents(p, headnode, hit->s.origin, angles);
+	}
+	return contents;
+}
+
+static qboolean PF_inPVS(vec3_t p1, vec3_t p2) { return ws_in_pvs(p1, p2, 1) ? true : false; }
+static qboolean PF_inPHS(vec3_t p1, vec3_t p2) { return ws_in_phs(p1, p2, 1) ? true : false; }
+static void PF_SetAreaPortalState(int portalnum, qboolean open) { ws_set_area_portal(portalnum, open ? 1 : 0); }
+static qboolean PF_AreasConnected(int area1, int area2) { return ws_areas_connected(area1, area2) ? true : false; }
+
+/* ---- Network message capture (TE_* temp entities) ---- */
+#define MAX_FRAME_TE 64
+typedef struct {
+	int type;
+	float pos[3];
+} te_event_t;
+
+static te_event_t frame_te[MAX_FRAME_TE];
+static int num_frame_te = 0;
+
+static int msg_stage = 0;
+static int msg_svc = -1;
+static int msg_te_type = -1;
+static float msg_te_pos[3];
+static qboolean msg_has_pos = false;
+
+static void msg_reset(void) {
+	msg_stage = 0;
+	msg_svc = -1;
+	msg_te_type = -1;
+	msg_has_pos = false;
+	msg_te_pos[0] = msg_te_pos[1] = msg_te_pos[2] = 0;
+}
+
+static void PF_WriteByte(int c) {
+	if (msg_stage == 0) { msg_svc = c; msg_stage = 1; }
+	else if (msg_stage == 1 && msg_svc == svc_temp_entity) { msg_te_type = c; msg_stage = 2; }
+}
+static void PF_WriteChar(int c) { (void)c; }
+static void PF_WriteShort(int c) { (void)c; }
+static void PF_WriteLong(int c) { (void)c; }
+static void PF_WriteFloat(float f) { (void)f; }
+static void PF_WriteString(char *s) { (void)s; }
+static void PF_WritePosition(vec3_t pos) {
+	if (msg_svc == svc_temp_entity && !msg_has_pos && pos) {
+		VectorCopy(pos, msg_te_pos);
+		msg_has_pos = true;
+	}
+}
+static void PF_WriteDir(vec3_t pos) { (void)pos; }
+static void PF_WriteAngle(float f) { (void)f; }
+
+static void PF_multicast(vec3_t origin, multicast_t to) {
+	(void)origin; (void)to;
+	if (msg_svc == svc_temp_entity && msg_te_type >= 0 && num_frame_te < MAX_FRAME_TE) {
+		frame_te[num_frame_te].type = msg_te_type;
+		VectorCopy(msg_te_pos, frame_te[num_frame_te].pos);
+		num_frame_te++;
+	}
+	msg_reset();
+}
+static void PF_unicast(edict_t *ent, qboolean reliable) { (void)ent; (void)reliable; msg_reset(); }
+
+/* ---- Prints, sounds, commands ---- */
+static void PF_bprintf(int level, char *fmt, ...) { (void)level; (void)fmt; }
+static void PF_dprintf(char *fmt, ...) { (void)fmt; }
+static void PF_cprintf(edict_t *ent, int level, char *fmt, ...) { (void)ent; (void)level; (void)fmt; }
+static void PF_centerprintf(edict_t *ent, char *fmt, ...) { (void)ent; (void)fmt; }
+static void PF_sound(edict_t *ent, int channel, int soundindex, float volume, float attenuation, float timeofs) {
+	(void)ent; (void)channel; (void)soundindex; (void)volume; (void)attenuation; (void)timeofs;
+}
+static void PF_positioned_sound(vec3_t origin, edict_t *ent, int channel, int soundindex, float volume, float attenuation, float timeofs) {
+	(void)origin; (void)ent; (void)channel; (void)soundindex; (void)volume; (void)attenuation; (void)timeofs;
+}
+static void PF_error(char *fmt, ...) {
+	va_list ap; va_start(ap, fmt);
+	fprintf(stderr, "PF_error: "); vfprintf(stderr, fmt, ap); fputc('\n', stderr);
+	va_end(ap); exit(2);
+}
+static void PF_DebugGraph(float value, int color) { (void)value; (void)color; }
+
+static qboolean level_exited = false;
+static void PF_AddCommandString(char *text) {
+	if (text && (strstr(text, "gamemap") || strstr(text, "map "))) level_exited = true;
+}
+
+static char cmd_tokens[16][128];
+static char cmd_args_buf[512];
+static int cmd_argc_val = 0;
+
+static void tokenize(const char *line) {
+	cmd_argc_val = 0;
+	cmd_args_buf[0] = '\0';
+	const char *p = line;
+	while (*p && cmd_argc_val < 16) {
+		while (*p && isspace((unsigned char)*p)) p++;
+		if (!*p) break;
+		if (cmd_argc_val == 1) {
+			strncpy(cmd_args_buf, p, sizeof(cmd_args_buf) - 1);
+			cmd_args_buf[sizeof(cmd_args_buf) - 1] = '\0';
+		}
+		int len = 0;
+		if (*p == '"') {
+			p++;
+			while (*p && *p != '"' && len < 127) cmd_tokens[cmd_argc_val][len++] = *p++;
+			if (*p == '"') p++;
+		} else {
+			while (*p && !isspace((unsigned char)*p) && len < 127) cmd_tokens[cmd_argc_val][len++] = *p++;
+		}
+		cmd_tokens[cmd_argc_val][len] = '\0';
+		cmd_argc_val++;
+	}
+}
+
+static int PF_argc(void) { return cmd_argc_val; }
+static char *PF_argv(int n) { return (n >= 0 && n < cmd_argc_val) ? cmd_tokens[n] : ""; }
+static char *PF_args(void) { return cmd_args_buf; }
+
+/* ---- Route file reader ---- */
+#define MAX_ROUTE_LINES 32768
+typedef struct {
+	usercmd_t cmd;
+	char extra_cmd[128];
+} route_entry_t;
+
+static route_entry_t *route_entries = NULL;
+static int num_route_entries = 0;
+
+static void load_route(const char *path) {
+	FILE *f = fopen(path, "r");
+	if (!f) { fprintf(stderr, "Cannot open route %s\n", path); exit(2); }
+	route_entries = (route_entry_t *)calloc(MAX_ROUTE_LINES, sizeof(route_entry_t));
+	char line[1024];
+	while (fgets(line, sizeof(line), f) && num_route_entries < MAX_ROUTE_LINES) {
+		char *p = line;
+		while (*p && isspace((unsigned char)*p)) p++;
+		if (!*p || *p == '#') continue;
+		char *bar = strchr(p, '|');
+		char extra[128] = "";
+		if (bar) {
+			*bar = '\0';
+			char *ep = bar + 1;
+			while (*ep && isspace((unsigned char)*ep)) ep++;
+			char *end = ep + strlen(ep);
+			while (end > ep && isspace((unsigned char)end[-1])) *--end = '\0';
+			strncpy(extra, ep, sizeof(extra) - 1);
+		}
+		int msec = 0, buttons = 0, fwd = 0, side = 0, up = 0;
+		float pitch = 0, yaw = 0, roll = 0;
+		if (sscanf(p, "%d %d %f %f %f %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) {
+			fprintf(stderr, "Invalid route line in %s: %s\n", path, p);
+			fclose(f);
+			exit(2);
+		}
+		route_entry_t *e = &route_entries[num_route_entries++];
+		memset(&e->cmd, 0, sizeof(e->cmd));
+		e->cmd.msec = (byte)msec;
+		e->cmd.buttons = (byte)buttons;
+		e->cmd.angles[0] = (short)ANGLE2SHORT(pitch);
+		e->cmd.angles[1] = (short)ANGLE2SHORT(yaw);
+		e->cmd.angles[2] = (short)ANGLE2SHORT(roll);
+		e->cmd.forwardmove = (short)fwd;
+		e->cmd.sidemove = (short)side;
+		e->cmd.upmove = (short)up;
+		strncpy(e->extra_cmd, extra, sizeof(e->extra_cmd) - 1);
+	}
+	fclose(f);
+}
+
+static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player) {
+	fprintf(out,
+		"{\"frame\":%d,\"time\":%.3f,\"player\":{"
+		"\"origin\":[%.4f,%.4f,%.4f],"
+		"\"velocity\":[%.4f,%.4f,%.4f],"
+		"\"angles\":[%.4f,%.4f,%.4f],"
+		"\"health\":%d,"
+		"\"pm_flags\":%d,\"pm_time\":%d,"
+		"\"waterlevel\":%d,\"ground\":%d,"
+		"\"gunindex\":%d},\"movers\":[",
+		frame_idx, time_s,
+		player->s.origin[0], player->s.origin[1], player->s.origin[2],
+		player->velocity[0], player->velocity[1], player->velocity[2],
+		player->client->ps.viewangles[0], player->client->ps.viewangles[1], player->client->ps.viewangles[2],
+		player->health,
+		player->client->ps.pmove.pm_flags, player->client->ps.pmove.pm_time,
+		player->waterlevel, player->groundentity ? 1 : 0,
+		player->client->ps.gunindex);
+
+	int first_mover = 1;
+	for (int i = 1; i < ge->num_edicts; i++) {
+		edict_t *e = EDICT(i);
+		if (!e->inuse || !e->s.modelindex) continue;
+		const char *m = configstrings[CS_MODELS + e->s.modelindex];
+		if (m[0] != '*') continue;
+		if (fabsf(e->s.origin[0]) < 0.01f && fabsf(e->s.origin[1]) < 0.01f && fabsf(e->s.origin[2]) < 0.01f) continue;
+		if (!first_mover) fputc(',', out);
+		first_mover = 0;
+		fprintf(out, "{\"model\":\"%s\",\"origin\":[%.2f,%.2f,%.2f]}", m, e->s.origin[0], e->s.origin[1], e->s.origin[2]);
+	}
+	fprintf(out, "],\"te\":[");
+	for (int i = 0; i < num_frame_te; i++) {
+		if (i > 0) fputc(',', out);
+		fprintf(out, "{\"type\":%d,\"pos\":[%.2f,%.2f,%.2f]}",
+			frame_te[i].type, frame_te[i].pos[0], frame_te[i].pos[1], frame_te[i].pos[2]);
+	}
+	fprintf(out, "]}\n");
+	num_frame_te = 0;
+}
+
+int main(int argc, char **argv) {
+	if (argc < 5) {
+		fprintf(stderr, "Usage: %s <bsp_path> <mapname> <ticks> <out.jsonl> [route=file] [god=1] [start=x,y,z,yaw] [skill=N] [deathmatch=N]\n", argv[0]);
+		return 1;
+	}
+	const char *bsp_path = argv[1];
+	const char *mapname = argv[2];
+	int max_cmds = atoi(argv[3]);
+	const char *out_path = argv[4];
+
+	qboolean god = false;
+	qboolean nomonsters = false;
+	const char *start_str = NULL;
+	const char *route_path = NULL;
+
+	PF_cvar_set("maxclients", "1");
+	PF_cvar_set("skill", "1");
+	PF_cvar_set("deathmatch", "0");
+	PF_cvar_set("coop", "0");
+	PF_cvar_set("sv_gravity", "800");
+	PF_cvar_set("sv_maxvelocity", "2000");
+
+	for (int i = 5; i < argc; i++) {
+		char *eq = strchr(argv[i], '=');
+		if (!eq) continue;
+		if (!strncmp(argv[i], "route=", 6)) { route_path = eq + 1; continue; }
+		if (!strncmp(argv[i], "god=", 4)) { god = atoi(eq + 1) != 0; continue; }
+		if (!strncmp(argv[i], "nomonsters=", 11)) { nomonsters = atoi(eq + 1) != 0; continue; }
+		if (!strncmp(argv[i], "start=", 6)) { start_str = eq + 1; continue; }
+		char key[64];
+		size_t klen = (size_t)(eq - argv[i]);
+		if (klen >= sizeof(key)) klen = sizeof(key) - 1;
+		memcpy(key, argv[i], klen);
+		key[klen] = '\0';
+		PF_cvar_set(key, eq + 1);
+	}
+
+	if (route_path) load_route(route_path);
+
+	shim_load(bsp_path);
+	num_inline_models = ws_num_inline_models();
+	if (num_inline_models > MAX_INLINE_MODELS) num_inline_models = MAX_INLINE_MODELS;
+	for (int i = 1; i < num_inline_models; i++) {
+		ws_inline_model(i, inline_models[i].mins, inline_models[i].maxs, &inline_models[i].headnode);
+	}
+
+	memset(&gi_local, 0, sizeof(gi_local));
+	gi_local.bprintf = PF_bprintf;
+	gi_local.dprintf = PF_dprintf;
+	gi_local.cprintf = PF_cprintf;
+	gi_local.centerprintf = PF_centerprintf;
+	gi_local.sound = PF_sound;
+	gi_local.positioned_sound = PF_positioned_sound;
+	gi_local.configstring = PF_configstring;
+	gi_local.error = PF_error;
+	gi_local.modelindex = PF_modelindex;
+	gi_local.soundindex = PF_soundindex;
+	gi_local.imageindex = PF_imageindex;
+	gi_local.setmodel = PF_setmodel;
+	gi_local.trace = PF_trace;
+	gi_local.pointcontents = PF_pointcontents;
+	gi_local.inPVS = PF_inPVS;
+	gi_local.inPHS = PF_inPHS;
+	gi_local.SetAreaPortalState = PF_SetAreaPortalState;
+	gi_local.AreasConnected = PF_AreasConnected;
+	gi_local.linkentity = PF_linkentity;
+	gi_local.unlinkentity = PF_unlinkentity;
+	gi_local.BoxEdicts = PF_BoxEdicts;
+	gi_local.Pmove = Pmove;
+	gi_local.multicast = PF_multicast;
+	gi_local.unicast = PF_unicast;
+	gi_local.WriteChar = PF_WriteChar;
+	gi_local.WriteByte = PF_WriteByte;
+	gi_local.WriteShort = PF_WriteShort;
+	gi_local.WriteLong = PF_WriteLong;
+	gi_local.WriteFloat = PF_WriteFloat;
+	gi_local.WriteString = PF_WriteString;
+	gi_local.WritePosition = PF_WritePosition;
+	gi_local.WriteDir = PF_WriteDir;
+	gi_local.WriteAngle = PF_WriteAngle;
+	gi_local.TagMalloc = PF_TagMalloc;
+	gi_local.TagFree = PF_TagFree;
+	gi_local.FreeTags = PF_FreeTags;
+	gi_local.cvar = PF_cvar;
+	gi_local.cvar_set = PF_cvar_set;
+	gi_local.cvar_forceset = PF_cvar_set;
+	gi_local.argc = PF_argc;
+	gi_local.argv = PF_argv;
+	gi_local.args = PF_args;
+	gi_local.AddCommandString = PF_AddCommandString;
+	gi_local.DebugGraph = PF_DebugGraph;
+
+	ge = GetGameAPI(&gi_local);
+	ge->Init();
+
+	char model_name[MAX_QPATH];
+	snprintf(model_name, sizeof(model_name), "maps/%s.bsp", mapname);
+	PF_configstring(CS_NAME, (char *)mapname);
+	PF_configstring(CS_MODELS + 1, model_name);
+	for (int i = 1; i < num_inline_models; i++) {
+		char sub[16];
+		snprintf(sub, sizeof(sub), "*%d", i);
+		PF_configstring(CS_MODELS + 1 + i, sub);
+	}
+
+	const char *entstr = ws_entity_string();
+	char *filtered_ents = NULL;
+	if (nomonsters) {
+		size_t cap = strlen(entstr) * 2 + 2;
+		filtered_ents = (char *)malloc(cap);
+		char *dst = filtered_ents;
+		const char *p = entstr;
+		while (*p) {
+			const char *open = strchr(p, '{');
+			if (!open) break;
+			const char *close = strchr(open, '}');
+			if (!close) break;
+			size_t len = (size_t)(close - open + 1);
+			char *blk = (char *)malloc(len + 1);
+			memcpy(blk, open, len);
+			blk[len] = '\0';
+			if (!strstr(blk, "\"monster_")) {
+				memcpy(dst, blk, len);
+				dst += len;
+				*dst++ = '\n';
+			}
+			free(blk);
+			p = close + 1;
+		}
+		*dst = '\0';
+		entstr = filtered_ents;
+	}
+	ge->SpawnEntities((char *)mapname, (char *)entstr, "");
+	free(filtered_ents);
+	ge->RunFrame();
+	ge->RunFrame();
+
+	edict_t *player = EDICT(1);
+	char userinfo[MAX_INFO_STRING] = "\\name\\player\\skin\\male/grunt\\hand\\0\\fov\\90";
+	if (!ge->ClientConnect(player, userinfo)) {
+		fprintf(stderr, "ClientConnect refused\n");
+		return 2;
+	}
+	ge->ClientBegin(player);
+	if (start_str) {
+		float sx = 0, sy = 0, sz = 0, syaw = 0;
+		if (sscanf(start_str, "%f,%f,%f,%f", &sx, &sy, &sz, &syaw) == 4) {
+			player->s.origin[0] = sx;
+			player->s.origin[1] = sy;
+			player->s.origin[2] = sz;
+			VectorCopy(player->s.origin, player->s.old_origin);
+			player->s.angles[0] = 0;
+			player->s.angles[1] = syaw;
+			player->s.angles[2] = 0;
+			PF_linkentity(player);
+		}
+	}
+	if (god) player->flags |= FL_GODMODE;
+
+	FILE *out = fopen(out_path, "w");
+	if (!out) { fprintf(stderr, "Cannot open output %s\n", out_path); return 2; }
+
+	int accum_ms = 0;
+	int server_frame = 0;
+	int total_cmds = route_path ? (max_cmds > 0 && max_cmds < num_route_entries ? max_cmds : num_route_entries) : max_cmds;
+
+	for (int i = 0; i < total_cmds; i++) {
+		usercmd_t cmd;
+		memset(&cmd, 0, sizeof(cmd));
+		if (route_path) {
+			cmd = route_entries[i].cmd;
+			if (route_entries[i].extra_cmd[0]) {
+				char buf[128];
+				strncpy(buf, route_entries[i].extra_cmd, sizeof(buf) - 1);
+				buf[sizeof(buf) - 1] = '\0';
+				char *seg = buf;
+				while (seg && *seg) {
+					char *next = strchr(seg, '|');
+					if (next) *next++ = '\0';
+					while (*seg && isspace((unsigned char)*seg)) seg++;
+					char *end = seg + strlen(seg);
+					while (end > seg && isspace((unsigned char)end[-1])) *--end = '\0';
+					if (*seg) {
+						tokenize(seg);
+						ge->ClientCommand(player);
+					}
+					seg = next;
+				}
+			}
+		} else {
+			cmd.msec = 100;
+		}
+		ge->ClientThink(player, &cmd);
+		accum_ms += cmd.msec;
+		while (accum_ms >= 100) {
+			accum_ms -= 100;
+			ge->RunFrame();
+			server_frame++;
+			dump_frame(out, server_frame, server_frame * 0.1, player);
+			if (level_exited) break;
+		}
+		if (level_exited) break;
+	}
+
+	fclose(out);
+	ge->Shutdown();
+	return 0;
+}

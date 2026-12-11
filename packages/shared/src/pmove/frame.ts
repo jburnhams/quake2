@@ -258,6 +258,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   const buttons = state.cmd.buttons;
   let forwardmove = state.cmd.forwardmove;
   let sidemove = state.cmd.sidemove;
+  let upmove = state.cmd.upmove ?? 0;
   let cmdButtons: number = buttons;
   const cmdAngles: V = v3(state.cmd.angles);
   const sOrigin: V = v3(state.origin);
@@ -501,40 +502,62 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   /** PM_AddCurrents (p_move.cpp:647-777): ladders, water currents, conveyors. */
   const addCurrents = (wishvel: V) => {
     if (pmFlags & PmFlag.OnLadder) {
-      if (cmdButtons & (PlayerButton.Jump | PlayerButton.Crouch)) {
-        const ladderSpeed = waterlevel >= WATER_WAIST ? tune.maxSpeed : 200;
-        if (cmdButtons & PlayerButton.Jump) wishvel[2] = ladderSpeed;
-        else if (cmdButtons & PlayerButton.Crouch) wishvel[2] = -ladderSpeed;
-      } else if (forwardmove) {
-        const ladderSpeed = Math.min(Math.max(forwardmove, -200), 200);
-        if (forwardmove > 0) {
-          wishvel[2] = viewangles[PITCH] < 15 ? ladderSpeed : -ladderSpeed;
-        } else if (forwardmove < 0) {
-          if (!onGround) wishvel[0] = wishvel[1] = 0;
-          wishvel[2] = ladderSpeed;
-        }
-      } else {
-        wishvel[2] = 0;
-      }
-
-      if (!onGround) {
-        if (sidemove) {
-          let ladderSpeed = Math.min(Math.max(sidemove, -150), 150);
-          if (waterlevel < WATER_WAIST) ladderSpeed = F(ladderSpeed * PM_LADDERMOD);
-          const flat: V = [forward[0], forward[1], 0];
-          normalize(flat);
-          const spot = add(origin, flat);
-          const tr = pmTrace(origin, mins, maxs, spot, CONTENTS_LADDER);
-          if (tr.fraction !== 1 && tr.contents & CONTENTS_LADDER) {
-            const r = cross(tr.normal, [0, 0, 1]);
-            wishvel[0] = wishvel[1] = 0;
-            set(wishvel, add(wishvel, scale(r, -ladderSpeed)));
+      if (tune.classic321) {
+        // Classic v3.21 PM_AddCurrents (qcommon/pmove.c:447-470)
+        if (Math.abs(velocity[2]) <= 200) {
+          const up = upmove;
+          if (viewangles[PITCH] <= -15 && forwardmove > 0) {
+            wishvel[2] = 200;
+          } else if (viewangles[PITCH] >= 15 && forwardmove > 0) {
+            wishvel[2] = -200;
+          } else if (up > 0) {
+            wishvel[2] = 200;
+          } else if (up < 0) {
+            wishvel[2] = -200;
+          } else {
+            wishvel[2] = 0;
           }
-        } else {
           if (wishvel[0] < -25) wishvel[0] = -25;
           else if (wishvel[0] > 25) wishvel[0] = 25;
           if (wishvel[1] < -25) wishvel[1] = -25;
           else if (wishvel[1] > 25) wishvel[1] = 25;
+        }
+      } else {
+        if (cmdButtons & (PlayerButton.Jump | PlayerButton.Crouch)) {
+          const ladderSpeed = waterlevel >= WATER_WAIST ? tune.maxSpeed : 200;
+          if (cmdButtons & PlayerButton.Jump) wishvel[2] = ladderSpeed;
+          else if (cmdButtons & PlayerButton.Crouch) wishvel[2] = -ladderSpeed;
+        } else if (forwardmove) {
+          const ladderSpeed = Math.min(Math.max(forwardmove, -200), 200);
+          if (forwardmove > 0) {
+            wishvel[2] = viewangles[PITCH] < 15 ? ladderSpeed : -ladderSpeed;
+          } else if (forwardmove < 0) {
+            if (!onGround) wishvel[0] = wishvel[1] = 0;
+            wishvel[2] = ladderSpeed;
+          }
+        } else {
+          wishvel[2] = 0;
+        }
+
+        if (!onGround) {
+          if (sidemove) {
+            let ladderSpeed = Math.min(Math.max(sidemove, -150), 150);
+            if (waterlevel < WATER_WAIST) ladderSpeed = F(ladderSpeed * PM_LADDERMOD);
+            const flat: V = [forward[0], forward[1], 0];
+            normalize(flat);
+            const spot = add(origin, flat);
+            const tr = pmTrace(origin, mins, maxs, spot, CONTENTS_LADDER);
+            if (tr.fraction !== 1 && tr.contents & CONTENTS_LADDER) {
+              const r = cross(tr.normal, [0, 0, 1]);
+              wishvel[0] = wishvel[1] = 0;
+              set(wishvel, add(wishvel, scale(r, -ladderSpeed)));
+            }
+          } else {
+            if (wishvel[0] < -25) wishvel[0] = -25;
+            else if (wishvel[0] > 25) wishvel[0] = 25;
+            if (wishvel[1] < -25) wishvel[1] = -25;
+            else if (wishvel[1] > 25) wishvel[1] = 25;
+          }
         }
       }
     }
@@ -569,7 +592,14 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
     const wishvel: V = [0, 0, 0];
     for (let i = 0; i < 3; i++) wishvel[i] = F(F(forward[i] * forwardmove) + F(right[i] * sidemove));
 
-    if (!forwardmove && !sidemove && !(cmdButtons & (PlayerButton.Jump | PlayerButton.Crouch))) {
+    if (tune.classic321) {
+      const up = upmove;
+      if (!forwardmove && !sidemove && !up) {
+        wishvel[2] = F(wishvel[2] - 60); // drift towards bottom
+      } else {
+        wishvel[2] = F(wishvel[2] + up);
+      }
+    } else if (!forwardmove && !sidemove && !(cmdButtons & (PlayerButton.Jump | PlayerButton.Crouch))) {
       if (!onGround) wishvel[2] = F(wishvel[2] - 60); // drift towards bottom
     } else if (cmdButtons & PlayerButton.Crouch) {
       wishvel[2] = F(wishvel[2] - F(tune.waterSpeed * 0.5));
@@ -706,7 +736,14 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
           const clipped = clipVelocity(velocity, groundPlaneNormal, 1.01);
           impactDelta = F(startVelocity[2] - clipped[2]);
           pmFlags |= PmFlag.OnGround;
-          if (tune.n64Physics || pmFlags & PmFlag.Ducked) {
+          if (tune.classic321) {
+            // Classic v3.21 (qcommon/pmove.c:718-726): landing pause on hard falls (vz < -200),
+            // stored directly in v3.21's 8ms pm_time ticks (25 or 18) and decremented by max(1, msec >> 3).
+            if (velocity[2] < -200) {
+              pmFlags |= PmFlag.TimeLand;
+              pmTime = velocity[2] < -400 ? 25 : 18;
+            }
+          } else if (tune.n64Physics || pmFlags & PmFlag.Ducked) {
             pmFlags |= PmFlag.TimeLand;
             pmTime = 128;
           }
@@ -723,7 +760,8 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   /** PM_CheckJump (p_move.cpp:1064-1103). */
   const checkJump = () => {
     if (pmFlags & PmFlag.TimeLand) return;
-    if (!(cmdButtons & PlayerButton.Jump)) {
+    const wantJump = tune.classic321 ? upmove >= 10 : !!(cmdButtons & PlayerButton.Jump);
+    if (!wantJump) {
       pmFlags &= ~PmFlag.JumpHeld;
       return;
     }
@@ -762,7 +800,8 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
     if (!gravity) return;
 
-    if (!(cmdButtons & PlayerButton.Jump) && forwardmove <= 0) return;
+    const wantWaterJump = tune.classic321 ? upmove >= 10 : !!(cmdButtons & PlayerButton.Jump);
+    if (!wantWaterJump && forwardmove <= 0) return;
 
     if (waterlevel !== WATER_WAIST) return;
     if (watertype & CONTENTS_NO_WATERJUMP) return;
@@ -795,7 +834,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
     set(velocity, scale(flat, 50));
     velocity[2] = 350;
     pmFlags |= PmFlag.TimeWaterJump;
-    pmTime = 2048;
+    pmTime = tune.classic321 ? 255 : 2048;
   };
 
   /** PM_FlyMove (p_move.cpp:1220-1307): noclip and spectators. */
@@ -877,16 +916,23 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
         changed = true;
       }
     } else if (
-      cmdButtons & PlayerButton.Crouch &&
-      (onGround || (waterlevel <= WATER_FEET && !aboveWater())) &&
-      !(pmFlags & PmFlag.OnLadder) &&
+      (tune.classic321
+        ? upmove < 0 && !!(pmFlags & PmFlag.OnGround)
+        : !!(cmdButtons & PlayerButton.Crouch) &&
+          (onGround || (waterlevel <= WATER_FEET && !aboveWater())) &&
+          !(pmFlags & PmFlag.OnLadder)) &&
       !tune.n64Physics
     ) {
       if (!(pmFlags & PmFlag.Ducked)) {
-        const tr = pmTrace(origin, mins, [maxs[0], maxs[1], 4], origin);
-        if (!tr.allsolid) {
+        if (tune.classic321) {
           pmFlags |= PmFlag.Ducked;
           changed = true;
+        } else {
+          const tr = pmTrace(origin, mins, [maxs[0], maxs[1], 4], origin);
+          if (!tr.allsolid) {
+            pmFlags |= PmFlag.Ducked;
+            changed = true;
+          }
         }
       }
     } else if (pmFlags & PmFlag.Ducked) {
@@ -920,6 +966,35 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
   /** PM_SnapPosition: write pml back to pm->s, unsticking if needed. */
   const snapPosition = () => {
+    if (tune.classic321) {
+      // Classic Quake II v3.21 PM_SnapPosition (qcommon/pmove.c:1081-1121):
+      // snaps velocity and origin to 1/8th-unit fixed-point (`short` * 0.125),
+      // which produces classic 125 Hz jump-height & strafe truncation physics.
+      const toShort = (v: number) => (Math.trunc(v) << 16) >> 16;
+      const jitterbits = [0, 4, 1, 2, 3, 5, 6, 7];
+      sVelocity = [
+        F(toShort(F(velocity[0] * 8)) * 0.125),
+        F(toShort(F(velocity[1] * 8)) * 0.125),
+        F(toShort(F(velocity[2] * 8)) * 0.125),
+      ];
+      const base: [number, number, number] = [0, 0, 0];
+      const sign: [number, number, number] = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        sign[i] = origin[i] >= 0 ? 1 : -1;
+        base[i] = toShort(F(origin[i] * 8));
+        if (F(base[i] * 0.125) === origin[i]) sign[i] = 0;
+      }
+      for (let j = 0; j < 8; j++) {
+        const bits = jitterbits[j]!;
+        for (let i = 0; i < 3; i++) {
+          const snapped = toShort(base[i]! + (bits & (1 << i) ? sign[i]! : 0));
+          sOrigin[i] = F(snapped * 0.125);
+        }
+        if (goodPosition()) return;
+      }
+      set(sOrigin, previousOrigin);
+      return;
+    }
     sVelocity = [velocity[0], velocity[1], velocity[2]];
     set(sOrigin, origin);
     if (goodPosition()) return;
@@ -1001,25 +1076,35 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   if (pmType >= PmType.Dead) {
     forwardmove = 0;
     sidemove = 0;
+    upmove = 0;
     cmdButtons &= ~(PlayerButton.Jump | PlayerButton.Crouch);
   }
 
   if (pmType === PmType.Freeze) return result(); // no movement at all
 
-  setDimensions();
-  categorizePosition();
-  if (state.snapInitial) initialSnapPosition();
-  if (checkDuck()) categorizePosition();
+  if (tune.classic321) {
+    // Classic v3.21 (qcommon/pmove.c:1273-1282): PM_CheckDuck -> PM_InitialSnapPosition -> PM_CatagorizePosition.
+    setDimensions();
+    checkDuck();
+    if (state.snapInitial) initialSnapPosition();
+    categorizePosition();
+  } else {
+    setDimensions();
+    categorizePosition();
+    if (state.snapInitial) initialSnapPosition();
+    if (checkDuck()) categorizePosition();
+  }
   if (pmType === PmType.Dead) deadMove();
   checkSpecialMovement();
 
   // drop timing counter
   if (pmTime) {
-    if (msec >= pmTime) {
+    const drop = tune.classic321 ? Math.max(1, msec >> 3) : msec;
+    if (drop >= pmTime) {
       pmFlags &= ~TIME_FLAGS;
       pmTime = 0;
     } else {
-      pmTime -= msec;
+      pmTime -= drop;
     }
   }
 
