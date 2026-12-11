@@ -502,24 +502,25 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   const addCurrents = (wishvel: V) => {
     if (pmFlags & PmFlag.OnLadder) {
       if (tune.classic321) {
-        const up = state.cmd.upmove ?? 0;
-        if (Math.abs(viewangles[PITCH]) >= 45 && forwardmove > 0) {
-          wishvel[2] = -forwardmove;
-        } else if (up > 0) {
-          wishvel[2] = up;
-        } else if (up < 0) {
-          wishvel[2] = up;
-        } else if (forwardmove > 0) {
-          wishvel[2] = viewangles[PITCH] < 15 ? 200 : -200;
-        } else {
-          wishvel[2] = 0;
+        // Classic v3.21 PM_AddCurrents (qcommon/pmove.c:447-470)
+        if (Math.abs(velocity[2]) <= 200) {
+          const up = state.cmd.upmove ?? 0;
+          if (viewangles[PITCH] <= -15 && forwardmove > 0) {
+            wishvel[2] = 200;
+          } else if (viewangles[PITCH] >= 15 && forwardmove > 0) {
+            wishvel[2] = -200;
+          } else if (up > 0) {
+            wishvel[2] = 200;
+          } else if (up < 0) {
+            wishvel[2] = -200;
+          } else {
+            wishvel[2] = 0;
+          }
+          if (wishvel[0] < -25) wishvel[0] = -25;
+          else if (wishvel[0] > 25) wishvel[0] = 25;
+          if (wishvel[1] < -25) wishvel[1] = -25;
+          else if (wishvel[1] > 25) wishvel[1] = 25;
         }
-        if (wishvel[2] < -200) wishvel[2] = -200;
-        else if (wishvel[2] > 200) wishvel[2] = 200;
-        if (wishvel[0] < -25) wishvel[0] = -25;
-        else if (wishvel[0] > 25) wishvel[0] = 25;
-        if (wishvel[1] < -25) wishvel[1] = -25;
-        else if (wishvel[1] > 25) wishvel[1] = 25;
       } else {
         if (cmdButtons & (PlayerButton.Jump | PlayerButton.Crouch)) {
           const ladderSpeed = waterlevel >= WATER_WAIST ? tune.maxSpeed : 200;
@@ -832,7 +833,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
     set(velocity, scale(flat, 50));
     velocity[2] = 350;
     pmFlags |= PmFlag.TimeWaterJump;
-    pmTime = 2048;
+    pmTime = tune.classic321 ? 255 : 2048;
   };
 
   /** PM_FlyMove (p_move.cpp:1220-1307): noclip and spectators. */
