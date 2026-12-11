@@ -3,6 +3,7 @@
  * calling build.sh on its own rebuilt the binaries under the others' feet.
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export default function setup() {
@@ -26,14 +27,18 @@ export default function setup() {
       console.warn(`q2rgame not built (needs libfmt-dev and libjsoncpp-dev); the rerelease lockstep skips:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
     }
   }
-  // q2game321 is id's original Quake II v3.21 game + qcommon/pmove.c hosted by oracle/v321/host321.c.
+  // q2game321 is id's original Quake II v3.21 game (with a build-time copy of g_items.c removing
+  // the 1998 static-after-extern qualifier on *_armor_index) + qcommon/pmove.c hosted by host321.c.
   if (!process.env.Q2GAME321_BIN) {
-    try {
-      execFileSync('sh', [join(dir, 'v321', 'build.sh')], { stdio: 'pipe' });
-      process.env.Q2GAME321_BIN = join(dir, 'build', 'q2game321');
-    } catch (e) {
-      if (process.env.CI) throw e;
-      console.warn(`q2game321 not built; the v3.21 game lockstep skips:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
+    const reqObjs = ['cm_stubs.o', 'cmodel.o', 'q_shared.o'].every((f) => existsSync(join(dir, 'build', f)));
+    if (reqObjs) {
+      try {
+        execFileSync('sh', [join(dir, 'v321', 'build.sh')], { stdio: 'pipe' });
+        process.env.Q2GAME321_BIN = join(dir, 'build', 'q2game321');
+      } catch (e) {
+        if (process.env.CI) throw e;
+        console.warn(`q2game321 not built; the v3.21 game lockstep skips:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
+      }
     }
   }
   // q2demo is id's whole client and ref_gl, which needs OSMesa. Without it the demo lockstep

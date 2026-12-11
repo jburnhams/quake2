@@ -1,7 +1,8 @@
 /**
  * Differential lockstep tests comparing our TypeScript `LocalHost({ ruleset: 'v321' })`
- * directly against unmodified Quake II v3.21 C (`oracle/build/q2game321`, compiled from
- * `.id-source/full/game/*.c` + `.id-source/full/qcommon/pmove.c` + `cmodel.c`).
+ * directly against Quake II v3.21 C (`oracle/build/q2game321`, compiled from
+ * `.id-source/full/game/*.c` — with a build-time copy of `g_items.c` fixing the 1998
+ * static-after-extern declaration for `*_armor_index` — plus `qcommon/pmove.c` and `cmodel.c`).
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +49,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       if (workDir) rmSync(workDir, { recursive: true, force: true });
     });
 
-    it('matches unmodified v3.21 C bit-for-bit across 1600 125 Hz speedrun commands on demo1', () => {
+    it('matches v3.21 C with 0.000u position error and exact state flags across 1600 125 Hz speedrun commands on demo1', () => {
       const { file: bspPath, data } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
       const mapBytes = new Uint8Array(data);
 
@@ -78,7 +79,10 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as V321Frame);
-      expect(cFrames.length).toBeGreaterThanOrEqual(120);
+      const expectedFrames = Math.floor(
+        rep.frames.reduce((sum, f) => sum + f.cmd.msec, 0) / 100,
+      );
+      expect(cFrames.length).toBe(expectedFrames);
 
       const host = new LocalHost({
         readFile: (p) => (p === 'maps/demo1.bsp' ? mapBytes : undefined),
@@ -99,6 +103,10 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       let maxPosDiff = 0;
       let maxVelDiff = 0;
       let pmFlagMismatches = 0;
+      let pmTimeMismatches = 0;
+      let waterlevelMismatches = 0;
+      let groundMismatches = 0;
+      let healthMismatches = 0;
 
       for (let i = 0; i < rep.frames.length; i++) {
         const fr = rep.frames[i]!;
@@ -110,30 +118,39 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         while (accum >= 100) {
           accum -= 100;
           const cf = cFrames[fi];
-          if (cf) {
-            const p = host.player!;
-            const dPos = Math.hypot(
-              p.origin.x - cf.player.origin[0],
-              p.origin.y - cf.player.origin[1],
-              p.origin.z - cf.player.origin[2],
-            );
-            const dVel = Math.hypot(
-              p.velocity.x - cf.player.velocity[0],
-              p.velocity.y - cf.player.velocity[1],
-              p.velocity.z - cf.player.velocity[2],
-            );
-            if (dPos > maxPosDiff) maxPosDiff = dPos;
-            if (dVel > maxVelDiff) maxVelDiff = dVel;
-            if ((p.client?.pm_flags ?? 0) !== cf.player.pm_flags) pmFlagMismatches++;
-          }
+          expect(cf, `missing C frame ${fi}`).toBeDefined();
+          const p = host.player!;
+          const dPos = Math.hypot(
+            p.origin.x - cf!.player.origin[0],
+            p.origin.y - cf!.player.origin[1],
+            p.origin.z - cf!.player.origin[2],
+          );
+          const dVel = Math.hypot(
+            p.velocity.x - cf!.player.velocity[0],
+            p.velocity.y - cf!.player.velocity[1],
+            p.velocity.z - cf!.player.velocity[2],
+          );
+          if (dPos > maxPosDiff) maxPosDiff = dPos;
+          if (dVel > maxVelDiff) maxVelDiff = dVel;
+          if ((p.client?.pm_flags ?? 0) !== cf!.player.pm_flags) pmFlagMismatches++;
+          if ((p.client?.pm_time ?? 0) !== cf!.player.pm_time) pmTimeMismatches++;
+          if (p.waterlevel !== cf!.player.waterlevel) waterlevelMismatches++;
+          if ((p.groundentity ? 1 : 0) !== cf!.player.ground) groundMismatches++;
+          if (p.health !== cf!.player.health) healthMismatches++;
           fi++;
         }
       }
 
       host.map.game.shutdown();
-      expect(maxPosDiff).toBeLessThan(0.01);
+      expect(fi).toBe(expectedFrames);
+      expect(maxPosDiff).toBe(0);
+      // Within 1/8th-unit fixed-point velocity quantization per axis (sqrt(0.125^2 * 3) = 0.217).
       expect(maxVelDiff).toBeLessThan(0.25);
       expect(pmFlagMismatches).toBe(0);
+      expect(pmTimeMismatches).toBe(0);
+      expect(waterlevelMismatches).toBe(0);
+      expect(groundMismatches).toBe(0);
+      expect(healthMismatches).toBe(0);
     }, 30_000);
   },
 );

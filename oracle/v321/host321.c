@@ -332,13 +332,15 @@ static trace_t PF_trace(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, edic
 }
 
 static int PF_pointcontents(vec3_t p) {
+	vec3_t zero = {0, 0, 0};
 	int contents = ws_point_contents(p, 0, NULL, NULL);
 	edict_t *touch[MAX_EDICTS];
 	int num = PF_BoxEdicts(p, p, touch, MAX_EDICTS, AREA_SOLID);
 	for (int i = 0; i < num; i++) {
 		edict_t *hit = touch[i];
 		int headnode = headnode_for_entity(hit);
-		contents |= ws_point_contents(p, headnode, hit->s.origin, hit->s.angles);
+		const float *angles = (hit->solid == SOLID_BSP) ? hit->s.angles : zero;
+		contents |= ws_point_contents(p, headnode, hit->s.origin, angles);
 	}
 	return contents;
 }
@@ -487,19 +489,22 @@ static void load_route(const char *path) {
 		}
 		int msec = 0, buttons = 0, fwd = 0, side = 0, up = 0;
 		float pitch = 0, yaw = 0, roll = 0;
-		if (sscanf(p, "%d %d %f %f %f %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) == 8) {
-			route_entry_t *e = &route_entries[num_route_entries++];
-			memset(&e->cmd, 0, sizeof(e->cmd));
-			e->cmd.msec = (byte)msec;
-			e->cmd.buttons = (byte)buttons;
-			e->cmd.angles[0] = (short)ANGLE2SHORT(pitch);
-			e->cmd.angles[1] = (short)ANGLE2SHORT(yaw);
-			e->cmd.angles[2] = (short)ANGLE2SHORT(roll);
-			e->cmd.forwardmove = (short)fwd;
-			e->cmd.sidemove = (short)side;
-			e->cmd.upmove = (short)up;
-			strncpy(e->extra_cmd, extra, sizeof(e->extra_cmd) - 1);
+		if (sscanf(p, "%d %d %f %f %f %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) {
+			fprintf(stderr, "Invalid route line in %s: %s\n", path, p);
+			fclose(f);
+			exit(2);
 		}
+		route_entry_t *e = &route_entries[num_route_entries++];
+		memset(&e->cmd, 0, sizeof(e->cmd));
+		e->cmd.msec = (byte)msec;
+		e->cmd.buttons = (byte)buttons;
+		e->cmd.angles[0] = (short)ANGLE2SHORT(pitch);
+		e->cmd.angles[1] = (short)ANGLE2SHORT(yaw);
+		e->cmd.angles[2] = (short)ANGLE2SHORT(roll);
+		e->cmd.forwardmove = (short)fwd;
+		e->cmd.sidemove = (short)side;
+		e->cmd.upmove = (short)up;
+		strncpy(e->extra_cmd, extra, sizeof(e->extra_cmd) - 1);
 	}
 	fclose(f);
 }
@@ -716,8 +721,22 @@ int main(int argc, char **argv) {
 		if (route_path) {
 			cmd = route_entries[i].cmd;
 			if (route_entries[i].extra_cmd[0]) {
-				tokenize(route_entries[i].extra_cmd);
-				ge->ClientCommand(player);
+				char buf[128];
+				strncpy(buf, route_entries[i].extra_cmd, sizeof(buf) - 1);
+				buf[sizeof(buf) - 1] = '\0';
+				char *seg = buf;
+				while (seg && *seg) {
+					char *next = strchr(seg, '|');
+					if (next) *next++ = '\0';
+					while (*seg && isspace((unsigned char)*seg)) seg++;
+					char *end = seg + strlen(seg);
+					while (end > seg && isspace((unsigned char)end[-1])) *--end = '\0';
+					if (*seg) {
+						tokenize(seg);
+						ge->ClientCommand(player);
+					}
+					seg = next;
+				}
 			}
 		} else {
 			cmd.msec = 100;
