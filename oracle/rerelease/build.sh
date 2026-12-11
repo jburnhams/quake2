@@ -27,4 +27,8 @@ cc $CFLAGS -fno-builtin -c -o "$obj/libm_shim.o" "$here/libm_shim.c"
 c++ $CXXFLAGS -I"$src" -I"$here/.." -c -o "$obj/host.o" "$here/host.cpp"
 c++ $CXXFLAGS -I"$src" -c -o "$obj/game_fields.o" "$here/game_fields.cpp"
 c++ -o "$out/q2rgame" "$obj/host.o" "$obj/game_fields.o" "$obj/world_shim.o" "$obj/libm_shim.o" "$obj"/*.cpp.o "$out/cm_stubs.o" "$out/cmodel.o" "$out/q_shared.o" -ljsoncpp -lm
+# GCC fuses sinf(x)+cosf(x) into glibc sincosf, which libm_shim.c does not cover and which differs from
+# the TS game's Math.fround(Math.sin(x)) by an ulp for some angles: fail the build if it comes back.
+# (The double sincos from q_shared.c is the same algorithm as sin/cos and is fine.)
+if nm "$out/q2rgame" | grep -q ' U sincosf'; then echo "q2rgame references sincosf: build flags let GCC fuse sinf/cosf" >&2; exit 1; fi
 echo "$out/q2rgame"
