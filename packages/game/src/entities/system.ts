@@ -345,15 +345,20 @@ export class EntitySystem {
       }),
       pointcontents: () => 0,
       linkentity: (ent) => {
+        ent.size = {
+          x: Math.fround(ent.maxs.x - ent.mins.x),
+          y: Math.fround(ent.maxs.y - ent.mins.y),
+          z: Math.fround(ent.maxs.z - ent.mins.z),
+        };
         ent.absmin = {
-          x: ent.origin.x + ent.mins.x,
-          y: ent.origin.y + ent.mins.y,
-          z: ent.origin.z + ent.mins.z,
+          x: Math.fround(ent.origin.x + ent.mins.x),
+          y: Math.fround(ent.origin.y + ent.mins.y),
+          z: Math.fround(ent.origin.z + ent.mins.z),
         };
         ent.absmax = {
-          x: ent.origin.x + ent.maxs.x,
-          y: ent.origin.y + ent.maxs.y,
-          z: ent.origin.z + ent.maxs.z,
+          x: Math.fround(ent.origin.x + ent.maxs.x),
+          y: Math.fround(ent.origin.y + ent.maxs.y),
+          z: Math.fround(ent.origin.z + ent.maxs.z),
         };
       },
       areaEdicts: () => null, // Default to null to signal fallback
@@ -375,14 +380,14 @@ export class EntitySystem {
         } else {
              // Fallback logic if original didn't exist (but defaultImports ensures it does)
              ent.absmin = {
-                x: ent.origin.x + ent.mins.x,
-                y: ent.origin.y + ent.mins.y,
-                z: ent.origin.z + ent.mins.z,
+                x: Math.fround(ent.origin.x + ent.mins.x),
+                y: Math.fround(ent.origin.y + ent.mins.y),
+                z: Math.fround(ent.origin.z + ent.mins.z),
               };
               ent.absmax = {
-                x: ent.origin.x + ent.maxs.x,
-                y: ent.origin.y + ent.maxs.y,
-                z: ent.origin.z + ent.maxs.z,
+                x: Math.fround(ent.origin.x + ent.maxs.x),
+                y: Math.fround(ent.origin.y + ent.maxs.y),
+                z: Math.fround(ent.origin.z + ent.maxs.z),
               };
         }
         // The local grid only serves findInBox when the host has no area query of its own,

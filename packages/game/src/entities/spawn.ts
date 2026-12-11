@@ -150,9 +150,9 @@ export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void
   }
 
   entity.size = {
-    x: entity.maxs.x - entity.mins.x,
-    y: entity.maxs.y - entity.mins.y,
-    z: entity.maxs.z - entity.mins.z,
+    x: Math.fround(entity.maxs.x - entity.mins.x),
+    y: Math.fround(entity.maxs.y - entity.mins.y),
+    z: Math.fround(entity.maxs.z - entity.mins.z),
   } as const;
 }
 

@@ -270,15 +270,21 @@ export function createGame(
   const wrappedLinkEntity = (ent: Entity) => {
     // Game-side logic: update AABB from origin/mins/maxs
     if (ent.mins && ent.maxs && ent.origin) {
+      // SV_LinkEdict: size = maxs - mins, in float32 like vec3_t.
+      ent.size = {
+        x: Math.fround(ent.maxs.x - ent.mins.x),
+        y: Math.fround(ent.maxs.y - ent.mins.y),
+        z: Math.fround(ent.maxs.z - ent.mins.z),
+      };
       ent.absmin = {
-        x: ent.origin.x + ent.mins.x,
-        y: ent.origin.y + ent.mins.y,
-        z: ent.origin.z + ent.mins.z,
+        x: Math.fround(ent.origin.x + ent.mins.x),
+        y: Math.fround(ent.origin.y + ent.mins.y),
+        z: Math.fround(ent.origin.z + ent.mins.z),
       };
       ent.absmax = {
-        x: ent.origin.x + ent.maxs.x,
-        y: ent.origin.y + ent.maxs.y,
-        z: ent.origin.z + ent.maxs.z,
+        x: Math.fround(ent.origin.x + ent.maxs.x),
+        y: Math.fround(ent.origin.y + ent.maxs.y),
+        z: Math.fround(ent.origin.z + ent.maxs.z),
       };
     }
 

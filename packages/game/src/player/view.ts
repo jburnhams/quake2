@@ -167,10 +167,10 @@ export interface WeaponKick {
   time: number;
 }
 
-/** P_AddWeaponKick */
+/** P_AddWeaponKick (client->kick holds vec3_t floats: the callers' double products are rounded here) */
 export function P_AddWeaponKick(ent: Entity, origin: Vec3, angles: Vec3, sys: EntitySystem): void {
   if (!ent.client) return;
-  ent.client.kick = { origin: { ...origin }, angles: { ...angles }, total: 0.2, time: later(sys.timeSeconds, 0.2) };
+  ent.client.kick = { origin: { x: f(origin.x), y: f(origin.y), z: f(origin.z) }, angles: { x: f(angles.x), y: f(angles.y), z: f(angles.z) }, total: 0.2, time: later(sys.timeSeconds, 0.2) };
 }
 
 /** P_CurrentKickFactor: what is left of the kick, 1 when it starts and 0 when done. */

@@ -104,6 +104,8 @@ export interface WorldOptions {
 }
 
 const vec = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
+/** A vec3_t of floats: SV_LinkEdict adds floats, so every sum is rounded as C's is. */
+const fvec3 = (x: number, y: number, z: number): Vec3 => ({ x: Math.fround(x), y: Math.fround(y), z: Math.fround(z) });
 const axisOf = (v: Vec3, axis: 0 | 1 | 2) => (axis === 0 ? v.x : axis === 1 ? v.y : v.z);
 
 export class World<E extends WorldEntity> {
@@ -164,7 +166,7 @@ export class World<E extends WorldEntity> {
     if (ent === this.worldEntity || ent.index === 0) return; // the world is not linked
     if (!ent.inUse) return;
 
-    ent.size = vec(ent.maxs.x - ent.mins.x, ent.maxs.y - ent.mins.y, ent.maxs.z - ent.mins.z);
+    ent.size = fvec3(ent.maxs.x - ent.mins.x, ent.maxs.y - ent.mins.y, ent.maxs.z - ent.mins.z);
 
     const { origin, angles } = ent;
     if (ent.solid === Solid.Bsp && (angles.x || angles.y || angles.z)) {
@@ -173,15 +175,15 @@ export class World<E extends WorldEntity> {
       for (const v of [ent.mins.x, ent.mins.y, ent.mins.z, ent.maxs.x, ent.maxs.y, ent.maxs.z]) {
         if (Math.abs(v) > max) max = Math.abs(v);
       }
-      ent.absmin = vec(origin.x - max, origin.y - max, origin.z - max);
-      ent.absmax = vec(origin.x + max, origin.y + max, origin.z + max);
+      ent.absmin = fvec3(origin.x - max, origin.y - max, origin.z - max);
+      ent.absmax = fvec3(origin.x + max, origin.y + max, origin.z + max);
     } else {
-      ent.absmin = vec(origin.x + ent.mins.x, origin.y + ent.mins.y, origin.z + ent.mins.z);
-      ent.absmax = vec(origin.x + ent.maxs.x, origin.y + ent.maxs.y, origin.z + ent.maxs.z);
+      ent.absmin = fvec3(origin.x + ent.mins.x, origin.y + ent.mins.y, origin.z + ent.mins.z);
+      ent.absmax = fvec3(origin.x + ent.maxs.x, origin.y + ent.maxs.y, origin.z + ent.maxs.z);
     }
     // Movement is clipped an epsilon away from edges, so check boxes that don't quite touch.
-    ent.absmin = vec(ent.absmin.x - 1, ent.absmin.y - 1, ent.absmin.z - 1);
-    ent.absmax = vec(ent.absmax.x + 1, ent.absmax.y + 1, ent.absmax.z + 1);
+    ent.absmin = fvec3(ent.absmin.x - 1, ent.absmin.y - 1, ent.absmin.z - 1);
+    ent.absmax = fvec3(ent.absmax.x + 1, ent.absmax.y + 1, ent.absmax.z + 1);
 
     const info = this.findClusters(ent.absmin, ent.absmax);
     // if first time, make sure old_origin is valid

@@ -121,6 +121,22 @@ describe('World (sv_world.c) on demo1', () => {
     expect(world.linkInfo(box)!.clusters.length).toBeGreaterThan(0);
   });
 
+  it('link adds origin and box in floats, as SV_LinkEdict does', () => {
+    const world = makeWorld();
+    const f = Math.fround;
+    const origin = v(f(1234.5678), f(-987.6543), f(321.0987));
+    const mins = v(f(-15.3), f(-16.7), f(-23.9));
+    const maxs = v(f(17.1), f(15.9), f(31.7));
+    const box = makeEntity({ origin, mins, maxs });
+    world.link(box);
+    const sum = (a: number, b: number) => f(a + b);
+    expect(box.absmin).toEqual(v(f(sum(origin.x, mins.x) - 1), f(sum(origin.y, mins.y) - 1), f(sum(origin.z, mins.z) - 1)));
+    expect(box.absmax).toEqual(v(f(sum(origin.x, maxs.x) + 1), f(sum(origin.y, maxs.y) + 1), f(sum(origin.z, maxs.z) + 1)));
+    expect(box.size).toEqual(v(f(maxs.x - mins.x), f(maxs.y - mins.y), f(maxs.z - mins.z)));
+    // the double sums differ from the float ones for these values, so a revert fails here
+    expect(origin.x + mins.x - 1).not.toBe(box.absmin.x);
+  });
+
   it('a door is traced through its own submodel and moves with its origin', () => {
     const world = makeWorld();
     const sub = model.bmodels[doorModel];
