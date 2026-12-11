@@ -345,6 +345,11 @@ export class EntitySystem {
       }),
       pointcontents: () => 0,
       linkentity: (ent) => {
+        ent.size = {
+          x: Math.fround(ent.maxs.x - ent.mins.x),
+          y: Math.fround(ent.maxs.y - ent.mins.y),
+          z: Math.fround(ent.maxs.z - ent.mins.z),
+        };
         ent.absmin = {
           x: Math.fround(ent.origin.x + ent.mins.x),
           y: Math.fround(ent.origin.y + ent.mins.y),
