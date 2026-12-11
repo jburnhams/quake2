@@ -375,7 +375,7 @@ export function Blaster_Fire(ent: Entity, g_offset: Vec3, damage: number, hyper:
   const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, offset, sys);
 
   if (hyper) {
-    const angles = { x: f(sys.rng.crandom() * 0.7), y: f(sys.rng.crandom() * 0.7), z: f(sys.rng.crandom() * 0.7) };
+    const angles = { x: f(sys.rng.crandom() * f(0.7)), y: f(sys.rng.crandom() * f(0.7)), z: f(sys.rng.crandom() * f(0.7)) };
     P_AddWeaponKick(ent, scaled(vForward(ent), -2), angles, sys);
   } else {
     P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
@@ -473,8 +473,8 @@ export function Machinegun_Fire(ent: Entity, sys: EntitySystem): void {
   const kickOrigin = { x: 0, y: 0, z: 0 };
   const kickAngles = { x: 0, y: 0, z: 0 };
   for (const axis of ['x', 'y', 'z'] as const) {
-    kickOrigin[axis] = f(sys.rng.crandom() * 0.35);
-    kickAngles[axis] = f(sys.rng.crandom() * 0.7);
+    kickOrigin[axis] = f(sys.rng.crandom() * f(0.35));
+    kickAngles[axis] = f(sys.rng.crandom() * f(0.7));
   }
   P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
 
@@ -543,7 +543,7 @@ export function Chaingun_Fire(ent: Entity, sys: EntitySystem): void {
   const kickOrigin = { x: 0, y: 0, z: 0 };
   const kickAngles = { x: 0, y: 0, z: 0 };
   for (const axis of ['x', 'y', 'z'] as const) {
-    kickOrigin[axis] = f(sys.rng.crandom() * 0.35);
+    kickOrigin[axis] = f(sys.rng.crandom() * f(0.35));
     kickAngles[axis] = f(sys.rng.crandom() * f(0.5 + f(shots * 0.15)));
   }
   P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
@@ -742,8 +742,8 @@ export function weapon_etf_rifle_fire(ent: Entity, sys: EntitySystem): void {
   const kickOrigin = { x: 0, y: 0, z: 0 };
   const kickAngles = { x: 0, y: 0, z: 0 };
   for (const axis of ['x', 'y', 'z'] as const) {
-    kickOrigin[axis] = f(sys.rng.crandom() * 0.85);
-    kickAngles[axis] = f(sys.rng.crandom() * 0.85);
+    kickOrigin[axis] = f(sys.rng.crandom() * f(0.85));
+    kickAngles[axis] = f(sys.rng.crandom() * f(0.85));
   }
   P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
 
