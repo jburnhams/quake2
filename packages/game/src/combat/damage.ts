@@ -275,7 +275,7 @@ function queueMonsterDamage(
   mi.damage_attacker = attacker;
   mi.damage_inflictor = inflictor;
   mi.damage_blood = (mi.damage_blood ?? 0) + take;
-  mi.damage_from = { ...point };
+  mi.damage_from = { x: Math.fround(point.x), y: Math.fround(point.y), z: Math.fround(point.z) }; // a vec3_t is floats
   mi.damage_mod = mod;
   mi.damage_knockback = (mi.damage_knockback ?? 0) + knockback;
 }
@@ -480,7 +480,7 @@ export function T_Damage(
     client.damage_armor = (client.damage_armor ?? 0) + asave;
     client.damage_blood = (client.damage_blood ?? 0) + actualTake;
     client.damage_knockback = (client.damage_knockback ?? 0) + knock;
-    client.damage_from = { ...point };
+    client.damage_from = { x: Math.fround(point.x), y: Math.fround(point.y), z: Math.fround(point.z) }; // a vec3_t is floats
 
     const isWorld = (e: Damageable) => (e as Entity).classname === 'worldspawn';
     if (!hasAnyDamageFlag(dflags, DamageFlags.NO_INDICATOR) && inflictor && attacker && !isWorld(inflictor) && !isWorld(attacker) && (actualTake || psave || asave)) {
