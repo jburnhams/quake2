@@ -42,16 +42,19 @@ export function fAngleVectors(angles: Vec3): { forward: Vec3; right: Vec3; up: V
   };
 }
 
-/** vectoangles (q_vec3.h): atan2 of floats is atan2f (a float), then the float multiply by 180.f / PIf. */
+/**
+ * vectoangles (q_vec3.h): the unqualified atan2 of two floats is the double atan2 (checked against the rerelease DLL:
+ * 14200 fuzz seed bolt yaw 180.812714, not the 180.812698 atan2f gives), times the float 180.f / PIf, stored as a float.
+ */
 export function fvectoangles(vec: Vec3): Vec3 {
   const v = { x: f(vec.x), y: f(vec.y), z: f(vec.z) }; // a vec3_t is floats
   if (v.y === 0 && v.x === 0) return { x: v.z > 0 ? -90 : -270, y: 0, z: 0 };
   let yaw: number;
-  if (v.x) yaw = f(f(Math.atan2(v.y, v.x)) * DEG_PER_RAD);
+  if (v.x) yaw = f(Math.atan2(v.y, v.x) * DEG_PER_RAD);
   else yaw = v.y > 0 ? 90 : 270;
   if (yaw < 0) yaw = f(yaw + 360);
   const forward = f(Math.sqrt(f(f(v.x * v.x) + f(v.y * v.y))));
-  let pitch = f(f(Math.atan2(v.z, forward)) * DEG_PER_RAD);
+  let pitch = f(Math.atan2(v.z, forward) * DEG_PER_RAD);
   if (pitch < 0) pitch = f(pitch + 360);
   return { x: -pitch, y: yaw, z: 0 };
 }
