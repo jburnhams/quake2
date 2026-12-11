@@ -9,8 +9,8 @@ export function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOr
     if (player.client) {
         const forward = angleVectors(player.client.v_angle ?? player.angles).forward;
         player.client.kick = {
-            origin: { x: forward.x * kickOrigin, y: forward.y * kickOrigin, z: forward.z * kickOrigin },
-            angles: { x: pitch, y: yaw, z: 0 },
+            origin: { x: Math.fround(forward.x * kickOrigin), y: Math.fround(forward.y * kickOrigin), z: Math.fround(forward.z * kickOrigin) }, // client->kick is a vec3_t of floats
+            angles: { x: Math.fround(pitch), y: Math.fround(yaw), z: 0 },
             total: 0.2,
             time: Math.round((now + 0.2) * 1000) / 1000,
         };

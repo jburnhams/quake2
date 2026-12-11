@@ -544,7 +544,7 @@ export function Chaingun_Fire(ent: Entity, sys: EntitySystem): void {
   const kickAngles = { x: 0, y: 0, z: 0 };
   for (const axis of ['x', 'y', 'z'] as const) {
     kickOrigin[axis] = f(sys.rng.crandom() * f(0.35));
-    kickAngles[axis] = f(sys.rng.crandom() * f(0.5 + f(shots * 0.15)));
+    kickAngles[axis] = f(sys.rng.crandom() * f(0.5 + f(shots * f(0.15))));
   }
   P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
 
