@@ -24,7 +24,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { monster_fire_blaster, monster_fire_rocket } from './attack.js';
 import { monster_muzzleflash } from './support.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fvectoangles } from '../../fvec.js';
 import { moveCalc, moveinfo } from '../movers.js';
 import { ItemId } from '../../items/itemlist.js';
 
@@ -107,7 +107,7 @@ function turret_aim(self: Entity, sys: any): void {
         };
     }
     const dir = subtractVec3(end, self.origin);
-    const ang = vectorToAngles(dir);
+    const ang = fvectoangles(dir);
 
     let idealPitch = ang.x;
     let idealYaw = ang.y;

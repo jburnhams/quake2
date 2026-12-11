@@ -11,7 +11,7 @@ import { DamageMod } from '../combat/damageMods.js';
 import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
-import { fadd, flength, fscale, fsub } from '../fvec.js';
+import { fadd, flength, fscale, fsub, fvectoangles, fAngleVectors } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
 
@@ -28,7 +28,7 @@ export function createProjectile(sys: EntitySystem, start: Vec3, dir: Vec3, spee
     proj.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
     proj.mins = { x: -4, y: -4, z: -4 };
     proj.maxs = { x: 4, y: 4, z: 4 };
-    proj.angles = vectorToAngles(dir);
+    proj.angles = fvectoangles(dir);
     proj.takedamage = false;
 
     sys.finalizeSpawn(proj);
@@ -95,7 +95,7 @@ function guidedRocketThink(self: Entity, sys: EntitySystem) {
     const angles = owner.client ? owner.client.v_angle : owner.angles;
     if (!angles) return;
 
-    const { forward: targetDir } = angleVectors(angles);
+    const { forward: targetDir } = fAngleVectors(angles);
     const currentDir = normalizeVec3(self.velocity);
 
     // Turn towards target
@@ -122,7 +122,7 @@ function guidedRocketThink(self: Entity, sys: EntitySystem) {
         z: normalizedNewDir.z * speed
     };
 
-    self.angles = vectorToAngles(normalizedNewDir);
+    self.angles = fvectoangles(normalizedNewDir);
 
     sys.scheduleThink(self, sys.timeSeconds + 0.1);
 }
@@ -137,7 +137,7 @@ export function createGuidedRocket(sys: EntitySystem, owner: Entity, start: Vec3
     rocket.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
     rocket.mins = { x: -4, y: -4, z: -4 };
     rocket.maxs = { x: 4, y: 4, z: 4 };
-    rocket.angles = vectorToAngles(dir);
+    rocket.angles = fvectoangles(dir);
 
     // Use rocket model
     rocket.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
@@ -247,7 +247,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     bolt.svflags = ServerFlags.Projectile;
     bolt.origin = { ...start };
     bolt.old_origin = { ...start };
-    bolt.angles = vectorToAngles(dir);
+    bolt.angles = fvectoangles(dir);
     bolt.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
     bolt.movetype = MoveType.FlyMissile;
     bolt.clipmask = MASK_PROJECTILE;
@@ -508,7 +508,7 @@ function heatThink(self: Entity, sys: EntitySystem): void {
             y: normalizedNewDir.y * speed,
             z: normalizedNewDir.z * speed
         };
-        self.angles = vectorToAngles(normalizedNewDir);
+        self.angles = fvectoangles(normalizedNewDir);
 
         if (self.enemy !== best) {
             sys.sound(self, 0, 'weapons/railgr1a.wav', 1, 0.25, 0);
@@ -576,7 +576,7 @@ export function createFlechette(sys: EntitySystem, owner: Entity, start: Vec3, d
     flechette.maxs = { x: 2, y: 2, z: 2 };
 
     // Set angle to direction
-    flechette.angles = vectorToAngles(dir);
+    flechette.angles = fvectoangles(dir);
 
     flechette.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
         if (other === self.owner) {
@@ -706,7 +706,7 @@ function Grenade4_Think(self: Entity, sys: EntitySystem): void {
     const z = self.angles.z;
     const lengthSquared = f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z));
     const speedFrac = Math.min(Math.max(f(lengthSquared / f(self.speed * self.speed)), 0), 1);
-    const a = vectorToAngles(v);
+    const a = fvectoangles(v);
     self.angles = { x: lerpAngle(p, a.x, speedFrac), y: a.y, z: f(z + f(f(f(sys.frameTimeSeconds) * 360) * speedFrac)) };
   }
   sys.scheduleThink(self, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
@@ -725,7 +725,7 @@ export function fire_grenade(
   up_adjust: number, monster: boolean, sys: EntitySystem,
 ): Entity {
   const f = Math.fround;
-  const { right, up } = angleVectors(vectorToAngles(aimdir));
+  const { right, up } = fAngleVectors(fvectoangles(aimdir));
   const grenade = sys.spawn();
   systems.set(grenade, sys);
   grenade.origin = { ...start };
@@ -750,7 +750,7 @@ export function fire_grenade(
     grenade.effects += EF_GRENADE_LIGHT;
   } else {
     grenade.modelindex = sys.modelIndex('models/objects/grenade4/tris.md2');
-    grenade.angles = vectorToAngles(grenade.velocity);
+    grenade.angles = fvectoangles(grenade.velocity);
     grenade.timestamp = Math.round((sys.timeSeconds + timer) * 1000) / 1000;
     grenade.think = (e: Entity) => Grenade4_Think(e, sys);
     sys.scheduleThink(grenade, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
@@ -773,7 +773,7 @@ export function fire_grenade2(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, timer: number, damage_radius: number, held: boolean, sys: EntitySystem,
 ): Entity {
   const f = Math.fround;
-  const { right, up } = angleVectors(vectorToAngles(aimdir));
+  const { right, up } = fAngleVectors(fvectoangles(aimdir));
   const grenade = sys.spawn();
   systems.set(grenade, sys);
   grenade.origin = { ...start };
@@ -843,7 +843,7 @@ export function fire_rocket(
   const rocket = sys.spawn();
   systems.set(rocket, sys);
   rocket.origin = { ...start };
-  rocket.angles = vectorToAngles(dir);
+  rocket.angles = fvectoangles(dir);
   rocket.velocity = fscale(dir, speed);
   rocket.movetype = MoveType.FlyMissile;
   rocket.svflags |= ServerFlags.Projectile;

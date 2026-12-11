@@ -142,12 +142,7 @@ export function M_AllowSpawn(self: Entity, context: any): boolean {
 
 export { walkmonster_start, flymonster_start, swimmonster_start } from '../../ai/monsterStart.js';
 
-export function M_ProjectFlashSource(self: Entity, offset: Vec3, forward: Vec3, right: Vec3): Vec3 {
-  const start = addVec3(self.origin, scaleVec3(forward, offset.x));
-  const start2 = addVec3(start, scaleVec3(right, offset.y));
-  const start3 = addVec3(start2, { x: 0, y: 0, z: offset.z });
-  return start3;
-}
+export { M_ProjectFlashSource } from './support.js';
 
 export function M_MonsterDodge(self: Entity, attacker: Entity, eta: number): void {
     // Stub implementation

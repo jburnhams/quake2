@@ -4,6 +4,7 @@
  * or leaves a puff on a wall. Like the Ion Ripper's, it is spawned inside the first trace, so a shot
  * at a wall touches at once.
  */
+import { fvectoangles } from '../fvec.js';
 import {
   CONTENTS_PLAYER,
   MASK_PROJECTILE,
@@ -48,7 +49,7 @@ export function fire_flechette(self: Entity, start: Vec3, dir: Vec3, damage: num
   const flechette = sys.spawn();
   flechette.origin = { ...start };
   flechette.old_origin = { ...start };
-  flechette.angles = vectorToAngles(dir);
+  flechette.angles = fvectoangles(dir);
   flechette.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   flechette.svflags |= ServerFlags.Projectile;
   flechette.movetype = MoveType.FlyMissile;

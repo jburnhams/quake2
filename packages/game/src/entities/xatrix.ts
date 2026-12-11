@@ -4,6 +4,7 @@
  * ending in a spray of welding sparks) and fire_plasma (a photon that explodes in a radius). Both
  * are spawned inside the first trace, so a shot at a wall touches at once.
  */
+import { fvectoangles } from '../fvec.js';
 import {
   CONTENTS_PLAYER,
   MASK_PROJECTILE,
@@ -56,7 +57,7 @@ export function fire_ionripper(self: Entity, start: Vec3, dir: Vec3, damage: num
   const ion = sys.spawn();
   ion.origin = { ...start };
   ion.old_origin = { ...start };
-  ion.angles = vectorToAngles(dir);
+  ion.angles = fvectoangles(dir);
   ion.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   ion.movetype = MoveType.WallBounce;
   ion.clipmask = MASK_PROJECTILE;
@@ -113,7 +114,7 @@ export function fire_plasma(self: Entity, start: Vec3, dir: Vec3, damage: number
   const plasma = sys.spawn();
   plasma.origin = { ...start };
   plasma.movedir = { ...dir };
-  plasma.angles = vectorToAngles(dir);
+  plasma.angles = fvectoangles(dir);
   plasma.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   plasma.movetype = MoveType.FlyMissile;
   plasma.clipmask = MASK_PROJECTILE;

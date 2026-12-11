@@ -45,7 +45,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
-import { fAngleVectors, fvectoangles, fsub, fma3, fnormalized, fdot } from '../../fvec.js';
+import { fAngleVectors, fvectoangles, fsub, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -374,11 +374,10 @@ function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem)
     const owner = laser.owner!;
     const { forward, right, up } = fAngleVectors(owner.angles);
     const ofs = monster_flash_offset[owner.radius_dmg]!;
-    const start = {
-      x: owner.origin.x + forward.x * ofs.x + right.x * ofs.y + up.x * (ofs.z + 6),
-      y: owner.origin.y + forward.y * ofs.x + right.y * ofs.y + up.y * (ofs.z + 6),
-      z: owner.origin.z + forward.z * ofs.x + right.z * ofs.y + up.z * (ofs.z + 6),
-    };
+    // start = origin + forward*x; += right*y; += up*(z + 6), each product and sum a float
+    let start = fadd(owner.origin, fscale(forward, ofs.x));
+    start = fadd(start, fscale(right, ofs.y));
+    start = fadd(start, fscale(up, Math.fround(ofs.z + 6)));
     let dir = forward;
     if (!owner.deadflag && owner.enemy) dir = PredictAim(sys, owner, owner.enemy, start, 0, false, sys.rng.frandomRange(0.1, 0.2)).aimdir;
     laser.origin = start;

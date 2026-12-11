@@ -45,7 +45,7 @@ const makeCorpus = (kind: 'seed' | 'rand') => {
 const everything = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
 
 describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
-  const repros = existsSync(CASES_DIR) ? readdirSync(CASES_DIR).filter((f) => f.endsWith('.txt')).sort() : [];
+  const repros = existsSync(CASES_DIR) ? readdirSync(CASES_DIR).filter((f) => f.endsWith('.txt') && (!process.env.FUZZ_ONLY || process.env.FUZZ_ONLY.split(',').includes(f.replace(/\.txt$/, '')))).sort() : [];
   for (const file of repros) {
     it(`no longer shows the difference repro ${file} was saved for`, () => {
       const path = join(CASES_DIR, file);
@@ -74,7 +74,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       makeCorpus('rand');
     }
     const baseline: Record<string, string[]> = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
-    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const files = readdirSync(CORPUS_DIR).filter((f) => f.endsWith('.txt') && (!process.env.FUZZ_ONLY || process.env.FUZZ_ONLY.split(',').includes(f.replace(/\.txt$/, '')))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const found: Record<string, string[]> = {};
     const fresh: string[] = [];
     const gone: string[] = [];
@@ -88,7 +88,8 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       for (const k of known) if (!keys.includes(k)) gone.push(`${name}: ${k}`);
     }
     if (process.env.FUZZ_UPDATE) {
-      writeFileSync(BASELINE, `${JSON.stringify(found, null, 1)}\n`);
+      // with FUZZ_ONLY only those cases were replayed: keep the rest of the baseline
+      writeFileSync(BASELINE, `${JSON.stringify(process.env.FUZZ_ONLY ? { ...baseline, ...found } : found, null, 1)}\n`);
       return;
     }
     if (gone.length) {
@@ -102,10 +103,14 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
     const base = process.env.FUZZ_SEED ? Number(process.env.FUZZ_SEED) : Math.floor(Date.now() / 86_400_000) * 1000;
     const ticks = Number(process.env.FUZZ_TICKS || 1200);
     const shrinkBudget = Number(process.env.FUZZ_SHRINK || 40);
-    const out = join(FUZZ_DIR, 'repros');
+    const sweepDir = process.env.FUZZ_OUT ? process.env.FUZZ_OUT : FUZZ_DIR;
+    mkdirSync(sweepDir, { recursive: true });
+    const out = join(sweepDir, 'repros');
     rmSync(out, { recursive: true, force: true });
     mkdirSync(out, { recursive: true });
     const byKey = new Map<string, { count: number; first: Difference; seed: number }>();
+    // every kind with all the seeds and ticks it showed in, for oracle/scripts/fuzz-sweep.mjs to group
+    const sweep: Record<string, { seed: number; tick: number; row: string }[]> = {};
     const cases: FuzzCase[] = [];
     for (let i = 0; i < freshCases; i++) {
       const seed = base + i;
@@ -113,6 +118,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       const fc = generateCase(seed, { ticks, commands: true, demo: !!process.env.FUZZ_DEMO, maps: process.env.FUZZ_RAND_ONLY ? ['rand'] : [...FUZZ_MAPS, ...FUZZ_MAPS.map(() => 'rand')] });
       cases.push(fc);
       for (const d of runCase(fc, `fresh-${seed}`, everything).differences) {
+        (sweep[d.key] ??= []).push({ seed, tick: d.tick, row: d.row.slice(0, 400) });
         const k = byKey.get(d.key);
         if (k) k.count++;
         else byKey.set(d.key, { count: 1, first: d, seed });
@@ -120,7 +126,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
     }
     // shrink the root of each case: its earliest difference, once per key
     const shrunk = new Set<string>();
-    for (const fc of cases) {
+    for (const fc of shrinkBudget > 0 ? cases : []) {
       const first = runCase(fc, `fresh-${fc.seed}`, everything).differences[0];
       if (!first || shrunk.has(first.key)) continue;
       shrunk.add(first.key);
@@ -142,7 +148,8 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
         .sort((a, b) => b[1].count - a[1].count)
         .map(([key, v]) => `| \`${key}\` | ${v.count} | seed ${v.seed}: ${v.first.row.replace(/\|/g, '\\|').slice(0, 200)} |`),
     ].join('\n');
-    writeFileSync(join(FUZZ_DIR, 'summary.md'), `${summary}\n`);
+    writeFileSync(join(sweepDir, 'summary.md'), `${summary}\n`);
+    writeFileSync(join(sweepDir, 'sweep.json'), JSON.stringify(sweep));
     console.log(summary);
     if (process.env.FUZZ_STRICT) expect([...byKey.keys()]).toEqual([]);
   }, 7_200_000);

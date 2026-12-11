@@ -38,7 +38,7 @@ import {
 } from './common.js';
 import { visible, rangeTo } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fadd, fsub, fnormalized } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MODEL_SCALE = 1.0;
@@ -379,22 +379,22 @@ function guardian_fire_update(laser: Entity, context: EntitySystem): void {
 
     const { forward, right } = fAngleVectors(self.angles);
 
-    const offset = laser_positions[1 - (self.frame & 1)];
-
-    const start: MutableVec3 = addVec3(self.origin, scaleVec3(forward, offset.x));
-    start.z += offset.z;
-    start.x += right.x * offset.y;
-    start.y += right.y * offset.y;
-    start.z += right.z * offset.y;
+    const start = M_ProjectFlashSource(self, laser_positions[1 - (self.frame & 1)]!, forward, right);
 
     if (!self.enemy) return;
 
-    const target: MutableVec3 = addVec3(self.enemy.origin, self.enemy.mins);
-    target.x += context.rng.frandom() * self.enemy.size.x;
-    target.y += context.rng.frandom() * self.enemy.size.y;
-    target.z += context.rng.frandom() * self.enemy.size.z;
+    // target = enemy origin + mins, then each axis += frandom() * size, in float
+    let target = fadd(self.enemy.origin, self.enemy.mins);
+    const rx = context.rng.frandom();
+    const ry = context.rng.frandom();
+    const rz = context.rng.frandom();
+    target = {
+      x: Math.fround(target.x + Math.fround(rx * Math.fround(self.enemy.size.x))),
+      y: Math.fround(target.y + Math.fround(ry * Math.fround(self.enemy.size.y))),
+      z: Math.fround(target.z + Math.fround(rz * Math.fround(self.enemy.size.z))),
+    };
 
-    const dir = normalizeVec3(subtractVec3(target, start));
+    const dir = fnormalized(fsub(target, start));
 
     laser.origin = start;
     laser.movedir = dir;

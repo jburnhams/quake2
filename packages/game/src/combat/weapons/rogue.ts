@@ -2,6 +2,7 @@
 // Quake II - Rogue Mission Pack Weapons
 // =================================================================
 
+import { fAngleVectors } from '../../fvec.js';
 import { Entity } from '../../entities/entity.js';
 import { GameExports } from '../../index.js';
 import { getWeaponState, WeaponState } from './state.js';
@@ -24,7 +25,7 @@ import { P_ProjectSource } from './projectSource.js';
 function applyKick(player: Entity, pitch: number, yaw: number = 0, kickOrigin: number = 0, now: number = 0) {
     // P_AddWeaponKick: the view kicks back along where it looks, spread over 200 ms
     if (player.client) {
-        const forward = angleVectors(player.client.v_angle ?? player.angles).forward;
+        const forward = fAngleVectors(player.client.v_angle ?? player.angles).forward;
         player.client.kick = {
             origin: { x: forward.x * kickOrigin, y: forward.y * kickOrigin, z: forward.z * kickOrigin },
             angles: { x: pitch, y: yaw, z: 0 },
@@ -97,10 +98,10 @@ export function fireIonRipper(game: GameExports, player: Entity, inventory: Play
     // Spread: tempang[YAW] += crandom();
     // We need to calculate start and forward here.
     const tempAng = { ...player.angles };
-    tempAng.y += game.random.crandom();
+    tempAng.y = Math.fround(tempAng.y + game.random.crandom()); // a vec3_t of floats
 
-    const { forward } = angleVectors(tempAng);
-    const { right, up } = angleVectors(player.angles); // Only yaw affected? No, P_ProjectSource uses full angles.
+    const { forward } = fAngleVectors(tempAng);
+    const { right, up } = fAngleVectors(player.angles); // Only yaw affected? No, P_ProjectSource uses full angles.
     // Actually source C++ code:
     // tempang = ent->client->v_angle;
     // tempang[YAW] += crandom();
@@ -110,7 +111,7 @@ export function fireIonRipper(game: GameExports, player: Entity, inventory: Play
     // Yes.
 
     // So we need to call angleVectors with tempAng to get forward, right, up for P_ProjectSource.
-    const { forward: fwd2, right: right2, up: up2 } = angleVectors(tempAng);
+    const { forward: fwd2, right: right2, up: up2 } = fAngleVectors(tempAng);
 
     const source = P_ProjectSource(game, player, { x: 16, y: 7, z: -8 }, fwd2, right2, up2);
 
@@ -160,7 +161,7 @@ export function firePhalanx(game: GameExports, player: Entity, inventory: Player
     const tempAng = { ...player.angles };
     tempAng.y += yawOffset;
 
-    const { forward: fwd2, right: right2, up: up2 } = angleVectors(tempAng);
+    const { forward: fwd2, right: right2, up: up2 } = fAngleVectors(tempAng);
     const source = P_ProjectSource(game, player, { x: 0, y: 8, z: -8 }, fwd2, right2, up2);
 
     game.multicast(player.origin, MulticastType.Pvs, ServerCommand.muzzleflash, player.index, flash);

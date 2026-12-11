@@ -40,9 +40,9 @@ export interface HearabilityHooks {
 
 function setIdealYawTowards(self: Entity, other: Entity): void {
   const delta: Vec3 = {
-    x: other.origin.x - self.origin.x,
-    y: other.origin.y - self.origin.y,
-    z: other.origin.z - self.origin.z,
+    x: Math.fround(other.origin.x - self.origin.x),
+    y: Math.fround(other.origin.y - self.origin.y),
+    z: Math.fround(other.origin.z - self.origin.z),
   };
   self.ideal_yaw = vectorToYaw(delta);
 }
