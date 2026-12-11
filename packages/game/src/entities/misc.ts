@@ -243,7 +243,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
       other.origin = { ...destOrigin };
       other.old_origin = { ...destOrigin };
       other.velocity = { x: 0, y: 0, z: 0 };
-      other.client.pm_time = 160;
+      other.client.pm_time = sys.ruleset === 'v321' ? 20 : 160;
       other.client.pm_flags |= PmFlag.TimeTeleport;
       const ev = (self.owner && (self.owner.spawnflags & SPAWNFLAG_TELEPORTER_NO_EFFECT))
         ? EntityEvent.OtherTeleport

@@ -258,6 +258,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   const buttons = state.cmd.buttons;
   let forwardmove = state.cmd.forwardmove;
   let sidemove = state.cmd.sidemove;
+  let upmove = state.cmd.upmove ?? 0;
   let cmdButtons: number = buttons;
   const cmdAngles: V = v3(state.cmd.angles);
   const sOrigin: V = v3(state.origin);
@@ -504,7 +505,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
       if (tune.classic321) {
         // Classic v3.21 PM_AddCurrents (qcommon/pmove.c:447-470)
         if (Math.abs(velocity[2]) <= 200) {
-          const up = state.cmd.upmove ?? 0;
+          const up = upmove;
           if (viewangles[PITCH] <= -15 && forwardmove > 0) {
             wishvel[2] = 200;
           } else if (viewangles[PITCH] >= 15 && forwardmove > 0) {
@@ -592,7 +593,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
     for (let i = 0; i < 3; i++) wishvel[i] = F(F(forward[i] * forwardmove) + F(right[i] * sidemove));
 
     if (tune.classic321) {
-      const up = state.cmd.upmove ?? 0;
+      const up = upmove;
       if (!forwardmove && !sidemove && !up) {
         wishvel[2] = F(wishvel[2] - 60); // drift towards bottom
       } else {
@@ -759,7 +760,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   /** PM_CheckJump (p_move.cpp:1064-1103). */
   const checkJump = () => {
     if (pmFlags & PmFlag.TimeLand) return;
-    const wantJump = tune.classic321 ? (state.cmd.upmove ?? 0) >= 10 : !!(cmdButtons & PlayerButton.Jump);
+    const wantJump = tune.classic321 ? upmove >= 10 : !!(cmdButtons & PlayerButton.Jump);
     if (!wantJump) {
       pmFlags &= ~PmFlag.JumpHeld;
       return;
@@ -799,7 +800,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
     if (!gravity) return;
 
-    const wantWaterJump = tune.classic321 ? (state.cmd.upmove ?? 0) >= 10 : !!(cmdButtons & PlayerButton.Jump);
+    const wantWaterJump = tune.classic321 ? upmove >= 10 : !!(cmdButtons & PlayerButton.Jump);
     if (!wantWaterJump && forwardmove <= 0) return;
 
     if (waterlevel !== WATER_WAIST) return;
@@ -916,7 +917,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
       }
     } else if (
       (tune.classic321
-        ? (state.cmd.upmove ?? 0) < 0 && !!(pmFlags & PmFlag.OnGround)
+        ? upmove < 0 && !!(pmFlags & PmFlag.OnGround)
         : !!(cmdButtons & PlayerButton.Crouch) &&
           (onGround || (waterlevel <= WATER_FEET && !aboveWater())) &&
           !(pmFlags & PmFlag.OnLadder)) &&
@@ -1075,6 +1076,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   if (pmType >= PmType.Dead) {
     forwardmove = 0;
     sidemove = 0;
+    upmove = 0;
     cmdButtons &= ~(PlayerButton.Jump | PlayerButton.Crouch);
   }
 

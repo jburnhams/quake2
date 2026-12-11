@@ -138,6 +138,8 @@ static int num_inline_models = 0;
 static qboolean linked_flag[MAX_EDICTS];
 static int linked_areatype[MAX_EDICTS];
 
+static void PF_linkentity(edict_t *ent);
+
 static void PF_setmodel(edict_t *ent, char *name) {
 	if (!name) return;
 	ent->s.modelindex = PF_modelindex(name);
@@ -146,6 +148,7 @@ static void PF_setmodel(edict_t *ent, char *name) {
 		if (idx > 0 && idx < num_inline_models) {
 			VectorCopy(inline_models[idx].mins, ent->mins);
 			VectorCopy(inline_models[idx].maxs, ent->maxs);
+			PF_linkentity(ent);
 		}
 	}
 }
@@ -163,6 +166,8 @@ static void PF_linkentity(edict_t *ent) {
 	int n = EDICT_NUM(ent);
 	if (n < 0 || n >= MAX_EDICTS) return;
 	if (ent == EDICT(0)) return;
+
+	VectorSubtract(ent->maxs, ent->mins, ent->size);
 
 	if (ent->solid == SOLID_BSP && (ent->s.angles[0] || ent->s.angles[1] || ent->s.angles[2])) {
 		float max = 0;
@@ -657,7 +662,7 @@ int main(int argc, char **argv) {
 	const char *entstr = ws_entity_string();
 	char *filtered_ents = NULL;
 	if (nomonsters) {
-		size_t cap = strlen(entstr) + 1;
+		size_t cap = strlen(entstr) * 2 + 2;
 		filtered_ents = (char *)malloc(cap);
 		char *dst = filtered_ents;
 		const char *p = entstr;

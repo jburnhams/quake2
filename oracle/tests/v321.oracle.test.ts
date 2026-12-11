@@ -130,8 +130,10 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
             p.velocity.y - cf!.player.velocity[1],
             p.velocity.z - cf!.player.velocity[2],
           );
-          if (dPos > maxPosDiff) maxPosDiff = dPos;
-          if (dVel > maxVelDiff) maxVelDiff = dVel;
+          expect(Number.isFinite(dPos), `non-finite pos diff at frame ${fi}`).toBe(true);
+          expect(Number.isFinite(dVel), `non-finite vel diff at frame ${fi}`).toBe(true);
+          maxPosDiff = Math.max(maxPosDiff, dPos);
+          maxVelDiff = Math.max(maxVelDiff, dVel);
           if ((p.client?.pm_flags ?? 0) !== cf!.player.pm_flags) pmFlagMismatches++;
           if ((p.client?.pm_time ?? 0) !== cf!.player.pm_time) pmTimeMismatches++;
           if (p.waterlevel !== cf!.player.waterlevel) waterlevelMismatches++;
