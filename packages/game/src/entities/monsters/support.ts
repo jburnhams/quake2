@@ -6,7 +6,7 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, closestPointToBox, normalizeVec3, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -17,7 +17,7 @@ import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
-import { fAngleVectors } from '../../fvec.js';
+import { distanceBetweenBoxes, fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
 
 /** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
 const EV_OTHER_FOOTSTEP = 8;
@@ -493,13 +493,10 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
     if (hitEnt.svflags & ServerFlags.Monster || hitEnt.client) hitEnt = enemy;
   }
 
+  // vec3_t is floats: point = origin + forward * range; point += right * aim[1]; point += up * aim[2]
   const { forward, right, up } = fAngleVectors(self.angles);
-  point = {
-    x: self.origin.x + forward.x * range + right.x * aim.y + up.x * aim.z,
-    y: self.origin.y + forward.y * range + right.y * aim.y + up.y * aim.z,
-    z: self.origin.z + forward.z * range + right.z * aim.y + up.z * aim.z,
-  };
-  const dir = { x: point.x - enemy.origin.x, y: point.y - enemy.origin.y, z: point.z - enemy.origin.z };
+  point = fadd(fadd(fadd(self.origin, fscale(forward, range)), fscale(right, aim.y)), fscale(up, aim.z));
+  const dir = fsub(point, enemy.origin);
 
   // do the damage
   T_Damage(
@@ -510,21 +507,9 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
   if (!(hitEnt.svflags & ServerFlags.Monster) && !hitEnt.client) return false;
 
   // do our special form of knockback here
-  const v = normalizeVec3({
-    x: (enemy.absmin.x + enemy.absmax.x) * 0.5 - point.x,
-    y: (enemy.absmin.y + enemy.absmax.y) * 0.5 - point.y,
-    z: (enemy.absmin.z + enemy.absmax.z) * 0.5 - point.z,
-  });
-  enemy.velocity = { x: enemy.velocity.x + v.x * kick, y: enemy.velocity.y + v.y * kick, z: enemy.velocity.z + v.z * kick };
+  const v = fnormalized(fsub(fscale(fadd(enemy.absmin, enemy.absmax), 0.5), point));
+  enemy.velocity = fadd(enemy.velocity, fscale(v, kick));
   if (enemy.velocity.z > 0) enemy.groundentity = null;
   return true;
 }
 
-function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
-  let d = 0;
-  for (const k of ['x', 'y', 'z'] as const) {
-    if (amax[k] < bmin[k]) d += (bmin[k] - amax[k]) ** 2;
-    else if (amin[k] > bmax[k]) d += (amin[k] - bmax[k]) ** 2;
-  }
-  return Math.sqrt(d);
-}

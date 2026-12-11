@@ -248,7 +248,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     bolt.origin = { ...start };
     bolt.old_origin = { ...start };
     bolt.angles = fvectoangles(dir);
-    bolt.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
+    bolt.velocity = fscale(dir, speed);
     bolt.movetype = MoveType.FlyMissile;
     bolt.clipmask = MASK_PROJECTILE;
     bolt.flags |= EntityFlags.Dodge;

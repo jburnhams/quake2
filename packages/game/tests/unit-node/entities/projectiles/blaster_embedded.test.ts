@@ -18,3 +18,16 @@ describe('fire_blaster from inside a solid', () => {
     expect(context.entities.free).toHaveBeenCalledWith(bolt);
   });
 });
+
+describe('fire_blaster velocity', () => {
+  it('is dir * speed in floats, as the C game keeps it (a vec3_t)', () => {
+    const context = createTestContext();
+    const shooter = createEntity();
+    const dir = { x: Math.fround(-0.9997988939285278), y: Math.fround(-0.01418233010917902), z: Math.fround(0.01418233010917902) };
+    const bolt = createBlasterBolt(context.entities, shooter, { x: 0, y: 0, z: 0 }, dir, 15, 1500, DamageMod.BLASTER);
+    // the double product -1499.6983408927917 is not a float
+    expect(bolt.velocity.x).toBe(Math.fround(dir.x * 1500));
+    expect(bolt.velocity.y).toBe(Math.fround(dir.y * 1500));
+    expect(bolt.velocity.z).toBe(Math.fround(dir.z * 1500));
+  });
+});

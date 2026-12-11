@@ -6,7 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
-import { fAngleVectors, flength } from '../fvec.js';
+import { distanceBetweenBoxes, fAngleVectors, flength } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
   CONTENTS_MONSTER,
@@ -76,16 +76,6 @@ const copy = (a: Vec3): Vec3 => ({ x: a.x, y: a.y, z: a.z });
 
 function boxesIntersect(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): boolean {
   return amin.x <= bmax.x && amax.x >= bmin.x && amin.y <= bmax.y && amax.y >= bmin.y && amin.z <= bmax.z && amax.z >= bmin.z;
-}
-
-/** distance_between_boxes */
-function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
-  let d = 0;
-  for (const k of ['x', 'y', 'z'] as const) {
-    if (amax[k] < bmin[k]) d += (bmin[k] - amax[k]) ** 2;
-    else if (amin[k] > bmax[k]) d += (amin[k] - bmax[k]) ** 2;
-  }
-  return Math.sqrt(d);
 }
 
 /** random_time(min, max), in seconds: a whole number of milliseconds, as gtime_t is. */
