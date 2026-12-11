@@ -17,7 +17,7 @@ import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
-import { fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
+import { distanceBetweenBoxes, fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
 
 /** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
 const EV_OTHER_FOOTSTEP = 8;
@@ -513,17 +513,3 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
   return true;
 }
 
-/** distance_between_boxes (q_vec3.h): the squares and the sum are floats. */
-function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3): number {
-  let d = 0;
-  for (const k of ['x', 'y', 'z'] as const) {
-    if (amax[k] < bmin[k]) {
-      const e = Math.fround(amax[k] - bmin[k]);
-      d = Math.fround(d + Math.fround(e * e));
-    } else if (amin[k] > bmax[k]) {
-      const e = Math.fround(amin[k] - bmax[k]);
-      d = Math.fround(d + Math.fround(e * e));
-    }
-  }
-  return Math.fround(Math.sqrt(d));
-}
