@@ -706,7 +706,14 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
           const clipped = clipVelocity(velocity, groundPlaneNormal, 1.01);
           impactDelta = F(startVelocity[2] - clipped[2]);
           pmFlags |= PmFlag.OnGround;
-          if (tune.n64Physics || pmFlags & PmFlag.Ducked) {
+          if (tune.classic321) {
+            // Classic v3.21 (qcommon/pmove.c:718-726): landing pause on hard falls (vz < -200),
+            // stored in ms equivalent of v3.21's 8ms pm_time ticks (25*8=200ms, 18*8=144ms).
+            if (velocity[2] < -200) {
+              pmFlags |= PmFlag.TimeLand;
+              pmTime = velocity[2] < -400 ? 200 : 144;
+            }
+          } else if (tune.n64Physics || pmFlags & PmFlag.Ducked) {
             pmFlags |= PmFlag.TimeLand;
             pmTime = 128;
           }
@@ -723,7 +730,8 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   /** PM_CheckJump (p_move.cpp:1064-1103). */
   const checkJump = () => {
     if (pmFlags & PmFlag.TimeLand) return;
-    if (!(cmdButtons & PlayerButton.Jump)) {
+    const wantJump = tune.classic321 ? (state.cmd.upmove ?? 0) >= 10 : !!(cmdButtons & PlayerButton.Jump);
+    if (!wantJump) {
       pmFlags &= ~PmFlag.JumpHeld;
       return;
     }
@@ -877,9 +885,11 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
         changed = true;
       }
     } else if (
-      cmdButtons & PlayerButton.Crouch &&
-      (onGround || (waterlevel <= WATER_FEET && !aboveWater())) &&
-      !(pmFlags & PmFlag.OnLadder) &&
+      (tune.classic321
+        ? (state.cmd.upmove ?? 0) < 0 && !!(pmFlags & PmFlag.OnGround)
+        : !!(cmdButtons & PlayerButton.Crouch) &&
+          (onGround || (waterlevel <= WATER_FEET && !aboveWater())) &&
+          !(pmFlags & PmFlag.OnLadder)) &&
       !tune.n64Physics
     ) {
       if (!(pmFlags & PmFlag.Ducked)) {
@@ -920,6 +930,34 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
   /** PM_SnapPosition: write pml back to pm->s, unsticking if needed. */
   const snapPosition = () => {
+    if (tune.classic321) {
+      // Classic Quake II v3.21 PM_SnapPosition (qcommon/pmove.c:1081-1121):
+      // snaps velocity and origin to 1/8th-unit fixed-point (`short` * 0.125),
+      // which produces classic 125 Hz jump-height & strafe truncation physics.
+      const jitterbits = [0, 4, 1, 2, 3, 5, 6, 7];
+      sVelocity = [
+        F(Math.trunc(F(velocity[0] * 8)) * 0.125),
+        F(Math.trunc(F(velocity[1] * 8)) * 0.125),
+        F(Math.trunc(F(velocity[2] * 8)) * 0.125),
+      ];
+      const base: [number, number, number] = [0, 0, 0];
+      const sign: [number, number, number] = [0, 0, 0];
+      for (let i = 0; i < 3; i++) {
+        sign[i] = origin[i] >= 0 ? 1 : -1;
+        base[i] = Math.trunc(F(origin[i] * 8));
+        if (F(base[i] * 0.125) === origin[i]) sign[i] = 0;
+      }
+      for (let j = 0; j < 8; j++) {
+        const bits = jitterbits[j]!;
+        for (let i = 0; i < 3; i++) {
+          const snapped = base[i]! + (bits & (1 << i) ? sign[i]! : 0);
+          sOrigin[i] = F(snapped * 0.125);
+        }
+        if (goodPosition()) return;
+      }
+      set(sOrigin, previousOrigin);
+      return;
+    }
     sVelocity = [velocity[0], velocity[1], velocity[2]];
     set(sOrigin, origin);
     if (goodPosition()) return;
@@ -1006,10 +1044,18 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
 
   if (pmType === PmType.Freeze) return result(); // no movement at all
 
-  setDimensions();
-  categorizePosition();
-  if (state.snapInitial) initialSnapPosition();
-  if (checkDuck()) categorizePosition();
+  if (tune.classic321) {
+    // Classic v3.21 (qcommon/pmove.c:1273-1282): PM_CheckDuck runs BEFORE PM_CatagorizePosition.
+    setDimensions();
+    checkDuck();
+    categorizePosition();
+    if (state.snapInitial) initialSnapPosition();
+  } else {
+    setDimensions();
+    categorizePosition();
+    if (state.snapInitial) initialSnapPosition();
+    if (checkDuck()) categorizePosition();
+  }
   if (pmType === PmType.Dead) deadMove();
   checkSpecialMovement();
 

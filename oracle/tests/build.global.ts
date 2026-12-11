@@ -26,6 +26,16 @@ export default function setup() {
       console.warn(`q2rgame not built (needs libfmt-dev and libjsoncpp-dev); the rerelease lockstep skips:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
     }
   }
+  // q2game321 is id's original Quake II v3.21 game + qcommon/pmove.c hosted by oracle/v321/host321.c.
+  if (!process.env.Q2GAME321_BIN) {
+    try {
+      execFileSync('sh', [join(dir, 'v321', 'build.sh')], { stdio: 'pipe' });
+      process.env.Q2GAME321_BIN = join(dir, 'build', 'q2game321');
+    } catch (e) {
+      if (process.env.CI) throw e;
+      console.warn(`q2game321 not built; the v3.21 game lockstep skips:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
+    }
+  }
   // q2demo is id's whole client and ref_gl, which needs OSMesa. Without it the demo lockstep
   // test skips locally; CI installs libosmesa6-dev, so there a failed build fails the run.
   if (!process.env.Q2DEMO_BIN && !process.env.Q2DEMO_OUT) {
