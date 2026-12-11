@@ -47,7 +47,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, flength, fscale, fsub } from '../../fvec.js';
 
 /** m_infantry.h: the frames this file names. */
 const FRAME = {
@@ -343,10 +343,12 @@ function infantry_die(self: Entity, inflictor: Entity | null, _attacker: Entity 
     if (head && inflictor) {
       head.angles = { ...self.angles };
       head.origin = { x: self.origin.x, y: self.origin.y, z: self.origin.z + 32 };
-      const d = { x: self.origin.x - inflictor.origin.x, y: self.origin.y - inflictor.origin.y, z: self.origin.z - inflictor.origin.z };
-      const len = Math.hypot(d.x, d.y, d.z);
-      head.velocity = { x: (d.x / len) * 100, y: (d.y / len) * 100, z: 200 };
-      head.avelocity = { x: head.avelocity.x * 0.15, y: head.avelocity.y * 0.15, z: head.avelocity.z * 0.15 };
+      // vec3_t is floats: headDir / headDir.length() * 100.0f, avelocity *= 0.15f
+      const d = fsub(self.origin, inflictor.origin);
+      const len = flength(d);
+      const f = Math.fround;
+      head.velocity = { x: f(f(d.x / len) * 100), y: f(f(d.y / len) * 100), z: 200 };
+      head.avelocity = fscale(head.avelocity, f(0.15));
       head.skin = 0;
       sys.linkentity(head);
     }

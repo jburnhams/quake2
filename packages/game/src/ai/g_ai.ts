@@ -6,7 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
-import { distanceBetweenBoxes, fAngleVectors, flength } from '../fvec.js';
+import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
   CONTENTS_MONSTER,
@@ -113,7 +113,7 @@ function recordSighting(self: Entity, sys: EntitySystem): void {
   self.monsterinfo.last_sighting = copy(enemy.origin);
   self.monsterinfo.saved_goal = copy(enemy.origin);
   self.monsterinfo.trail_time = sys.timeSeconds;
-  self.monsterinfo.blind_fire_target = add(enemy.origin, scale(enemy.velocity, -0.1));
+  self.monsterinfo.blind_fire_target = fadd(enemy.origin, fscale(enemy.velocity, Math.fround(-0.1)));
   self.monsterinfo.blind_fire_delay = 0;
 }
 
@@ -263,7 +263,7 @@ export function ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
   if (!self.enemy || !self.enemy.inUse) return;
 
   if (visible(self, self.enemy, sys)) {
-    mi.blind_fire_target = add(self.enemy.origin, scale(self.enemy.velocity, -0.1));
+    mi.blind_fire_target = fadd(self.enemy.origin, fscale(self.enemy.velocity, Math.fround(-0.1)));
   }
 
   if (!(mi.aiflags & AIFlags.ManualSteering)) {
@@ -380,7 +380,7 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   mi.last_sighting = copy(enemy.origin);
   mi.saved_goal = copy(enemy.origin);
   mi.trail_time = now;
-  mi.blind_fire_target = add(mi.last_sighting, scale(enemy.velocity, -0.1));
+  mi.blind_fire_target = fadd(mi.last_sighting, fscale(enemy.velocity, Math.fround(-0.1)));
   mi.blind_fire_delay = 0;
   // [Paril-KEX] for alternate fly, pick a new position immediately
   mi.fly_position_time = 0;
