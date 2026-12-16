@@ -25,7 +25,7 @@ const CASES = Number(process.env.FUZZ321_CASES ?? 3);
 const SEED = Number(process.env.FUZZ321_SEED ?? 15000);
 const TICKS = Number(process.env.FUZZ321_TICKS ?? 800);
 const MAPS = (process.env.FUZZ321_MAPS ?? 'demo1,rand').split(',');
-const OUT = join(BUILD_DIR, 'fuzz321');
+const OUT = process.env.FUZZ321_OUT ?? join(BUILD_DIR, 'fuzz321');
 
 interface CFrame {
   frame: number;
