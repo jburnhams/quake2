@@ -28,7 +28,7 @@ import { monsterFlashOffset } from '../../packages/client/src/cl/tables';
 import { virtualDevice } from '../../packages/client/src/cl/snd';
 import { writeServerCommand } from '../../packages/server/src/protocol/write';
 import { PlayScene, type SceneFrame } from '../../apps/explorer/src/play/scene';
-import type { LocalEffectEvent } from '../../packages/server/src/localHost';
+import type { LocalEffectEvent, LocalEntityEvent } from '../../packages/server/src/localHost';
 import { FramePvs } from '../../apps/explorer/src/play/pvs';
 import type { EffectAudio } from '../../apps/explorer/src/play/audio';
 import type { Difference } from './compare';
@@ -164,7 +164,8 @@ export class SceneCheck {
             const taken = held[list];
             held[list] = [];
             // as the wire leaves out a flash on an entity not in the frame
-            return list === 'effects' ? (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity)) : taken;
+            if (list === 'effects') return (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity));
+            return lastEventOfEach(taken as LocalEntityEvent[]);
           };
         }
         const value = Reflect.get(target, key, target);
@@ -181,7 +182,8 @@ export class SceneCheck {
             const list = key === 'takeEffects' ? 'effects' : 'events';
             const taken = tap[list];
             tap[list] = [];
-            return list === 'effects' ? (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity)) : taken;
+            if (list === 'effects') return (taken as LocalEffectEvent[]).filter((e) => e.kind === 'tempEntity' || this.sent.has(e.entity));
+            return lastEventOfEach(taken as LocalEntityEvent[]);
           };
         }
         if (key === 'takeSounds') return () => [];
@@ -708,16 +710,20 @@ export class SceneCheck {
     const early = this.client.time <= 1000;
     const missing = (idCount === 0) !== (n === 0) && Math.max(idCount, n) >= 8;
     if (!early && (missing || Math.abs(idCount - n) > Math.max(16, 0.4 * Math.max(idCount, n)))) add('scene.particles.count', `${idCount} particles alive in id's client, ${n} in /play's`);
-    // (the colour only once there are enough to average: each client draws its own rand() & 7 shade)
-    else if (idCount >= 16 && n >= 16) {
-      const meanOf = (ps: readonly { color: number }[]) => {
-        const sum = [0, 0, 0];
-        for (const p of ps) paletteRgb(Math.trunc(p.color)).forEach((x, k) => (sum[k] += x));
-        return sum.map((x) => x / ps.length);
+    // (the colour only once there are enough to compare: each client draws its own rand() & 7 shade, and
+    // its own lifetimes, so a mix of two bursts weighs differently on each side; the palette's rows of
+    // eight are what is compared, a row one side has eight or more of and the other none, as the count check above takes a burst for missing)
+    else if (!early && idCount >= 16 && n >= 16) {
+      const rows = (ps: readonly { color: number }[]) => {
+        const count = new Map<number, number>();
+        for (const p of ps) count.set(Math.trunc(p.color) >> 3, (count.get(Math.trunc(p.color) >> 3) ?? 0) + 1);
+        return count;
       };
-      const a = meanOf(idParticles);
-      const b = meanOf(playParticles);
-      if (dist(a, b) > 0.2) add('scene.particles.colour', `particle colour: id ${hex(a)}, /play ${hex(b)}`);
+      const a = rows(idParticles);
+      const b = rows(playParticles);
+      const hexOf = (row: number) => hex(paletteRgb(row * 8 + 4));
+      for (const [row, c] of a) if (c >= 8 && !b.has(row)) add('scene.particles.colour', `particle colour: id has ${c} particles of palette row ${row} (${hexOf(row)}), /play none`);
+      for (const [row, c] of b) if (c >= 8 && !a.has(row)) add('scene.particles.colour', `particle colour: /play has ${c} particles of palette row ${row} (${hexOf(row)}), id none`);
     }
 
     // sounds started since the last frame, matched by name (not on the first frame: a 3.x client
@@ -749,6 +755,17 @@ export class SceneCheck {
     }
     for (const p of unused) add(`scene.sound.extra.${p.name}`, `/play starts ${p.name}; id's client does not`);
   }
+}
+
+/**
+ * An entity state carries one event, and the four game frames a server frame covers send the last of
+ * them (a landing's footstep, then the next frame's monster footstep): the wire this harness builds
+ * has no room for the earlier ones, so id's client never sees them.
+ */
+function lastEventOfEach(events: LocalEntityEvent[]): LocalEntityEvent[] {
+  const last = new Map<number, number>();
+  events.forEach((e, i) => last.set(e.entity, i));
+  return events.filter((e, i) => last.get(e.entity) === i);
 }
 
 /** The same sound, or one of a set each client picks from with its own rand(): a footstep, a spark. */
