@@ -98,6 +98,8 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
     )
       continue;
     if (!sys.isLinked(check)) continue;
+    // 3.21 SV_LinkEdict returns early for SOLID_NOT, so area.prev stays NULL and SV_Push skips it
+    if (sys.ruleset === 'v321' && check.solid === Solid.Not) continue;
 
     // Anything standing on the pusher moves with it; anything else only if it's in the way.
     if (check.groundentity !== pusher) {

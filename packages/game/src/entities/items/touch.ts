@@ -246,6 +246,14 @@ export function G_CheckAutoSwitch(ent: Entity, item: ItemDef, isNew: boolean, sy
   const client = ent.client!;
   const weapon = weaponOfItem(item.id);
   if (weapon === undefined) return;
+  if (sys.ruleset === 'v321') {
+    // 3.21 Pickup_Weapon / Pickup_Ammo: switch only to a weapon (or grenades) the player had none of, in single
+    // player always and in deathmatch from the blaster; no ammo check, and no smart-switch from the blaster.
+    if (client.inventory.currentWeapon === weapon || !isNew) return;
+    if (sys.deathmatch && client.inventory.currentWeapon !== weaponOfItem(ItemId.IT_WEAPON_BLASTER)) return;
+    client.newWeapon = weapon;
+    return;
+  }
   // already using or switching to
   if (client.inventory.currentWeapon === weapon || client.newWeapon === weapon) return;
   // need ammo
