@@ -33,7 +33,6 @@ import { AIFlags, AttackState, RANGE_NEAR } from './constants.js';
 import { range_to, visible } from './g_ai.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
 import { SV_flystep } from './movement.js';
-import { M_CheckBottom321, SV_movestep321 } from './m_move321.js';
 import { G_TouchProjectiles } from '../physics/toss.js';
 import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub } from '../fvec.js';
 
@@ -255,7 +254,6 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
   if (sys.ruleset === 'v321') return SV_movestep321(ent, move, relink, sys);
   // Flying monsters don't step up.
   if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) return SV_flystep(ent, move, relink, sys);
-  if (sys.ruleset === 'v321') return SV_movestep321(ent, move, relink, sys);
 
   const oldorg = { ...ent.origin };
 
