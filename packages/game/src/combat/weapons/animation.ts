@@ -205,6 +205,7 @@ export function Weapon_Generic(
     sys: EntitySystem
 ) {
     if (!ent.client) return;
+    if (sys.ruleset === 'v321') return Weapon_Generic321(ent, FRAME_ACTIVATE_LAST, FRAME_FIRE_LAST, FRAME_IDLE_LAST, FRAME_DEACTIVATE_LAST, pause_frames, fire_frames, fire, sys);
     const client = ent.client;
     const now = sys.timeSeconds;
     const FRAME_FIRE_FIRST = FRAME_ACTIVATE_LAST + 1;
@@ -240,6 +241,95 @@ export function Weapon_Generic(
         client.last_firing_time = now + COOP_DAMAGE_FIRING_TIME;
         client.gun_frame++;
         handleFiring(ent, FRAME_IDLE_FIRST, fireOnFireFrame, now);
+    }
+}
+
+/**
+ * Weapon_Generic as id's 3.21 p_weapon.c has it: one gun frame per server frame (100 ms), no think
+ * times or fire buffering; attack while READY starts the fire frames at once and the weapon fires on
+ * the frames in fire_frames. (The rerelease steps by weapon_think_time instead.)
+ */
+export function Weapon_Generic321(
+    ent: Entity, FRAME_ACTIVATE_LAST: number, FRAME_FIRE_LAST: number, FRAME_IDLE_LAST: number, FRAME_DEACTIVATE_LAST: number,
+    pause_frames: number[] | null, fire_frames: number[] | null, fire: (ent: Entity) => void, sys: EntitySystem,
+    /** 3.21's fire functions step ps.gunframe themselves; the port's single-shot ones (rerelease) do not, so we do it here */
+    firesStepTheFrame = false,
+) {
+    const client = ent.client!;
+    const FRAME_FIRE_FIRST = FRAME_ACTIVATE_LAST + 1;
+    const FRAME_IDLE_FIRST = FRAME_FIRE_LAST + 1;
+    const FRAME_DEACTIVATE_FIRST = FRAME_IDLE_LAST + 1;
+    if (!canAnimate(ent)) return;
+
+    if (client.weaponstate === WeaponStateEnum.WEAPON_DROPPING) {
+        if (client.gun_frame === FRAME_DEACTIVATE_LAST) {
+            ChangeWeapon(ent, undefined, sys);
+            return;
+        }
+        if (FRAME_DEACTIVATE_LAST - client.gun_frame === 4) putAwayAnimation(ent);
+        client.gun_frame++;
+        return;
+    }
+
+    if (client.weaponstate === WeaponStateEnum.WEAPON_ACTIVATING) {
+        if (client.gun_frame === FRAME_ACTIVATE_LAST) {
+            client.weaponstate = WeaponStateEnum.WEAPON_READY;
+            client.gun_frame = FRAME_IDLE_FIRST;
+            return;
+        }
+        client.gun_frame++;
+        return;
+    }
+
+    if (client.newWeapon && client.weaponstate !== WeaponStateEnum.WEAPON_FIRING) {
+        client.weaponstate = WeaponStateEnum.WEAPON_DROPPING;
+        client.gun_frame = FRAME_DEACTIVATE_FIRST;
+        if (FRAME_DEACTIVATE_LAST - FRAME_DEACTIVATE_FIRST < 4) putAwayAnimation(ent);
+        return;
+    }
+
+    if (client.weaponstate === WeaponStateEnum.WEAPON_READY) {
+        if (((client.latched_buttons ?? 0) | client.buttons) & BUTTON_ATTACK) {
+            client.latched_buttons = (client.latched_buttons ?? 0) & ~BUTTON_ATTACK;
+            if (hasAmmoForShot(ent)) {
+                client.gun_frame = FRAME_FIRE_FIRST;
+                client.weaponstate = WeaponStateEnum.WEAPON_FIRING;
+                attackAnimation(ent);
+            } else {
+                if (sys.timeSeconds >= (ent.pain_debounce_time ?? 0)) {
+                    sys.sound(ent, SoundChannel.Voice, 'weapons/noammo.wav', 1, ATTN_NORM, 0);
+                    ent.pain_debounce_time = sys.timeSeconds + 1;
+                }
+                NoAmmoWeaponChange(ent, sys);
+            }
+        } else {
+            if (client.gun_frame === FRAME_IDLE_LAST) {
+                client.gun_frame = FRAME_IDLE_FIRST;
+                return;
+            }
+            if (pause_frames) {
+                for (const frame of pause_frames) {
+                    if (client.gun_frame === frame && sys.rng.irandom(16)) return;
+                }
+            }
+            client.gun_frame++;
+            return;
+        }
+    }
+
+    if (client.weaponstate === WeaponStateEnum.WEAPON_FIRING) {
+        let fired = false;
+        for (const frame of fire_frames ?? []) {
+            if (client.gun_frame === frame) {
+                Weapon_PowerupSound(ent, sys);
+                fire(ent);
+                if (!firesStepTheFrame) client.gun_frame++;
+                fired = true;
+                break;
+            }
+        }
+        if (!fired) client.gun_frame++;
+        if (client.gun_frame === FRAME_IDLE_FIRST + 1) client.weaponstate = WeaponStateEnum.WEAPON_READY;
     }
 }
 

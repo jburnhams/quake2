@@ -48,6 +48,14 @@ export function latchButtons(ent: Entity, buttons: number): void {
 export function fireFromUsercmd(ent: Entity, sys: EntitySystem): void {
   const client = ent.client;
   if (!client || !((client.latched_buttons ?? 0) & FIRE_BUTTONS) || client.pers?.spectator) return;
+  if (sys.ruleset === 'v321') {
+    // 3.21 ClientThink: fire from the final position, once per server frame
+    if (!client.weapon_thunk) {
+      client.weapon_thunk = true;
+      Think_Weapon(ent, sys);
+    }
+    return;
+  }
   if (client.weapon_thunk || client.weaponstate !== WeaponStateEnum.WEAPON_READY) return;
   client.weapon_fire_buffered = true;
   if (Math.round((client.weapon_fire_finished ?? 0) * 1000) <= Math.round(sys.timeSeconds * 1000)) {
