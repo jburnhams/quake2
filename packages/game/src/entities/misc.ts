@@ -191,6 +191,19 @@ function spawn_gib(entity: Entity, model: string, context: { entities: EntitySys
     entity.deadflag = DeadFlag.Dead;
 
     const rng = context.entities.rng;
+    if (context.entities.ruleset === 'v321') {
+        // 3.21 SP_misc_gib_*: random()*200 on each axis (three rand() draws, which frandomMax would take from the
+        // rerelease generator instead), SVF_MONSTER, freed after 30 s
+        entity.svflags |= ServerFlags.Monster;
+        const x = Math.fround(rng.frandom() * 200);
+        const y = Math.fround(rng.frandom() * 200);
+        const z = Math.fround(rng.frandom() * 200);
+        entity.avelocity = { x, y, z };
+        entity.think = (self) => context.entities.free(self);
+        context.entities.scheduleThink(entity, context.entities.timeSeconds + 30);
+        context.entities.linkentity(entity);
+        return;
+    }
     const x = rng.frandomMax(200);
     const y = rng.frandomMax(200);
     const z = rng.frandomMax(200);
