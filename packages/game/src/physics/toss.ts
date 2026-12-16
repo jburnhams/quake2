@@ -75,8 +75,94 @@ export function SV_PushEntity(ent: Entity, push: Vec3, sys: EntitySystem): GameT
   }
 }
 
+/** 3.21 ClipVelocity (g_phys.c): backoff = dot * overbounce, each component pulled off the plane, small ones zeroed. */
+export function classicClipVelocity(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
+  const backoff = f(f(f(f(v.x * normal.x) + f(v.y * normal.y)) + f(v.z * normal.z)) * overbounce);
+  const out = (i: 'x' | 'y' | 'z') => {
+    const o = f(v[i] - f(normal[i] * backoff));
+    return o > -0.1 && o < 0.1 ? 0 : o;
+  };
+  return { x: out('x'), y: out('y'), z: out('z') };
+}
+
+/** SV_PushEntity (3.21 g_phys.c): the trace's endpos exactly (the rerelease pushes 0.5 off the plane). */
+function classicPushEntity(ent: Entity, push: Vec3, sys: EntitySystem): GameTraceResult {
+  for (;;) {
+    const start = { ...ent.origin };
+    const end = fadd(start, push);
+    const trace = sys.trace(start, ent.mins, ent.maxs, end, ent, getClipMask(ent));
+    ent.origin = { ...trace.endpos };
+    sys.linkentity(ent);
+    if (trace.fraction !== 1) {
+      G_Impact(ent, trace, sys);
+      const hit = trace.ent as Entity | null;
+      if (hit && !hit.inUse && ent.inUse) {
+        ent.origin = start;
+        sys.linkentity(ent);
+        continue;
+      }
+    }
+    if (ent.inUse) sys.touchTriggers(ent);
+    return trace;
+  }
+}
+
+/** SV_Physics_Toss (3.21 g_phys.c): toss, bounce and fly; one move a frame, stopped by anything but a bounce. */
+function SV_Physics_Toss321(ent: Entity, sys: EntitySystem, levelGravity: number): void {
+  if (ent.flags & EntityFlags.TeamSlave) return;
+  if (ent.velocity.z > 0) ent.groundentity = null;
+  if (ent.groundentity && !ent.groundentity.inUse) ent.groundentity = null;
+  if (ent.groundentity) return;
+
+  const oldOrigin = { ...ent.origin };
+  // SV_CheckVelocity: each component clamped to sv_maxvelocity
+  const clamp = (x: number) => (Number.isNaN(x) ? 0 : x > 2000 ? 2000 : x < -2000 ? -2000 : x);
+  ent.velocity = { x: clamp(ent.velocity.x), y: clamp(ent.velocity.y), z: clamp(ent.velocity.z) };
+
+  // SV_AddGravity: velocity[2] -= gravity * sv_gravity * FRAMETIME (the double 0.1)
+  if (ent.movetype !== MoveType.Fly && ent.movetype !== MoveType.FlyMissile) {
+    ent.velocity = { x: ent.velocity.x, y: ent.velocity.y, z: f(ent.velocity.z - f(f(ent.gravity) * f(levelGravity)) * 0.1) };
+  }
+
+  // VectorMA with its float scale for the angles; VectorScale's scale is the double FRAMETIME
+  ent.angles = fadd(ent.angles, fscale(ent.avelocity, f(0.1)));
+  const move = { x: f(ent.velocity.x * 0.1), y: f(ent.velocity.y * 0.1), z: f(ent.velocity.z * 0.1) };
+  const trace = classicPushEntity(ent, move, sys);
+  if (!ent.inUse) return;
+
+  if (trace.fraction < 1) {
+    const backoff = ent.movetype === MoveType.Bounce ? f(1.5) : 1;
+    const normal = trace.plane?.normal ?? { x: 0, y: 0, z: 0 };
+    ent.velocity = classicClipVelocity(ent.velocity, normal, backoff);
+    // stop if on ground
+    if (normal.z > 0.7) {
+      if (ent.velocity.z < 60 || ent.movetype !== MoveType.Bounce) {
+        const hit = (trace.ent as Entity | null) ?? sys.world;
+        ent.groundentity = hit;
+        ent.groundentity_linkcount = hit.linkcount;
+        ent.velocity = { x: 0, y: 0, z: 0 };
+        ent.avelocity = { x: 0, y: 0, z: 0 };
+      }
+    }
+  }
+
+  // check for water transition
+  const wasInWater = (ent.watertype & MASK_WATER) !== 0;
+  ent.watertype = sys.pointcontents(ent.origin);
+  const isInWater = (ent.watertype & MASK_WATER) !== 0;
+  ent.waterlevel = isInWater ? WATER_FEET : WATER_NONE;
+  if (!wasInWater && isInWater) sys.positionedSound(oldOrigin, sys.world, 0, 'misc/h2ohit1.wav', 1, 1, 0);
+  else if (wasInWater && !isInWater) sys.positionedSound(ent.origin, sys.world, 0, 'misc/h2ohit1.wav', 1, 1, 0);
+
+  for (let slave = ent.teamchain; slave; slave = slave.teamchain) {
+    slave.origin = { ...ent.origin };
+    sys.linkentity(slave);
+  }
+}
+
 /** SV_Physics_Toss, after its SV_RunThink (the entity system runs the think). */
 export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: number): void {
+  if (sys.ruleset === 'v321') return SV_Physics_Toss321(ent, sys, levelGravity);
   // A team slave is moved by its captain.
   if (ent.flags & EntityFlags.TeamSlave) return;
 

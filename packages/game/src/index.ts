@@ -11,6 +11,7 @@ export { type GameFrameContext };
 import { LevelClock, type LevelFrameState } from './level.js';
 import { createSaveFile, applySaveFile, GameSaveFile } from './save/index.js';
 import { RandomGenerator } from '@quake2ts/shared';
+import { Glibc321Random } from './random321.js';
 export * from './entities/index.js';
 export * from './entities/templates.js';
 export * from './plugins/index.js';
@@ -248,7 +249,8 @@ export function createGame(
   const xatrix = options.xatrix ?? false;
   const levelClock = new LevelClock();
   const frameLoop = new GameFrameLoop();
-  const rng = options.random ?? new RandomGenerator(); // Main game RNG
+  // Main game RNG; the 3.21 ruleset draws from the C library's rand(), as id's game does
+  const rng = options.random ?? (options.ruleset === 'v321' ? new Glibc321Random() : new RandomGenerator());
 
   // Default trace function if not provided
   const trace = imports.trace || (() => ({

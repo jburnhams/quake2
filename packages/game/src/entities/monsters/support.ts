@@ -513,3 +513,31 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
   return true;
 }
 
+
+
+/**
+ * ThrowDebris (3.21 g_misc.c): a chunk of debris tossed from `origin` along the thrower's velocity plus a
+ * random push scaled by `speed`. Seven draws from the game's generator (the push's three crandoms, the
+ * spin's three randoms, the lifetime's one), which is what keeps the generator in step with the C game.
+ */
+export function ThrowDebris321(self: Entity, modelname: string, speed: number, origin: Vec3, sys: EntitySystem): Entity {
+  const f = Math.fround;
+  const chunk = sys.spawn();
+  chunk.origin = { ...origin };
+  chunk.model = modelname;
+  chunk.modelindex = sys.modelIndex(modelname);
+  const v = { x: f(100 * sys.rng.crandom()), y: f(100 * sys.rng.crandom()), z: f(100 + 100 * sys.rng.crandom()) };
+  chunk.velocity = { x: f(self.velocity.x + f(f(speed) * v.x)), y: f(self.velocity.y + f(f(speed) * v.y)), z: f(self.velocity.z + f(f(speed) * v.z)) };
+  chunk.movetype = MoveType.Bounce;
+  chunk.solid = Solid.Not;
+  chunk.avelocity = { x: f(sys.rng.frandom() * 600), y: f(sys.rng.frandom() * 600), z: f(sys.rng.frandom() * 600) };
+  chunk.think = (g) => sys.free(g);
+  chunk.nextthink = Math.round((sys.timeSeconds + (5 + sys.rng.frandom() * 5)) * 1000) / 1000;
+  chunk.frame = 0;
+  chunk.flags = 0;
+  chunk.classname = 'debris';
+  chunk.takedamage = true;
+  chunk.die = (g) => sys.free(g);
+  sys.linkentity(chunk);
+  return chunk;
+}

@@ -5,6 +5,7 @@
  * movement is done in discrete steps by the AI (M_MoveStep), and this only applies friction,
  * keeps them on the ground and runs their think.
  */
+import { SV_Physics_Step321 } from './step321.js';
 import { type Vec3 } from '@quake2ts/shared';
 import type { GameTraceResult } from '../imports.js';
 import { Entity, EntityFlags, ServerFlags } from '../entities/entity.js';
@@ -188,6 +189,7 @@ function damped(speed: number, frametime: number, friction: number): number {
 
 /** SV_Physics_Step */
 export function physicsStep(ent: Entity, sys: EntitySystem, levelGravity: number): void {
+  if (sys.ruleset === 'v321') return SV_Physics_Step321(ent, sys, levelGravity);
   const frametime = sys.frameTimeSeconds;
   const mask = getClipMask(ent);
 

@@ -16,7 +16,8 @@ import { EntityEffects, EntityFlags } from '../../entities/enums.js';
 import { ServerFlags } from '../../entities/entity.js';
 import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak1, FRAME_crattak3, FRAME_crattak9, FRAME_wave01,
   FRAME_wave08 } from '../../entities/player_anim.js';
-import { createBlasterBolt, fire_grenade, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
+import { fAngleVectors } from '../../fvec.js';
+import { createBlasterBolt, fire_grenade, fire_grenade321, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
 import { fire_bfg } from '../../entities/bfg.js';
 import { fire_tracker } from '../../entities/tracker.js';
 import { fire_flechette } from '../../entities/flechette.js';
@@ -322,6 +323,16 @@ export function weapon_grenadelauncher_fire(ent: Entity, sys: EntitySystem): voi
 
   // Paril: kill sideways angle on grenades; limit upwards angle so you don't fire it behind you
   const v = ent.client!.v_angle ?? ent.angles;
+  if (sys.ruleset === 'v321') {
+    // 3.21 weapon_grenadelauncher_fire: from (8, 8, viewheight - 8) along the view, no pitch clamp, 600 at 2.5 s
+    const shot = projectSource(ent, v, { x: 8, y: 8, z: -8 }, sys);
+    P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
+    fire_grenade321(ent, shot.start, shot.dir, damage, 600, 2.5, radius, sys);
+    muzzleflash(ent, MZ_GRENADE, sys);
+    PlayerNoise(ent, shot.start, PNOISE_WEAPON, sys);
+    G_RemoveAmmo(ent, sys);
+    return;
+  }
   const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 8, y: 0, z: -8 }, sys);
 
   P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -1, y: 0, z: 0 }, sys);
@@ -344,7 +355,8 @@ export function Weapon_GrenadeLauncher(ent: Entity, sys: EntitySystem): void {
 // ROCKET
 
 export function Weapon_RocketLauncher_Fire(ent: Entity, sys: EntitySystem): void {
-  let damage = sys.rng.irandomRange(100, 120);
+  // 3.21: 100 + (int) (random() * 20.0)
+  let damage = sys.ruleset === 'v321' ? 100 + Math.trunc(f(sys.rng.frandom() * 20)) : sys.rng.irandomRange(100, 120);
   let radius_damage = 120;
   const damage_radius = 120;
   if (fireState.is_quad) {
@@ -375,7 +387,7 @@ export function Blaster_Fire(ent: Entity, g_offset: Vec3, damage: number, hyper:
   const offset = { x: f(24 + g_offset.x), y: f(8 + g_offset.y), z: f(-8 + g_offset.z) };
   const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, offset, sys);
 
-  if (hyper) {
+  if (hyper && sys.ruleset !== 'v321') {
     const angles = { x: f(sys.rng.crandom() * f(0.7)), y: f(sys.rng.crandom() * f(0.7)), z: f(sys.rng.crandom() * f(0.7)) };
     P_AddWeaponKick(ent, scaled(vForward(ent), -2), angles, sys);
   } else {
@@ -583,7 +595,8 @@ export function weapon_shotgun_fire(ent: Entity, sys: EntitySystem): void {
   let kick = 8;
 
   // Paril: kill sideways angle on hitscan
-  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 0, y: 0, z: -8 }, sys);
+  // 3.21 fires from (0, 8, viewheight - 8) along the view
+  const { start, dir } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 0, y: sys.ruleset === 'v321' ? 8 : 0, z: -8 }, sys);
 
   P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -2, y: 0, z: 0 }, sys);
 
@@ -614,6 +627,19 @@ export function weapon_supershotgun_fire(ent: Entity, sys: EntitySystem): void {
   }
 
   const view = ent.client!.v_angle ?? ent.angles;
+  if (sys.ruleset === 'v321') {
+    // 3.21: one start, from the view (0, 8, viewheight - 8); the two barrels turn 5 degrees each way
+    const base = projectSource(ent, view, { x: 0, y: 8, z: -8 }, sys);
+    const left = fAngleVectors({ x: view.x, y: f(view.y - 5), z: view.z }).forward;
+    fire_shotgun(ent, base.start, left, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, DamageMod.SSHOTGUN, sys);
+    const rightDir = fAngleVectors({ x: view.x, y: f(view.y + 5), z: view.z }).forward;
+    fire_shotgun(ent, base.start, rightDir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, DamageMod.SSHOTGUN, sys);
+    P_AddWeaponKick(ent, scaled(vForward(ent), -2), { x: -2, y: 0, z: 0 }, sys);
+    muzzleflash(ent, MZ_SSHOTGUN, sys);
+    PlayerNoise(ent, base.start, PNOISE_WEAPON, sys);
+    G_RemoveAmmo(ent, sys);
+    return;
+  }
   // Paril: kill sideways angle on hitscan
   let shot = projectSource(ent, { x: view.x, y: f(view.y - 5), z: view.z }, { x: 0, y: 0, z: -8 }, sys);
   fire_shotgun(ent, shot.start, shot.dir, damage, kick, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, DEFAULT_SSHOTGUN_COUNT / 2, DamageMod.SSHOTGUN, sys);
@@ -636,8 +662,9 @@ export function Weapon_SuperShotgun(ent: Entity, sys: EntitySystem): void {
 
 export function weapon_railgun_fire(ent: Entity, sys: EntitySystem): void {
   // normal damage too extreme for DM
-  let damage = sys.deathmatch ? 100 : 125;
-  let kick = sys.deathmatch ? 200 : 225;
+  const classic = sys.ruleset === 'v321'; // 3.21: 150 / 250 outside deathmatch
+  let damage = sys.deathmatch ? 100 : classic ? 150 : 125;
+  let kick = sys.deathmatch ? 200 : classic ? 250 : 225;
 
   if (fireState.is_quad) {
     damage *= fireState.damage_multiplier;
@@ -916,7 +943,7 @@ export function weapon_bfg_fire(ent: Entity, sys: EntitySystem): void {
 }
 
 export function Weapon_BFG(ent: Entity, sys: EntitySystem): void {
-  Weapon_Generic(ent, 8, 32, 54, 58, [39, 45, 50, 55], [9, 17], (e) => weapon_bfg_fire(e, sys), sys);
+  Weapon_Generic(ent, 8, 32, sys.ruleset === 'v321' ? 55 : 54, 58, [39, 45, 50, 55], [9, 17], (e) => weapon_bfg_fire(e, sys), sys);
 }
 
 
@@ -978,18 +1005,20 @@ function Machinegun_Fire321(ent: Entity, sys: EntitySystem): void {
     damage *= fireState.damage_multiplier;
     kick *= fireState.damage_multiplier;
   }
-  const kickOrigin = { x: f(sys.rng.crandom() * f(0.35)), y: 0, z: 0 };
+  // 3.21 draws the y and z kicks first (origin, then angle, for each), then the x origin kick
+  const kickOrigin = { x: 0, y: 0, z: 0 };
   const kickAngles = { x: f((client.machinegun_shots ?? 0) * -1.5), y: 0, z: 0 };
   for (const axis of ['y', 'z'] as const) {
-    kickOrigin[axis] = f(sys.rng.crandom() * f(0.35));
-    kickAngles[axis] = f(sys.rng.crandom() * f(0.7));
+    kickOrigin[axis] = f(sys.rng.crandom() * 0.35);
+    kickAngles[axis] = f(sys.rng.crandom() * 0.7);
   }
+  kickOrigin.x = f(sys.rng.crandom() * 0.35);
   // raise the gun as it is firing
   if (!sys.deathmatch) client.machinegun_shots = Math.min((client.machinegun_shots ?? 0) + 1, 9);
   P_AddWeaponKick(ent, kickOrigin, kickAngles, sys);
   const v = client.v_angle ?? ent.angles;
   const angles = { x: f(v.x + kickAngles.x), y: f(v.y + kickAngles.y), z: f(v.z + kickAngles.z) };
-  const { start, dir } = projectSource(ent, angles, { x: 0, y: 0, z: -8 }, sys);
+  const { start, dir } = projectSource(ent, angles, { x: 0, y: 8, z: -8 }, sys);
   fire_bullet(ent, start, dir, damage, kick, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, DamageMod.MACHINEGUN, sys);
   muzzleflash(ent, MZ_MACHINEGUN, sys);
   PlayerNoise(ent, start, PNOISE_WEAPON, sys);
