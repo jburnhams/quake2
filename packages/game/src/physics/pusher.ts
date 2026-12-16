@@ -64,6 +64,15 @@ const isZero = (a: Vec3) => !a.x && !a.y && !a.z;
  * is returned.
  */
 function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: EntitySystem): Entity | null {
+  if (sys.ruleset === 'v321') {
+    // 3.21 SV_Push: clamp the move to 1/8 units, so the position is accurate for client prediction.
+    const clamp = (v: number) => {
+      let temp = Math.fround(v * 8);
+      temp = temp > 0 ? Math.fround(temp + 0.5) : Math.fround(temp - 0.5);
+      return 0.125 * Math.trunc(temp);
+    };
+    move = { x: clamp(move.x), y: clamp(move.y), z: clamp(move.z) };
+  }
   const mins = add(pusher.absmin, move);
   const maxs = add(pusher.absmax, move);
 
@@ -129,7 +138,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
       let blocked = testEntityPosition(check, sys);
 
       // [Paril-KEX] a dead player's head may block, or lifts and doors would stick.
-      if (blocked && check.client && !check.takedamage) {
+      if (sys.ruleset !== 'v321' && blocked && check.client && !check.takedamage) {
         check.origin = oldPosition;
         blocked = false;
       }
@@ -187,6 +196,13 @@ export function physicsPusher(ent: Entity, sys: EntitySystem): void {
     }
 
     if (blockedPart && obstacle) {
+      if (sys.ruleset === 'v321') {
+        // 3.21: the move failed, bump all nextthink times; no retry.
+        for (let mv: Entity | null = ent; mv; mv = mv.teamchain) if (mv.nextthink > 0) mv.nextthink = Math.round((mv.nextthink + sys.frameTimeSeconds) * 1000) / 1000;
+        if (blockedPart.moveinfo?.blocked) blockedPart.moveinfo.blocked(blockedPart, obstacle);
+        else blockedPart.blocked?.(blockedPart, obstacle, sys);
+        return;
+      }
       // Call the blocked function if there is one; otherwise wait for the obstacle to go.
       // The movers not yet ported to movers.ts (plats, trains, rotating and secret doors)
       // still set entity.blocked rather than moveinfo.blocked.
