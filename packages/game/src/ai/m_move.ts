@@ -58,7 +58,13 @@ const length = flength;
  * vectoyaw, as the rerelease computes it: the angle is the double atan2 times the float 180/PIf,
  * stored as a float (so straight back is 179.999985, not 180), and a vector with no x is 0, 90 or 270.
  */
-export function vectoyaw(v: Vec3): number {
+export function vectoyaw(v: Vec3, classic = false): number {
+  if (classic) {
+    // 3.21 g_utils.c: whole degrees ((int) of the double atan2), -90 straight along -y, and no x at all is 0 / 90 / -90
+    if (v.x === 0) return v.y > 0 ? 90 : v.y < 0 ? -90 : 0;
+    const yaw = Math.trunc((Math.atan2(v.y, v.x) * 180) / Math.PI);
+    return yaw < 0 ? yaw + 360 : yaw;
+  }
   // the argument is a vec3_t of floats: callers subtract in doubles, and a difference not rounded to
   // float32 moves the double atan2 by an ulp of the result (fuzz seed 14108: a berserk's yaw)
   const x = Math.fround(v.x);
@@ -567,8 +573,15 @@ export function M_walkmove(ent: Entity, yaw: number, dist: number, sys: EntitySy
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return false;
   // float: yaw * PIf * 2 / 360, then cosf(yaw) * dist
   const f = Math.fround;
-  const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
-  const move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
+  let move: Vec3;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_move.c: yaw*M_PI*2/360 in double, kept as a float; cos() and sin() are double, times dist, stored as float
+    const rad = f(f(yaw) * Math.PI * 2 / 360);
+    move = { x: f(Math.cos(rad) * f(dist)), y: f(Math.sin(rad) * f(dist)), z: 0 };
+  } else {
+    const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
+    move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
+  }
   const retval = SV_movestep(ent, move, true, sys);
   ent.monsterinfo.aiflags &= ~AIFlags.Blocked;
   return retval;

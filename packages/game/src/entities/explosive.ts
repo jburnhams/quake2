@@ -257,7 +257,7 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
     const v = fsub(barrel.origin, other.origin);
     // 20 * ratio * FRAMETIME: a float times the double 0.1 in 3.21 (g_misc.c), then the float parameter
     const dist = classic ? f(f(20 * ratio) * 0.1) : f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025));
-    M_walkmove(barrel, vectoyaw(v), dist, sys);
+    M_walkmove(barrel, vectoyaw(v, classic), dist, sys);
   };
 
   // PGM - change so barrels will think and hence, blow up
