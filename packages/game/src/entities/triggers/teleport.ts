@@ -48,7 +48,7 @@ export function registerTriggerTeleport(registry: SpawnRegistry): void {
       entity.wait = 0.2;
     }
 
-    initTrigger(entity, context.keyValues);
+    initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
 
     if (entity.targetname) {
       entity.use = (self) => {

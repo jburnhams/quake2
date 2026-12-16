@@ -77,7 +77,7 @@ function toggleSolid(self: Entity): void {
 
 export function registerTriggerHurt(registry: SpawnRegistry): void {
   registry.register('trigger_hurt', (entity, context) => {
-    initTrigger(entity, context.keyValues);
+    initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
 
     entity.noise_index = context.entities.soundIndex('world/electro.wav');
     entity.dmg = entity.dmg || 5;

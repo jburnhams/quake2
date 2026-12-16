@@ -20,9 +20,10 @@ export const FRAME_TIME_SECONDS = 1 / 40;
  * angle: one with none fires whichever way the player faces. The angle key itself is not
  * passed here, so an explicit "angle" "0" is treated as no angle.
  */
-export function initTrigger(entity: Entity, keyValues?: Record<string, string>): void {
+export function initTrigger(entity: Entity, keyValues?: Record<string, string>, classic = false): void {
   const a = entity.angles;
-  if (keyValues?.angle !== undefined || keyValues?.angles !== undefined || a.x || a.y || a.z) {
+  // 3.21 InitTrigger tests the angles only, so "angle" "0" leaves the movedir zero
+  if (classic ? a.x || a.y || a.z : keyValues?.angle !== undefined || keyValues?.angles !== undefined || a.x || a.y || a.z) {
     entity.movedir = setMovedir(entity.angles);
     entity.angles = { x: 0, y: 0, z: 0 };
   }
