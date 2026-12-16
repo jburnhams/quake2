@@ -544,6 +544,18 @@ static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player)
 		first_mover = 0;
 		fprintf(out, "{\"model\":\"%s\",\"origin\":[%.2f,%.2f,%.2f]}", m, e->s.origin[0], e->s.origin[1], e->s.origin[2]);
 	}
+	/* the box-solid entities (barrels, items, monsters): what the player collides with besides brushes */
+	fprintf(out, "],\"boxes\":[");
+	int first_box = 1;
+	for (int i = 1; i < ge->num_edicts; i++) {
+		edict_t *e = EDICT(i);
+		if (!e->inuse || e == player || e->solid != SOLID_BBOX) continue;
+		if (!first_box) fputc(',', out);
+		first_box = 0;
+		fprintf(out, "{\"classname\":\"%s\",\"origin\":[%.3f,%.3f,%.3f],\"mins\":[%.1f,%.1f,%.1f],\"maxs\":[%.1f,%.1f,%.1f]}",
+			e->classname ? e->classname : "", e->s.origin[0], e->s.origin[1], e->s.origin[2],
+			e->mins[0], e->mins[1], e->mins[2], e->maxs[0], e->maxs[1], e->maxs[2]);
+	}
 	fprintf(out, "],\"te\":[");
 	for (int i = 0; i < num_frame_te; i++) {
 		if (i > 0) fputc(',', out);

@@ -239,7 +239,7 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   self.mins = { x: -16, y: -16, z: 0 };
   self.maxs = { x: 16, y: 16, z: 40 };
 
-  if (!self.mass) self.mass = 50;
+  if (!self.mass) self.mass = sys.ruleset === 'v321' ? 400 : 50; // g_misc.c: 400 in 3.21, 50 in the rerelease
   if (!self.health) self.health = 10;
   if (!self.dmg) self.dmg = 150;
 
@@ -250,10 +250,14 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   // barrel_touch: something on the ground that walks into it pushes it
   self.touch = (barrel, other, _plane, _surf, otherTouchingSelf) => {
     if (!other || !other.groundentity || other.groundentity === barrel) return;
-    else if (!otherTouchingSelf) return;
+    const classic = sys.ruleset === 'v321';
+    // (the rerelease only pushes what is touching the barrel; 3.21 pushes whatever its touch is called for)
+    if (!classic && !otherTouchingSelf) return;
     const ratio = f(other.mass / barrel.mass);
     const v = fsub(barrel.origin, other.origin);
-    M_walkmove(barrel, vectoyaw(v), f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025)), sys);
+    // 20 * ratio * FRAMETIME: a float times the double 0.1 in 3.21 (g_misc.c), then the float parameter
+    const dist = classic ? f(f(20 * ratio) * 0.1) : f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025));
+    M_walkmove(barrel, vectoyaw(v), dist, sys);
   };
 
   // PGM - change so barrels will think and hence, blow up
@@ -267,6 +271,15 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
     M_WorldEffects(barrel, sys);
   };
   // barrel_start
+  if (sys.ruleset === 'v321') {
+    // g_misc.c: M_droptofloor after two frames, and nothing after (the barrel never thinks again)
+    self.think = (barrel) => {
+      M_droptofloor(barrel, sys);
+    };
+    self.nextthink = f(sys.timeSeconds + 2 * 0.1);
+    sys.linkentity(self);
+    return;
+  }
   self.think = (barrel) => {
     M_droptofloor(barrel, sys);
     barrel.think = barrelThink;

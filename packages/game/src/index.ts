@@ -105,8 +105,9 @@ import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/
 import { finishChangeWeapon } from './combat/weapons/switching.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
-import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState } from '@quake2ts/shared';
+import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState, type PmoveImports } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
+import { classicPmove } from './player/pmove321.js';
 import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
 import { viewBlend, type Blend } from './player/feedback.js';
 export { viewBlend } from './player/feedback.js';
@@ -555,7 +556,7 @@ export function createGame(
     };
 
     // perform a pmove
-    const next = runPmove(state, {
+    const pmoveImports: PmoveImports = {
       // p_move.cpp passes its own mask for the ladder probe and the water checks.
       trace: (start, end, mins, maxs, mask) => {
         const result = trace(start, mins ?? player.mins, maxs ?? player.maxs, end, player, mask ?? MASK_PLAYERSOLID);
@@ -571,7 +572,10 @@ export function createGame(
         };
       },
       pointcontents: (point) => pointcontents(point),
-    }, entities.ruleset === 'v321' ? { classic321: true } : undefined);
+    };
+    // 3.21: the exact port of pmove.c, from the pmove_state_t the C would hold (see player/pmove321.ts)
+    const classic = entities.ruleset === 'v321';
+    const next = classic ? classicPmove(state, pmoveImports, entities.world, !!player.groundentity) : runPmove(state, pmoveImports);
 
     P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
     if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {

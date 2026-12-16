@@ -31,10 +31,28 @@ interface CFrame {
   frame: number;
   player: { origin: number[]; velocity: number[]; angles: number[]; health: number; pm_flags: number; pm_time: number; waterlevel: number; ground: number };
   movers: { model: string; origin: number[] }[];
+  boxes?: { classname: string; origin: number[] }[];
 }
 
 /** The difference between two angles in degrees, wrapped. The C dump holds the view pitch; the entity's pitch is a third of it. */
 const angleDiff = (a: number, b: number) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+
+/** The first box-solid entity (a barrel) the C game has where the TS game has none, or null. */
+function boxMismatch(host: LocalHost, boxes: { classname: string; origin: number[] }[]): string | null {
+  const ts: { classname: string; origin: { x: number; y: number; z: number } }[] = [];
+  host.map.game.entities.forEachEntity((e) => {
+    if (e.inUse && e !== host.player && e.solid === 2 && e.classname) ts.push({ classname: e.classname, origin: e.origin });
+  });
+  for (const b of boxes) {
+    if (b.classname !== 'misc_explobox') continue; // (projectiles live a frame or two apart in the two games)
+    const near = ts
+      .filter((e) => e.classname === b.classname)
+      .map((e) => Math.hypot(e.origin.x - b.origin[0]!, e.origin.y - b.origin[1]!, e.origin.z - b.origin[2]!))
+      .sort((x, y) => x - y)[0];
+    if (near === undefined || near > 0.05) return `${b.classname} at ${b.origin.join(',')} in C, nearest in TS ${near === undefined ? 'none' : near.toFixed(3) + ' away'}`;
+  }
+  return null;
+}
 
 describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake II v3.21 (q2game321)', () => {
   it('replays seeded random play and reports every difference', () => {
@@ -104,6 +122,7 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
           else if ((p.groundentity ? 1 : 0) !== cf.player.ground) note(fi, `ground TS ${p.groundentity ? 1 : 0} C ${cf.player.ground}`);
           else if (p.health !== cf.player.health) note(fi, `health TS ${p.health} C ${cf.player.health}`);
           else if (angleDiff(p.angles.x * 3, cf.player.angles[0]!) > 0.2 || angleDiff(p.angles.y, cf.player.angles[1]!) > 0.05) note(fi, `angles TS ${(p.angles.x * 3).toFixed(2)},${p.angles.y.toFixed(2)} C ${cf.player.angles[0]},${cf.player.angles[1]}`);
+          else if (boxMismatch(host, cf.boxes ?? [])) note(fi, boxMismatch(host, cf.boxes ?? [])!);
           else {
             // every brush model the C game moves (doors, lifts, plats, rotating and conveyor brushes)
             for (const m of cf.movers) {

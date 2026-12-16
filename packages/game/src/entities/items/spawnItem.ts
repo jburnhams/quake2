@@ -230,7 +230,11 @@ function useItem(ent: Entity, sys: EntitySystem): void {
 
 /** SpawnItem for a single-player or coop game (deathmatch's item rules are not ported yet). */
 export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: ItemTouch): void {
-  if (def.flags & ItemFlag.Key) {
+  const classic = sys.ruleset === 'v321';
+  // 3.21's SpawnItem: spawnflags on an item are invalid (only key_power_cube uses them), so they are cleared;
+  // no NO_TOUCH or TRIGGER_SPAWN items exist, and droptofloor runs two 0.1 s frames after the spawn
+  if (classic && ent.spawnflags && ent.classname !== 'key_power_cube') ent.spawnflags = 0;
+  if (!classic && def.flags & ItemFlag.Key) {
     if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) {
       ent.svflags |= ServerFlags.NoClient;
       ent.solid = Solid.Not;
@@ -242,7 +246,7 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
       ent.effects &= ~(EF_ROTATE | EF_BOB);
       ent.renderfx &= ~RenderFx.Glow;
     }
-  } else if (ent.spawnflags >= SPAWNFLAG_ITEM_MAX) {
+  } else if (!classic && ent.spawnflags >= SPAWNFLAG_ITEM_MAX) {
     ent.spawnflags = 0;
   }
 
@@ -268,7 +272,7 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
   ent.gitem = def;
   ent.item = def.classname!;
   ent.itemTouch = touch;
-  ent.nextthink = sys.timeSeconds + 0.05; // items start after other solids
+  ent.nextthink = classic ? Math.fround(sys.timeSeconds + 2 * 0.1) : sys.timeSeconds + 0.05; // items start after other solids
   ent.think = (self) => droptofloor(self, sys);
   sys.scheduleThink(ent, ent.nextthink);
   ent.effects = def.world_model_flags;

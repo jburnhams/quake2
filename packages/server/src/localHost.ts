@@ -290,9 +290,9 @@ export class LocalHost {
     this.current = { name, bsp, model, world, game, spawned: spawned.length };
 
     // SV_SpawnServer: run two frames to allow everything to settle, before any client is in.
+    // (3.21 frames are 0.1 s, so its two are eight of ours: the barrels and items drop to the floor at 0.2 s)
     this.settling = true;
-    this.frame();
-    this.frame();
+    for (let i = 0, n = this.options.ruleset === 'v321' ? 8 : 2; i < n; i++) this.frame();
     this.settling = false;
 
     // Single player: the client connects and begins; spawnWorld puts the player at info_player_start.
