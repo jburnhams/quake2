@@ -245,7 +245,7 @@ static int PF_BoxEdicts(vec3_t mins, vec3_t maxs, edict_t **list, int maxcount, 
 	for (int i = 1; i < ge->num_edicts && count < maxcount; i++) {
 		if (!linked_flag[i] || linked_areatype[i] != areatype) continue;
 		edict_t *e = EDICT(i);
-		if (!e->inuse) continue;
+		if (!e->inuse || e->solid == SOLID_NOT) continue; /* SV_AreaEdicts_r: deactivated */
 		if (e->absmin[0] > maxs[0] || e->absmin[1] > maxs[1] || e->absmin[2] > maxs[2] ||
 		    e->absmax[0] < mins[0] || e->absmax[1] < mins[1] || e->absmax[2] < mins[2])
 			continue;

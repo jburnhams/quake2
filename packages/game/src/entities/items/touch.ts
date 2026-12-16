@@ -62,9 +62,45 @@ export function SetRespawn(ent: Entity, delay: number, sys: EntitySystem, hideSe
   sys.scheduleThink(ent, ent.nextthink);
 }
 
+/**
+ * 3.21 Pickup_Health: the item's own count and style (SP_item_health* set them over the map's), and a
+ * mega health only turns SOLID_NOT without a relink, so it stays on the trigger list and is picked up
+ * again by every usercmd until MegaHealth_think frees it.
+ */
+function Pickup_Health321(ent: Entity, other: Entity, sys: EntitySystem): boolean {
+  const item = ent.gitem!;
+  const style = item.tag;
+  if (!(style & HEALTH_IGNORE_MAX) && other.health >= other.max_health) return false;
+  other.health += item.quantity;
+  if (!(style & HEALTH_IGNORE_MAX) && other.health > other.max_health) other.health = other.max_health;
+  if (style & HEALTH_TIMED) {
+    ent.think = (self) => {
+      const owner = self.owner!;
+      if (owner.health > owner.max_health) {
+        self.nextthink = sys.timeSeconds + 1;
+        sys.scheduleThink(self, self.nextthink);
+        owner.health -= 1;
+        return;
+      }
+      if (!(self.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(self, 20, sys);
+      else sys.free(self);
+    };
+    ent.nextthink = sys.timeSeconds + 5;
+    sys.scheduleThink(ent, ent.nextthink);
+    ent.owner = other;
+    ent.flags |= EntityFlags.Respawn;
+    ent.svflags |= ServerFlags.NoClient;
+    ent.solid = Solid.Not;
+  } else if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) {
+    SetRespawn(ent, 30, sys);
+  }
+  return true;
+}
+
 /** Pickup_Health */
 const Pickup_Health: Pickup = (ent, other, sys) => {
   const item = ent.gitem!;
+  if (sys.ruleset === 'v321') return Pickup_Health321(ent, other, sys);
   const healthFlags = ent.style ? ent.style : item.tag;
 
   if (!(healthFlags & HEALTH_IGNORE_MAX) && other.health >= other.max_health) return false;
@@ -283,6 +319,13 @@ const Pickup_Weapon: Pickup = (ent, other, sys) => {
 /** Pickup_Powerup: carried, to be used later (instant items are a worldspawn option no demo map sets). */
 const Pickup_Powerup: Pickup = (ent, other, sys) => {
   const item = ent.gitem!;
+  if (sys.ruleset === 'v321' && item.id === ItemId.IT_ITEM_ADRENALINE) {
+    // 3.21 Pickup_Adrenaline: used on the spot (the rerelease carries it)
+    if (!sys.deathmatch) other.max_health += 1;
+    if (other.health < other.max_health) other.health = other.max_health;
+    if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(ent, item.quantity, sys);
+    return true;
+  }
   const quantity = itemCount(other, item.id);
   const skill = sys.skill;
   if ((skill === 0 && quantity >= 3) || (skill === 1 && quantity >= 2) || (skill >= 2 && quantity >= 1)) return false;
@@ -306,8 +349,13 @@ const Pickup_General: Pickup = (ent, other, sys) => {
 
 /** Pickup_LegacyHead */
 const Pickup_LegacyHead: Pickup = (ent, other, sys) => {
-  other.max_health += 5;
-  other.health += 5;
+  if (sys.ruleset === 'v321') {
+    // 3.21 Pickup_AncientHead: two more maximum health, no health
+    other.max_health += 2;
+  } else {
+    other.max_health += 5;
+    other.health += 5;
+  }
   if (!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(ent, ent.gitem!.quantity, sys);
   return true;
 };
