@@ -118,6 +118,8 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
 export class LocalHost {
   private current: LoadedMap | null = null;
   private frameNumber = 0;
+  /** One server frame: 25 ms (40 Hz) for the rerelease, 100 ms (10 Hz) for id's 3.21 game. */
+  private get frameMsec(): number { return this.options.ruleset === 'v321' ? 100 : FRAME_MSEC; }
   /** A frame has gone to the client since the map loaded, so the next one starts with G_PrepFrame. */
   private sentFrame = false;
   private settling = false;
@@ -204,6 +206,7 @@ export class LocalHost {
     let game: GameExports | null = null;
     const world = new World<Entity>({
       model,
+      classic: this.options.ruleset === 'v321',
       submodelHeadnode: (modelindex) => {
         const name = this.models[modelindex];
         return name?.startsWith('*') ? model.bmodels[Number(name.slice(1))]?.headnode : undefined;
@@ -290,9 +293,8 @@ export class LocalHost {
     this.current = { name, bsp, model, world, game, spawned: spawned.length };
 
     // SV_SpawnServer: run two frames to allow everything to settle, before any client is in.
-    // (3.21 frames are 0.1 s, so its two are eight of ours: the barrels and items drop to the floor at 0.2 s)
     this.settling = true;
-    for (let i = 0, n = this.options.ruleset === 'v321' ? 8 : 2; i < n; i++) this.frame();
+    for (let i = 0; i < 2; i++) this.frame();
     this.settling = false;
 
     // Single player: the client connects and begins; spawnWorld puts the player at info_player_start.
@@ -427,9 +429,9 @@ export class LocalHost {
   frame(cmd?: Partial<UserCommand>, beforeGameFrame?: () => void): GameFrameResult<GameStateSnapshot> {
     const { game } = this.map;
     this.frameNumber += 1;
-    this.timeMs += FRAME_MSEC;
+    this.timeMs += this.frameMsec;
     const command = {
-      msec: FRAME_MSEC,
+      msec: this.frameMsec,
       buttons: 0,
       // A client sends its own view angles, which the game turns into the world view by adding
       // delta_angles (ClientThink); with no cmd, keep the last ones sent.
@@ -447,7 +449,7 @@ export class LocalHost {
     const player = this.player;
     if (player) game.clientThink(player, command);
     beforeGameFrame?.();
-    const result = game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+    const result = game.frame({ frame: this.frameNumber, deltaMs: this.frameMsec, nowMs: this.timeMs });
     this.sentFrame = !this.settling;
     if (this.sentFrame) {
       game.entities.forEachEntity((e) => {
@@ -466,8 +468,8 @@ export class LocalHost {
    * At the default 40 Hz (`cmd.msec = 25`), this is identical to `frame(cmd)`.
    */
   stepClientCmd(cmd?: Partial<UserCommand>, beforeGameFrame?: () => void): GameFrameResult<GameStateSnapshot> | null {
-    const msec = Math.max(1, Math.min(255, Math.round(cmd?.msec ?? FRAME_MSEC)));
-    if (msec === FRAME_MSEC && this.clientMsecAccum === 0) {
+    const msec = Math.max(1, Math.min(255, Math.round(cmd?.msec ?? this.frameMsec)));
+    if (msec === this.frameMsec && this.clientMsecAccum === 0) {
       return this.frame(cmd, beforeGameFrame);
     }
     const { game } = this.map;
@@ -489,12 +491,12 @@ export class LocalHost {
     this.clientMsecAccum += msec;
 
     let result: GameFrameResult<GameStateSnapshot> | null = null;
-    while (this.clientMsecAccum >= FRAME_MSEC) {
-      this.clientMsecAccum -= FRAME_MSEC;
+    while (this.clientMsecAccum >= this.frameMsec) {
+      this.clientMsecAccum -= this.frameMsec;
       this.frameNumber += 1;
-      this.timeMs += FRAME_MSEC;
+      this.timeMs += this.frameMsec;
       beforeGameFrame?.();
-      result = game.frame({ frame: this.frameNumber, deltaMs: FRAME_MSEC, nowMs: this.timeMs });
+      result = game.frame({ frame: this.frameNumber, deltaMs: this.frameMsec, nowMs: this.timeMs });
       this.sentFrame = !this.settling;
       if (this.sentFrame) {
         game.entities.forEachEntity((e) => {
@@ -519,7 +521,7 @@ export class LocalHost {
 
   /** Runs frames for a span of game time. */
   run(seconds: number, cmd?: Partial<UserCommand>): void {
-    const frames = Math.round((seconds * 1000) / FRAME_MSEC);
+    const frames = Math.round((seconds * 1000) / this.frameMsec);
     for (let i = 0; i < frames; i++) this.frame(cmd);
   }
 

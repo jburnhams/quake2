@@ -262,7 +262,8 @@ static int headnode_for_entity(edict_t *ent) {
 			if (idx > 0 && idx < num_inline_models) return inline_models[idx].headnode;
 		}
 	}
-	return ws_headnode_for_box(ent->mins, ent->maxs, (ent->svflags & SVF_MONSTER) ? CONTENTS_MONSTER : CONTENTS_SOLID);
+	/* 3.21 SV_HullForEntity: CM_HeadnodeForBox, whose box is always CONTENTS_MONSTER (the rerelease uses CONTENTS_SOLID for non-monsters) */
+	return ws_headnode_for_box(ent->mins, ent->maxs, CONTENTS_MONSTER);
 }
 
 static trace_t shim_to_trace(const shim_trace_t *st, edict_t *ent) {

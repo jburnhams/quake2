@@ -101,6 +101,8 @@ export interface WorldOptions {
   readonly model: CollisionModel;
   /** Headnode of the submodel an entity's modelindex names ("*3" → submodel 3), or undefined if it is not one. */
   readonly submodelHeadnode: (modelindex: number) => number | undefined;
+  /** 3.21's CM_HeadnodeForBox: every box is CONTENTS_MONSTER (the rerelease says what the entity is). */
+  readonly classic?: boolean;
 }
 
 const vec = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
@@ -115,10 +117,12 @@ export class World<E extends WorldEntity> {
   private readonly links = new Map<E, Link<E>>();
   private readonly traceScratch: E[] = [];
   private worldEntity: E | null = null;
+  private readonly classic: boolean;
 
   constructor(options: WorldOptions) {
     this.model = options.model;
     this.submodelHeadnode = options.submodelHeadnode;
+    this.classic = options.classic ?? false;
     const world = this.model.bmodels[0];
     this.root = this.createAreaNode(0, world.mins, world.maxs);
   }
@@ -321,7 +325,7 @@ export class World<E extends WorldEntity> {
       if (headnode === undefined) throw new Error(`Solid.Bsp entity ${ent.index} has modelindex ${ent.modelindex}, which is not a submodel`);
       return headnode;
     }
-    return headnodeForBox(this.model, ent.mins, ent.maxs, boxContents(ent));
+    return headnodeForBox(this.model, ent.mins, ent.maxs, this.classic ? CONTENTS_MONSTER : boxContents(ent));
   }
 
   /** SV_PointContents: the world's contents at p, or'd with every solid entity there. */
