@@ -39,12 +39,21 @@ export function pmoveKey321(s: Original.PmoveState): string {
   return JSON.stringify([s.pm_type, s.origin, s.velocity, s.pm_flags, s.pm_time, s.gravity, s.delta_angles]);
 }
 
+/**
+ * `(short)(x)` as the C stores pmove_state_t's origin and velocity: the float truncates to an int
+ * and the low 16 bits are kept (x86), so a trigger_push's 7220 u/s (57760 in eighths) wraps to
+ * -972 u/s and the player is pushed into the floor, as in id's game.
+ */
+function wrap16(x: number): number {
+  return (Math.trunc(f(x)) << 16) >> 16;
+}
+
 /** What the player's last pmove left (client.old_pmove), to tell ClientThink the state is unchanged. */
 export function pmoveStateOf(state: PmoveState): Original.PmoveState {
   return {
     pm_type: classicType(state.pmType),
-    origin: [Math.trunc(f(state.origin.x * 8)), Math.trunc(f(state.origin.y * 8)), Math.trunc(f(state.origin.z * 8))],
-    velocity: [Math.trunc(f(state.velocity.x * 8)), Math.trunc(f(state.velocity.y * 8)), Math.trunc(f(state.velocity.z * 8))],
+    origin: [wrap16(state.origin.x * 8), wrap16(state.origin.y * 8), wrap16(state.origin.z * 8)],
+    velocity: [wrap16(state.velocity.x * 8), wrap16(state.velocity.y * 8), wrap16(state.velocity.z * 8)],
     pm_flags: state.pmFlags & 255,
     pm_time: (state.pmTime ?? 0) & 255,
     gravity: state.gravity,

@@ -28,6 +28,7 @@ import { KillBox } from '../dm/game.js';
 import { getClipMask } from '../physics/pusher.js';
 import { AIFlags, SPAWNFLAG_MONSTER_AMBUSH } from './constants.js';
 import { M_walkmove } from './movement.js';
+import { MASK_MONSTERSOLID_321 } from './m_move321.js';
 import { vectoyaw } from './m_move.js';
 import { monsterThinkFor } from './monster.js';
 import { foundTarget } from './targeting.js';
@@ -62,6 +63,27 @@ const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
 /** M_CheckGround: on the ground if the hull a quarter unit down (along gravity) is solid. */
 export function M_CheckGround(ent: Entity, mask: number, sys: EntitySystem): void {
   if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) return;
+
+  if (sys.ruleset === 'v321') {
+    // g_monster.c 3.21: upward speed over 100, MASK_MONSTERSOLID (no players), a quarter unit down
+    if (ent.velocity.z > 100) {
+      ent.groundentity = null;
+      return;
+    }
+    const point = { x: ent.origin.x, y: ent.origin.y, z: Math.fround(ent.origin.z - 0.25) };
+    const trace = sys.trace(ent.origin, ent.mins, ent.maxs, point, ent, MASK_MONSTERSOLID_321);
+    if ((trace.plane?.normal.z ?? 0) < 0.7 && !trace.startsolid) {
+      ent.groundentity = null;
+      return;
+    }
+    if (!trace.startsolid && !trace.allsolid) {
+      ent.origin = { ...trace.endpos };
+      ent.groundentity = trace.ent ?? sys.world;
+      ent.groundentity_linkcount = ent.groundentity.linkcount;
+      ent.velocity = { ...ent.velocity, z: 0 };
+    }
+    return;
+  }
 
   if (ent.velocity.z * ent.gravityVector.z < -100) {
     ent.groundentity = null;

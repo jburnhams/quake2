@@ -579,7 +579,7 @@ export function createGame(
     const classic = entities.ruleset === 'v321';
     const next = classic ? classicPmove(state, pmoveImports, entities.world, !!player.groundentity) : runPmove(state, pmoveImports);
 
-    P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
+    if (!classic) P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
     if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {
       client.landmark_free_fall = false;
       client.landmark_noise_time = Math.round((entities.timeSeconds + 0.1) * 1000) / 1000;
