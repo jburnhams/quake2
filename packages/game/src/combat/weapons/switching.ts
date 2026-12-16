@@ -39,7 +39,8 @@ export function finishChangeWeapon(ent: Entity, sys?: EntitySystem) {
     if (!client) return;
 
     // [Paril-KEX]
-    if (ent.health > 0 && ((client.latched_buttons ?? 0) | client.buttons) & PlayerButton.Holster) return;
+    // (3.21 has no holster button: bit 4 of a usercmd's buttons means nothing there)
+    if (sys?.ruleset !== 'v321' && ent.health > 0 && ((client.latched_buttons ?? 0) | client.buttons) & PlayerButton.Holster) return;
 
     if (client.grenade_time) {
         // force a weapon think to drop the held grenade

@@ -98,8 +98,10 @@ function trainWait(self: Entity, sys: EntitySystem): void {
       self.nextthink = sys.timeSeconds + mi.wait;
       self.think = (e) => trainNext(e, sys);
     } else if (self.spawnflags & SPAWNFLAG_TRAIN_TOGGLE) {
+      // 3.21 calls train_next first (a train that waits for ever "toggles" onto its next corner, then stops)
+      if (sys.ruleset === 'v321') trainNext(self, sys);
       // PMM - clear target_ent, let train_next get called when we get used
-      self.target_ent = null;
+      else self.target_ent = null;
       self.spawnflags &= ~SPAWNFLAG_TRAIN_START_ON;
       self.velocity = { ...ZERO };
       self.nextthink = 0;
@@ -135,8 +137,8 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
   }
 
   const mi = moveinfo(self);
-  // PGM
-  if (corner.speed) {
+  // PGM (3.21 has no path_corner speed)
+  if (sys.ruleset !== 'v321' && corner.speed) {
     self.speed = corner.speed;
     mi.speed = corner.speed;
     mi.accel = corner.accel ? corner.accel : corner.speed;
@@ -159,7 +161,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
   self.spawnflags |= SPAWNFLAG_TRAIN_START_ON;
 
   // PGM
-  if (self.spawnflags & SPAWNFLAG_TRAIN_MOVE_TEAMCHAIN) {
+  if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAG_TRAIN_MOVE_TEAMCHAIN) {
     const dir = { x: dest.x - self.origin.x, y: dest.y - self.origin.y, z: dest.z - self.origin.z };
     for (let e = self.teamchain; e; e = e.teamchain) {
       const dst = { x: dir.x + e.origin.x, y: dir.y + e.origin.y, z: dir.z + e.origin.z };

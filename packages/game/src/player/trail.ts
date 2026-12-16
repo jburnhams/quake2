@@ -56,8 +56,41 @@ export function PlayerTrail_Destroy(player: Entity | null, sys: EntitySystem): v
   }
 }
 
+/** 3.21's trail: eight edicts spawned once when the level is (PlayerTrail_Init), written round and round. */
+interface Trail321 { nodes: Entity[]; head: number }
+const trails321 = new WeakMap<EntitySystem, Trail321>();
+
+/** PlayerTrail_Init (3.21 p_trail.c): the end of SpawnEntities takes eight edicts, which is what moves every later spawn's number. */
+export function PlayerTrail_Init321(sys: EntitySystem): void {
+  if (sys.deathmatch) return;
+  const nodes: Entity[] = [];
+  for (let n = 0; n < TRAIL_LENGTH; n++) {
+    const e = sys.spawn();
+    e.classname = 'player_trail';
+    nodes.push(e);
+  }
+  trails321.set(sys, { nodes, head: 0 });
+}
+
+/** ClientBeginServerFrame's PlayerTrail_Add in 3.21: when the last spot is out of sight, write the old origin over the oldest node. */
+function PlayerTrail_Add321(player: Entity, sys: EntitySystem): void {
+  const trail = trails321.get(sys);
+  if (!trail) return;
+  const last = trail.nodes[(trail.head - 1) & (TRAIL_LENGTH - 1)]!;
+  if (visible(player, last, sys)) return;
+  const node = trail.nodes[trail.head]!;
+  const spot = player.old_origin;
+  node.origin = { ...spot };
+  node.timestamp = sys.timeSeconds;
+  const prev = trail.nodes[(trail.head - 1) & (TRAIL_LENGTH - 1)]!;
+  const f = Math.fround;
+  node.angles = { x: node.angles.x, y: Math.atan2(f(spot.y - prev.origin.y), f(spot.x - prev.origin.x)) * 180 / Math.PI, z: node.angles.z };
+  trail.head = (trail.head + 1) & (TRAIL_LENGTH - 1);
+}
+
 /** PlayerTrail_Add: drops a node where the player was, once it can no longer see the last one. */
 export function PlayerTrail_Add(player: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') return PlayerTrail_Add321(player, sys);
   const client = player.client!;
   // if we can still see the head, we don't want a new one.
   if (client.trail_head && visible(player, client.trail_head, sys)) return;

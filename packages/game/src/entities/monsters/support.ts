@@ -515,6 +515,104 @@ export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number
 
 
 
+/** VelocityForDamage (3.21 g_misc.c): two crandoms and a random, scaled by 0.7 under 50 damage, else 1.2. */
+function VelocityForDamage321(damage: number, sys: EntitySystem): Vec3 {
+  const f = Math.fround;
+  const x = f(100.0 * sys.rng.crandom());
+  const y = f(100.0 * sys.rng.crandom());
+  const z = f(200.0 + 100.0 * sys.rng.frandom());
+  const s = damage < 50 ? 0.7 : 1.2;
+  return { x: f(x * s), y: f(y * s), z: f(z * s) };
+}
+
+/** ClipGibVelocity (3.21 g_misc.c). */
+function ClipGibVelocity321(ent: Entity): void {
+  const v = ent.velocity;
+  ent.velocity = {
+    x: v.x < -300 ? -300 : v.x > 300 ? 300 : v.x,
+    y: v.y < -300 ? -300 : v.y > 300 ? 300 : v.y,
+    z: v.z < 200 ? 200 : v.z > 500 ? 500 : v.z,
+  };
+}
+
+/**
+ * ThrowGib (3.21 g_misc.c): a gib of `gibname` from the thrower's box. Organic gibs (type 0) toss at half the
+ * push, anything else bounces. Draws, in order: three crandoms (origin), VelocityForDamage's three, three
+ * randoms (spin), one random (lifetime): 10 draws that keep the generator in step with the C game.
+ */
+export function ThrowGib321(self: Entity, gibname: string, damage: number, type: number, sys: EntitySystem): Entity {
+  const f = Math.fround;
+  damage = Math.trunc(damage);
+  const gib = sys.spawn();
+  const size = { x: f(self.size.x * 0.5), y: f(self.size.y * 0.5), z: f(self.size.z * 0.5) };
+  const origin = { x: f(self.absmin.x + size.x), y: f(self.absmin.y + size.y), z: f(self.absmin.z + size.z) };
+  gib.origin = {
+    x: f(origin.x + sys.rng.crandom() * size.x),
+    y: f(origin.y + sys.rng.crandom() * size.y),
+    z: f(origin.z + sys.rng.crandom() * size.z),
+  };
+  gib.model = gibname;
+  gib.modelindex = sys.modelIndex(gibname);
+  gib.solid = Solid.Not;
+  gib.effects |= EntityEffects.Gib;
+  gib.flags |= EntityFlags.NoKnockback;
+  gib.takedamage = true;
+  gib.classname = 'gib';
+  gib.die = (g) => sys.free(g);
+  let vscale: number;
+  if (type === GIB_NONE) {
+    gib.movetype = MoveType.Toss;
+    vscale = 0.5;
+  } else {
+    gib.movetype = MoveType.Bounce;
+    vscale = 1.0;
+  }
+  const vd = VelocityForDamage321(damage, sys);
+  gib.velocity = { x: f(self.velocity.x + f(vscale * vd.x)), y: f(self.velocity.y + f(vscale * vd.y)), z: f(self.velocity.z + f(vscale * vd.z)) };
+  ClipGibVelocity321(gib);
+  gib.avelocity = { x: f(sys.rng.frandom() * 600), y: f(sys.rng.frandom() * 600), z: f(sys.rng.frandom() * 600) };
+  gib.think = (g) => sys.free(g);
+  gib.nextthink = Math.round((sys.timeSeconds + f(10 + f(sys.rng.frandom() * 10))) * 1000) / 1000;
+  sys.linkentity(gib);
+  return gib;
+}
+
+/** ThrowHead (3.21 g_misc.c): the thrower itself turned into a head: 3 draws for the push, one crandom for the yaw spin, one for the lifetime. */
+export function ThrowHead321(self: Entity, gibname: string, damage: number, type: number, sys: EntitySystem): void {
+  const f = Math.fround;
+  damage = Math.trunc(damage);
+  self.skin = 0;
+  self.frame = 0;
+  self.mins = { x: 0, y: 0, z: 0 };
+  self.maxs = { x: 0, y: 0, z: 0 };
+  self.modelindex2 = 0;
+  self.model = gibname;
+  self.modelindex = sys.modelIndex(gibname);
+  self.solid = Solid.Not;
+  self.effects |= EntityEffects.Gib;
+  self.effects &= ~EntityEffects.Flies;
+  self.sound = 0;
+  self.flags |= EntityFlags.NoKnockback;
+  self.svflags &= ~ServerFlags.Monster;
+  self.takedamage = true;
+  self.die = (g) => sys.free(g);
+  let vscale: number;
+  if (type === GIB_NONE) {
+    self.movetype = MoveType.Toss;
+    vscale = 0.5;
+  } else {
+    self.movetype = MoveType.Bounce;
+    vscale = 1.0;
+  }
+  const vd = VelocityForDamage321(damage, sys);
+  self.velocity = { x: f(self.velocity.x + f(vscale * vd.x)), y: f(self.velocity.y + f(vscale * vd.y)), z: f(self.velocity.z + f(vscale * vd.z)) };
+  ClipGibVelocity321(self);
+  self.avelocity = { x: self.avelocity.x, y: f(sys.rng.crandom() * 600), z: self.avelocity.z };
+  self.think = (g) => sys.free(g);
+  self.nextthink = Math.round((sys.timeSeconds + f(10 + f(sys.rng.frandom() * 10))) * 1000) / 1000;
+  sys.linkentity(self);
+}
+
 /**
  * ThrowDebris (3.21 g_misc.c): a chunk of debris tossed from `origin` along the thrower's velocity plus a
  * random push scaled by `speed`. Seven draws from the game's generator (the push's three crandoms, the

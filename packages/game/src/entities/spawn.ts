@@ -1,4 +1,5 @@
 import { ItemId } from '../items/itemlist.js';
+import { PlayerTrail_Init321 } from '../player/trail.js';
 import { MASK_SOLID, RenderFx, type Vec3 } from '@quake2ts/shared';
 import { G_FixStuckObject } from '../ai/monsterStart.js';
 import {
@@ -429,6 +430,8 @@ export function spawnEntitiesFromText(text: string, options: SpawnOptions): Enti
   }
 
   findTeams(options.entities);
+  // 3.21's SpawnEntities ends with PlayerTrail_Init
+  if (options.entities.ruleset === 'v321') PlayerTrail_Init321(options.entities);
   return spawned;
 }
 

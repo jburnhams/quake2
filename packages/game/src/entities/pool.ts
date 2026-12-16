@@ -30,6 +30,8 @@ export class EntityPool implements Iterable<Entity> {
   private numEdicts = 1;
   /** Level time in seconds, for freetime; the entity system sets it each frame. */
   now = 0;
+  /** 3.21's G_Spawn compares float times (level.time - freetime > 0.5), so a slot freed exactly half a second ago can be taken or not by rounding. */
+  classic321 = false;
 
   constructor(maxEntities = MAX_EDICTS) {
     if (maxEntities < 1 || !Number.isInteger(maxEntities)) {
@@ -133,7 +135,9 @@ export class EntityPool implements Iterable<Entity> {
       const e = this.entities[i];
       // the first couple seconds of server time can involve a lot of
       // freeing and allocating, so relax the replacement policy (gtime_t is whole milliseconds)
-      if (!e.inUse && (e.freetime < 2 || Math.round((this.now - e.freetime) * 1000) > 500)) {
+      if (!e.inUse && (e.freetime < 2 || (this.classic321
+        ? Math.fround(Math.fround(this.now) - Math.fround(e.freetime)) > 0.5
+        : Math.round((this.now - e.freetime) * 1000) > 500))) {
         return this.initEdict(e);
       }
     }

@@ -328,6 +328,7 @@ export class EntitySystem {
     this.coop = coop ?? false;
     this.skill = skill ?? 1; // Default to medium
     this.ruleset = ruleset;
+    this.pool.classic321 = ruleset === 'v321';
     this.random = random ?? createRandomGenerator();
     this.spatialGrid = new SpatialGrid();
 
