@@ -33,6 +33,9 @@ interface CFrame {
   movers: { model: string; origin: number[] }[];
 }
 
+/** The difference between two angles in degrees, wrapped. The C dump holds the view pitch; the entity's pitch is a third of it. */
+const angleDiff = (a: number, b: number) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+
 describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake II v3.21 (q2game321)', () => {
   it('replays seeded random play and reports every difference', () => {
     mkdirSync(OUT, { recursive: true });
@@ -65,6 +68,11 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
         host.map.world.link(p0);
       }
       host.player!.flags |= 0x10; // FL_GODMODE
+      // the brush entities by their model ("*12"), as the C dump names its movers
+      const movers = new Map<string, { origin: { x: number; y: number; z: number } }>();
+      host.map.game.entities.forEachEntity((e) => {
+        if (typeof e.model === 'string' && e.model.startsWith('*')) movers.set(e.model, e);
+      });
 
       const bsp = isArena(fc.map) ? arenaFile(fc.map) : extractMap(`maps/${fc.map}.bsp`, FULL_PAK_PATH).file;
       const out = join(OUT, `s${seed}.jsonl`);
@@ -95,6 +103,17 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
           else if (p.waterlevel !== cf.player.waterlevel) note(fi, `waterlevel TS ${p.waterlevel} C ${cf.player.waterlevel}`);
           else if ((p.groundentity ? 1 : 0) !== cf.player.ground) note(fi, `ground TS ${p.groundentity ? 1 : 0} C ${cf.player.ground}`);
           else if (p.health !== cf.player.health) note(fi, `health TS ${p.health} C ${cf.player.health}`);
+          else if (angleDiff(p.angles.x * 3, cf.player.angles[0]!) > 0.2 || angleDiff(p.angles.y, cf.player.angles[1]!) > 0.05) note(fi, `angles TS ${(p.angles.x * 3).toFixed(2)},${p.angles.y.toFixed(2)} C ${cf.player.angles[0]},${cf.player.angles[1]}`);
+          else {
+            // every brush model the C game moves (doors, lifts, plats, rotating and conveyor brushes)
+            for (const m of cf.movers) {
+              const ts = movers.get(m.model);
+              if (ts && Math.hypot(ts.origin.x - m.origin[0]!, ts.origin.y - m.origin[1]!, ts.origin.z - m.origin[2]!) > 0.05) {
+                note(fi, `mover ${m.model} TS ${ts.origin.x.toFixed(2)},${ts.origin.y.toFixed(2)},${ts.origin.z.toFixed(2)} C ${m.origin.join(',')}`);
+                break;
+              }
+            }
+          }
           fi++;
         }
       }
