@@ -33,7 +33,9 @@ function triggerPushTouch(self: Entity, other: Entity | null, entities: EntitySy
       // don't take falling damage immediately from this
       other.client.oldvelocity = { ...other.velocity };
       other.client.oldgroundentity = other.groundentity;
-      if (!(self.spawnflags & PUSH_SPAWNFLAGS.Silent) && (!other.fly_sound_debounce_time || other.fly_sound_debounce_time < entities.timeSeconds)) {
+      // (3.21 has only PUSH_ONCE: its wind is never silent)
+      const silent = entities.ruleset !== 'v321' && (self.spawnflags & PUSH_SPAWNFLAGS.Silent);
+      if (!silent && (!other.fly_sound_debounce_time || other.fly_sound_debounce_time < entities.timeSeconds)) {
         other.fly_sound_debounce_time = entities.timeSeconds + 1.5;
         entities.sound(other, 0, 'misc/windfly.wav', 1, 1, 0);
       }
@@ -99,7 +101,9 @@ function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: T
 
 export function registerTriggerPush(registry: SpawnRegistry): void {
   registry.register('trigger_push', (entity, context) => {
-    initTrigger(entity, context.keyValues);
+    initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
+    // 3.21's trigger_push has only PUSH_ONCE; Plus, Silent and Start-off are the rerelease's
+    if (context.entities.ruleset === 'v321') entity.spawnflags &= PUSH_SPAWNFLAGS.Once;
     // SP_trigger_push precaches the wind sound unless it is silent; a missing index shifts every later one
     if (!(entity.spawnflags & PUSH_SPAWNFLAGS.Silent)) context.entities.soundIndex('misc/windfly.wav');
 

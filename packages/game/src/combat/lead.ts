@@ -13,6 +13,7 @@ import {
   CONTENTS_SLIME,
   CONTENTS_WATER,
   MASK_PROJECTILE,
+  MASK_SHOT,
   MASK_WATER,
   SURF_SKY,
   ServerCommand,
@@ -21,7 +22,7 @@ import {
   type Vec3,
 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from './damage.js';
-import { fAngleVectors, fvectoangles } from '../fvec.js';
+import { fAngleVectors, fvectoangles, vectoangles321 } from '../fvec.js';
 import { DamageFlags } from './damageFlags.js';
 import { DamageMod } from './damageMods.js';
 import { Entity, ServerFlags, Solid } from '../entities/entity.js';
@@ -177,11 +178,63 @@ class FireLeadPierce extends PierceArgs {
   }
 }
 
+/** fire_lead (3.21 g_weapon.c): one trace to the spread end, damage to what it hits, the water's bubble trail left out. */
+function fire_lead321(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, teImpact: number, hspread: number, vspread: number, mod: DamageMod,
+  sys: EntitySystem,
+): void {
+  let contentMask = MASK_SHOT | MASK_WATER;
+  let tr = sys.trace(self.origin, null, null, start, self, MASK_SHOT);
+  if (!(tr.fraction < 1)) {
+    let { forward, right, up } = fAngleVectors(vectoangles321(aimdir));
+    let r = f(sys.rng.crandom() * hspread);
+    let u = f(sys.rng.crandom() * vspread);
+    let end = { x: f(start.x + f(8192 * forward.x)), y: f(start.y + f(8192 * forward.y)), z: f(start.z + f(8192 * forward.z)) };
+    end = { x: f(end.x + f(r * right.x)), y: f(end.y + f(r * right.y)), z: f(end.z + f(r * right.z)) };
+    end = { x: f(end.x + f(u * up.x)), y: f(end.y + f(u * up.y)), z: f(end.z + f(u * up.z)) };
+    let waterStart = start;
+    if (sys.pointcontents(start) & MASK_WATER) {
+      waterStart = { ...start };
+      contentMask &= ~MASK_WATER;
+    }
+    tr = sys.trace(start, null, null, end, self, contentMask);
+    // see if we hit water
+    if (tr.contents & MASK_WATER) {
+      waterStart = { ...tr.endpos };
+      if (!(start.x === tr.endpos.x && start.y === tr.endpos.y && start.z === tr.endpos.z)) {
+        // change bullet's course when it enters water
+        ({ forward, right, up } = fAngleVectors(vectoangles321({ x: f(end.x - start.x), y: f(end.y - start.y), z: f(end.z - start.z) })));
+        r = f(sys.rng.crandom() * hspread * 2);
+        u = f(sys.rng.crandom() * vspread * 2);
+        end = { x: f(waterStart.x + f(8192 * forward.x)), y: f(waterStart.y + f(8192 * forward.y)), z: f(waterStart.z + f(8192 * forward.z)) };
+        end = { x: f(end.x + f(r * right.x)), y: f(end.y + f(r * right.y)), z: f(end.z + f(r * right.z)) };
+        end = { x: f(end.x + f(u * up.x)), y: f(end.y + f(u * up.y)), z: f(end.z + f(u * up.z)) };
+      }
+      // re-trace ignoring water this time
+      tr = sys.trace(waterStart, null, null, end, self, MASK_SHOT);
+    }
+  }
+  // send gun puff / flash
+  if (!(tr.surfaceFlags & SURF_SKY) && tr.fraction < 1) {
+    const ent = (tr.ent as Entity | null) ?? sys.world;
+    if (ent.takedamage) {
+      T_Damage(
+        ent as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, aimdir, tr.endpos,
+        tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, damage, kick, DamageFlags.BULLET, mod, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+      );
+    } else {
+      sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, teImpact, tr.endpos, tr.plane?.normal);
+      if (self.client) PlayerNoise(self, tr.endpos, PNOISE_IMPACT, sys);
+    }
+  }
+}
+
 /** fire_lead */
 function fire_lead(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, teImpact: number, hspread: number, vspread: number, mod: DamageMod,
   sys: EntitySystem,
 ): void {
+  if (sys.ruleset === 'v321') return fire_lead321(self, start, aimdir, damage, kick, teImpact, hspread, vspread, mod, sys);
   const args = new FireLeadPierce(sys, self, start, aimdir, damage, kick, hspread, vspread, mod, teImpact, MASK_PROJECTILE | MASK_WATER);
 
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
@@ -287,12 +340,41 @@ class FireRailPierce extends PierceArgs {
   }
 }
 
+/** fire_rail (3.21 g_weapon.c): the slug goes on through monsters and clients only, and stops at anything else it hurts. */
+function fire_rail321(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {
+  const end = { x: f(start.x + f(8192 * aimdir.x)), y: f(start.y + f(8192 * aimdir.y)), z: f(start.z + f(8192 * aimdir.z)) };
+  let from: Vec3 = { ...start };
+  let ignore: Entity | null = self;
+  let mask = MASK_SHOT | CONTENTS_SLIME | CONTENTS_LAVA;
+  let endpos = from;
+  while (ignore) {
+    const tr = sys.trace(from, null, null, end, ignore, mask);
+    if (tr.contents & (CONTENTS_SLIME | CONTENTS_LAVA)) {
+      mask &= ~(CONTENTS_SLIME | CONTENTS_LAVA);
+    } else {
+      const ent = (tr.ent as Entity | null) ?? sys.world;
+      ignore = ent.svflags & ServerFlags.Monster || ent.client ? ent : null;
+      if (ent !== self && ent.takedamage) {
+        T_Damage(
+          ent as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, aimdir, tr.endpos,
+          tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, damage, kick, DamageFlags.NONE, DamageMod.RAILGUN, sys.timeSeconds,
+          sys.multicast.bind(sys), undefined, sys,
+        );
+      }
+    }
+    from = tr.endpos;
+    endpos = tr.endpos;
+  }
+  if (self.client) PlayerNoise(self, endpos, PNOISE_IMPACT, sys);
+}
+
 /**
  * fire_rail (g_weapon.cpp): a slug 8192 units along aimdir through everything that is not a wall,
  * then the trail sent to each player who can hear some point of it (start, end, or a binary split
  * of the line three deep), and the impact noise for monsters.
  */
 export function fire_rail(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') return fire_rail321(self, start, aimdir, damage, kick, sys);
   const args = new FireRailPierce(sys, self, aimdir, damage, kick);
   let mask = MASK_PROJECTILE | CONTENTS_SLIME | CONTENTS_LAVA;
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)

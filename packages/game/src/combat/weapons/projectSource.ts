@@ -68,6 +68,21 @@ export type ProjectedShot = { start: Vec3; dir: Vec3; forward: Vec3; right: Vec3
  */
 export function P_ProjectShot(game: GameExports, ent: Entity, angles: Vec3, offset: Vec3): ProjectedShot {
   const { forward, right, up } = angleVectorsF(angles);
+  if ((game as unknown as { ruleset?: string }).ruleset === 'v321') {
+    // 3.21 P_ProjectSource + G_ProjectSource: from the origin (not the eye; the offset's z already holds
+    // viewheight - 8, so the rerelease's eye-relative z is turned back), no `up` term, and the shot flies
+    // along the view, not at what the crosshair is on.
+    const hand = (ent.client?.pers as { hand?: number } | undefined)?.hand ?? RIGHT_HANDED;
+    const dy = hand === LEFT_HANDED ? -offset.y : hand === CENTER_HANDED ? 0 : offset.y;
+    const dz = f((ent.viewheight ?? VIEW_HEIGHT) + offset.z);
+    const o = ent.origin;
+    const start = {
+      x: f(f(o.x + f(forward.x * offset.x)) + f(right.x * dy)),
+      y: f(f(o.y + f(forward.y * offset.x)) + f(right.y * dy)),
+      z: f(f(f(o.z + f(forward.z * offset.x)) + f(right.z * dy)) + dz),
+    };
+    return { start, dir: forward, forward, right, up };
+  }
   const start = P_ProjectSource(game, ent, offset, forward, right, up);
   const eye = eyePosition(ent);
   const end = { x: f(eye.x + f(forward.x * 8192)), y: f(eye.y + f(forward.y * 8192)), z: f(eye.z + f(forward.z * 8192)) };

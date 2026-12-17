@@ -50,6 +50,8 @@ interface Pushed {
   angles: Vec3;
   rotated: boolean;
   yaw: number;
+  /** 3.21: the client's delta_angles yaw before the push, put back if the push is blocked. */
+  deltaYaw?: number;
 }
 
 // float, as the C
@@ -64,6 +66,15 @@ const isZero = (a: Vec3) => !a.x && !a.y && !a.z;
  * is returned.
  */
 function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: EntitySystem): Entity | null {
+  if (sys.ruleset === 'v321') {
+    // 3.21 SV_Push: clamp the move to 1/8 units, so the position is accurate for client prediction.
+    const clamp = (v: number) => {
+      let temp = Math.fround(v * 8);
+      temp = temp > 0 ? Math.fround(temp + 0.5) : Math.fround(temp - 0.5);
+      return 0.125 * Math.trunc(temp);
+    };
+    move = { x: clamp(move.x), y: clamp(move.y), z: clamp(move.z) };
+  }
   const mins = add(pusher.absmin, move);
   const maxs = add(pusher.absmax, move);
 
@@ -89,6 +100,8 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
     )
       continue;
     if (!sys.isLinked(check)) continue;
+    // 3.21 SV_LinkEdict returns early for SOLID_NOT, so area.prev stays NULL and SV_Push skips it
+    if (sys.ruleset === 'v321' && check.solid === Solid.Not) continue;
 
     // Anything standing on the pusher moves with it; anything else only if it's in the way.
     if (check.groundentity !== pusher) {
@@ -112,11 +125,19 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
         angles: { ...check.angles },
         rotated,
         yaw: rotated ? pusher.angles.y : 0,
+        deltaYaw: sys.ruleset === 'v321' ? check.client?.delta_angles?.y : undefined,
       });
 
       const oldPosition = { ...check.origin };
       check.origin = add(check.origin, move);
       if (!check.client) check.angles = { ...check.angles, y: Math.fround(check.angles.y + amove.y) };
+      else if (sys.ruleset === 'v321') {
+        // 3.21 g_phys.c: `delta_angles[YAW] += amove[YAW]` adds degrees to a short (1/182 degree units), cut back to a short
+        const d = check.client.delta_angles ?? { x: 0, y: 0, z: 0 };
+        const short = (((Math.trunc(Math.fround(Math.fround(Math.fround(d.y * 65536) / 360))) & 65535) << 16) >> 16);
+        const next = ((Math.trunc(short + amove.y) & 65535) << 16) >> 16;
+        check.client.delta_angles = { ...d, y: Math.fround((next * 360) / 65536) };
+      }
 
       // The pusher's turn moves the entity round its origin.
       const org = sub(check.origin, pusher.origin);
@@ -129,7 +150,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
       let blocked = testEntityPosition(check, sys);
 
       // [Paril-KEX] a dead player's head may block, or lifts and doors would stick.
-      if (blocked && check.client && !check.takedamage) {
+      if (sys.ruleset !== 'v321' && blocked && check.client && !check.takedamage) {
         check.origin = oldPosition;
         blocked = false;
       }
@@ -154,6 +175,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
       p.ent.origin = p.origin;
       p.ent.angles = p.angles;
       if (p.rotated) p.ent.angles = { ...p.ent.angles, y: p.yaw };
+      if (p.deltaYaw !== undefined && p.ent.client) p.ent.client.delta_angles = { ...(p.ent.client.delta_angles ?? { x: 0, y: 0, z: 0 }), y: p.deltaYaw };
       sys.linkentity(p.ent);
     }
     return check;
@@ -187,6 +209,13 @@ export function physicsPusher(ent: Entity, sys: EntitySystem): void {
     }
 
     if (blockedPart && obstacle) {
+      if (sys.ruleset === 'v321') {
+        // 3.21: the move failed, bump all nextthink times; no retry.
+        for (let mv: Entity | null = ent; mv; mv = mv.teamchain) if (mv.nextthink > 0) mv.nextthink = Math.round((mv.nextthink + sys.frameTimeSeconds) * 1000) / 1000;
+        if (blockedPart.moveinfo?.blocked) blockedPart.moveinfo.blocked(blockedPart, obstacle);
+        else blockedPart.blocked?.(blockedPart, obstacle, sys);
+        return;
+      }
       // Call the blocked function if there is one; otherwise wait for the obstacle to go.
       // The movers not yet ported to movers.ts (plats, trains, rotating and secret doors)
       // still set entity.blocked rather than moveinfo.blocked.

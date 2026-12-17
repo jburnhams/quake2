@@ -59,6 +59,25 @@ export function fvectoangles(vec: Vec3): Vec3 {
   return { x: -pitch, y: yaw, z: 0 };
 }
 
+/** vectoangles (3.21 g_utils.c): whole degrees, as the C truncates the double atan2 to an int. */
+export function vectoangles321(vec: Vec3): Vec3 {
+  const v = { x: f(vec.x), y: f(vec.y), z: f(vec.z) };
+  let yaw: number;
+  let pitch: number;
+  if (v.y === 0 && v.x === 0) {
+    yaw = 0;
+    pitch = v.z > 0 ? 90 : 270;
+  } else {
+    if (v.x) yaw = Math.trunc((Math.atan2(v.y, v.x) * 180) / Math.PI);
+    else yaw = v.y > 0 ? 90 : -90;
+    if (yaw < 0) yaw += 360;
+    const forward = f(Math.sqrt(f(f(v.x * v.x) + f(v.y * v.y))));
+    pitch = Math.trunc((Math.atan2(v.z, forward) * 180) / Math.PI);
+    if (pitch < 0) pitch += 360;
+  }
+  return { x: -pitch, y: yaw, z: 0 };
+}
+
 const STOP_EPSILON = f(0.1);
 
 /** The rerelease's ClipVelocity: the velocity reflected off the plane, scaled by overbounce - 1. */

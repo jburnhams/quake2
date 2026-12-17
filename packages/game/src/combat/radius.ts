@@ -5,7 +5,7 @@
  * T_Damage the C's whole-number points.
  */
 import { MASK_SOLID, closestPointToBox, type Vec3 } from '@quake2ts/shared';
-import { Solid, type Entity } from '../entities/entity.js';
+import { MoveType, Solid, type Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
 import { T_Damage, type Damageable } from './damage.js';
 import { DamageFlags } from './damageFlags.js';
@@ -43,6 +43,21 @@ export function findradius(org: Vec3, rad: number, sys: EntitySystem): Entity[] 
 
 /** CanDamage: whether the inflictor sees the target's middle, or a corner 15 units off it (or a brush model's nearest point). */
 export function CanDamage(targ: Entity, inflictor: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_combat.c: every trace starts at the inflictor's origin and aims at the target's ORIGIN (and corners 15 units off it)
+    const o = inflictor.origin;
+    const tr = (dest: Vec3) => sys.trace(o, null, null, dest, inflictor, MASK_SOLID);
+    if (targ.movetype === MoveType.Push) {
+      const dest = { x: f(f(targ.absmin.x + targ.absmax.x) * 0.5), y: f(f(targ.absmin.y + targ.absmax.y) * 0.5), z: f(f(targ.absmin.z + targ.absmax.z) * 0.5) };
+      const t = tr(dest);
+      return t.fraction === 1 || t.ent === targ;
+    }
+    if (tr(targ.origin).fraction === 1) return true;
+    for (const [dx, dy] of [[15, 15], [15, -15], [-15, 15], [-15, -15]] as const) {
+      if (tr({ x: f(targ.origin.x + dx), y: f(targ.origin.y + dy), z: targ.origin.z }).fraction === 1) return true;
+    }
+    return false;
+  }
   const from = center(inflictor, sys);
   const clear = (dest: Vec3) => sys.trace(from, null, null, dest, inflictor, MASK_SOLID).fraction === 1;
   if (targ.solid === Solid.Bsp && clear(closestPointToBox(from, targ.absmin, targ.absmax))) return true;

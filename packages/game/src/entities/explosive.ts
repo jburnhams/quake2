@@ -3,7 +3,7 @@
  * breaks into debris, with a radius explosion if it has dmg) and misc_explobox (the barrel, which
  * steps, can be pushed, burns for 750 ms when shot and then explodes, at once for a big hit).
  */
-import { ServerCommand, TempEntity } from '@quake2ts/shared';
+import { ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
 import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
 import { M_walkmove, vectoyaw } from '../ai/m_move.js';
 import { DamageFlags } from '../combat/damageFlags.js';
@@ -13,7 +13,7 @@ import { fscale, fsub, flength } from '../fvec.js';
 import { MulticastType } from '../imports.js';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from './entity.js';
 import { EntityEffects } from './enums.js';
-import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
+import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { becomeExplosion1 } from './train.js';
@@ -42,6 +42,11 @@ function becomeExplosion2(self: Entity, sys: EntitySystem): void {
 const explosiveNoise = new WeakMap<Entity, string>();
 
 function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker: Entity | null, sys: EntitySystem): void {
+  const classic = sys.ruleset === 'v321';
+  if (classic) {
+    // 3.21 g_misc.c: bmodel origins are (0 0 0), so the origin is the box centre before anything else uses it
+    self.origin = { x: f(self.absmin.x + f(self.size.x * 0.5)), y: f(self.absmin.y + f(self.size.y * 0.5)), z: f(self.absmin.z + f(self.size.z * 0.5)) };
+  }
   self.takedamage = false;
 
   if (self.dmg) T_RadiusDamage(self, attacker, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.EXPLOSIVE, sys);
@@ -53,15 +58,29 @@ function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker
 
   const mass = self.mass || 75;
 
+  if (classic) {
+    // 3.21: each chunk starts a random spot in the middle half of the box, thrown at speed 1 (big) or 2 (small)
+    const half = { x: f(f(self.size.x * 0.5) * 0.5), y: f(f(self.size.y * 0.5) * 0.5), z: f(f(self.size.z * 0.5) * 0.5) };
+    const centre = self.origin;
+    const chunk = (name: string, speed: number) => {
+      const org = { x: f(centre.x + sys.rng.crandom() * half.x), y: f(centre.y + sys.rng.crandom() * half.y), z: f(centre.z + sys.rng.crandom() * half.z) };
+      ThrowDebris321(self, name, speed, org, sys);
+    };
+    if (mass >= 100) for (let n = Math.min(Math.trunc(mass / 100), 8); n > 0; n--) chunk('models/objects/debris1/tris.md2', 1);
+    for (let n = Math.min(Math.trunc(mass / 25), 16); n > 0; n--) chunk('models/objects/debris2/tris.md2', 2);
+  }
+
   // big chunks
-  if (mass >= 100) {
+  if (!classic && mass >= 100) {
     const count = Math.min(Math.trunc(mass / 100), 8);
     ThrowGibs(self, 1, [{ count, name: 'models/objects/debris1/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
   }
 
   // small chunks
-  const count = Math.min(Math.trunc(mass / 25), 16);
-  ThrowGibs(self, 2, [{ count, name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+  if (!classic) {
+    const count = Math.min(Math.trunc(mass / 25), 16);
+    ThrowGibs(self, 2, [{ count, name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+  }
 
   // PMM - if we're part of a train, clean ourselves out of it
   if (self.flags & EntityFlags.TeamSlave && self.teammaster?.inUse) {
@@ -75,7 +94,7 @@ function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker
 
   sys.useTargets(self, attacker);
 
-  self.origin = { x: f(f(self.absmin.x + self.absmax.x) * 0.5), y: f(f(self.absmin.y + self.absmax.y) * 0.5), z: f(f(self.absmin.z + self.absmax.z) * 0.5) };
+  if (!classic) self.origin = { x: f(f(self.absmin.x + self.absmax.x) * 0.5), y: f(f(self.absmin.y + self.absmax.y) * 0.5), z: f(f(self.absmin.z + self.absmax.z) * 0.5) };
 
   const noise = explosiveNoise.get(self);
   if (self.noise_index && noise) sys.positionedSound(self.origin, self, CHAN_AUTO, noise, 1, ATTN_NORM, 0);
@@ -101,7 +120,8 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
 
   const explode = (e: Entity, inflictor: Entity | null, attacker: Entity | null) => func_explosive_explode(e, inflictor, attacker, sys);
   // Paril: pass activator to explode as attacker
-  const func_explosive_use = (e: Entity, _other: Entity | null, activator?: Entity | null) => explode(e, e, activator ?? null);
+  // (3.21 func_explosive_use passes `other` as the attacker; the rerelease passes the activator)
+  const func_explosive_use = (e: Entity, other: Entity | null, activator?: Entity | null) => explode(e, e, sys.ruleset === 'v321' ? other : (activator ?? null));
   // func_explosive_spawn
   const func_explosive_spawn = (e: Entity) => {
     e.solid = Solid.Bsp;
@@ -127,7 +147,7 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
     self.svflags |= ServerFlags.NoClient;
     self.solid = Solid.Not;
     self.use = func_explosive_spawn;
-  } else if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_INACTIVE) {
+  } else if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAGS_EXPLOSIVE_INACTIVE) {
     self.solid = Solid.Bsp;
     if (self.targetname) self.use = func_explosive_activate;
   } else {
@@ -139,7 +159,8 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
   if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ANIMATED_FAST) self.effects |= EntityEffects.AnimAllFast;
 
   // PGM
-  if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE || (self.use !== func_explosive_use && self.use !== func_explosive_activate)) {
+  // (3.21 has neither the inactive nor the always-shootable spawnflag: a func_explosive with a targetname can only be used)
+  if ((sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE) || (self.use !== func_explosive_use && self.use !== func_explosive_activate)) {
     if (!self.health) self.health = 100;
     self.die = (d, inflictor, attacker) => explode(d, inflictor, attacker);
     self.takedamage = true;
@@ -159,7 +180,39 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
 // misc_explobox
 //
 
+function barrel_explode321(self: Entity, sys: EntitySystem): void {
+  // g_misc.c barrel_explode, in the C's order: the splash, then two big chunks, four from the bottom
+  // corners and eight little ones, each a random spot in the box (crandom() * size) thrown by ThrowDebris
+  T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.BARREL, sys);
+  const save = { ...self.origin };
+  const centre = { x: f(self.absmin.x + f(0.5 * self.size.x)), y: f(self.absmin.y + f(0.5 * self.size.y)), z: f(self.absmin.z + f(0.5 * self.size.z)) };
+  self.origin = centre;
+  const randomSpot = (): Vec3 => ({
+    x: f(centre.x + sys.rng.crandom() * self.size.x),
+    y: f(centre.y + sys.rng.crandom() * self.size.y),
+    z: f(centre.z + sys.rng.crandom() * self.size.z),
+  });
+  let spd = f(f(f(1.5 * self.dmg) / 200));
+  ThrowDebris321(self, 'models/objects/debris1/tris.md2', spd, randomSpot(), sys);
+  ThrowDebris321(self, 'models/objects/debris1/tris.md2', spd, randomSpot(), sys);
+  spd = f(f(1.75 * self.dmg) / 200);
+  const min = self.absmin;
+  const corners: Vec3[] = [
+    { ...min },
+    { x: f(min.x + self.size.x), y: min.y, z: min.z },
+    { x: min.x, y: f(min.y + self.size.y), z: min.z },
+    { x: f(min.x + self.size.x), y: f(min.y + self.size.y), z: min.z },
+  ];
+  for (const c of corners) ThrowDebris321(self, 'models/objects/debris3/tris.md2', spd, c, sys);
+  spd = Math.trunc(Math.trunc(2 * self.dmg) / 200); // int arithmetic
+  for (let i = 0; i < 8; i++) ThrowDebris321(self, 'models/objects/debris2/tris.md2', spd, randomSpot(), sys);
+  self.origin = save;
+  if (self.groundentity) becomeExplosion2(self, sys);
+  else becomeExplosion1(self, sys);
+}
+
 function barrel_explode(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') return barrel_explode321(self, sys);
   self.takedamage = false;
   T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.BARREL, sys);
   ThrowGibs(self, f(f(f(1.5) * self.dmg) / 200), [
@@ -239,7 +292,7 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   self.mins = { x: -16, y: -16, z: 0 };
   self.maxs = { x: 16, y: 16, z: 40 };
 
-  if (!self.mass) self.mass = 50;
+  if (!self.mass) self.mass = sys.ruleset === 'v321' ? 400 : 50; // g_misc.c: 400 in 3.21, 50 in the rerelease
   if (!self.health) self.health = 10;
   if (!self.dmg) self.dmg = 150;
 
@@ -250,10 +303,14 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   // barrel_touch: something on the ground that walks into it pushes it
   self.touch = (barrel, other, _plane, _surf, otherTouchingSelf) => {
     if (!other || !other.groundentity || other.groundentity === barrel) return;
-    else if (!otherTouchingSelf) return;
+    const classic = sys.ruleset === 'v321';
+    // (the rerelease only pushes what is touching the barrel; 3.21 pushes whatever its touch is called for)
+    if (!classic && !otherTouchingSelf) return;
     const ratio = f(other.mass / barrel.mass);
     const v = fsub(barrel.origin, other.origin);
-    M_walkmove(barrel, vectoyaw(v), f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025)), sys);
+    // 20 * ratio * FRAMETIME: a float times the double 0.1 in 3.21 (g_misc.c), then the float parameter
+    const dist = classic ? f(f(20 * ratio) * 0.1) : f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025));
+    M_walkmove(barrel, vectoyaw(v, classic), dist, sys);
   };
 
   // PGM - change so barrels will think and hence, blow up
@@ -267,6 +324,15 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
     M_WorldEffects(barrel, sys);
   };
   // barrel_start
+  if (sys.ruleset === 'v321') {
+    // g_misc.c: M_droptofloor after two frames, and nothing after (the barrel never thinks again)
+    self.think = (barrel) => {
+      M_droptofloor(barrel, sys);
+    };
+    self.nextthink = f(sys.timeSeconds + 2 * 0.1);
+    sys.linkentity(self);
+    return;
+  }
   self.think = (barrel) => {
     M_droptofloor(barrel, sys);
     barrel.think = barrelThink;

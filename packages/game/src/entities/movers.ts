@@ -45,8 +45,11 @@ function moveFinal(ent: Entity, sys: EntitySystem): void {
     moveDone(ent);
     return;
   }
-  // [Paril-KEX] use exact remaining distance
-  ent.velocity = scale(sub(mi.dest!, ent.origin), f(1 / frameTime(sys)));
+  // [Paril-KEX] use exact remaining distance (3.21: dir * remaining_distance / FRAMETIME)
+  ent.velocity =
+    sys.ruleset === 'v321'
+      ? scale(mi.dir!, f(f(mi.remaining_distance ?? 0) / frameTime(sys)))
+      : scale(sub(mi.dest!, ent.origin), f(1 / frameTime(sys)));
   ent.think = () => moveDone(ent);
   ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
@@ -157,6 +160,84 @@ export function accelerate(mi: MoveInfo): void {
   // Otherwise at constant velocity.
 }
 
+/** 3.21 plat_CalcAcceleratedMove */
+function calcAcceleratedMove321(mi: MoveInfo): void {
+  const speed = mi.speed ?? 0;
+  const accel = mi.accel ?? 0;
+  const decel = mi.decel ?? 0;
+  const remaining = mi.remaining_distance ?? 0;
+  mi.move_speed = speed;
+  if (remaining < accel) {
+    mi.current_speed = remaining;
+    return;
+  }
+  const accelDist = accelerationDistance(speed, accel);
+  let decelDist = accelerationDistance(speed, decel);
+  if (f(f(remaining - accelDist) - decelDist) < 0) {
+    const k = f(f(accel + decel) / f(accel * decel));
+    mi.move_speed = f(f(-2 + f(Math.sqrt(f(4 - f(f(4 * k) * f(-2 * remaining)))))) / f(2 * k));
+    decelDist = accelerationDistance(mi.move_speed, decel);
+  }
+  mi.decel_distance = decelDist;
+}
+
+/** 3.21 plat_Accelerate */
+function accelerate321(mi: MoveInfo): void {
+  const remaining = mi.remaining_distance ?? 0;
+  const decelDistance = mi.decel_distance ?? 0;
+  const decel = mi.decel ?? 0;
+  const moveSpeed = mi.move_speed ?? 0;
+  const current = mi.current_speed ?? 0;
+  if (remaining <= decelDistance) {
+    if (remaining < decelDistance) {
+      if (mi.next_speed) {
+        mi.current_speed = mi.next_speed;
+        mi.next_speed = 0;
+        return;
+      }
+      if (current > decel) mi.current_speed = f(current - decel);
+    }
+    return;
+  }
+  if (current === moveSpeed && f(remaining - current) < decelDistance) {
+    const p1 = f(remaining - decelDistance);
+    const p2 = f(moveSpeed * f(1 - f(p1 / moveSpeed)));
+    const distance = f(p1 + p2);
+    mi.current_speed = moveSpeed;
+    mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));
+    return;
+  }
+  const speed = mi.speed ?? 0;
+  if (current < speed) {
+    const oldSpeed = current;
+    let cur = f(current + (mi.accel ?? 0));
+    if (cur > speed) cur = speed;
+    mi.current_speed = cur;
+    if (f(remaining - cur) >= decelDistance) return;
+    const p1 = f(remaining - decelDistance);
+    const p1Speed = f(f(oldSpeed + moveSpeed) / 2);
+    const p2 = f(moveSpeed * f(1 - f(p1 / p1Speed)));
+    const distance = f(p1 + p2);
+    mi.current_speed = f(f(p1Speed * f(p1 / distance)) + f(moveSpeed * f(p2 / distance)));
+    mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));
+  }
+}
+
+/** 3.21 Think_AccelMove */
+function thinkAccelMove321(ent: Entity, sys: EntitySystem): void {
+  const mi = moveinfo(ent);
+  mi.remaining_distance = f((mi.remaining_distance ?? 0) - (mi.current_speed ?? 0));
+  if (!mi.current_speed) calcAcceleratedMove321(mi);
+  accelerate321(mi);
+  if ((mi.remaining_distance ?? 0) <= (mi.current_speed ?? 0)) {
+    moveFinal(ent, sys);
+    return;
+  }
+  ent.velocity = scale(mi.dir!, f((mi.current_speed ?? 0) * 10));
+  ent.nextthink = sys.timeSeconds + tickTime(sys);
+  ent.think = () => thinkAccelMove321(ent, sys);
+}
+
 /** Think_AccelMove_MoveInfo: steps the 10 Hz acceleration; false when the move ends next step. */
 function accelMoveInfo(mi: MoveInfo): boolean {
   if (!mi.current_speed) calcAcceleratedMove(mi); // starting or blocked
@@ -219,6 +300,14 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
       ent.nextthink = sys.timeSeconds + tickTime(sys);
       ent.think = () => moveBegin(ent, sys);
     }
+    return;
+  }
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 accelerative: Think_AccelMove every FRAMETIME.
+    mi.current_speed = 0;
+    ent.think = () => thinkAccelMove321(ent, sys);
+    ent.nextthink = sys.timeSeconds + tickTime(sys);
     return;
   }
 

@@ -108,7 +108,7 @@ function spawnTriggerMultiple(entity: Entity, entities: EntitySystem, keyValues:
 
   if (!entity.wait) entity.wait = 0.2;
 
-  initTrigger(entity, keyValues);
+  initTrigger(entity, keyValues, entities.ruleset === 'v321');
 
   if (entity.spawnflags & TRIGGER_SPAWNFLAGS.Latched) {
     entity.think = (self) => latchedTriggerThink(self, entities);

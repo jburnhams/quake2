@@ -541,6 +541,69 @@ export function P_FallingDamage(ent: Entity, impactDelta: number, waterlevel: nu
   if (ent.health) PlayerNoise(ent, origin, PNOISE_SELF, sys);
 }
 
+/**
+ * 3.21's P_FallingDamage (p_view.c), run from ClientEndServerFrame on `client.oldvelocity` (what the
+ * last frame ended with) and the velocity now, after the move, the pushes and the physics: a
+ * landing is the speed lost since the last frame, and a fall that is cut short (a rising
+ * velocity while still airborne) counts the old speed. None of the rerelease's extras (no
+ * landmark free fall, no ladder or dead-player rules, no footstep restart, no monster noise).
+ * dmflags are not in this port, so DF_NO_FALLING is only a deathmatch rule, as `!deathmatch` was.
+ */
+export function P_FallingDamage321(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client;
+  if (!client) return;
+  if (ent.modelindex !== MODELINDEX_PLAYER) return; // not in the player model
+  if (ent.movetype === MoveType.Noclip) return;
+
+  const old = client.oldvelocity ?? ZERO;
+  let delta: number;
+  if (old.z < 0 && ent.velocity.z > old.z && !ent.groundentity) {
+    delta = old.z;
+  } else {
+    if (!ent.groundentity) return;
+    delta = f(ent.velocity.z - old.z);
+  }
+  delta = f(f(delta * delta) * f(0.0001));
+
+  // never take falling damage if completely underwater
+  if (ent.waterlevel === WATER_UNDER) return;
+  if (ent.waterlevel === WATER_WAIST) delta = f(delta * 0.25);
+  if (ent.waterlevel === WATER_FEET) delta = f(delta * 0.5);
+
+  if (delta < 1) return;
+  if (delta < 15) {
+    ent.event = EV_FOOTSTEP;
+    return;
+  }
+
+  client.fall_value = Math.min(40, f(delta * 0.5));
+  client.fall_time = later(sys.timeSeconds, FALL_TIME);
+
+  if (delta > 30) {
+    if (ent.health > 0) ent.event = delta >= 55 ? EV_FALLFAR : EV_FALL;
+    ent.pain_debounce_time = sys.timeSeconds; // no normal pain sound
+    const damage = Math.max(1, Math.trunc(f(f(delta - 30) / 2)));
+    if (!sys.deathmatch) {
+      T_Damage(
+        ent as unknown as Damageable,
+        sys.world as unknown as Damageable,
+        sys.world as unknown as Damageable,
+        { x: 0, y: 0, z: 1 },
+        ent.origin,
+        ZERO,
+        damage,
+        0,
+        DamageFlags.NONE,
+        DamageMod.FALLING,
+        sys.timeSeconds,
+        sys.multicast.bind(sys),
+      );
+    }
+  } else {
+    ent.event = EV_FALLSHORT;
+  }
+}
+
 /** G_PowerUpExpiring: a powerup's shell blinks in its last three seconds. */
 function powerUpExpiring(until: number, now: number): boolean {
   const left = toMs(until) - toMs(now);
@@ -665,6 +728,9 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   if (client.pm_flags & PmFlag.Ducked && ent.groundentity) bobtime = f(bobtime * 4);
   fr.bobcycle = Math.trunc(bobtime);
   fr.bobfracsin = Math.abs(f(Math.sin(f(bobtime * f(Math.PI)))));
+
+  // detect hitting the floor (3.21: here, from oldvelocity; the rerelease does it in ClientThink)
+  if (sys.ruleset === 'v321') P_FallingDamage321(ent, sys);
 
   // apply all the damage taken this frame
   P_DamageFeedback(ent, forward, right, sys);

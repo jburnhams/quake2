@@ -18,6 +18,7 @@ import {
   CONTENTS_SOLID,
   MASK_MONSTERSOLID,
   MASK_SOLID,
+  MASK_WATER,
   RenderFx,
   angleMod,
   angleVectors,
@@ -58,7 +59,13 @@ const length = flength;
  * vectoyaw, as the rerelease computes it: the angle is the double atan2 times the float 180/PIf,
  * stored as a float (so straight back is 179.999985, not 180), and a vector with no x is 0, 90 or 270.
  */
-export function vectoyaw(v: Vec3): number {
+export function vectoyaw(v: Vec3, classic = false): number {
+  if (classic) {
+    // 3.21 g_utils.c: whole degrees ((int) of the double atan2), -90 straight along -y, and no x at all is 0 / 90 / -90
+    if (v.x === 0) return v.y > 0 ? 90 : v.y < 0 ? -90 : 0;
+    const yaw = Math.trunc((Math.atan2(v.y, v.x) * 180) / Math.PI);
+    return yaw < 0 ? yaw + 360 : yaw;
+  }
   // the argument is a vec3_t of floats: callers subtract in doubles, and a difference not rounded to
   // float32 moves the double atan2 by an ulp of the result (fuzz seed 14108: a berserk's yaw)
   const x = Math.fround(v.x);
@@ -139,8 +146,100 @@ function checkBottomSlow(
   return true;
 }
 
+/** M_CheckBottom (3.21 m_move.c): corner pointcontents, then a midpoint trace and four corner traces, all points. */
+function M_CheckBottom321(ent: Entity, sys: EntitySystem): boolean {
+  const f = Math.fround;
+  const mins = { x: f(ent.origin.x + ent.mins.x), y: f(ent.origin.y + ent.mins.y), z: f(ent.origin.z + ent.mins.z) };
+  const maxs = { x: f(ent.origin.x + ent.maxs.x), y: f(ent.origin.y + ent.maxs.y), z: f(ent.origin.z + ent.maxs.z) };
+  let easy = true;
+  for (let x = 0; x <= 1 && easy; x++)
+    for (let y = 0; y <= 1; y++) {
+      const start = { x: x ? maxs.x : mins.x, y: y ? maxs.y : mins.y, z: f(mins.z - 1) };
+      if (sys.pointcontents(start) !== CONTENTS_SOLID) {
+        easy = false;
+        break;
+      }
+    }
+  if (easy) return true; // we got out easy
+  // check it for real: the midpoint must be within 16 of the bottom
+  const zero = { x: 0, y: 0, z: 0 };
+  const midX = f(f(mins.x + maxs.x) * 0.5);
+  const midY = f(f(mins.y + maxs.y) * 0.5);
+  let trace = sys.trace({ x: midX, y: midY, z: mins.z }, zero, zero, { x: midX, y: midY, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID);
+  if (trace.fraction === 1) return false;
+  const mid = trace.endpos.z;
+  // the corners must be within 16 of the midpoint
+  for (let x = 0; x <= 1; x++)
+    for (let y = 0; y <= 1; y++) {
+      const cx = x ? maxs.x : mins.x;
+      const cy = y ? maxs.y : mins.y;
+      trace = sys.trace({ x: cx, y: cy, z: mins.z }, zero, zero, { x: cx, y: cy, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID);
+      if (trace.fraction === 1 || f(mid - trace.endpos.z) > STEPSIZE) return false;
+    }
+  return true;
+}
+
+/** SV_movestep (3.21 m_move.c) for a walker: push down from a step above the wished spot, then check the corners. */
+function SV_movestep321(ent: Entity, move: Vec3, relink: boolean, sys: EntitySystem): boolean {
+  const f = Math.fround;
+  const oldorg = { ...ent.origin };
+  const neworg = { x: f(ent.origin.x + move.x), y: f(ent.origin.y + move.y), z: f(ent.origin.z + move.z) };
+  const stepsize = ent.monsterinfo.aiflags & AIFlags.NoStep ? 1 : STEPSIZE;
+  neworg.z = f(neworg.z + stepsize);
+  const end = { x: neworg.x, y: neworg.y, z: f(neworg.z - f(stepsize * 2)) };
+  let trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID);
+  if (trace.allsolid) return false;
+  if (trace.startsolid) {
+    neworg.z = f(neworg.z - stepsize);
+    trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID);
+    if (trace.allsolid || trace.startsolid) return false;
+  }
+  // don't go in to water
+  if (ent.waterlevel === 0) {
+    const test = { x: trace.endpos.x, y: trace.endpos.y, z: f(f(trace.endpos.z + ent.mins.z) + 1) };
+    if (sys.pointcontents(test) & MASK_WATER) return false;
+  }
+  if (trace.fraction === 1) {
+    // if monster had the ground pulled out, go ahead and fall
+    if (ent.flags & EntityFlags.PartialGround) {
+      ent.origin = { x: f(ent.origin.x + move.x), y: f(ent.origin.y + move.y), z: f(ent.origin.z + move.z) };
+      if (relink) {
+        sys.linkentity(ent);
+        sys.touchTriggers(ent);
+      }
+      ent.groundentity = null;
+      return true;
+    }
+    return false; // walked off an edge
+  }
+  // check point traces down for dangling corners
+  ent.origin = { ...trace.endpos };
+  if (!M_CheckBottom321(ent, sys)) {
+    if (ent.flags & EntityFlags.PartialGround) {
+      // entity had floor mostly pulled out from underneath it and is trying to correct
+      if (relink) {
+        sys.linkentity(ent);
+        sys.touchTriggers(ent);
+      }
+      return true;
+    }
+    ent.origin = oldorg;
+    return false;
+  }
+  if (ent.flags & EntityFlags.PartialGround) ent.flags &= ~EntityFlags.PartialGround;
+  ent.groundentity = (trace.ent as Entity | null) ?? sys.world;
+  ent.groundentity_linkcount = ent.groundentity.linkcount;
+  // the move is ok
+  if (relink) {
+    sys.linkentity(ent);
+    sys.touchTriggers(ent);
+  }
+  return true;
+}
+
 /** M_CheckBottom: false if any part of the bottom is off an edge that is not a staircase. */
 export function M_CheckBottom(ent: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') return M_CheckBottom321(ent, sys);
   const ceiling = ent.gravityVector.z > 0;
   if (checkBottomFast(add(ent.origin, ent.mins), add(ent.origin, ent.maxs), ceiling, sys)) return true;
   const mask = ent.svflags & ServerFlags.Monster ? MASK_MONSTERSOLID : MASK_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER;
@@ -152,6 +251,7 @@ export function M_CheckBottom(ent: Entity, sys: EntitySystem): boolean {
  * again; it fails (and the monster does not move) if it leaves the floor or is blocked.
  */
 export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') return SV_movestep321(ent, move, relink, sys);
   // Flying monsters don't step up.
   if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) return SV_flystep(ent, move, relink, sys);
 
@@ -567,8 +667,15 @@ export function M_walkmove(ent: Entity, yaw: number, dist: number, sys: EntitySy
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return false;
   // float: yaw * PIf * 2 / 360, then cosf(yaw) * dist
   const f = Math.fround;
-  const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
-  const move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
+  let move: Vec3;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_move.c: yaw*M_PI*2/360 in double, kept as a float; cos() and sin() are double, times dist, stored as float
+    const rad = f(f(yaw) * Math.PI * 2 / 360);
+    move = { x: f(Math.cos(rad) * f(dist)), y: f(Math.sin(rad) * f(dist)), z: 0 };
+  } else {
+    const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
+    move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
+  }
   const retval = SV_movestep(ent, move, true, sys);
   ent.monsterinfo.aiflags &= ~AIFlags.Blocked;
   return retval;

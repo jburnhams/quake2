@@ -245,7 +245,7 @@ static int PF_BoxEdicts(vec3_t mins, vec3_t maxs, edict_t **list, int maxcount, 
 	for (int i = 1; i < ge->num_edicts && count < maxcount; i++) {
 		if (!linked_flag[i] || linked_areatype[i] != areatype) continue;
 		edict_t *e = EDICT(i);
-		if (!e->inuse) continue;
+		if (!e->inuse || e->solid == SOLID_NOT) continue; /* SV_AreaEdicts_r: deactivated */
 		if (e->absmin[0] > maxs[0] || e->absmin[1] > maxs[1] || e->absmin[2] > maxs[2] ||
 		    e->absmax[0] < mins[0] || e->absmax[1] < mins[1] || e->absmax[2] < mins[2])
 			continue;
@@ -262,7 +262,8 @@ static int headnode_for_entity(edict_t *ent) {
 			if (idx > 0 && idx < num_inline_models) return inline_models[idx].headnode;
 		}
 	}
-	return ws_headnode_for_box(ent->mins, ent->maxs, (ent->svflags & SVF_MONSTER) ? CONTENTS_MONSTER : CONTENTS_SOLID);
+	/* 3.21 SV_HullForEntity: CM_HeadnodeForBox, whose box is always CONTENTS_MONSTER (the rerelease uses CONTENTS_SOLID for non-monsters) */
+	return ws_headnode_for_box(ent->mins, ent->maxs, CONTENTS_MONSTER);
 }
 
 static trace_t shim_to_trace(const shim_trace_t *st, edict_t *ent) {
@@ -543,6 +544,18 @@ static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player)
 		if (!first_mover) fputc(',', out);
 		first_mover = 0;
 		fprintf(out, "{\"model\":\"%s\",\"origin\":[%.2f,%.2f,%.2f]}", m, e->s.origin[0], e->s.origin[1], e->s.origin[2]);
+	}
+	/* the box-solid entities (barrels, items, monsters): what the player collides with besides brushes */
+	fprintf(out, "],\"boxes\":[");
+	int first_box = 1;
+	for (int i = 1; i < ge->num_edicts; i++) {
+		edict_t *e = EDICT(i);
+		if (!e->inuse || e == player || e->solid != SOLID_BBOX) continue;
+		if (!first_box) fputc(',', out);
+		first_box = 0;
+		fprintf(out, "{\"classname\":\"%s\",\"origin\":[%.3f,%.3f,%.3f],\"mins\":[%.1f,%.1f,%.1f],\"maxs\":[%.1f,%.1f,%.1f]}",
+			e->classname ? e->classname : "", e->s.origin[0], e->s.origin[1], e->s.origin[2],
+			e->mins[0], e->mins[1], e->mins[2], e->maxs[0], e->maxs[1], e->maxs[2]);
 	}
 	fprintf(out, "],\"te\":[");
 	for (int i = 0; i < num_frame_te; i++) {

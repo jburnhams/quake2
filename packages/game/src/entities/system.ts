@@ -328,6 +328,7 @@ export class EntitySystem {
     this.coop = coop ?? false;
     this.skill = skill ?? 1; // Default to medium
     this.ruleset = ruleset;
+    this.pool.classic321 = ruleset === 'v321';
     this.random = random ?? createRandomGenerator();
     this.spatialGrid = new SpatialGrid();
 
@@ -899,7 +900,9 @@ export class EntitySystem {
       }
       this.runEntity(ent);
     }
-    this.currentEntity = null;
+    // 3.21 leaves level.current_entity on the last edict after G_RunFrame, so a mover that is
+    // the last edict starts in the same frame when a client think (a shot, a touch) uses it.
+    this.currentEntity = this.ruleset === 'v321' ? (this.pool.getByIndex(this.pool.count - 1) ?? null) : null;
     this.pool.flushFreeList();
   }
 

@@ -14,6 +14,7 @@ import {
   CONTENTS_PLAYER,
   CONTENTS_SOLID,
   MASK_OPAQUE,
+  MASK_SHOT,
   MASK_PROJECTILE,
   MASK_SOLID,
   RenderFx,
@@ -95,7 +96,9 @@ function bfg_spawn_laser(self: Entity, sys: EntitySystem): void {
 
 /** bfg_explode: five frames of the big sprite; on the first, the BFG effect. */
 function bfg_explode(self: Entity, sys: EntitySystem): void {
-  bfg_spawn_laser(self, sys);
+  const classic = sys.ruleset === 'v321';
+  // 3.21 has no lightning beams to the ball's targets and no filter on what the effect hurts
+  if (!classic) bfg_spawn_laser(self, sys);
 
   if (self.frame === 0) {
     // the BFG effect
@@ -105,7 +108,7 @@ function bfg_explode(self: Entity, sys: EntitySystem): void {
       if (!CanDamage(ent, self, sys)) continue;
       if (!self.owner || !CanDamage(ent, self.owner, sys)) continue;
       // ROGUE - make tesla hurt by bfg
-      if (!isBfgTarget(ent)) continue;
+      if (!classic && !isBfgTarget(ent)) continue;
 
       const centroid = {
         x: f(ent.origin.x + f(f(ent.mins.x + ent.maxs.x) * 0.5)),
@@ -116,6 +119,13 @@ function bfg_explode(self: Entity, sys: EntitySystem): void {
       const dist = f(Math.sqrt(f(f(f(v.x * v.x) + f(v.y * v.y)) + f(v.z * v.z))));
       const points = f(self.radius_dmg * f(1 - f(Math.sqrt(f(dist / self.dmg_radius)))));
 
+      if (classic) {
+        // 3.21 bfg_explode: the sprite at the target's origin, damage at its origin
+        sys.multicast(ent.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BFG_EXPLOSION, ent.origin);
+        T_Damage(ent as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, self.velocity, ent.origin, ZERO,
+          Math.trunc(points), 0, DamageFlags.ENERGY, DamageMod.BFG_EFFECT, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+        continue;
+      }
       T_Damage(ent as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, self.velocity, centroid, ZERO,
         Math.trunc(points), 0, DamageFlags.ENERGY, DamageMod.BFG_EFFECT, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
 
@@ -140,11 +150,12 @@ function bfg_touch(self: Entity, other: Entity | null, plane?: CollisionPlane | 
   if (self.owner?.client) PlayerNoise(self.owner, self.origin, PNOISE_IMPACT, sys);
 
   // core explosion - prevents firing it into the wall/floor
+  const dflags = sys.ruleset === 'v321' ? 0 : DamageFlags.ENERGY; // 3.21 passes no flags
   if (other?.takedamage) {
     T_Damage(other as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, self.velocity, self.origin,
-      plane?.normal ?? ZERO, 200, 0, DamageFlags.ENERGY, DamageMod.BFG_BLAST, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+      plane?.normal ?? ZERO, 200, 0, dflags, DamageMod.BFG_BLAST, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
   }
-  T_RadiusDamage(self, self.owner, 200, other, 100, DamageFlags.ENERGY, DamageMod.BFG_BLAST, sys);
+  T_RadiusDamage(self, self.owner, 200, other, 100, dflags, DamageMod.BFG_BLAST, sys);
 
   sys.sound(self, 2, 'weapons/bfg__x1b.wav', 1, 1, 0);
   self.solid = Solid.Not;
@@ -160,7 +171,7 @@ function bfg_touch(self: Entity, other: Entity | null, plane?: CollisionPlane | 
   sys.scheduleThink(self, at(sys.timeSeconds, 0.1));
   self.enemy = other;
 
-  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BFG_BIGEXPLOSION, self.origin);
+  sys.multicast(self.origin, sys.ruleset === 'v321' ? MulticastType.Pvs : MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BFG_BIGEXPLOSION, self.origin);
 }
 
 /** bfg_laser_pierce_t: a laser hurts all it goes through until something that is not a monster or client. */
@@ -186,9 +197,53 @@ class BfgLaserPierce extends PierceArgs {
   }
 }
 
+/** 3.21 bfg_think: a laser through everything on the way to each monster, client or barrel within 256 units, stopping at the first thing that is neither. */
+function bfg_think321(self: Entity, dmg: number, sys: EntitySystem): void {
+  for (const ent of findradius(self.origin, 256, sys)) {
+    if (ent === self) continue;
+    if (ent === self.owner) continue;
+    if (!ent.takedamage) continue;
+    if (!(ent.svflags & ServerFlags.Monster) && !ent.client && ent.classname !== 'misc_explobox') continue;
+
+    const point = {
+      x: f(ent.absmin.x + f(f(ent.size.x) * 0.5)),
+      y: f(ent.absmin.y + f(f(ent.size.y) * 0.5)),
+      z: f(ent.absmin.z + f(f(ent.size.z) * 0.5)),
+    };
+    let dir = { x: f(point.x - self.origin.x), y: f(point.y - self.origin.y), z: f(point.z - self.origin.z) };
+    const len = f(Math.sqrt(f(f(f(dir.x * dir.x) + f(dir.y * dir.y)) + f(dir.z * dir.z))));
+    if (len) {
+      const inv = f(1 / len);
+      dir = { x: f(dir.x * inv), y: f(dir.y * inv), z: f(dir.z * inv) };
+    }
+    let ignore: Entity | null = self;
+    let start = { ...self.origin };
+    const end = { x: f(start.x + f(dir.x * 2048)), y: f(start.y + f(dir.y * 2048)), z: f(start.z + f(dir.z * 2048)) };
+    let tr;
+    for (;;) {
+      tr = sys.trace(start, null, null, end, ignore, CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER);
+      const hit = tr.ent;
+      if (!hit) break;
+      if (hit.takedamage && !(hit.flags & EntityFlags.ImmuneLaser) && hit !== self.owner) {
+        T_Damage(hit as unknown as Damageable, self as unknown as Damageable, self.owner as unknown as Damageable, dir, tr.endpos, ZERO,
+          dmg, 1, DamageFlags.ENERGY, DamageMod.BFG_LASER, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+      }
+      if (!(hit.svflags & ServerFlags.Monster) && !hit.client) {
+        sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.LASER_SPARKS, 4, tr.endpos, tr.plane?.normal ?? ZERO, self.skin & 0xff);
+        break;
+      }
+      ignore = hit;
+      start = { ...tr.endpos };
+    }
+    sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BFG_LASER, self.origin, tr.endpos);
+  }
+  sys.scheduleThink(self, at(sys.timeSeconds, 0.1));
+}
+
 /** bfg_think: in flight, a laser to each target within 256 units that the world does not hide. */
 function bfg_think(self: Entity, sys: EntitySystem): void {
   const dmg = sys.deathmatch ? 5 : 10;
+  if (sys.ruleset === 'v321') return bfg_think321(self, dmg, sys);
 
   bfg_spawn_laser(self, sys);
 
@@ -239,8 +294,8 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   bfg.angles = fvectoangles(dir);
   bfg.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
   bfg.movetype = MoveType.FlyMissile;
-  bfg.clipmask = MASK_PROJECTILE;
-  bfg.svflags = ServerFlags.Projectile;
+  bfg.clipmask = sys.ruleset === 'v321' ? MASK_SHOT : MASK_PROJECTILE;
+  if (sys.ruleset !== 'v321') bfg.svflags = ServerFlags.Projectile;
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
   if (self.client && sys.coop) bfg.clipmask &= ~CONTENTS_PLAYER;
   bfg.solid = Solid.BoundingBox;

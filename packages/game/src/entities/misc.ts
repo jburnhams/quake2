@@ -5,7 +5,7 @@ import { DamageMod } from '../combat/damageMods.js';
 import { ATTN_NORM, closestPointToBox, CollisionPlane, EntityEvent, MASK_MONSTERSOLID, PmFlag, ServerCommand, SoundChannel, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 import { AIFlags } from '../ai/constants.js';
-import { GIB_HEAD, ThrowGibs } from './monsters/support.js';
+import { GIB_HEAD, ThrowGib321, ThrowGibs, ThrowHead321 } from './monsters/support.js';
 import { EntityEffects } from './enums.js';
 import { T_Damage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
@@ -191,6 +191,19 @@ function spawn_gib(entity: Entity, model: string, context: { entities: EntitySys
     entity.deadflag = DeadFlag.Dead;
 
     const rng = context.entities.rng;
+    if (context.entities.ruleset === 'v321') {
+        // 3.21 SP_misc_gib_*: random()*200 on each axis (three rand() draws, which frandomMax would take from the
+        // rerelease generator instead), SVF_MONSTER, freed after 30 s
+        entity.svflags |= ServerFlags.Monster;
+        const x = Math.fround(rng.frandom() * 200);
+        const y = Math.fround(rng.frandom() * 200);
+        const z = Math.fround(rng.frandom() * 200);
+        entity.avelocity = { x, y, z };
+        entity.think = (self) => context.entities.free(self);
+        context.entities.scheduleThink(entity, context.entities.timeSeconds + 30);
+        context.entities.linkentity(entity);
+        return;
+    }
     const x = rng.frandomMax(200);
     const y = rng.frandomMax(200);
     const z = rng.frandomMax(200);
@@ -339,9 +352,16 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     entity.svflags |= ServerFlags.Monster | ServerFlags.DeadMonster;
     // misc_deadsoldier_die: enough damage (health below -30) gibs it
     entity.die = (self, _inflictor, _attacker, damage) => {
-      if (self.health > -30) return;
       const sys = context.entities;
+      const classic = sys.ruleset === 'v321';
+      if (self.health > (classic ? -80 : -30)) return;
       sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      if (classic) {
+        // 3.21: four ThrowGib calls, then ThrowHead
+        for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+        ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+        return;
+      }
       ThrowGibs(self, damage, [
         { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
         { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },

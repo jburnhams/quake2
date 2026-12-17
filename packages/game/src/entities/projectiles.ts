@@ -11,9 +11,9 @@ import { DamageMod } from '../combat/damageMods.js';
 import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
-import { fadd, flength, fscale, fsub, fvectoangles, fAngleVectors } from '../fvec.js';
+import { fadd, flength, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
-import { GIB_DEBRIS, GIB_METALLIC, ThrowGibs } from './monsters/support.js';
+import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
 
 
 /**
@@ -243,6 +243,7 @@ export function createGrenade(sys: EntitySystem, owner: Entity, start: Vec3, dir
  * then. The blue blaster (xatrix fire_blueblaster) keeps its skin and blue impact.
  */
 export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, mod: DamageMod, effect?: number): Entity {
+    const f = Math.fround;
     const bolt = sys.spawn();
     bolt.svflags = ServerFlags.Projectile;
     bolt.origin = { ...start };
@@ -296,7 +297,11 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     sys.finalizeSpawn(bolt);
 
     const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
-    if (tr.fraction < 1) {
+    if (tr.fraction < 1 && sys.ruleset === 'v321') {
+        // 3.21 fire_blaster: pulled back 10 along the shot, and touched with no plane or surface
+        bolt.origin = { x: f(bolt.origin.x + f(-10 * dir.x)), y: f(bolt.origin.y + f(-10 * dir.y)), z: f(bolt.origin.z + f(-10 * dir.z)) };
+        bolt.touch(bolt, tr.ent as Entity | null, null, null, false);
+    } else if (tr.fraction < 1) {
         // a start inside a solid has no plane (C's trace_t holds a zero normal there)
         const n = tr.plane?.normal ?? ZERO_VEC3;
         bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
@@ -717,6 +722,47 @@ const systems = new WeakMap<Entity, EntitySystem>();
 const touchSystem = (ent: Entity): EntitySystem => systems.get(ent)!;
 
 /**
+ * 3.21 fire_grenade's two VectorMA calls (200 + crandom() * 10.0, then crandom() * 10.0, drawn in that order).
+ */
+function classicGrenadeVelocity(velocity: Vec3, right: Vec3, up: Vec3, sys: EntitySystem): Vec3 {
+  const f = Math.fround;
+  // VectorMA takes a float scale: 200 + crandom() * 10.0 is a double that is narrowed on the call
+  const upScale = f(200 + sys.rng.crandom() * 10.0);
+  const v = { x: f(velocity.x + f(upScale * up.x)), y: f(velocity.y + f(upScale * up.y)), z: f(velocity.z + f(upScale * up.z)) };
+  const rightScale = f(sys.rng.crandom() * 10.0);
+  return { x: f(v.x + f(rightScale * right.x)), y: f(v.y + f(rightScale * right.y)), z: f(v.z + f(rightScale * right.z)) };
+}
+
+/** fire_grenade (3.21 g_weapon.c): the grenade launcher's grenade, which explodes on its think `timer` after it was fired. */
+export function fire_grenade321(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, timer: number, damage_radius: number, sys: EntitySystem,
+): Entity {
+  const f = Math.fround;
+  const { right, up } = fAngleVectors(vectoangles321(aimdir));
+  const grenade = sys.spawn();
+  systems.set(grenade, sys);
+  grenade.origin = { ...start };
+  grenade.velocity = { x: f(aimdir.x * speed), y: f(aimdir.y * speed), z: f(aimdir.z * speed) };
+  grenade.velocity = classicGrenadeVelocity(grenade.velocity, right, up, sys);
+  grenade.avelocity = { x: 300, y: 300, z: 300 };
+  grenade.movetype = MoveType.Bounce;
+  grenade.clipmask = MASK_PROJECTILE;
+  grenade.solid = Solid.BoundingBox;
+  grenade.svflags |= ServerFlags.Projectile;
+  grenade.effects |= EntityEffects.Grenade;
+  grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
+  grenade.owner = self;
+  grenade.touch = Grenade_Touch;
+  grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+  sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
+  grenade.dmg = damage;
+  grenade.dmg_radius = damage_radius;
+  grenade.classname = 'grenade';
+  sys.linkentity(grenade);
+  return grenade;
+}
+
+/**
  * fire_grenade (g_weapon.cpp): a bouncing grenade thrown along aimdir, nudged right and up; a
  * monster's spins and explodes after `timer`, a player's (grenade4) turns to face its flight.
  */
@@ -773,15 +819,19 @@ export function fire_grenade2(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, timer: number, damage_radius: number, held: boolean, sys: EntitySystem,
 ): Entity {
   const f = Math.fround;
-  const { right, up } = fAngleVectors(fvectoangles(aimdir));
+  const classic = sys.ruleset === 'v321';
+  const { right, up } = fAngleVectors(classic ? vectoangles321(aimdir) : fvectoangles(aimdir));
   const grenade = sys.spawn();
   systems.set(grenade, sys);
   grenade.origin = { ...start };
   grenade.velocity = fscale(aimdir, speed);
-  const gravityAdjustment = f(sys.levelGravity / 800);
-  grenade.velocity = fadd(grenade.velocity, fscale(fscale(up, f(200 + f(sys.rng.crandom() * 10))), gravityAdjustment));
-  grenade.velocity = fadd(grenade.velocity, fscale(right, f(sys.rng.crandom() * 10)));
-  grenade.avelocity = { x: f(sys.rng.crandom() * 360), y: f(sys.rng.crandom() * 360), z: f(sys.rng.crandom() * 360) };
+  if (sys.ruleset === 'v321') grenade.velocity = classicGrenadeVelocity(grenade.velocity, right, up, sys);
+  else {
+    const gravityAdjustment = f(sys.levelGravity / 800);
+    grenade.velocity = fadd(grenade.velocity, fscale(fscale(up, f(200 + f(sys.rng.crandom() * 10))), gravityAdjustment));
+    grenade.velocity = fadd(grenade.velocity, fscale(right, f(sys.rng.crandom() * 10)));
+  }
+  grenade.avelocity = classic ? { x: 300, y: 300, z: 300 } : { x: f(sys.rng.crandom() * 360), y: f(sys.rng.crandom() * 360), z: f(sys.rng.crandom() * 360) };
   grenade.movetype = MoveType.Bounce;
   grenade.clipmask = MASK_PROJECTILE;
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
@@ -820,14 +870,18 @@ function rocket_touch(ent: Entity, other: Entity | null, plane?: CollisionPlane 
   }
   if (ent.owner?.client) PlayerNoise(ent.owner, ent.origin, PNOISE_IMPACT, sys);
   const normal = plane?.normal ?? ZERO_VEC3;
-  const origin = fadd(ent.origin, normal);
+  const origin = sys.ruleset === 'v321' ? fadd(ent.origin, fscale(ent.velocity, -0.02)) : fadd(ent.origin, normal);
   if (other?.takedamage) {
     T_Damage(other as any, ent as any, ent.owner as any, ent.velocity, ent.origin, normal, ent.dmg, 0, DamageFlags.NONE, DamageMod.ROCKET,
       sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
   } else if (!sys.deathmatch && !sys.coop) {
     // the host's trace always has a surface: a hit with no flags is one too
     if (!((surf?.flags ?? 0) & (SURF_WARP | SURF_TRANS33 | SURF_TRANS66 | SURF_FLOWING))) {
-      ThrowGibs(ent, 2, [{ count: sys.rng.irandom(5), name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+      if (sys.ruleset === 'v321') {
+        for (let n = sys.rng.irandom(5); n > 0; n--) ThrowDebris321(ent, 'models/objects/debris2/tris.md2', 2, ent.origin, sys);
+      } else {
+        ThrowGibs(ent, 2, [{ count: sys.rng.irandom(5), name: 'models/objects/debris2/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }], sys);
+      }
     }
   }
   radiusDamage(ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius, DamageFlags.NONE, DamageMod.R_SPLASH, sys);
