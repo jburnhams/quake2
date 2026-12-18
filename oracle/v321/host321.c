@@ -14,6 +14,8 @@
 #include <string.h>
 #include <stdarg.h>
 #include <math.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <ctype.h>
 
 #include "g_local.h"
@@ -567,9 +569,77 @@ static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player)
 	num_frame_te = 0;
 }
 
+static void exec_extra_cmds(edict_t *player, const char *extra_cmd) {
+	if (!extra_cmd || !extra_cmd[0]) return;
+	char buf[256];
+	strncpy(buf, extra_cmd, sizeof(buf) - 1);
+	buf[sizeof(buf) - 1] = '\0';
+	char *seg = buf;
+	while (seg && *seg) {
+		char *next = strchr(seg, '|');
+		if (next) *next++ = '\0';
+		while (*seg && isspace((unsigned char)*seg)) seg++;
+		char *end = seg + strlen(seg);
+		while (end > seg && isspace((unsigned char)end[-1])) *--end = '\0';
+		if (*seg) {
+			tokenize(seg);
+			ge->ClientCommand(player);
+		}
+		seg = next;
+	}
+}
+
+static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_extra, size_t extra_sz) {
+	out_extra[0] = '\0';
+	char copy[512];
+	strncpy(copy, line, sizeof(copy) - 1);
+	copy[sizeof(copy) - 1] = '\0';
+	char *pipe = strchr(copy, '|');
+	if (pipe) {
+		*pipe++ = '\0';
+		while (*pipe && isspace((unsigned char)*pipe)) pipe++;
+		char *end = pipe + strlen(pipe);
+		while (end > pipe && isspace((unsigned char)end[-1])) *--end = '\0';
+		strncpy(out_extra, pipe, extra_sz - 1);
+		out_extra[extra_sz - 1] = '\0';
+	}
+	int msec = 8, buttons = 0, fwd = 0, side = 0, up = 0;
+	double pitch = 0, yaw = 0, roll = 0;
+	if (sscanf(copy, "%d %d %lf %lf %lf %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) < 8) {
+		return false;
+	}
+	memset(out_cmd, 0, sizeof(*out_cmd));
+	out_cmd->msec = (byte)msec;
+	out_cmd->buttons = (byte)buttons;
+	out_cmd->angles[0] = (short)ANGLE2SHORT(pitch);
+	out_cmd->angles[1] = (short)ANGLE2SHORT(yaw);
+	out_cmd->angles[2] = (short)ANGLE2SHORT(roll);
+	out_cmd->forwardmove = (short)fwd;
+	out_cmd->sidemove = (short)side;
+	out_cmd->upmove = (short)up;
+	return true;
+}
+
+static void print_stdio_state(const char *tag, edict_t *player) {
+	double dp = SHORT2ANGLE(player->client->ps.pmove.delta_angles[0]);
+	double dy = SHORT2ANGLE(player->client->ps.pmove.delta_angles[1]);
+	fprintf(stdout,
+		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f\n",
+		tag,
+		player->s.origin[0], player->s.origin[1], player->s.origin[2],
+		player->velocity[0], player->velocity[1], player->velocity[2],
+		player->groundentity ? 1 : 0,
+		player->waterlevel,
+		player->client->ps.pmove.pm_flags,
+		player->health,
+		level_exited ? 1 : 0,
+		dp, dy);
+	fflush(stdout);
+}
+
 int main(int argc, char **argv) {
 	if (argc < 5) {
-		fprintf(stderr, "Usage: %s <bsp_path> <mapname> <ticks> <out.jsonl> [route=file] [god=1] [start=x,y,z,yaw] [skill=N] [deathmatch=N]\n", argv[0]);
+		fprintf(stderr, "Usage: %s <bsp_path> <mapname> <ticks> <out.jsonl> [route=file] [god=1] [start=x,y,z,yaw] [vel=vx,vy,vz] [hp=N] [skill=N] [deathmatch=N] [stdio=1]\n", argv[0]);
 		return 1;
 	}
 	const char *bsp_path = argv[1];
@@ -579,8 +649,11 @@ int main(int argc, char **argv) {
 
 	qboolean god = false;
 	qboolean nomonsters = false;
+	qboolean stdio_mode = false;
 	const char *start_str = NULL;
+	const char *vel_str = NULL;
 	const char *route_path = NULL;
+	int init_hp = 0;
 
 	PF_cvar_set("maxclients", "1");
 	PF_cvar_set("skill", "1");
@@ -595,7 +668,10 @@ int main(int argc, char **argv) {
 		if (!strncmp(argv[i], "route=", 6)) { route_path = eq + 1; continue; }
 		if (!strncmp(argv[i], "god=", 4)) { god = atoi(eq + 1) != 0; continue; }
 		if (!strncmp(argv[i], "nomonsters=", 11)) { nomonsters = atoi(eq + 1) != 0; continue; }
+		if (!strncmp(argv[i], "stdio=", 6)) { stdio_mode = atoi(eq + 1) != 0; continue; }
 		if (!strncmp(argv[i], "start=", 6)) { start_str = eq + 1; continue; }
+		if (!strncmp(argv[i], "vel=", 4)) { vel_str = eq + 1; continue; }
+		if (!strncmp(argv[i], "hp=", 3)) { init_hp = atoi(eq + 1); continue; }
 		char key[64];
 		size_t klen = (size_t)(eq - argv[i]);
 		if (klen >= sizeof(key)) klen = sizeof(key) - 1;
@@ -724,7 +800,87 @@ int main(int argc, char **argv) {
 			PF_linkentity(player);
 		}
 	}
+	if (vel_str) {
+		float vx = 0, vy = 0, vz = 0;
+		if (sscanf(vel_str, "%f,%f,%f", &vx, &vy, &vz) == 3) {
+			player->velocity[0] = vx;
+			player->velocity[1] = vy;
+			player->velocity[2] = vz;
+		}
+	}
+	if (init_hp > 0) player->health = init_hp;
 	if (god) player->flags |= FL_GODMODE;
+
+	if (stdio_mode) {
+		/* Unbuffer stdin so forked children never over-read past RESET\n. */
+		setvbuf(stdin, NULL, _IONBF, 0);
+		int is_first = 1;
+		for (;;) {
+			pid_t pid = fork();
+			if (pid < 0) {
+				perror("fork");
+				break;
+			}
+			if (pid == 0) {
+				int accum_ms = 0;
+				print_stdio_state(is_first ? "READY" : "OK", player);
+				char line[512];
+				while (fgets(line, sizeof(line), stdin)) {
+					if (!strncmp(line, "QUIT", 4)) _exit(1);
+					if (!strncmp(line, "RESET", 5)) _exit(0);
+					if (!strncmp(line, "CMD ", 4)) {
+						exec_extra_cmds(player, line + 4);
+						fprintf(stdout, "OK\n");
+						fflush(stdout);
+						continue;
+					}
+					if (!strncmp(line, "STEP ", 5)) {
+						usercmd_t cmd;
+						char extra[256];
+						if (parse_step_line(line + 5, &cmd, extra, sizeof(extra))) {
+							exec_extra_cmds(player, extra);
+							ge->ClientThink(player, &cmd);
+							accum_ms += cmd.msec;
+							while (accum_ms >= 100) {
+								accum_ms -= 100;
+								ge->RunFrame();
+								if (level_exited) break;
+							}
+						}
+						print_stdio_state("S", player);
+						continue;
+					}
+					if (!strncmp(line, "BATCH ", 6)) {
+						int n = atoi(line + 6);
+						for (int k = 0; k < n; k++) {
+							if (!fgets(line, sizeof(line), stdin)) break;
+							usercmd_t cmd;
+							char extra[256];
+							if (parse_step_line(line, &cmd, extra, sizeof(extra))) {
+								exec_extra_cmds(player, extra);
+								ge->ClientThink(player, &cmd);
+								accum_ms += cmd.msec;
+								while (accum_ms >= 100) {
+									accum_ms -= 100;
+									ge->RunFrame();
+									if (level_exited) break;
+								}
+							}
+						}
+						print_stdio_state("S", player);
+						continue;
+					}
+				}
+				_exit(1);
+			}
+			int status = 0;
+			waitpid(pid, &status, 0);
+			is_first = 0;
+			if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) break;
+		}
+		ge->Shutdown();
+		return 0;
+	}
 
 	FILE *out = fopen(out_path, "w");
 	if (!out) { fprintf(stderr, "Cannot open output %s\n", out_path); return 2; }
