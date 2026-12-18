@@ -145,6 +145,15 @@ const soldier_move_stand2 = move(FRAME.stand201, FRAME.stand240, withThinks(fram
 const soldier_move_stand3 = move(FRAME.stand301, FRAME.stand339, withThinks(frames(39, ai_stand), { 21: soldier_cock }), (s, sys) => soldier_stand(s, sys));
 
 function soldier_stand(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // m_soldier.c 3.21: short-circuits random() when already in stand3; no stand2.
+    if (self.monsterinfo.current_move === soldier_move_stand3 || sys.rng.frandom() < Math.fround(0.8)) {
+      M_SetAnimation(self, soldier_move_stand1, sys);
+    } else {
+      M_SetAnimation(self, soldier_move_stand3, sys);
+    }
+    return;
+  }
   const r = sys.rng.frandom();
   if (self.monsterinfo.current_move !== soldier_move_stand1 || r < Math.fround(0.6)) M_SetAnimation(self, soldier_move_stand1, sys);
   else if (r < Math.fround(0.8)) M_SetAnimation(self, soldier_move_stand2, sys);
@@ -456,10 +465,10 @@ function soldier_attack1_shotgun_check(self: Entity): void {
   }
 }
 
-function soldier_blind_check(self: Entity): void {
+function soldier_blind_check(self: Entity, sys: EntitySystem): void {
   if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
     const t = self.monsterinfo.blind_fire_target!;
-    self.ideal_yaw = vectoyaw({ x: t.x - self.origin.x, y: t.y - self.origin.y, z: t.z - self.origin.z });
+    self.ideal_yaw = vectoyaw({ x: t.x - self.origin.x, y: t.y - self.origin.y, z: t.z - self.origin.z }, sys.ruleset === 'v321');
   }
 }
 

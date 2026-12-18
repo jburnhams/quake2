@@ -64,14 +64,48 @@ export class Glibc321Random extends RandomGenerator {
     return f((this.rand() & 0x7fff) / 32767);
   }
 
+  /** frandom(min, max) using 3.21 random(): min + random() * (max - min) */
+  override frandomRange(minInclusive: number, maxExclusive: number): number {
+    const a = f(minInclusive);
+    return f(f(this.frandom() * f(f(maxExclusive) - a)) + a);
+  }
+
+  /** frandom(max) using 3.21 random(): random() * max */
+  override frandomMax(maxExclusive: number): number {
+    return f(this.frandom() * f(maxExclusive));
+  }
+
   /** crandom(): 2.0 * (random() - 0.5), a double. */
   override crandom(): number {
     return 2.0 * (this.frandom() - 0.5);
+  }
+
+  /** crandom_open() using 3.21 crandom(). */
+  override crandomOpen(): number {
+    return this.crandom();
+  }
+
+  /** Raw 31-bit rand() output. */
+  override irandomUint32(): number {
+    return this.rand();
   }
 
   /** rand() % n, as the game's `rand() % 5` and `rand() & 15` (n a power of two) have it. */
   override irandom(maxExclusive: number): number {
     if (maxExclusive <= 0) return 0;
     return this.rand() % maxExclusive;
+  }
+
+  /** min + rand() % (max - min), matching 3.21's `firstframe + (rand() % (lastframe - firstframe + 1))`. */
+  override irandomRange(minInclusive: number, maxExclusive: number): number {
+    const span = maxExclusive - minInclusive;
+    if (span <= 1) return minInclusive;
+    return minInclusive + (this.rand() % span);
+  }
+
+  /** random_time(min, max) in ms using 3.21 random(). */
+  override randomTimeRange(minMs: number, maxMs: number): number {
+    if (maxMs <= minMs) return minMs;
+    return minMs + Math.trunc(this.frandom() * (maxMs - minMs));
   }
 }
