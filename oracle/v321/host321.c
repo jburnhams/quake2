@@ -850,8 +850,8 @@ int main(int argc, char **argv) {
 						print_stdio_state("S", player);
 						continue;
 					}
-					if (!strncmp(line, "BATCH ", 6)) {
-						int n = atoi(line + 6);
+					if (!strncmp(line, "BATCH ", 6) || !strncmp(line, "COMMIT ", 7)) {
+						int n = atoi(line + (line[0] == 'B' ? 6 : 7));
 						for (int k = 0; k < n; k++) {
 							if (!fgets(line, sizeof(line), stdin)) break;
 							usercmd_t cmd;
@@ -868,6 +868,48 @@ int main(int argc, char **argv) {
 							}
 						}
 						print_stdio_state("S", player);
+						continue;
+					}
+					if (!strncmp(line, "TRIAL ", 6)) {
+						int n = atoi(line + 6);
+						if (n < 0) n = 0;
+						if (n > 8192) n = 8192;
+						char (*tbuf)[512] = n > 0 ? (char (*)[512])malloc((size_t)n * 512) : NULL;
+						int got = 0;
+						for (int k = 0; k < n; k++) {
+							if (!fgets(tbuf[k], 512, stdin)) break;
+							got++;
+						}
+						fflush(stdout);
+						pid_t tpid = fork();
+						if (tpid == 0) {
+							for (int k = 0; k < got; k++) {
+								usercmd_t cmd;
+								char extra[256];
+								if (parse_step_line(tbuf[k], &cmd, extra, sizeof(extra))) {
+									exec_extra_cmds(player, extra);
+									ge->ClientThink(player, &cmd);
+									accum_ms += cmd.msec;
+									while (accum_ms >= 100) {
+										accum_ms -= 100;
+										ge->RunFrame();
+										print_stdio_state("F", player);
+										if (level_exited) break;
+									}
+								}
+								if (level_exited) break;
+							}
+							print_stdio_state("S", player);
+							_exit(0);
+						}
+						if (tpid > 0) {
+							int tstatus = 0;
+							waitpid(tpid, &tstatus, 0);
+						} else {
+							perror("fork");
+							print_stdio_state("S", player);
+						}
+						free(tbuf);
 						continue;
 					}
 				}
