@@ -11,7 +11,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
 import { resolve } from 'node:path';
 import type { ReplayInitialState } from '@quake2ts/shared';
-import { demoAt, followDemo, type DemoPoint, type DemoRoute } from './demoroute';
+import { demoAt, followDemo, type DemoPoint } from './demoroute';
 import {
   DEFAULT_GENOME,
   followDemoParameterized,
@@ -202,8 +202,26 @@ export interface COptimizeDemoOptions {
   readonly verbose?: boolean;
 }
 
+export interface COptimizedRoute {
+  readonly id: string;
+  readonly game: string;
+  readonly map: string;
+  readonly protocol: number;
+  readonly start: {
+    readonly origin: { x: number; y: number; z: number };
+    readonly yaw: number;
+    readonly preserveDeltaAngles: boolean;
+  };
+  readonly god: boolean;
+  readonly skill: number;
+  readonly tickMs: number;
+  readonly ruleset: 'v321';
+  readonly initialState?: ReplayInitialState;
+  readonly lines: string[];
+}
+
 export interface COptimizeDemoResult {
-  readonly route: DemoRoute;
+  readonly route: COptimizedRoute;
   readonly medianErr3d: number;
   readonly p95Err3d: number;
   readonly maxErr3d: number;
@@ -451,7 +469,7 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
         id: opts.id,
         game: opts.game,
         map,
-        protocol: opts.protocol,
+        protocol: opts.protocol ?? 34,
         start: { origin: startOrigin, yaw: startYaw, preserveDeltaAngles: true },
         god: opts.god ?? false,
         skill: opts.skill ?? 0,
