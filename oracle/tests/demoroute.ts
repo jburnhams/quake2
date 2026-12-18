@@ -641,7 +641,7 @@ export function followDemo(
   // Frame-exact jump & double-jump: only press BUTTON_JUMP when on ground & JumpHeld is clear
   // (or swimming/climbing a ladder), and release immediately in mid-air so JumpHeld resets before landing/ledge contact.
   const wantGroundJump = onGround && !jumpHeld && (now.jumping || now.origin.z - pos.z > 20);
-  const onLadder = !onGround && liveSpeed < 100 && dm2Speed < 120;
+  const onLadder = vel !== undefined && !onGround && liveSpeed < 100 && dm2Speed < 120;
   const wantSwimUp = (waterlevel > 0 || onLadder) && !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
@@ -655,7 +655,7 @@ export function followDemo(
     up = -200;
   } else if (wantJump) {
     up = 200;
-  } else if (waterlevel > 0 && !onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) {
+  } else if ((waterlevel > 0 || onLadder) && !onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) {
     up = -200;
   }
 

@@ -178,7 +178,7 @@ function followDemoParameterized(
   let up = 0;
   if (wantCrouch) up = -200;
   else if (wantJump) up = 200;
-  else if (waterlevel > 0 && !onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) up = -200;
+  else if ((waterlevel > 0 || onLadder) && !onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) up = -200;
 
   const pitch = wantFire ? clamp(now.pitch + g.firePitchBias, -89, 89) : now.pitch;
   const yaw = wantFire ? now.yaw + g.fireYawBias : now.yaw;
@@ -760,7 +760,9 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
             trialHost.map.game.shutdown();
             if (iter === 0) {
               const iterMs = Math.max(20, Date.now() - iterStartMs);
-              firingIters = clamp(Math.floor(35_000 / iterMs), 25, Math.min(iterations, 200));
+              const maxBudget = Math.max(1, Math.min(iterations, 200));
+              const minBudget = Math.min(25, maxBudget);
+              firingIters = clamp(Math.floor(35_000 / iterMs), minBudget, maxBudget);
               polishStartFire = Math.floor(firingIters * 0.65);
             }
             recordTop(candCost, cand);

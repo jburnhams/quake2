@@ -261,8 +261,12 @@ export function verifyQ2RepAgainstDm2(
       let mErr: number;
       if (crossVariantBsp) {
         if (!dm2Moved) continue;
+        // Only consider live movers that have also moved and lie within a plausible
+        // proximity radius (128u) so retail-only movers are counted as misses without
+        // matching unrelated stationary brushes or polluting moverMaxErr.
         mErr = Infinity;
         for (const candidate of allLiveMovers) {
+          if (Math.hypot(candidate.origin.x, candidate.origin.y, candidate.origin.z) <= 1) continue;
           const d = Math.hypot(
             candidate.origin.x - ent.origin.x,
             candidate.origin.y - ent.origin.y,
@@ -270,7 +274,10 @@ export function verifyQ2RepAgainstDm2(
           );
           if (d < mErr) mErr = d;
         }
-        if (!Number.isFinite(mErr)) continue;
+        moverSamples++;
+        if (mErr <= 16) moverMatches++;
+        if (mErr <= 128 && mErr > moverMaxErr) moverMaxErr = mErr;
+        continue;
       } else {
         // Only score movers that actually moved away from origin in either world
         const liveEnt = liveMovers.get(mname);
