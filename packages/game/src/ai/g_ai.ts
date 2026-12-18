@@ -36,6 +36,9 @@ const MAX_SIDESTEP = 8;
 const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
 /** HACKFLAG_ATTACK_PLAYER (rtest) */
 const HACKFLAG_ATTACK_PLAYER = 1;
+/** Classic Quake II v3.21 g_ai.c range() thresholds (rerelease constants.ts uses 20 / 440). */
+const V321_RANGE_MELEE = 80;
+const V321_RANGE_NEAR = 500;
 
 // The C keeps these as globals that ai_checkattack sets and ai_run reads.
 let enemy_vis = false;
@@ -137,12 +140,24 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
 
     // if we're touching them, allow to pass through
     if (!boxesIntersect(self.absmin, self.absmax, player.absmin, player.absmax)) {
-      if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) continue;
+      if (sys.ruleset === 'v321') {
+        // 3.21 g_ai.c FindTarget: RANGE_MELEE (<80) alerts from any angle; RANGE_NEAR (<500)
+        // alerts from any angle when show_hostile >= level.time; otherwise requires infront (dot > 0.3).
+        const dist = len(sub(player.origin, self.origin));
+        const melee = dist < V321_RANGE_MELEE;
+        const hostileNear = dist < V321_RANGE_NEAR && player.show_hostile >= sys.timeSeconds;
+        if ((!melee && !hostileNear && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) {
+          continue;
+        }
+      } else if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) {
+        continue;
+      }
     }
     visiblePlayers.push(player);
   }
 
   if (!visiblePlayers.length) return null;
+  if (sys.ruleset === 'v321' && visiblePlayers.length === 1) return visiblePlayers[0]!;
   return visiblePlayers[sys.rng.irandom(visiblePlayers.length)];
 }
 
@@ -169,7 +184,7 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
     }
 
     if (self.enemy && self.enemy.classname !== 'player_noise') {
-      self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin));
+      self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), sys.ruleset === 'v321');
       if (!FacingIdeal(self) && mi.aiflags & AIFlags.TempStandGround) {
         mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
         mi.run?.(self, sys);
@@ -267,7 +282,7 @@ export function ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
   }
 
   if (!(mi.aiflags & AIFlags.ManualSteering)) {
-    self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin));
+    self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), sys.ruleset === 'v321');
   }
   M_ChangeYaw(self, sys);
 
@@ -354,7 +369,7 @@ export function HuntTarget(self: Entity, sys: EntitySystem, animateState = true)
     if (self.monsterinfo.aiflags & AIFlags.StandGround) self.monsterinfo.stand?.(self, sys);
     else self.monsterinfo.run?.(self, sys);
   }
-  if (self.enemy) self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin));
+  if (self.enemy) self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), sys.ruleset === 'v321');
 }
 
 /** FoundTarget: tell other monsters, then hunt the enemy or run to the combat point. */
@@ -507,7 +522,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     // [Paril-KEX] going to a sound and hearing a new one: player noises are reused, so it
     // can look like the "same" enemy.
     if (heardit && mi.aiflags & AIFlags.SoundTarget) {
-      self.ideal_yaw = vectoyaw(sub(client.origin, self.origin));
+      self.ideal_yaw = vectoyaw(sub(client.origin, self.origin), sys.ruleset === 'v321');
       if (!FacingIdeal(self)) skipFound = false;
       else if (!SV_CloseEnough(self, client, 8)) skipFound = false;
       if (!skipFound && mi.aiflags & AIFlags.TempStandGround) {
@@ -565,7 +580,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
 
     if (!sys.areasConnected(self.origin, client.origin)) return false;
 
-    self.ideal_yaw = vectoyaw(temp);
+    self.ideal_yaw = vectoyaw(temp, sys.ruleset === 'v321');
     if (!(mi.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);
 
     // hunt the sound for a bit; hopefully find the real player
@@ -842,7 +857,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   }
 
   enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
-  enemy_yaw = vectoyaw(sub(enemy.origin, self.origin));
+  enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), sys.ruleset === 'v321');
 
   // PMM - the monster's checkattack runs before run_missile/melee, so they can attack while
   // strafing or in ai_run
@@ -1054,7 +1069,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
       let center = tr.fraction;
       const d2 = Math.fround(d1 * Math.fround((center + 1) / 2)); // all float, as the C's
       const backupYaw = self.angles.y;
-      self.ideal_yaw = vectoyaw(v);
+      self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
       self.angles = { ...self.angles, y: self.ideal_yaw };
       const { forward, right: rightVec } = fAngleVectors(self.angles);
 
@@ -1074,7 +1089,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         tempgoal.origin = copy(leftTarget);
         mi.last_sighting = copy(leftTarget);
         v = sub(tempgoal.origin, self.origin);
-        self.ideal_yaw = vectoyaw(v);
+        self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
       } else if (right >= center && right > left) {
         if (right < 1) rightTarget = G_ProjectSourceF(self.origin, { x: Math.fround(Math.fround(d2 * right) * Math.fround(0.5)), y: 16, z: 0 }, forward, rightVec);
         mi.saved_goal = copy(mi.last_sighting);
@@ -1082,7 +1097,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         tempgoal.origin = copy(rightTarget);
         mi.last_sighting = copy(rightTarget);
         v = sub(tempgoal.origin, self.origin);
-        self.ideal_yaw = vectoyaw(v);
+        self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
       }
       tempgoal.absmin = copy(tempgoal.origin);
       tempgoal.absmax = copy(tempgoal.origin);

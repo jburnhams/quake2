@@ -425,6 +425,29 @@ export function FacingIdeal(self: Entity): boolean {
 export function SV_StepDirection(ent: Entity, yaw: number, dist: number, allowNoTurns: boolean, sys: EntitySystem): boolean {
   if (!ent.inUse) return true; // PGM g_touchtrigger free problem
 
+  const f = Math.fround;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_move.c SV_StepDirection: unwrapped `delta = angles[YAW] - ideal_yaw`,
+    // double cos/sin, and unconditional linkentity + G_TouchTriggers.
+    ent.ideal_yaw = yaw;
+    M_ChangeYaw(ent, sys);
+    const rad = f((f(yaw) * Math.PI * 2) / 360);
+    const move = { x: f(Math.cos(rad) * f(dist)), y: f(Math.sin(rad) * f(dist)), z: 0 };
+    const oldorigin = { ...ent.origin };
+    if (SV_movestep(ent, move, false, sys)) {
+      const delta = f(f(ent.angles.y) - f(ent.ideal_yaw));
+      if (delta > 45 && delta < 315) {
+        ent.origin = oldorigin;
+      }
+      sys.linkentity(ent);
+      sys.touchTriggers(ent);
+      return true;
+    }
+    sys.linkentity(ent);
+    sys.touchTriggers(ent);
+    return false;
+  }
+
   const oldIdealYaw = ent.ideal_yaw;
   const oldCurrentYaw = ent.angles.y;
 
@@ -432,7 +455,6 @@ export function SV_StepDirection(ent: Entity, yaw: number, dist: number, allowNo
   M_ChangeYaw(ent, sys);
 
   // float: yaw * PIf * 2 / 360, then cosf(yaw) * dist
-  const f = Math.fround;
   const rad = f(f(f(f(yaw) * f(Math.PI)) * 2) / 360);
   const move = { x: f(f(Math.cos(rad)) * dist), y: f(f(Math.sin(rad)) * dist), z: 0 };
 
@@ -596,6 +618,15 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   const goal = ent.goalentity;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
   if (!goal) return;
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_move.c M_MoveToGoal: no Paril-KEX straight-line or pathfinding shortcuts.
+    if (ent.enemy && SV_CloseEnough(ent, ent.enemy, dist)) return;
+    if ((sys.rng.irandomUint32() & 3) === 1 || !SV_StepDirection(ent, ent.ideal_yaw, dist, true, sys)) {
+      if (ent.inUse) SV_NewChaseDir(ent, goal.origin, dist, sys);
+    }
+    return;
+  }
 
   // [Paril-KEX] try paths if we can't see the enemy
   if (!(ent.monsterinfo.aiflags & AIFlags.CombatPoint) && (ent.monsterinfo.attack_state ?? 0) < AttackState.Missile) {

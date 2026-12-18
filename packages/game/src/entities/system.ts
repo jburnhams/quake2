@@ -329,6 +329,10 @@ export class EntitySystem {
     this.skill = skill ?? 1; // Default to medium
     this.ruleset = ruleset;
     this.pool.classic321 = ruleset === 'v321';
+    if (ruleset === 'v321') {
+      // 3.21 g_ai.c infront(): dot > 0.3 for all monsters (no ambush special-case, no -0.3 shoulder vision)
+      this.aiSenses = { ...ID_AI_SENSES, frontDot: 0.3, ambushFrontDot: 0.3 };
+    }
     this.random = random ?? createRandomGenerator();
     this.spatialGrid = new SpatialGrid();
 

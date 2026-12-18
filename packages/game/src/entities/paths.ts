@@ -54,7 +54,7 @@ export function path_corner_touch(self: Entity, other: Entity | null, sys: Entit
     other.monsterinfo.stand?.(other, sys);
   } else {
     const g = other.goalentity!.origin;
-    other.ideal_yaw = vectoyaw({ x: g.x - other.origin.x, y: g.y - other.origin.y, z: g.z - other.origin.z });
+    other.ideal_yaw = vectoyaw({ x: g.x - other.origin.x, y: g.y - other.origin.y, z: g.z - other.origin.z }, sys.ruleset === 'v321');
   }
 }
 
@@ -112,7 +112,7 @@ export function hint_path_touch(self: Entity, other: Entity | null, sys: EntityS
 
   other.goalentity = other.movetarget = next;
   const g = next.origin;
-  other.ideal_yaw = vectoyaw({ x: g.x - other.origin.x, y: g.y - other.origin.y, z: g.z - other.origin.z });
+  other.ideal_yaw = vectoyaw({ x: g.x - other.origin.x, y: g.y - other.origin.y, z: g.z - other.origin.z }, sys.ruleset === 'v321');
 
   if (self.wait) {
     other.nextthink = sys.timeSeconds + self.wait;

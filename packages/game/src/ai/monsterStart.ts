@@ -391,7 +391,7 @@ export function monster_start_go(self: Entity, sys: EntitySystem): void {
       self.monsterinfo.pausetime = HOLD_FOREVER;
       stand();
     } else if (self.movetarget.classname === 'path_corner') {
-      self.ideal_yaw = vectoyaw({ x: self.goalentity!.origin.x - self.origin.x, y: self.goalentity!.origin.y - self.origin.y, z: 0 });
+      self.ideal_yaw = vectoyaw({ x: self.goalentity!.origin.x - self.origin.x, y: self.goalentity!.origin.y - self.origin.y, z: 0 }, sys.ruleset === 'v321');
       self.angles = { ...self.angles, y: self.ideal_yaw };
       if (!spawnDead) self.monsterinfo.walk?.(self, sys);
       self.target = undefined;

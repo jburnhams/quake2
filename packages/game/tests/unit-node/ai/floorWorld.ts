@@ -8,12 +8,13 @@ import { CONTENTS_DEADMONSTER, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SOLID
 import { createPlayerInventory } from '../../../src/inventory/playerInventory.js';
 import { createDefaultSpawnRegistry, spawnEntitiesFromText } from '../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../src/entities/system.js';
+import { Glibc321Random } from '../../../src/random321.js';
 import { MoveType, ServerFlags, Solid, type Entity } from '../../../src/entities/entity.js';
 
 export const FRAME = 0.025;
 const WALL_THICKNESS = 16;
 
-export function floorWorld(lump: string, options: { walls?: number[]; ledge?: number; deathmatch?: boolean } = {}) {
+export function floorWorld(lump: string, options: { walls?: number[]; ledge?: number; deathmatch?: boolean; ruleset?: 'rerelease' | 'v321' } = {}) {
   const walls = options.walls ?? [];
   const ledge = options.ledge ?? Infinity;
   let entities!: EntitySystem;
@@ -121,7 +122,8 @@ export function floorWorld(lump: string, options: { walls?: number[]; ledge?: nu
 
   const engine = { sound: vi.fn(), centerprintf: vi.fn(), modelIndex: () => 1 } as any;
   const imports = { trace, pointcontents: () => 0, multicast: vi.fn(), unicast: vi.fn(), configstring: vi.fn() } as any;
-  entities = new EntitySystem(engine, imports, { x: 0, y: 0, z: -800 }, 1024, undefined, options.deathmatch);
+  const rng = options.ruleset === 'v321' ? new Glibc321Random() : undefined;
+  entities = new EntitySystem(engine, imports, { x: 0, y: 0, z: -800 }, 1024, undefined, options.deathmatch, 1, rng, false, false, options.ruleset ?? 'rerelease');
   const spawned = spawnEntitiesFromText(lump, { registry: createDefaultSpawnRegistry(engine), entities });
 
   let time = 0;
