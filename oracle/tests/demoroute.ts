@@ -441,6 +441,7 @@ export interface RecordedDemoRoute {
   readonly maxError: number;
   readonly tickMs?: number;
   readonly ruleset?: 'rerelease' | 'v321';
+  readonly skill?: number;
   readonly initialState?: ReplayInitialState;
 }
 

@@ -24,7 +24,7 @@ const BUTTON_ATTACK = 1 << 0;
 const BUTTON_JUMP = 1 << 3;
 const BUTTON_CROUCH = 1 << 4;
 
-interface WindowGenome {
+export interface WindowGenome {
   lookaheadSec: number;
   kp: number;
   strafeBiasRad: number;
@@ -46,7 +46,7 @@ interface WindowGenome {
   fireYawBias: number;
 }
 
-const DEFAULT_GENOME: WindowGenome = {
+export const DEFAULT_GENOME: WindowGenome = {
   lookaheadSec: 0.15,
   kp: 8,
   strafeBiasRad: 0,
@@ -103,7 +103,7 @@ function parseRouteCmd(line: string, t: number): UserCommand {
   } as UserCommand;
 }
 
-function followDemoParameterized(
+export function followDemoParameterized(
   points: DemoPoint[],
   time: number,
   pos: { x: number; y: number; z: number },
@@ -200,7 +200,7 @@ function mutateJumpTick(cur: number, rand: () => number, windowTicks: number, sc
   return Math.floor(clamp(cur + (rand() * 2 - 1) * scale * windowTicks * 0.4, 0, windowTicks - 1));
 }
 
-function mutateGenome(
+export function mutateGenome(
   base: WindowGenome,
   rand: () => number,
   windowTicks: number,

@@ -11,13 +11,14 @@ import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LocalHost } from '@quake2ts/server';
 import { deserializeReplay } from '@quake2ts/shared';
+import { COracleSession } from './c-demo-optimizer';
 import { extractMap, FULL_PAK_PATH } from './oracle';
 
 const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
 
 const SPEEDRUN_CASES = [
   { map: 'demo1', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo1.q2rep.json'), god: false, desc: 'demo1 (1575 cmds, double-jumps & movers)' },
-  { map: 'demo2', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo2.q2rep.json'), god: false, desc: 'demo2 (2337 cmds, Blaster barrel double-jump & 55 HP splash)' },
+  { map: 'demo2', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo2.q2rep.json'), god: false, desc: 'demo2 (2337 cmds, Blaster barrel double-jump & splash)' },
   { map: 'demo3', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo3.q2rep.json'), god: false, desc: 'demo3 (1875 cmds, 125 Hz strafe-jumping & movers)' },
 ] as const;
 
@@ -71,16 +72,26 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
 
         const outPath = join(workDir, `${tc.map}.jsonl`);
         const st = rep.metadata.start!;
-        execFileSync(Q2GAME321_BIN, [
+        const skill = rep.metadata.skill ?? 1;
+        const initState = rep.metadata.initialState;
+        const cArgs = [
           bspPath,
           tc.map,
           String(rep.frames.length),
           outPath,
           `route=${routePath}`,
+          `skill=${skill}`,
           `god=${tc.god ? '1' : '0'}`,
           'nomonsters=1',
           `start=${st.origin.x},${st.origin.y},${st.origin.z},${st.yaw}`,
-        ]);
+        ];
+        if (initState?.velocity) {
+          cArgs.push(`vel=${initState.velocity.x},${initState.velocity.y},${initState.velocity.z}`);
+        }
+        if (initState?.health && initState.health > 0) {
+          cArgs.push(`hp=${initState.health}`);
+        }
+        execFileSync(Q2GAME321_BIN, cArgs);
 
         const cFrames: V321Frame[] = readFileSync(outPath, 'utf8')
           .trim()
@@ -94,6 +105,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         const host = new LocalHost({
           readFile: (p) => (p === `maps/${tc.map}.bsp` ? mapBytes : undefined),
           seed: 5489,
+          skill,
           ruleset: 'v321',
           entityString: stripMonsters,
         });
@@ -102,6 +114,12 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         p0.origin = { ...st.origin };
         p0.old_origin = { ...st.origin };
         p0.angles = { x: 0, y: st.yaw, z: 0 };
+        if (initState?.velocity) {
+          p0.velocity = { ...initState.velocity };
+        }
+        if (initState?.health && initState.health > 0) {
+          p0.health = initState.health;
+        }
         if (tc.god) p0.flags |= 0x10;
         host.map.world.link(p0);
 
@@ -239,6 +257,37 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(fi).toBe(13);
       expect(monstersChecked).toBeGreaterThan(100);
       expect(maxMonsterDiff).toBeLessThan(0.05);
+    }, 30_000);
+
+    it('keeps stdio=1 fork() RESET bit-exact across repeated full-world trials on demo2', async () => {
+      const { file: bspPath } = extractMap('maps/demo2.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[1].route, 'utf8'));
+      const lines = rep.frames.map((f) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        return f.commands?.length ? `${base} | ${f.commands.join(' | ')}` : base;
+      });
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo2',
+        start: rep.metadata.start!,
+        skill: rep.metadata.skill ?? 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+      });
+      try {
+        await session.ready();
+        const r0 = await session.batch(lines);
+        await session.reset();
+        const r1 = await session.batch(lines);
+        await session.reset();
+        const r2 = await session.batch(lines);
+        expect(r1).toEqual(r0);
+        expect(r2).toEqual(r0);
+        expect(r0.health).toBeGreaterThan(0);
+      } finally {
+        session.close();
+      }
     }, 30_000);
   },
 );

@@ -360,6 +360,9 @@ export function formatQ2RepFile(
   if (route.ruleset && route.ruleset !== 'rerelease') {
     session.metadata.ruleset = route.ruleset;
   }
+  if (route.skill !== undefined) {
+    session.metadata.skill = route.skill;
+  }
   if (route.initialState) {
     session.metadata.initialState = route.initialState;
   }
