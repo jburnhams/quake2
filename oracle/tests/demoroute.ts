@@ -507,7 +507,7 @@ export function recordDemoUsercmds(opts: {
     const player = host.player!;
     const time = t * stepSec;
     const jumpHeld = ((player.client?.pm_flags ?? 0) & PMF_JUMP_HELD) !== 0;
-    const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld, cmdMsec);
+    const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld, cmdMsec, player.waterlevel ?? 0);
     const look = host.look(c.pitch, c.yaw);
     const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
     const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
@@ -605,6 +605,7 @@ export function followDemo(
   vel?: { x: number; y: number; z: number },
   jumpHeld = false,
   cmdMsec = 25,
+  waterlevel = 0,
 ): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
   const ahead = demoAt(points, time + 0.15);
@@ -638,9 +639,10 @@ export function followDemo(
   const wantCrouch = !!now.ducked;
 
   // Frame-exact jump & double-jump: only press BUTTON_JUMP when on ground & JumpHeld is clear
-  // (or swimming up), and release immediately in mid-air so JumpHeld resets before landing/ledge contact.
+  // (or swimming/climbing a ladder), and release immediately in mid-air so JumpHeld resets before landing/ledge contact.
   const wantGroundJump = onGround && !jumpHeld && (now.jumping || now.origin.z - pos.z > 20);
-  const wantSwimUp = !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
+  const onLadder = vel !== undefined && !onGround && liveSpeed < 100 && dm2Speed < 120;
+  const wantSwimUp = (waterlevel > 0 || onLadder) && !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
   let buttons = 0;
@@ -653,7 +655,7 @@ export function followDemo(
     up = -200;
   } else if (wantJump) {
     up = 200;
-  } else if (!onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) {
+  } else if ((waterlevel > 0 || onLadder) && !onGround && now.velocity.z < -80 && pos.z > now.origin.z + 8) {
     up = -200;
   }
 

@@ -184,11 +184,17 @@ export function verifyQ2RepAgainstDm2(
   let firstSpike32: DivergenceSpike | null = null;
   let peakSpike: DivergenceSpike | null = null;
 
-  // Map brush model name ("*3") -> live entity in LocalHost for mover parity checks
+  // Map brush model name ("*3") -> live entity in LocalHost for mover parity checks.
+  // When replaying a retail .dm2 on its shareware counterpart (e.g. base2 -> demo2), 1-2 extra/removed
+  // brushes shift inline *N submodel indices, so fall back to nearest-mover matching by origin.
+  const dm2MapName = demo.modelName(1)?.replace(/^maps\//i, '').replace(/\.bsp$/i, '').toLowerCase();
+  const crossVariantBsp = !!dm2MapName && dm2MapName !== mapName.toLowerCase();
   const liveMovers = new Map<string, { origin: { x: number; y: number; z: number } }>();
+  const allLiveMovers: Array<{ origin: { x: number; y: number; z: number } }> = [];
   host.map.game.entities.forEachEntity((ent) => {
     if (ent.inUse && ent.model && ent.model.startsWith('*')) {
       liveMovers.set(ent.model, ent);
+      allLiveMovers.push(ent);
     }
   });
 
@@ -251,17 +257,39 @@ export function verifyQ2RepAgainstDm2(
     for (const ent of dm2Frame.entities.values()) {
       const mname = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
       if (!mname || !mname.startsWith('*')) continue;
-      // Only score movers that actually moved away from origin in either world
-      const liveEnt = liveMovers.get(mname);
-      if (!liveEnt) continue;
       const dm2Moved = Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1;
-      const liveMoved = Math.hypot(liveEnt.origin.x, liveEnt.origin.y, liveEnt.origin.z) > 1;
-      if (!dm2Moved && !liveMoved) continue;
-      const mErr = Math.hypot(
-        liveEnt.origin.x - ent.origin.x,
-        liveEnt.origin.y - ent.origin.y,
-        liveEnt.origin.z - ent.origin.z,
-      );
+      let mErr: number;
+      if (crossVariantBsp) {
+        if (!dm2Moved) continue;
+        // Only consider live movers that have also moved and lie within a plausible
+        // proximity radius (128u) so retail-only movers are counted as misses without
+        // matching unrelated stationary brushes or polluting moverMaxErr.
+        mErr = Infinity;
+        for (const candidate of allLiveMovers) {
+          if (Math.hypot(candidate.origin.x, candidate.origin.y, candidate.origin.z) <= 1) continue;
+          const d = Math.hypot(
+            candidate.origin.x - ent.origin.x,
+            candidate.origin.y - ent.origin.y,
+            candidate.origin.z - ent.origin.z,
+          );
+          if (d < mErr) mErr = d;
+        }
+        moverSamples++;
+        if (mErr <= 16) moverMatches++;
+        if (mErr <= 128 && mErr > moverMaxErr) moverMaxErr = mErr;
+        continue;
+      } else {
+        // Only score movers that actually moved away from origin in either world
+        const liveEnt = liveMovers.get(mname);
+        if (!liveEnt) continue;
+        const liveMoved = Math.hypot(liveEnt.origin.x, liveEnt.origin.y, liveEnt.origin.z) > 1;
+        if (!dm2Moved && !liveMoved) continue;
+        mErr = Math.hypot(
+          liveEnt.origin.x - ent.origin.x,
+          liveEnt.origin.y - ent.origin.y,
+          liveEnt.origin.z - ent.origin.z,
+        );
+      }
       moverSamples++;
       if (mErr <= 16) moverMatches++;
       if (mErr > moverMaxErr) moverMaxErr = mErr;
