@@ -36,6 +36,9 @@ const MAX_SIDESTEP = 8;
 const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
 /** HACKFLAG_ATTACK_PLAYER (rtest) */
 const HACKFLAG_ATTACK_PLAYER = 1;
+/** Classic Quake II v3.21 g_ai.c range() thresholds (rerelease constants.ts uses 20 / 440). */
+const V321_RANGE_MELEE = 80;
+const V321_RANGE_NEAR = 500;
 
 // The C keeps these as globals that ai_checkattack sets and ai_run reads.
 let enemy_vis = false;
@@ -141,8 +144,8 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
         // 3.21 g_ai.c FindTarget: RANGE_MELEE (<80) alerts from any angle; RANGE_NEAR (<500)
         // alerts from any angle when show_hostile >= level.time; otherwise requires infront (dot > 0.3).
         const dist = len(sub(player.origin, self.origin));
-        const melee = dist < 80;
-        const hostileNear = dist < 500 && (player.show_hostile ?? 0) >= sys.timeSeconds;
+        const melee = dist < V321_RANGE_MELEE;
+        const hostileNear = dist < V321_RANGE_NEAR && player.show_hostile >= sys.timeSeconds;
         if ((!melee && !hostileNear && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) {
           continue;
         }

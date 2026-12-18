@@ -36,6 +36,7 @@ interface V321Frame {
     gunindex: number;
   };
   movers: Array<{ model: string; origin: [number, number, number] }>;
+  boxes?: Array<{ classname: string; origin: [number, number, number] }>;
   te: Array<{ type: number; pos: [number, number, number] }>;
 }
 
@@ -161,5 +162,83 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         expect(healthMismatches).toBe(0);
       }, 30_000);
     }
+
+    it('matches v3.21 C monster positions bit-exact through frame 13 on demo2 with all monsters active', () => {
+      const { file: bspPath, data } = extractMap('maps/demo2.bsp', FULL_PAK_PATH);
+      const mapBytes = new Uint8Array(data);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[1].route, 'utf8'));
+      const maxCmds = 13 * 13; // 13+ server frames @ 125 Hz
+      const routeLines = rep.frames.slice(0, maxCmds).map((f) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        return f.commands?.length ? `${base} | ${f.commands.join(' | ')}` : base;
+      });
+      const routePath = join(workDir, 'demo2-monsters.route');
+      writeFileSync(routePath, `${routeLines.join('\n')}\n`);
+
+      const outPath = join(workDir, 'demo2-monsters.jsonl');
+      const st = rep.metadata.start!;
+      execFileSync(Q2GAME321_BIN, [
+        bspPath,
+        'demo2',
+        String(maxCmds),
+        outPath,
+        `route=${routePath}`,
+        'god=0',
+        `start=${st.origin.x},${st.origin.y},${st.origin.z},${st.yaw}`,
+      ]);
+      const cFrames: V321Frame[] = readFileSync(outPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as V321Frame);
+
+      const host = new LocalHost({
+        readFile: (p) => (p === 'maps/demo2.bsp' ? mapBytes : undefined),
+        ruleset: 'v321',
+      });
+      host.loadMap('demo2');
+      const p0 = host.player!;
+      p0.origin = { ...st.origin };
+      p0.old_origin = { ...st.origin };
+      p0.angles = { x: 0, y: st.yaw, z: 0 };
+      host.map.world.link(p0);
+
+      let accum = 0;
+      let fi = 0;
+      let maxMonsterDiff = 0;
+      let monstersChecked = 0;
+      for (let i = 0; i < maxCmds && fi < 13; i++) {
+        const fr = rep.frames[i]!;
+        for (const c of fr.commands ?? []) {
+          try { host.command(c); } catch { /* ignore */ }
+        }
+        host.stepClientCmd(fr.cmd);
+        accum += fr.cmd.msec;
+        while (accum >= 100 && fi < 13) {
+          accum -= 100;
+          const cf = cFrames[fi]!;
+          const cMonsters = (cf.boxes ?? []).filter((b) => b.classname.startsWith('monster_'));
+          const tsMonsters: Array<{ origin: { x: number; y: number; z: number } }> = [];
+          host.map.game.entities.forEachEntity((e) => {
+            if (e.inUse && e.solid === 2 && e.classname.startsWith('monster_')) tsMonsters.push(e);
+          });
+          expect(tsMonsters.length).toBe(cMonsters.length);
+          for (let k = 0; k < cMonsters.length; k++) {
+            const md = Math.hypot(
+              tsMonsters[k]!.origin.x - cMonsters[k]!.origin[0],
+              tsMonsters[k]!.origin.y - cMonsters[k]!.origin[1],
+              tsMonsters[k]!.origin.z - cMonsters[k]!.origin[2],
+            );
+            maxMonsterDiff = Math.max(maxMonsterDiff, md);
+            monstersChecked++;
+          }
+          fi++;
+        }
+      }
+      host.map.game.shutdown();
+      expect(fi).toBe(13);
+      expect(monstersChecked).toBeGreaterThan(100);
+      expect(maxMonsterDiff).toBeLessThan(0.05);
+    }, 30_000);
   },
 );

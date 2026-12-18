@@ -99,7 +99,7 @@ export class Glibc321Random extends RandomGenerator {
   /** min + rand() % (max - min), matching 3.21's `firstframe + (rand() % (lastframe - firstframe + 1))`. */
   override irandomRange(minInclusive: number, maxExclusive: number): number {
     const span = maxExclusive - minInclusive;
-    if (span <= 1) return minInclusive;
+    if (span <= 0) return minInclusive;
     return minInclusive + (this.rand() % span);
   }
 
