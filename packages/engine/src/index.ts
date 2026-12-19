@@ -285,6 +285,15 @@ export {
   type ViewWeaponOptions,
 } from './render/sceneEntities.js';
 export { prepareModels, type PreparedModels } from './render/prepareModels.js';
+export {
+  FALLBACK_PLAYER_SKIN,
+  FALLBACK_WEAPON_SKIN,
+  PLAYER_FRAME_COUNT,
+  createFallbackPlayerModel,
+  createFallbackPlayerWeaponModel,
+  fallbackPlayerModelFor,
+  type FallbackModelAsset,
+} from './render/fallbackPlayerModel.js';
 export { ANIMATION_STEP_MS, FrameLerpTracker, type FrameBlendSample } from './render/frameLerp.js';
 export { extractFrustumPlanes, boxIntersectsFrustum, type FrustumPlane } from './render/culling.js';
 export { calculateReachableAreas, findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, isClusterVisible, reachableAreasFrom, type ViewPoint, type VisibleFace } from './render/bspTraversal.js';
