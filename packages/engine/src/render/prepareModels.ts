@@ -9,6 +9,7 @@ import { parseMd2, type Md2Model } from '../assets/md2.js';
 import { parsePcx } from '../assets/pcx.js';
 import { parseSprite, type SpriteModel } from '../assets/sprite.js';
 import { preparePcxTexture, type PreparedTexture } from '../assets/texture.js';
+import { fallbackPlayerModelFor } from './fallbackPlayerModel.js';
 import type { FileSource } from './prepareWorld.js';
 
 export interface PreparedModels {
@@ -39,7 +40,13 @@ export async function prepareModels(files: FileSource, names: Iterable<string>):
       try {
         models.set(name, parseMd2(toArrayBuffer(await files.readFile(name))));
       } catch {
-        missing.push(name);
+        const fallback = fallbackPlayerModelFor(name);
+        if (fallback) {
+          models.set(name, fallback.model);
+          textures.set(fallback.skinName, fallback.texture);
+        } else {
+          missing.push(name);
+        }
       }
     })
   );
@@ -59,6 +66,7 @@ export async function prepareModels(files: FileSource, names: Iterable<string>):
   for (const sprite of sprites.values()) for (const frame of sprite.frames) skins.add(frame.name);
   await Promise.all(
     [...skins].map(async (name) => {
+      if (textures.has(name)) return;
       try {
         textures.set(name, preparePcxTexture(parsePcx(toArrayBuffer(await files.readFile(name)))));
       } catch {

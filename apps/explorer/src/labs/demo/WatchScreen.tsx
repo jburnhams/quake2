@@ -460,11 +460,13 @@ function Player({
     (lines: Lines) => {
       if (eyes) return;
       const o = view.origin;
-      lines.box(
-        { x: o.x + PLAYER_MINS.x, y: o.y + PLAYER_MINS.y, z: o.z + PLAYER_MINS.z },
-        { x: o.x + PLAYER_MAXS.x, y: o.y + PLAYER_MAXS.y, z: o.z + PLAYER_MAXS.z },
-        AMBER,
-      );
+      if (!cinematic || cinematicDebug) {
+        lines.box(
+          { x: o.x + PLAYER_MINS.x, y: o.y + PLAYER_MINS.y, z: o.z + PLAYER_MINS.z },
+          { x: o.x + PLAYER_MAXS.x, y: o.y + PLAYER_MAXS.y, z: o.z + PLAYER_MAXS.z },
+          AMBER,
+        );
+      }
       if (cinematic && cinematicDebug && cinematicPose) {
         drawCinematicDebug(lines, cinematicPose, o);
       }
@@ -499,7 +501,7 @@ function Player({
     : cinematic && cinematicDebug && cinematicPose
       ? `Shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}). Amber: player. Red/coral: threats & explosions. Green: lead. Cyan: planned path. Magenta: cut.`
       : cinematic && cinematicPose
-        ? `Cinematic director — shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}). Amber: the player’s box.`
+        ? `Cinematic director — shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}).`
         : 'Amber: the player’s box.';
 
   return (
