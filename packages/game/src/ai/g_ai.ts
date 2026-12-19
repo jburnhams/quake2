@@ -141,6 +141,8 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
     // if we're touching them, allow to pass through
     if (!boxesIntersect(self.absmin, self.absmax, player.absmin, player.absmax)) {
       if (sys.ruleset === 'v321') {
+        // 3.21 g_ai.c:499 FindTarget: players with light_level <= 5 are too dark to be seen.
+        if ((player.light_level ?? 0) <= 5) continue;
         // 3.21 g_ai.c FindTarget: RANGE_MELEE (<80) alerts from any angle; RANGE_NEAR (<500)
         // alerts from any angle when show_hostile >= level.time; otherwise requires infront (dot > 0.3).
         const dist = len(sub(player.origin, self.origin));
@@ -488,28 +490,63 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
   if (mi.aiflags & AIFlags.CombatPoint) return false;
 
   let heardit = false;
-  let client: Entity | null;
+  let client: Entity | null = null;
 
-  // Paril: consider the current sight client first if we can see it; this stops them dancing
-  // in front of you if you fire every frame.
-  if ((client = AI_GetSightClient(self, sys))) {
-    if (client === self.enemy) return false;
-  }
-  // check indirect sources
-  if (!client) {
-    // monsters that were alerted by players; we can only be alerted if we can see them
-    if (!(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && (client = AI_GetMonsterAlertedByPlayers(self, sys))) {
-      if (client.enemy === self.enemy || !sourceVisible(self, client, sys)) client = null;
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_ai.c FindTarget: strict if / else if precedence:
+    // sight_entity (non-ambush) -> sound_entity -> sound2_entity (no enemy, non-ambush) -> sight_client.
+    // Crucially, if sound_entity is active this frame, it does NOT fall through to sight_client.
+    let activeSight: Entity | null = null;
+    let activeSound: Entity | null = null;
+    let activeSound2: Entity | null = null;
+    for (const p of activePlayers(sys)) {
+      const pc = p.client;
+      if (!pc) continue;
+      if (!activeSight && pc.sight_entity && withinLastFrame(pc.sight_entity_time, sys)) {
+        activeSight = pc.sight_entity;
+      }
+      if (!activeSound && pc.sound_entity && withinLastFrame(pc.sound_entity_time, sys)) {
+        activeSound = pc.sound_entity;
+      }
+      if (!activeSound2 && pc.sound2_entity && withinLastFrame(pc.sound2_entity_time, sys)) {
+        activeSound2 = pc.sound2_entity;
+      }
     }
-
+    if (activeSight && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH)) {
+      client = activeSight;
+      if (client.enemy === self.enemy) return false;
+    } else if (activeSound) {
+      client = activeSound;
+      heardit = true;
+    } else if (!self.enemy && activeSound2 && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH)) {
+      client = activeSound2;
+      heardit = true;
+    } else {
+      client = AI_GetSightClient(self, sys);
+      if (!client) return false;
+    }
+  } else {
+    // Paril: consider the current sight client first if we can see it; this stops them dancing
+    // in front of you if you fire every frame.
+    if ((client = AI_GetSightClient(self, sys))) {
+      if (client === self.enemy) return false;
+    }
+    // check indirect sources
     if (!client) {
-      const level = sys.level as { disguise_violation_time?: number; disguise_violator?: Entity | null } | undefined;
-      if ((level?.disguise_violation_time ?? 0) > sys.timeSeconds) {
-        client = level?.disguise_violator ?? null;
-      } else if ((client = AI_GetSoundClient(self, true, sys))) {
-        heardit = true;
-      } else if (!self.enemy && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && (client = AI_GetSoundClient(self, false, sys))) {
-        heardit = true;
+      // monsters that were alerted by players; we can only be alerted if we can see them
+      if (!(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && (client = AI_GetMonsterAlertedByPlayers(self, sys))) {
+        if (client.enemy === self.enemy || !sourceVisible(self, client, sys)) client = null;
+      }
+
+      if (!client) {
+        const level = sys.level as { disguise_violation_time?: number; disguise_violator?: Entity | null } | undefined;
+        if ((level?.disguise_violation_time ?? 0) > sys.timeSeconds) {
+          client = level?.disguise_violator ?? null;
+        } else if ((client = AI_GetSoundClient(self, true, sys))) {
+          heardit = true;
+        } else if (!self.enemy && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && (client = AI_GetSoundClient(self, false, sys))) {
+          heardit = true;
+        }
       }
     }
   }
@@ -518,11 +555,13 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
   if (!client.inUse) return false;
 
   if (client === self.enemy) {
+    // 3.21 g_ai.c:482: immediately returns true without updating ideal_yaw or re-running FoundTarget.
+    if (sys.ruleset === 'v321') return true;
     let skipFound = true;
     // [Paril-KEX] going to a sound and hearing a new one: player noises are reused, so it
     // can look like the "same" enemy.
     if (heardit && mi.aiflags & AIFlags.SoundTarget) {
-      self.ideal_yaw = vectoyaw(sub(client.origin, self.origin), sys.ruleset === 'v321');
+      self.ideal_yaw = vectoyaw(sub(client.origin, self.origin));
       if (!FacingIdeal(self)) skipFound = false;
       else if (!SV_CloseEnough(self, client, 8)) skipFound = false;
       if (!skipFound && mi.aiflags & AIFlags.TempStandGround) {
@@ -545,6 +584,9 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
   }
 
   if (!heardit) {
+    if (sys.ruleset === 'v321' && client.client && (client.light_level ?? 0) <= 5) {
+      return false;
+    }
     if (!sourceVisible(self, client, sys)) return false;
 
     self.enemy = client;
@@ -932,24 +974,37 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   if (mi.aiflags & AIFlags.Ducked && mi.unduck) mi.unduck(self);
 
   if (mi.aiflags & AIFlags.SoundTarget) {
-    const touchingNoise = !!self.enemy && SV_CloseEnough(self, self.enemy, dist * (1 / ((sys.frameTimeSeconds || 0.025) * 10)));
+    if (sys.ruleset === 'v321') {
+      // 3.21 g_ai.c:934-948: stops when < 64u from sound target; otherwise moves toward it
+      // and if FindTarget succeeds, falls through to ai_checkattack + M_MoveToGoal (no alreadyMoved).
+      if (!self.enemy || len(sub(self.origin, self.enemy.origin)) < 64) {
+        mi.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround;
+        mi.stand?.(self, sys);
+        return;
+      }
+      M_MoveToGoal(self, dist, sys);
+      if (!self.inUse) return;
+      if (!FindTarget(self, sys)) return;
+    } else {
+      const touchingNoise = !!self.enemy && SV_CloseEnough(self, self.enemy, dist * (1 / ((sys.frameTimeSeconds || 0.025) * 10)));
 
-    if (!self.enemy || (touchingNoise && FacingIdeal(self))) {
-      mi.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround;
-      self.angles = { ...self.angles, y: self.ideal_yaw };
-      mi.stand?.(self, sys);
-      mi.close_sight_tripped = false;
-      return;
+      if (!self.enemy || (touchingNoise && FacingIdeal(self))) {
+        mi.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround;
+        self.angles = { ...self.angles, y: self.ideal_yaw };
+        mi.stand?.(self, sys);
+        mi.close_sight_tripped = false;
+        return;
+      }
+
+      // if we're close to the goal, just turn
+      if (touchingNoise) M_ChangeYaw(self, sys);
+      else M_MoveToGoal(self, dist, sys);
+
+      alreadyMoved = true;
+      if (!self.inUse) return;
+
+      if (!FindTarget(self, sys)) return;
     }
-
-    // if we're close to the goal, just turn
-    if (touchingNoise) M_ChangeYaw(self, sys);
-    else M_MoveToGoal(self, dist, sys);
-
-    alreadyMoved = true;
-    if (!self.inUse) return;
-
-    if (!FindTarget(self, sys)) return;
   }
 
   // PMM -- ai_checkattack up here so the monsters can attack while strafing or charging
@@ -1047,7 +1102,13 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
     }
   }
 
-  if (
+  if (sys.ruleset === 'v321') {
+    const d1 = len(sub(self.origin, mi.last_sighting));
+    if (d1 <= dist) {
+      mi.aiflags |= AIFlags.PursueNext;
+      dist = d1;
+    }
+  } else if (
     !(mi.aiflags & AIFlags.Pathing) &&
     boxesIntersect(mi.last_sighting, mi.last_sighting, add(self.origin, self.mins), add(self.origin, self.maxs))
   ) {
@@ -1101,7 +1162,8 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
       }
       tempgoal.absmin = copy(tempgoal.origin);
       tempgoal.absmax = copy(tempgoal.origin);
-      self.angles = { ...self.angles, y: backupYaw };
+      // 3.21 g_ai.c:1059 leaves self->s.angles[YAW] at ideal_yaw (no backupYaw restore).
+      if (sys.ruleset !== 'v321') self.angles = { ...self.angles, y: backupYaw };
     }
   }
 

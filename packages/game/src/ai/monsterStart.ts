@@ -297,8 +297,10 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
 
   // PMM - get this so I don't have to do it in all of the monsters
   self.monsterinfo.base_height = self.maxs.z;
-  // Paril: calculate the viewheight from maxs when a monster has none.
-  if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
+  // 3.21 g_monster.c: walkmonster/flymonster/swimmonster_start_go set viewheight = 25.
+  // Paril (rerelease): calculate the viewheight from maxs when a monster has none.
+  if (sys.ruleset === 'v321') self.viewheight = 25;
+  else if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
 
   // PMM - clear these
   self.monsterinfo.quad_time = 0;
@@ -478,8 +480,14 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
 function startGo(defaultYawSpeed: number) {
   return (self: Entity, sys: EntitySystem) => {
     if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
-    if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
-    else monster_start_go(self, sys);
+    if (sys.ruleset === 'v321') {
+      // 3.21 g_monster.c: always runs monster_start_go before monster_triggered_start.
+      monster_start_go(self, sys);
+      if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
+    } else {
+      if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
+      else monster_start_go(self, sys);
+    }
   };
 }
 

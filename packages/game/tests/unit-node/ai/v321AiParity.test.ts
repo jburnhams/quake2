@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AI_GetSightClient } from '../../../src/ai/g_ai.js';
+import { AI_GetSightClient, FindTarget } from '../../../src/ai/g_ai.js';
 import { M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
+import { PlayerNoise, PNOISE_SELF } from '../../../src/ai/noise.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
 
@@ -35,8 +36,16 @@ describe('v3.21 RNG & AI parity', () => {
     const m = spawned[0]!;
     run(0.1);
 
+    // Players with light_level <= 5 are invisible to sight under v3.21 (g_ai.c:499).
+    const p = player({ x: 100, y: 0, z: 0 });
+    p.light_level = 5;
+    expect(AI_GetSightClient(m, entities)).toBeNull();
+    p.light_level = 64;
+    expect(AI_GetSightClient(m, entities)).toBe(p);
+
     // Shoulder position (dot = 0.0) at 200u is rejected under v3.21 (would be seen under rerelease -0.3 cone).
-    const p = player({ x: 0, y: 200, z: 0 });
+    p.origin = { x: 0, y: 200, z: 24 };
+    entities.linkentity(p);
     expect(AI_GetSightClient(m, entities)).toBeNull();
 
     // Behind monster at melee range (< 80u) alerts under v3.21 and consumes 0 RNG draws for 1 player.
@@ -92,5 +101,35 @@ describe('v3.21 RNG & AI parity', () => {
     const uintSpy = vi.spyOn(entities.rng, 'irandomUint32');
     M_MoveToGoal(m, 8, entities);
     expect(uintSpy).toHaveBeenCalled();
+  });
+
+  it('sets viewheight = 25, runs monster_start_go before TRIGGER_SPAWN, and preserves FindTarget sound-target parity under v3.21', () => {
+    const trigSoldier = `{ "classname" "monster_soldier" "origin" "0 0 40" "spawnflags" "2" }`;
+    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${trigSoldier}`, { ruleset: 'v321' });
+    const normal = spawned[0]!;
+    const triggered = spawned[1]!;
+
+    // 3.21 g_monster.c sets viewheight = 25 (rerelease uses maxs.z - 8 = 24).
+    expect(normal.viewheight).toBe(25);
+    expect(triggered.viewheight).toBe(25);
+
+    // On first think, TRIGGER_SPAWN monster runs monster_start_go (setting pausetime = HOLD_FOREVER)
+    // before monster_triggered_start sets nextthink = 0.
+    run(0.1);
+    expect(triggered.nextthink).toBe(0);
+    expect(triggered.monsterinfo.pausetime).toBeGreaterThan(1e6);
+
+    // FindTarget returns true immediately when client === self.enemy (reused player_noise)
+    // without overwriting ideal_yaw (3.21 g_ai.c:482).
+    const p = player({ x: 300, y: 0, z: 24 });
+    p.light_level = 0;
+    PlayerNoise(p, { x: 300, y: 0, z: 24 }, PNOISE_SELF, entities);
+    expect(FindTarget(normal, entities)).toBe(true);
+    const noiseEnt = normal.enemy;
+    expect(noiseEnt?.classname).toBe('player_noise');
+    normal.ideal_yaw = 123;
+    PlayerNoise(p, { x: 200, y: 200, z: 24 }, PNOISE_SELF, entities);
+    expect(FindTarget(normal, entities)).toBe(true);
+    expect(normal.ideal_yaw).toBe(123);
   });
 });
