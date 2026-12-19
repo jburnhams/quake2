@@ -8,13 +8,30 @@ import { EntitySystem } from './system.js';
 import { T_Damage, T_RadiusDamage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
-import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
+import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SHOT, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
+import { infront } from '../ai/g_ai.js';
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
 import { fadd, flength, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
 
+
+/** 3.21 g_weapon.c check_dodge: trace ahead for client-fired projectiles and alert a facing monster. */
+export function check_dodge321(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, speed: number): void {
+    if (sys.ruleset !== 'v321' || !owner.client) return;
+    if (sys.skill === 0 && sys.rng.frandom() > 0.25) return;
+    const end = { x: start.x + 8192 * dir.x, y: start.y + 8192 * dir.y, z: start.z + 8192 * dir.z };
+    const tr = sys.trace(start, null, null, end, owner, MASK_SHOT);
+    const ent = tr.ent as Entity | null;
+    if (ent && (ent.svflags & ServerFlags.Monster) && ent.health > 0 && ent.monsterinfo.dodge && infront(ent, owner, sys.aiSenses)) {
+        const dx = tr.endpos.x - start.x;
+        const dy = tr.endpos.y - start.y;
+        const dz = tr.endpos.z - start.z;
+        const eta = (Math.hypot(dx, dy, dz) - ent.maxs.x) / speed;
+        ent.monsterinfo.dodge(ent, owner, eta, tr, false);
+    }
+}
 
 /**
  * Generic projectile creator.
@@ -295,6 +312,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     bolt.classname = 'bolt';
     bolt.style = mod;
     sys.finalizeSpawn(bolt);
+    check_dodge321(sys, owner, bolt.origin, dir, speed);
 
     const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
     if (tr.fraction < 1 && sys.ruleset === 'v321') {
@@ -917,5 +935,6 @@ export function fire_rocket(
   rocket.sound = sys.soundIndex('weapons/rockfly.wav');
   rocket.classname = 'rocket';
   sys.linkentity(rocket);
+  check_dodge321(sys, self, rocket.origin, dir, speed);
   return rocket;
 }

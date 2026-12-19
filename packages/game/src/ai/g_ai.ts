@@ -39,6 +39,7 @@ const HACKFLAG_ATTACK_PLAYER = 1;
 /** Classic Quake II v3.21 g_ai.c range() thresholds (rerelease constants.ts uses 20 / 440). */
 const V321_RANGE_MELEE = 80;
 const V321_RANGE_NEAR = 500;
+const V321_RANGE_MID = 1000;
 
 // The C keeps these as globals that ai_checkattack sets and ai_run reads.
 let enemy_vis = false;
@@ -751,8 +752,58 @@ export function M_CheckAttack_Base(
   return false;
 }
 
+/** 3.21 g_ai.c M_CheckAttack: origin-to-origin range bands, skill scaling, and 2*random() cooldown. */
+function M_CheckAttack321(self: Entity, sys: EntitySystem): boolean {
+  const enemy = self.enemy;
+  if (!enemy) return false;
+  const mi = self.monsterinfo;
+  const now = sys.timeSeconds;
+
+  if (enemy.health > 0) {
+    const spot1 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
+    const spot2 = { x: enemy.origin.x, y: enemy.origin.y, z: enemy.origin.z + enemy.viewheight };
+    const tr = sys.trace(spot1, null, null, spot2, self, CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA | CONTENTS_WINDOW);
+    if (tr.ent !== enemy) return false;
+  }
+
+  const dist = len(sub(self.origin, enemy.origin));
+  const isMelee = dist < V321_RANGE_MELEE;
+  const isNear = !isMelee && dist < V321_RANGE_NEAR;
+  const isMid = !isMelee && !isNear && dist < V321_RANGE_MID;
+
+  if (isMelee) {
+    if (sys.skill === 0 && (sys.rng.irandomUint32() & 3) !== 0) return false;
+    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
+    return true;
+  }
+
+  if (!mi.attack) return false;
+  if (now < (mi.attack_finished ?? 0)) return false;
+  if (!isNear && !isMid) return false; // RANGE_FAR
+
+  let chance: number;
+  if (mi.aiflags & AIFlags.StandGround) chance = 0.4;
+  else if (isNear) chance = 0.1;
+  else chance = 0.02;
+
+  if (sys.skill === 0) chance *= 0.5;
+  else if (sys.skill >= 2) chance *= 2;
+
+  if (sys.rng.frandom() < chance) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = now + 2 * sys.rng.frandom();
+    return true;
+  }
+
+  if (self.flags & EntityFlags.Fly) {
+    mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
+  }
+  return false;
+}
+
 /** M_CheckAttack */
 export function M_CheckAttack(self: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') return M_CheckAttack321(self, sys);
   return M_CheckAttack_Base(self, sys, 0.7, 0.4, 0.25, 0.06, 0, 1.0);
 }
 
@@ -774,8 +825,10 @@ export function ai_run_missile(self: Entity, sys: EntitySystem): void {
   if (FacingIdeal(self)) {
     if (mi.attack) {
       mi.attack(self, sys);
-      // level times are whole milliseconds, or `now < attack_finished` flips on a rounding error
-      mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 1, 2)) * 1000) / 1000;
+      if (sys.ruleset !== 'v321') {
+        // level times are whole milliseconds, or `now < attack_finished` flips on a rounding error
+        mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 1, 2)) * 1000) / 1000;
+      }
     }
     if (mi.attack_state === AttackState.Missile || mi.attack_state === AttackState.Blind) mi.attack_state = AttackState.Straight;
   }
@@ -888,6 +941,29 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
 
   const enemy = self.enemy!;
 
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_ai.c:863-904: set self->show_hostile, check attack_state before checkattack,
+    // return false immediately if !enemy_vis, and call checkattack directly.
+    self.show_hostile = now + 1;
+    enemy_vis = visible(self, enemy, sys);
+    if (enemy_vis) {
+      mi.search_time = now + 5;
+      mi.last_sighting = copy(enemy.origin);
+    }
+    enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
+    enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), true);
+    if (mi.attack_state === AttackState.Missile) {
+      ai_run_missile(self, sys);
+      return true;
+    }
+    if (mi.attack_state === AttackState.Melee) {
+      ai_run_melee(self, sys);
+      return true;
+    }
+    if (!enemy_vis) return false;
+    return (mi.checkattack ?? M_CheckAttack)(self, sys);
+  }
+
   // check knowledge of enemy
   enemy_vis = visible(self, enemy, sys);
   if (enemy_vis) {
@@ -899,7 +975,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   }
 
   enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
-  enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), sys.ruleset === 'v321');
+  enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), false);
 
   // PMM - the monster's checkattack runs before run_missile/melee, so they can attack while
   // strafing or in ai_run
@@ -1025,6 +1101,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   }
 
   if (retval) {
+    if (sys.ruleset === 'v321') return;
     if ((dist || mi.aiflags & AIFlags.AlternateFly) && !alreadyMoved && mi.attack_state === AttackState.Straight && !(mi.aiflags & AIFlags.StandGround)) {
       M_MoveToGoal(self, dist, sys);
     }
@@ -1151,6 +1228,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         mi.last_sighting = copy(leftTarget);
         v = sub(tempgoal.origin, self.origin);
         self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
+        if (sys.ruleset === 'v321') self.angles = { ...self.angles, y: self.ideal_yaw };
       } else if (right >= center && right > left) {
         if (right < 1) rightTarget = G_ProjectSourceF(self.origin, { x: Math.fround(Math.fround(d2 * right) * Math.fround(0.5)), y: 16, z: 0 }, forward, rightVec);
         mi.saved_goal = copy(mi.last_sighting);
@@ -1159,6 +1237,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         mi.last_sighting = copy(rightTarget);
         v = sub(tempgoal.origin, self.origin);
         self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
+        if (sys.ruleset === 'v321') self.angles = { ...self.angles, y: self.ideal_yaw };
       }
       tempgoal.absmin = copy(tempgoal.origin);
       tempgoal.absmax = copy(tempgoal.origin);

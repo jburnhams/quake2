@@ -145,11 +145,18 @@ const infantry_move_run = move(
   ofDists(ai_run, [10, 15, 5, 7, 18, 20, 2, 6], { 1: monster_footstep, 3: monster_done_dodge, 5: monster_footstep }),
   null,
 );
+// 3.21 m_infantry.c:163-173 infantry_frames_run (rerelease nerfed frames 1, 4, 5).
+const infantry_move_run_321 = move(
+  FRAME.run01,
+  FRAME.run08,
+  ofDists(ai_run, [10, 20, 5, 7, 30, 35, 2, 6]),
+  null,
+);
 
 function infantry_run(self: Entity, sys: EntitySystem): void {
   monster_done_dodge(self);
   if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, infantry_move_stand, sys);
-  else M_SetAnimation(self, infantry_move_run, sys);
+  else M_SetAnimation(self, sys.ruleset === 'v321' ? infantry_move_run_321 : infantry_move_run, sys);
 }
 
 const runEnd: Think = (s, sys) => infantry_run(s, sys);

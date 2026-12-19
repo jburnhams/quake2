@@ -388,7 +388,8 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
 /** M_ChangeYaw: turns toward ideal_yaw at yaw_speed degrees per 10 Hz frame. */
 export function M_ChangeYaw(ent: Entity, sys: EntitySystem): void {
   const f = Math.fround;
-  const current = anglemodf(ent.angles.y);
+  const mod = sys.ruleset === 'v321' ? anglemod321 : anglemodf;
+  const current = mod(ent.angles.y);
   const ideal = ent.ideal_yaw;
   if (current === ideal) return;
 
@@ -405,7 +406,12 @@ export function M_ChangeYaw(ent: Entity, sys: EntitySystem): void {
   } else if (move < -speed) {
     move = -speed;
   }
-  ent.angles = { ...ent.angles, y: anglemodf(f(current + move)) };
+  ent.angles = { ...ent.angles, y: mod(f(current + move)) };
+}
+
+/** 3.21 q_shared.c anglemod: 16-bit quantized `(360.0/65536) * ((int)(a*(65536/360.0)) & 65535)`. */
+export function anglemod321(a: number): number {
+  return Math.fround((360.0 / 65536) * (Math.trunc(Math.fround(a) * (65536 / 360.0)) & 65535));
 }
 
 /** anglemod on floats, as q_std.h has it: fmod (exact), then 360.f + v for a negative angle. */
@@ -489,8 +495,9 @@ function SV_FixCheckBottom(ent: Entity): void {
 
 /** SV_NewChaseDir: picks a new direction toward pos when the straight one is blocked. */
 export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: EntitySystem): boolean {
-  const olddir = anglemodf(Math.trunc(actor.ideal_yaw / 45) * 45);
-  const turnaround = anglemodf(Math.fround(olddir - 180));
+  const mod = sys.ruleset === 'v321' ? anglemod321 : anglemodf;
+  const olddir = mod(Math.trunc(actor.ideal_yaw / 45) * 45);
+  const turnaround = mod(Math.fround(olddir - 180));
 
   const deltax = pos.x - actor.origin.x;
   const deltay = pos.y - actor.origin.y;
@@ -503,7 +510,11 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
   }
 
   // Try other directions.
-  if (sys.rng.irandom(2) === 0 /* brandom */ || Math.abs(deltay) > Math.abs(deltax)) {
+  const v321 = sys.ruleset === 'v321';
+  const swapOther = v321
+    ? ((sys.rng.irandomUint32() & 3) & 1) !== 0 || Math.abs(Math.trunc(deltay)) > Math.abs(Math.trunc(deltax))
+    : sys.rng.irandom(2) === 0 /* brandom */ || Math.abs(deltay) > Math.abs(deltax);
+  if (swapOther) {
     const t = d[1];
     d[1] = d[2];
     d[2] = t;
@@ -511,8 +522,8 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
   if (d[1] !== DI_NODIR && d[1] !== turnaround && SV_StepDirection(actor, d[1], dist, false, sys)) return true;
   if (d[2] !== DI_NODIR && d[2] !== turnaround && SV_StepDirection(actor, d[2], dist, false, sys)) return true;
 
-  // ROGUE
-  const blocked = actor.monsterinfo.blocked;
+  // ROGUE (not in 3.21)
+  const blocked = v321 ? undefined : actor.monsterinfo.blocked;
   if (blocked && actor.inUse && actor.health > 0 && !(actor.monsterinfo.aiflags & AIFlags.TargetAnger)) {
     // If the block "succeeds", the actor will not move or turn.
     if (blocked(actor, dist, sys)) {
@@ -535,8 +546,9 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
   if (olddir !== DI_NODIR && SV_StepDirection(actor, olddir, dist, false, sys)) return true;
 
   // Randomly determine the direction of the search.
-  if (sys.rng.irandom(2) === 0) {
-    // brandom(): randomly determine direction of search
+  const searchUp = v321 ? (sys.rng.irandomUint32() & 1) !== 0 : sys.rng.irandom(2) === 0;
+  if (searchUp) {
+    // randomly determine direction of search
     for (let tdir = 0; tdir <= 315; tdir += 45)
       if (tdir !== turnaround && SV_StepDirection(actor, tdir, dist, false, sys)) return true;
   } else {
@@ -546,7 +558,8 @@ export function SV_NewChaseDir(actor: Entity, pos: Vec3, dist: number, sys: Enti
 
   if (turnaround !== DI_NODIR && SV_StepDirection(actor, turnaround, dist, false, sys)) return true;
 
-  actor.ideal_yaw = sys.rng.frandomRange(0, 360); // can't move; pick a random yaw...
+  // 3.21 m_move.c:480 keeps olddir without consuming RNG.
+  actor.ideal_yaw = v321 ? olddir : sys.rng.frandomRange(0, 360); // can't move; pick a random yaw...
 
   // If a bridge was pulled out from underneath a monster, it may not have a valid standing
   // position at all.
