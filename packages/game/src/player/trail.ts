@@ -10,6 +10,7 @@ import type { Entity } from '../entities/entity.js';
 import { MoveType } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
 import { visible } from '../ai/g_ai.js';
+import { vectoyaw } from '../ai/m_move.js';
 
 const TRAIL_LENGTH = 8;
 
@@ -84,8 +85,32 @@ function PlayerTrail_Add321(player: Entity, sys: EntitySystem): void {
   node.timestamp = sys.timeSeconds;
   const prev = trail.nodes[(trail.head - 1) & (TRAIL_LENGTH - 1)]!;
   const f = Math.fround;
-  node.angles = { x: node.angles.x, y: Math.atan2(f(spot.y - prev.origin.y), f(spot.x - prev.origin.x)) * 180 / Math.PI, z: node.angles.z };
+  node.angles = {
+    x: node.angles.x,
+    y: vectoyaw({ x: f(spot.x - prev.origin.x), y: f(spot.y - prev.origin.y), z: f(spot.z - prev.origin.z) }, true),
+    z: node.angles.z,
+  };
   trail.head = (trail.head + 1) & (TRAIL_LENGTH - 1);
+}
+
+/** 3.21 p_trail.c PlayerTrail_PickFirst (next=false) / PlayerTrail_PickNext (next=true). */
+function PlayerTrail_Pick321(self: Entity, next: boolean, sys: EntitySystem): Entity | null {
+  const trail = trails321.get(sys);
+  if (!trail) return null;
+  let marker = trail.head;
+  const trailTime = self.monsterinfo.trail_time ?? 0;
+  for (let n = TRAIL_LENGTH; n > 0; n--) {
+    if (trail.nodes[marker]!.timestamp <= trailTime) {
+      marker = (marker + 1) & (TRAIL_LENGTH - 1);
+    } else {
+      break;
+    }
+  }
+  if (next) return trail.nodes[marker]!;
+  if (visible(self, trail.nodes[marker]!, sys)) return trail.nodes[marker]!;
+  const prev = trail.nodes[(marker - 1) & (TRAIL_LENGTH - 1)]!;
+  if (visible(self, prev, sys)) return prev;
+  return trail.nodes[marker]!;
 }
 
 /** PlayerTrail_Add: drops a node where the player was, once it can no longer see the last one. */
@@ -109,6 +134,7 @@ export function PlayerTrail_Add(player: Entity, sys: EntitySystem): void {
  * that it can see, or (next) the node after the one it is closest to.
  */
 export function PlayerTrail_Pick(self: Entity, next: boolean, sys: EntitySystem): Entity | null {
+  if (sys.ruleset === 'v321') return PlayerTrail_Pick321(self, next, sys);
   // not player or doesn't have a trail yet
   const head = self.enemy?.client?.trail_head;
   if (!head) return null;
