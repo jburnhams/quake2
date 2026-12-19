@@ -175,6 +175,22 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
   if (dist || mi.aiflags & AIFlags.AlternateFly) M_walkmove(self, self.angles.y, dist, sys);
 
   if (mi.aiflags & AIFlags.StandGround) {
+    if (sys.ruleset === 'v321') {
+      // 3.21 g_ai.c:113-130: includes player_noise enemies, checks exact angles.y !== ideal_yaw
+      // for AI_TEMP_STAND_GROUND, and runs M_ChangeYaw + ai_checkattack only.
+      if (self.enemy) {
+        self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), true);
+        if (self.angles.y !== self.ideal_yaw && mi.aiflags & AIFlags.TempStandGround) {
+          mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
+          mi.run?.(self, sys);
+        }
+        M_ChangeYaw(self, sys);
+        ai_checkattack(self, 0, sys);
+      } else {
+        FindTarget(self, sys);
+      }
+      return;
+    }
     // [Paril-KEX] check if we've been pushed out of our point_combat
     if (!(mi.aiflags & AIFlags.TempStandGround) && self.movetarget?.classname === 'point_combat') {
       if (!boxesIntersect(self.absmin, self.absmax, self.movetarget.absmin, self.movetarget.absmax)) {
@@ -187,7 +203,7 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
     }
 
     if (self.enemy && self.enemy.classname !== 'player_noise') {
-      self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), sys.ruleset === 'v321');
+      self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), false);
       if (!FacingIdeal(self) && mi.aiflags & AIFlags.TempStandGround) {
         mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
         mi.run?.(self, sys);
@@ -220,8 +236,8 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
     return;
   }
 
-  // Paril: a monster given an enemy without HuntTarget being called.
-  if (self.enemy && !(mi.aiflags & AIFlags.SoundTarget)) {
+  // Paril: a monster given an enemy without HuntTarget being called (rerelease only).
+  if (sys.ruleset !== 'v321' && self.enemy && !(mi.aiflags & AIFlags.SoundTarget)) {
     HuntTarget(self, sys);
     return;
   }

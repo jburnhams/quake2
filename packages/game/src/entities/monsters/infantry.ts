@@ -180,6 +180,22 @@ function isMonsterThink(self: Entity, sys: EntitySystem): boolean {
 
 function infantry_pain(self: Entity, other: Entity | null, _kick: number, _damage: number, mod: DamageMod, sys: EntitySystem): void {
   const mi = self.monsterinfo;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_infantry.c:215-242: no jump/dodge hooks; skill === 3 skips pain before rand() % 2;
+    // n === 0 -> pain1, n === 1 -> pain2.
+    if (sys.timeSeconds < self.pain_debounce_time) return;
+    self.pain_debounce_time = timeAfter(sys, 3000);
+    if (sys.skill === 3) return;
+    const n = sys.rng.irandom(2);
+    if (n === 0) {
+      M_SetAnimation(self, infantry_move_pain1, sys);
+      sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+    } else {
+      M_SetAnimation(self, infantry_move_pain2, sys);
+      sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+    }
+    return;
+  }
   const m = mi.current_move;
   // allow turret to pain
   if ((m === infantry_move_jump || m === infantry_move_jump2) && isMonsterThink(self, sys)) return;
@@ -227,14 +243,23 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
   let start: Vec3;
   let forward: Vec3;
 
-  if (self.frame === FRAME.attak103 || self.frame === FRAME.attak311 || isRunAttack || self.frame === FRAME.attak416) {
+  if (self.frame === FRAME.attak103 || self.frame === FRAME.attak101 + 10 || self.frame === FRAME.attak311 || isRunAttack || self.frame === FRAME.attak416) {
     // (the C adds and takes away MZ2_INFANTRY_MACHINEGUN_14, leaving the frame number itself)
     if (isRunAttack) flashNumber = MZ2.INFANTRY_MACHINEGUN_14 + (self.frame - MZ2.INFANTRY_MACHINEGUN_14);
     else if (self.frame === FRAME.attak416) flashNumber = MZ2.INFANTRY_MACHINEGUN_22;
     else flashNumber = MZ2.INFANTRY_MACHINEGUN_1;
     const v = fAngleVectors(self.angles);
     start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right);
-    forward = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
+    if (sys.ruleset === 'v321') {
+      const target = {
+        x: Math.fround(enemy.origin.x + Math.fround(-0.2 * enemy.velocity.x)),
+        y: Math.fround(enemy.origin.y + Math.fround(-0.2 * enemy.velocity.y)),
+        z: Math.fround(Math.fround(enemy.origin.z + Math.fround(-0.2 * enemy.velocity.z)) + enemy.viewheight),
+      };
+      forward = normalizeVec3({ x: target.x - start.x, y: target.y - start.y, z: target.z - start.z });
+    } else {
+      forward = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
+    }
   } else {
     flashNumber = MZ2.INFANTRY_MACHINEGUN_2 + (self.frame - FRAME.death211);
     const v = fAngleVectors(self.angles);
@@ -520,7 +545,37 @@ const infantry_move_attack4: MonsterMove = move(
   0.5,
 );
 
+// 3.21 m_infantry.c:478-515 infantry_cock_gun, infantry_fire, infantry_frames_attack1.
+function infantry_cock_gun_321(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.weapon_cock, 1, ATTN_NORM, 0);
+  const n = (sys.rng.irandomUint32() & 15) + 10;
+  self.monsterinfo.pausetime = Math.round((sys.timeSeconds + n * 0.1) * 1000) / 1000;
+}
+
+function infantry_fire_321(self: Entity, sys: EntitySystem): void {
+  InfantryMachineGun(self, sys);
+  if (sys.timeSeconds >= self.monsterinfo.pausetime) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+}
+
+const infantry_move_attack1_321 = move(
+  FRAME.attak101,
+  FRAME.attak115,
+  ofDists(ai_charge, [4, -1, -1, 0, -1, 1, 1, 2, -2, -3, 1, 5, -1, -2, -3], {
+    3: infantry_cock_gun_321,
+    10: infantry_fire_321,
+  }),
+  runEnd,
+);
+
 function infantry_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_infantry.c:545-551: melee (< 80u origin-to-origin) -> attack2, else attack1 (no M_CheckClearShot or attack3/5).
+    const enemy = self.enemy;
+    const dist = enemy ? Math.hypot(self.origin.x - enemy.origin.x, self.origin.y - enemy.origin.y, self.origin.z - enemy.origin.z) : Infinity;
+    M_SetAnimation(self, dist < 80 ? infantry_move_attack2 : infantry_move_attack1_321, sys);
+    return;
+  }
   monster_done_dodge(self);
   const r = range_to(self, self.enemy!);
   const mi = self.monsterinfo;

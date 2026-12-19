@@ -5,7 +5,7 @@
  * itself free), jumps, pain and death. Every move, frame function and random draw is the C's, in
  * the C's order.
  */
-import { CONTENTS_DEADMONSTER, MASK_PROJECTILE, MASK_SOLID, RenderFx, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, RenderFx, type CollisionPlane, type Vec3 } from '@quake2ts/shared';
 import { ai_charge, ai_move, ai_run, ai_stand, ai_walk } from '../../ai/g_ai.js';
 import { AIFlags } from '../../ai/constants.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
@@ -37,7 +37,7 @@ const f = Math.fround;
 
 /** m_parasite.h: the frames this file names. */
 const FRAME = {
-  break01: 0, break19: 18, break31: 30, break32: 31, death101: 32, death107: 38, drain01: 39, drain04: 42, drain05: 43, drain06: 44,
+  break01: 0, break19: 18, break31: 30, break32: 31, death101: 32, death107: 38, drain01: 39, drain03: 41, drain04: 42, drain05: 43, drain06: 44,
   drain12: 50, drain13: 51, drain14: 52, drain18: 56, pain101: 57, pain105: 61, pain111: 67, run01: 68, run02: 69, run03: 70,
   run09: 76, stand01: 83, stand17: 99, stand18: 100, stand21: 103, stand22: 104, stand27: 109, stand28: 110, stand35: 117,
   jump01: 118, jump08: 125,
@@ -488,7 +488,87 @@ const parasite_move_fire_proboscis: MonsterMove = move(
   (s, sys) => parasite_start_run(s, sys),
 );
 
+/** 3.21 m_parasite.c parasite_drain_attack_ok: <= 256u and |pitch| <= 30 deg. */
+function parasite_drain_attack_ok321(start: Vec3, end: Vec3): boolean {
+  const dir = fsub(start, end);
+  if (flength(dir) > 256) return false;
+  const angles = fvectoangles(dir);
+  let pitch = angles.x;
+  if (pitch < -180) pitch += 360;
+  return Math.abs(pitch) <= 30;
+}
+
+/** 3.21 m_parasite.c parasite_drain_attack: direct hitscan drain without proboscis entity. */
+function parasite_drain_attack321(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, { x: 24, y: 0, z: 6 }, forward, right);
+  const end = { ...enemy.origin };
+  if (!parasite_drain_attack_ok321(start, end)) {
+    end.z = enemy.origin.z + enemy.maxs.z - 8;
+    if (!parasite_drain_attack_ok321(start, end)) {
+      end.z = enemy.origin.z + enemy.mins.z + 8;
+      if (!parasite_drain_attack_ok321(start, end)) return;
+    }
+  }
+  // 3.21 m_parasite.c:337 intentionally resets `end` back to `enemy->s.origin` before tracing.
+  const targetOrigin = { ...enemy.origin };
+  const tr = sys.trace(start, null, null, targetOrigin, self, MASK_SHOT);
+  if (tr.ent !== enemy) return;
+
+  let damage: number;
+  if (self.frame === FRAME.drain03) {
+    damage = 5;
+    sys.sound(enemy, CHAN_AUTO, sound.impact, 1, ATTN_NORM, 0);
+  } else {
+    if (self.frame === FRAME.drain04) sys.sound(self, CHAN_WEAPON, sound.suck, 1, ATTN_NORM, 0);
+    damage = 2;
+  }
+  const dir = fsub(start, targetOrigin);
+  T_Damage(
+    enemy as unknown as Damageable,
+    self as unknown as Damageable,
+    self as unknown as Damageable,
+    dir,
+    targetOrigin,
+    { x: 0, y: 0, z: 0 },
+    damage,
+    0,
+    DamageFlags.NO_KNOCKBACK,
+    DamageMod.UNKNOWN,
+    sys.timeSeconds,
+    sys.multicast.bind(sys),
+    { hooks: sys.scriptHooks, sys },
+  );
+}
+
+const parasite_move_drain_321 = move(
+  FRAME.drain01,
+  FRAME.drain18,
+  ofDists(ai_charge, [0, 0, 15, 0, 0, 0, 0, -2, -2, -3, -2, 0, -1, 0, -2, -2, -3, 0], {
+    0: parasite_launch,
+    2: parasite_drain_attack321,
+    3: parasite_drain_attack321,
+    4: parasite_drain_attack321,
+    5: parasite_drain_attack321,
+    6: parasite_drain_attack321,
+    7: parasite_drain_attack321,
+    8: parasite_drain_attack321,
+    9: parasite_drain_attack321,
+    10: parasite_drain_attack321,
+    11: parasite_drain_attack321,
+    12: parasite_drain_attack321,
+    13: parasite_reel_in,
+  }),
+  (s, sys) => parasite_start_run(s, sys),
+);
+
 function parasite_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    M_SetAnimation(self, parasite_move_drain_321, sys);
+    return;
+  }
   if (!M_CheckClearShot(self, parasite_drain_offsets[0]!, sys)) return;
   if (self.proboscus && self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
   M_SetAnimation(self, parasite_move_fire_proboscis, sys);
@@ -675,7 +755,7 @@ export function SP_monster_parasite(self: Entity, context: SpawnContext): void {
 
   M_SetAnimation(self, parasite_move_stand, sys);
   self.monsterinfo.scale = MODEL_SCALE;
-  self.yaw_speed = 30;
+  if (sys.ruleset !== 'v321') self.yaw_speed = 30;
   self.monsterinfo.can_jump = !(self.spawnflags & SPAWNFLAG_PARASITE_NOJUMPING);
   self.monsterinfo.drop_height = 256;
   self.monsterinfo.jump_height = 68;
