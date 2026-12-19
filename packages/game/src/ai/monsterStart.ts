@@ -297,10 +297,9 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
 
   // PMM - get this so I don't have to do it in all of the monsters
   self.monsterinfo.base_height = self.maxs.z;
-  // 3.21 g_monster.c: walkmonster_start_go and flymonster_start_go set viewheight = 25 (swimmonster sets 10).
-  // Paril (rerelease): calculate the viewheight from maxs when a monster has none.
-  if (sys.ruleset === 'v321') self.viewheight = 25;
-  else if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
+  // Paril: calculate the viewheight from maxs when a monster has none.
+  // (3.21 g_monster.c sets viewheight in walk/fly/swimmonster_start_go instead.)
+  if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
 
   // PMM - clear these
   self.monsterinfo.quad_time = 0;
@@ -477,12 +476,13 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
   };
 }
 
-function startGo(defaultYawSpeed: number) {
+function startGo(defaultYawSpeed: number, v321ViewHeight?: number) {
   return (self: Entity, sys: EntitySystem) => {
     if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
     if (sys.ruleset === 'v321') {
-      // 3.21 g_monster.c: always runs monster_start_go before monster_triggered_start,
-      // skipping the initial floor drop when TRIGGER_SPAWN is set.
+      // 3.21 g_monster.c: walk/flymonster_start_go set viewheight = 25, swimmonster_start_go sets 10;
+      // always runs monster_start_go before monster_triggered_start, skipping initial floor drop when TRIGGER_SPAWN.
+      if (v321ViewHeight !== undefined) self.viewheight = v321ViewHeight;
       const isTriggerSpawn = !!(self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN);
       monster_start_go(self, sys, !isTriggerSpawn);
       if (isTriggerSpawn) monster_triggered_start(self, sys);
@@ -493,9 +493,9 @@ function startGo(defaultYawSpeed: number) {
   };
 }
 
-const walkmonster_start_go = startGo(20);
-const flymonster_start_go = startGo(30);
-const swimmonster_start_go = startGo(30);
+const walkmonster_start_go = startGo(20, 25);
+const flymonster_start_go = startGo(30, 25);
+const swimmonster_start_go = startGo(30, 10);
 const stationarymonster_start_go = startGo(20);
 
 const FL_STATIONARY = 1 << 18;
@@ -518,8 +518,6 @@ export function swimmonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= EntityFlags.Swim;
   self.think = (s) => swimmonster_start_go(s, sys);
   monster_start(self, sys);
-  // 3.21 g_monster.c: swimmonster_start_go sets viewheight = 10.
-  if (sys.ruleset === 'v321') self.viewheight = 10;
 }
 
 /** stationarymonster_start */

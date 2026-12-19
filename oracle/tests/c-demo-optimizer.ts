@@ -825,7 +825,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
           if (h === 0) hpErr0 = dHp;
           cost += w * Math.min(35, 0.35 * dHp * dHp);
           const prevSnap = pointByDecisec.get(startFrame + h);
-          const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? curState.health);
+          const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? res.endState.health);
           if (ranFrame && prevSnap?.health !== undefined && snapPt.health >= prevSnap.health && st.health < prevHp) {
             // Unexpected damage on a frame where the .dm2 took none
             cost += 120;
