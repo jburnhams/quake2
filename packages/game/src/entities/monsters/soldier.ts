@@ -45,7 +45,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
-import { fAngleVectors, fvectoangles, fsub, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
+import { fAngleVectors, fvectoangles, vectoangles321, fsub, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -339,7 +339,7 @@ function soldier_aim(self: Entity, flashIndex: number, flashNumber: number, angl
       return null;
     }
   }
-  const dir = fvectoangles(aim);
+  const dir = sys.ruleset === 'v321' ? vectoangles321(aim) : fvectoangles(aim);
   const v = fAngleVectors(dir);
   forward = v.forward;
   right = v.right;
@@ -947,6 +947,8 @@ const soldier_move_death4 = move(
   still(53, { 2: 1.5, 3: 2.5, 4: -1.5, 8: -0.5, 11: 4, 12: 4, 13: 8, 14: 8, 49: 5.5, 50: 2.5, 51: -2, 52: -2 }, { 13: soldier_death_shrink }),
   deadEnd,
 );
+/** 1998 m_soldier.c:1035 soldier_frames_death4 has 0 ai_move on all 53 frames and no early shrink. */
+const soldier_move_death4_321 = move(FRAME.death401, FRAME.death453, still(53, {}, {}), deadEnd);
 const soldier_move_death5 = move(FRAME.death501, FRAME.death524, still(24, { 0: -5, 1: -5, 2: -5 }, { 5: soldier_death_shrink }), deadEnd);
 const soldier_move_death6 = move(FRAME.death601, FRAME.death610, still(10, {}, { 5: soldier_death_shrink }), deadEnd);
 
@@ -1005,11 +1007,11 @@ function soldier_die(self: Entity, inflictor: Entity | null, _attacker: Entity |
     return;
   }
 
-  // only do the spin-death if we have enough velocity to justify it
-  n = self.velocity.z > 65 || lengthVec3(self.velocity) > 150 ? sys.rng.irandom(5) : sys.rng.irandom(4);
+  // 1998 m_soldier.c:1182 always uses rand() % 5; rerelease restricts spin-death (death6) by velocity.
+  n = sys.ruleset === 'v321' || self.velocity.z > 65 || lengthVec3(self.velocity) > 150 ? sys.rng.irandom(5) : sys.rng.irandom(4);
   if (n === 0) M_SetAnimation(self, soldier_move_death1, sys);
   else if (n === 1) M_SetAnimation(self, soldier_move_death2, sys);
-  else if (n === 2) M_SetAnimation(self, soldier_move_death4, sys);
+  else if (n === 2) M_SetAnimation(self, sys.ruleset === 'v321' ? soldier_move_death4_321 : soldier_move_death4, sys);
   else if (n === 3) M_SetAnimation(self, soldier_move_death5, sys);
   else M_SetAnimation(self, soldier_move_death6, sys);
   void inflictor;

@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AI_GetSightClient, ai_run, ai_stand, FindTarget, M_CheckAttack } from '../../../src/ai/g_ai.js';
+import { AI_GetSightClient, ai_charge, ai_run, ai_stand, FindTarget, FoundTarget, M_CheckAttack } from '../../../src/ai/g_ai.js';
 import { AIFlags, AttackState } from '../../../src/ai/constants.js';
-import { anglemod321, M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
+import { anglemod321, M_MoveToGoal, SV_movestep, SV_StepDirection } from '../../../src/ai/m_move.js';
 import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
+import { point_combat_touch } from '../../../src/entities/paths.js';
 import { createBlasterBolt } from '../../../src/entities/projectiles.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
-import { GIB_NONE, ThrowGib } from '../../../src/entities/monsters/support.js';
+import { GIB_NONE, M_ShouldReactToPain, ThrowGib } from '../../../src/entities/monsters/support.js';
 import { PlayerTrail_Add, PlayerTrail_Init321, PlayerTrail_Pick } from '../../../src/player/trail.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
@@ -362,5 +363,82 @@ describe('v3.21 RNG & AI parity', () => {
     randSpy.mockClear();
     ThrowGib(s, 'models/objects/gibs/sm_meat/tris.md2', 50, GIB_NONE, 1, entities);
     expect(randSpy).toHaveBeenCalledTimes(10);
+  });
+
+  it('matches v3.21 FoundTarget/combat-point, M_ShouldReactToPain, ai_charge single turn, flyer/berserk/gunner spawns', () => {
+    const { entities, spawned, player, run } = floorWorld(
+      `
+      { "classname" "monster_soldier" "origin" "100 0 40" "angle" "0" "combattarget" "pc1" }
+      { "classname" "point_combat" "origin" "150 0 40" "targetname" "pc1" "spawnflags" "1" }
+      { "classname" "monster_berserk" "origin" "260 0 40" "angle" "180" }
+      { "classname" "monster_flyer" "origin" "340 0 120" "angle" "0" }
+      { "classname" "monster_gunner" "origin" "420 0 40" "angle" "180" }
+    `,
+      { ruleset: 'v321', skill: 0 },
+    );
+    run(0.2);
+
+    const p = player({ x: 0, y: 0, z: 40 });
+    const s = spawned[0]!;
+    const pc = spawned[1]!;
+    const b = spawned[2]!;
+    const fl = spawned[3]!;
+    const g = spawned[4]!;
+
+    // Gunner uses 1998 maxs.z = 32 (rerelease raised it to 36).
+    expect(g.maxs.z).toBe(32);
+
+    // Berserk has melee only (no rerelease leap attack/dodge/duck/blocked).
+    expect(b.monsterinfo.attack).toBeUndefined();
+    expect(b.monsterinfo.dodge).toBeUndefined();
+
+    // Flyer has no rerelease AlternateFly and defaults to 1998 flymonster_start_go yaw_speed = 10.
+    expect(fl.monsterinfo.aiflags & AIFlags.AlternateFly).toBe(0);
+    expect(fl.yaw_speed).toBe(10);
+
+    // SV_movestep321 moves FL_FLY monsters vertically toward goalentity without snapping to the floor.
+    fl.enemy = p;
+    fl.goalentity = p;
+    const zBefore = fl.origin.z;
+    expect(SV_movestep(fl, { x: 0, y: 0, z: 0 }, false, entities)).toBe(true);
+    expect(fl.origin.z).toBe(zBefore - 8);
+
+    // M_ShouldReactToPain under v3.21 does not suppress pain for AI_COMBAT_POINT (only skill >= 3).
+    s.monsterinfo.aiflags |= AIFlags.CombatPoint;
+    expect(M_ShouldReactToPain(s, DamageMod.MACHINEGUN, entities)).toBe(true);
+    s.monsterinfo.aiflags &= ~AIFlags.CombatPoint;
+
+    // FoundTarget under v3.21 sets self.show_hostile + self.light_level = 128 (not enemy.show_hostile),
+    // clears movetarget.targetname, and on a second FoundTarget falls through to HuntTarget() even with AI_COMBAT_POINT.
+    p.show_hostile = 0;
+    s.combattarget = 'pc1';
+    pc.targetname = 'pc1';
+    s.enemy = p;
+    FoundTarget(s, entities);
+    expect(s.show_hostile).toBeGreaterThan(entities.timeSeconds);
+    expect(s.light_level).toBe(128);
+    expect(p.show_hostile).toBe(0);
+    expect(s.monsterinfo.aiflags & AIFlags.CombatPoint).not.toBe(0);
+    expect(pc.targetname).toBeUndefined();
+    expect(s.goalentity).toBe(pc);
+    // Second FoundTarget (e.g. M_ReactToDamage) falls through to HuntTarget() under v3.21.
+    FoundTarget(s, entities);
+    expect(s.goalentity).toBe(p);
+
+    // point_combat_touch under v3.21 clears other.movetarget even on HOLD and does not set AI_THIRD_EYE.
+    s.movetarget = pc;
+    point_combat_touch(pc, s, entities);
+    expect(s.movetarget).toBeNull();
+    expect(s.monsterinfo.aiflags & AIFlags.StandGround).not.toBe(0);
+    expect(s.monsterinfo.aiflags & AIFlags.ThirdEye).toBe(0);
+
+    // ai_charge under v3.21 calls M_ChangeYaw once (no rerelease double-turn when enemy is close).
+    b.origin = { x: 0, y: -40, z: 40 };
+    b.angles = { x: 0, y: 0, z: 0 };
+    b.yaw_speed = 20;
+    b.enemy = p;
+    ai_charge(b, 0, entities);
+    // floorWorld ticks at 40 Hz (tickScale = 4), so one M_ChangeYaw turns +5 deg (not +10 deg).
+    expect(Math.round(b.angles.y)).toBe(5);
   });
 });

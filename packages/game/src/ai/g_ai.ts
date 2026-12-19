@@ -328,8 +328,8 @@ export function ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
     }
   }
 
-  // [Paril-KEX] if our enemy is right next to us, turn faster so we don't get circled
-  if (range_to(self, self.enemy) <= RANGE_MELEE * 2.5) M_ChangeYaw(self, sys);
+  // [Paril-KEX] if our enemy is right next to us, turn faster so we don't get circled (not in 1998 g_ai.c:194)
+  if (sys.ruleset !== 'v321' && range_to(self, self.enemy) <= RANGE_MELEE * 2.5) M_ChangeYaw(self, sys);
 }
 
 /** ai_turn: don't move, but turn towards ideal_yaw. */
@@ -389,6 +389,10 @@ export function HuntTarget(self: Entity, sys: EntitySystem, animateState = true)
     else self.monsterinfo.run?.(self, sys);
   }
   if (self.enemy) self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), sys.ruleset === 'v321');
+  // 3.21 g_ai.c:343: wait 1s before first attack whenever starting a hunt (unless AI_STAND_GROUND).
+  if (sys.ruleset === 'v321' && !(self.monsterinfo.aiflags & AIFlags.StandGround)) {
+    self.monsterinfo.attack_finished = Math.round((sys.timeSeconds + 1) * 1000) / 1000;
+  }
 }
 
 /** FoundTarget: tell other monsters, then hunt the enemy or run to the combat point. */
@@ -403,11 +407,19 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
     if (enemy.flags & EntityFlags.Disguised) enemy.flags &= ~EntityFlags.Disguised;
     enemy.client.sight_entity = self;
     enemy.client.sight_entity_time = now;
-    enemy.show_hostile = now + 1; // wake up other monsters
+    if (sys.ruleset === 'v321') {
+      self.light_level = 128;
+    } else {
+      enemy.show_hostile = now + 1; // wake up other monsters
+    }
+  }
+  if (sys.ruleset === 'v321') {
+    // 1998 g_ai.c:357: sets show_hostile on self (the alerted monster), not on the player.
+    self.show_hostile = now + 1;
   }
 
-  // [Paril-KEX] the first time we spot something, a grace period on firing
-  if (!mi.trail_time) mi.attack_finished = Math.round((now + 0.6) * 1000) / 1000;
+  // [Paril-KEX] the first time we spot something, a grace period on firing (3.21 uses HuntTarget's AttackFinished(self, 1) instead)
+  if (sys.ruleset !== 'v321' && !mi.trail_time) mi.attack_finished = Math.round((now + 0.6) * 1000) / 1000;
   // give easy/medium a little more reaction time
   mi.attack_finished = Math.round(((mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0)) * 1000) / 1000;
 
@@ -422,7 +434,9 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   mi.aiflags &= ~AIFlags.ThirdEye;
 
   // Paril: heading to a combat point or path corner; don't hunt the new target yet.
-  if (mi.aiflags & AIFlags.CombatPoint) return;
+  // 1998 g_ai.c:362 has no AI_COMBAT_POINT early return, so once combattarget is cleared
+  // a second FoundTarget (e.g. from M_ReactToDamage) falls through to HuntTarget().
+  if (sys.ruleset !== 'v321' && mi.aiflags & AIFlags.CombatPoint) return;
 
   if (!self.combattarget) {
     HuntTarget(self, sys);
@@ -440,6 +454,10 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   // clear out our combattarget, these are a one shot deal
   self.combattarget = undefined;
   mi.aiflags |= AIFlags.CombatPoint;
+  if (sys.ruleset === 'v321') {
+    // 1998 g_ai.c:383: clear the targetname, that point is ours!
+    self.movetarget.targetname = undefined;
+  }
   mi.pausetime = 0;
   // run for it
   mi.run?.(self, sys);
@@ -478,6 +496,17 @@ function AI_GetSoundClient(self: Entity, direct: boolean, sys: EntitySystem): En
 
 /** Monsters woken by a player another monster saw, if close enough; they need not see it. */
 function sourceVisible(self: Entity, client: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') {
+    // 1998 g_ai.c:491-521 FindTarget: origin-to-origin range, always requires visible().
+    const dist = len(sub(self.origin, client.origin));
+    if (dist >= V321_RANGE_MID) return false;
+    if (!visible(self, client, sys)) return false;
+    if (dist < V321_RANGE_MELEE) return true;
+    if (dist < V321_RANGE_NEAR) {
+      return client.show_hostile >= sys.timeSeconds || infront(self, client, sys.aiSenses ?? ID_AI_SENSES);
+    }
+    return infront(self, client, sys.aiSenses ?? ID_AI_SENSES);
+  }
   const r = range_to(self, client);
   const senses = sys.aiSenses ?? ID_AI_SENSES;
   if (r > senses.sightRange) return false;
@@ -1039,6 +1068,11 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
 
   // if we're going to a combat point, just proceed
   if (mi.aiflags & AIFlags.CombatPoint) {
+    if (sys.ruleset === 'v321') {
+      // 1998 g_ai.c:928-932: does not call ai_checkattack or the rerelease hold-combat tether check.
+      M_MoveToGoal(self, dist, sys);
+      return;
+    }
     ai_checkattack(self, dist, sys);
     M_MoveToGoal(self, dist, sys);
 
@@ -1135,8 +1169,8 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
     clearLostSight(self, sys);
     recordSighting(self, sys);
 
-    // [Paril-KEX] if our enemy is right next to us, turn faster so we don't get circled
-    if (range_to(self, self.enemy) <= RANGE_MELEE * 2.5) M_ChangeYaw(self, sys);
+    // [Paril-KEX] if our enemy is right next to us, turn faster so we don't get circled (not in 1998 g_ai.c:966)
+    if (sys.ruleset !== 'v321' && range_to(self, self.enemy) <= RANGE_MELEE * 2.5) M_ChangeYaw(self, sys);
     return;
   }
 

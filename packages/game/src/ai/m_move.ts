@@ -179,9 +179,53 @@ function M_CheckBottom321(ent: Entity, sys: EntitySystem): boolean {
   return true;
 }
 
-/** SV_movestep (3.21 m_move.c) for a walker: push down from a step above the wished spot, then check the corners. */
+/** SV_movestep (3.21 m_move.c): flying/swimming monsters move in 3D, walkers step up/down and check corners. */
 function SV_movestep321(ent: Entity, move: Vec3, relink: boolean, sys: EntitySystem): boolean {
   const f = Math.fround;
+  if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) {
+    // 1998 m_move.c:127-200: try one move with vertical motion toward goal, then one without.
+    for (let i = 0; i < 2; i++) {
+      const neworg = { x: f(ent.origin.x + move.x), y: f(ent.origin.y + move.y), z: f(ent.origin.z + move.z) };
+      if (i === 0 && ent.enemy) {
+        if (!ent.goalentity) ent.goalentity = ent.enemy;
+        const dz = f(ent.origin.z - ent.goalentity.origin.z);
+        if (ent.goalentity.client) {
+          if (dz > 40) neworg.z = f(neworg.z - 8);
+          if (!((ent.flags & EntityFlags.Swim) && ent.waterlevel < 2)) {
+            if (dz < 30) neworg.z = f(neworg.z + 8);
+          }
+        } else {
+          if (dz > 8) neworg.z = f(neworg.z - 8);
+          else if (dz > 0) neworg.z = f(neworg.z - dz);
+          else if (dz < -8) neworg.z = f(neworg.z + 8);
+          else neworg.z = f(neworg.z + dz);
+        }
+      }
+      const trace = sys.trace(ent.origin, ent.mins, ent.maxs, neworg, ent, MASK_MONSTERSOLID);
+      if (ent.flags & EntityFlags.Fly) {
+        if (!ent.waterlevel) {
+          const test = { x: trace.endpos.x, y: trace.endpos.y, z: f(f(trace.endpos.z + ent.mins.z) + 1) };
+          if (sys.pointcontents(test) & MASK_WATER) return false;
+        }
+      }
+      if (ent.flags & EntityFlags.Swim) {
+        if (ent.waterlevel < 2) {
+          const test = { x: trace.endpos.x, y: trace.endpos.y, z: f(f(trace.endpos.z + ent.mins.z) + 1) };
+          if (!(sys.pointcontents(test) & MASK_WATER)) return false;
+        }
+      }
+      if (trace.fraction === 1) {
+        ent.origin = { ...trace.endpos };
+        if (relink) {
+          sys.linkentity(ent);
+          sys.touchTriggers(ent);
+        }
+        return true;
+      }
+      if (!ent.enemy) break;
+    }
+    return false;
+  }
   const oldorg = { ...ent.origin };
   const neworg = { x: f(ent.origin.x + move.x), y: f(ent.origin.y + move.y), z: f(ent.origin.z + move.z) };
   const stepsize = ent.monsterinfo.aiflags & AIFlags.NoStep ? 1 : STEPSIZE;

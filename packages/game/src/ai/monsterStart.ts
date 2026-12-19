@@ -476,9 +476,9 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
   };
 }
 
-function startGo(defaultYawSpeed: number, v321ViewHeight?: number) {
+function startGo(defaultYawSpeed: number, v321ViewHeight?: number, v321YawSpeed = defaultYawSpeed) {
   return (self: Entity, sys: EntitySystem) => {
-    if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
+    if (!self.yaw_speed) self.yaw_speed = sys.ruleset === 'v321' ? v321YawSpeed : defaultYawSpeed;
     if (sys.ruleset === 'v321') {
       // 3.21 g_monster.c: walk/flymonster_start_go set viewheight = 25, swimmonster_start_go sets 10;
       // always runs monster_start_go before monster_triggered_start, skipping initial floor drop when TRIGGER_SPAWN.
@@ -493,9 +493,9 @@ function startGo(defaultYawSpeed: number, v321ViewHeight?: number) {
   };
 }
 
-const walkmonster_start_go = startGo(20, 25);
-const flymonster_start_go = startGo(30, 25);
-const swimmonster_start_go = startGo(30, 10);
+const walkmonster_start_go = startGo(20, 25, 20);
+const flymonster_start_go = startGo(30, 25, 10);
+const swimmonster_start_go = startGo(30, 10, 10);
 const stationarymonster_start_go = startGo(20);
 
 const FL_STATIONARY = 1 << 18;

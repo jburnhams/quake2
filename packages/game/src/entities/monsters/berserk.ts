@@ -117,7 +117,7 @@ const berserk_move_stand_fidget = move(FRAME.standb1, FRAME.standb20, ofDists(ai
 
 function berserk_fidget(self: Entity, sys: EntitySystem): void {
   if (self.monsterinfo.aiflags & AIFlags.StandGround) return;
-  else if (self.enemy) return;
+  else if (sys.ruleset !== 'v321' && self.enemy) return;
   if (sys.rng.frandom() > f(0.15)) return;
   M_SetAnimation(self, berserk_move_stand_fidget, sys);
   sys.sound(self, CHAN_WEAPON, sound.idle, 1, ATTN_IDLE, 0);
@@ -555,14 +555,15 @@ export function SP_monster_berserk(self: Entity, context: SpawnContext): void {
   mi.stand = berserk_stand;
   mi.walk = berserk_walk;
   mi.run = berserk_run;
-  // pmm
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s, eta) => berserk_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => berserk_sidestep(s, sys);
-  mi.blocked = (s, dist) => berserk_blocked(s, dist, sys); // PGM
-  // pmm
-  mi.attack = berserk_attack;
+  if (sys.ruleset !== 'v321') {
+    // pmm / rerelease leap attack & dodge callbacks (1998 m_berserk.c has only melee, no attack/dodge/duck/blocked).
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.duck = (s, eta) => berserk_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.sidestep = (s) => berserk_sidestep(s, sys);
+    mi.blocked = (s, dist) => berserk_blocked(s, dist, sys); // PGM
+    mi.attack = berserk_attack;
+  }
   mi.melee = berserk_melee;
   mi.sight = (s) => berserk_sight(s, sys);
   mi.search = berserk_search;
