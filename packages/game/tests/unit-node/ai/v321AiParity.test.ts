@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AI_GetSightClient, ai_run, FindTarget, M_CheckAttack } from '../../../src/ai/g_ai.js';
+import { AI_GetSightClient, ai_run, ai_stand, FindTarget, M_CheckAttack } from '../../../src/ai/g_ai.js';
 import { AIFlags, AttackState } from '../../../src/ai/constants.js';
 import { anglemod321, M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
 import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
@@ -205,5 +205,29 @@ describe('v3.21 RNG & AI parity', () => {
     expect(dodgeSpy.mock.calls[0]![1]).toBe(p);
     expect(Number.isFinite(dodgeSpy.mock.calls[0]![2])).toBe(true);
     expect(dodgeSpy.mock.calls[0]![2]).toBeGreaterThan(0);
+  });
+
+  it('matches v3.21 ai_stand TempStandGround on player_noise and parasite yaw_speed = 20', () => {
+    const parasiteSpec = `{ "classname" "monster_parasite" "origin" "0 0 40" "angle" "0" }`;
+    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${parasiteSpec}`, { ruleset: 'v321' });
+    run(0.1);
+    const s = spawned[0]!;
+    const par = spawned[1]!;
+
+    // 3.21 m_parasite.c leaves yaw_speed at walkmonster_start_go's default 20 (rerelease sets 30).
+    expect(par.yaw_speed).toBe(20);
+
+    // 3.21 g_ai.c:113-125: ai_stand clears StandGround | TempStandGround and resumes run()
+    // when angles.y !== ideal_yaw even if enemy is a player_noise.
+    const p = player({ x: 300, y: 100, z: 24 });
+    PlayerNoise(p, { x: 300, y: 100, z: 24 }, PNOISE_SELF, entities);
+    s.enemy = p.client!.sound_entity;
+    s.angles = { x: 0, y: 0, z: 0 };
+    s.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround | AIFlags.SoundTarget;
+    const runSpy = vi.fn();
+    s.monsterinfo.run = runSpy;
+    ai_stand(s, 0, entities);
+    expect(s.monsterinfo.aiflags & (AIFlags.StandGround | AIFlags.TempStandGround)).toBe(0);
+    expect(runSpy).toHaveBeenCalledTimes(1);
   });
 });

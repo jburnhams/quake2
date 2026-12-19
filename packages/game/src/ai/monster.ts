@@ -202,7 +202,8 @@ export function monster_think(self: Entity, context: EntitySystem): void {
     }
   }
 
-  if (self.health > 0 && self.monsterinfo.dodge) M_CheckDodge(self, context);
+  // [Paril-KEX] per-frame projectile dodge check (3.21 uses g_weapon.c check_dodge on fire only).
+  if (context.ruleset !== 'v321' && self.health > 0 && self.monsterinfo.dodge) M_CheckDodge(self, context);
 
   M_MoveFrame(self, context);
   if (self.linkcount !== self.monsterinfo.linkcount) {
