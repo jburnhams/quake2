@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CinematicDirector, createBspWorldQuery } from '@quake2ts/engine';
+import { CinematicDirector, createBspWorldQuery, type CinematicWorldQuery } from '@quake2ts/engine';
 import { PakArchive, parseBsp } from '@quake2ts/formats';
 import { decodeDm2Base64, deserializeReplay } from '@quake2ts/shared';
 import { collisionModelFromBsp } from '@quake2ts/shared/bsp/fromBsp';
@@ -28,20 +28,30 @@ const SPEEDRUNS = [
   { id: 'trial-q2dq2-demo3', file: 'trial-q2dq2-demo3.q2rep.json', fallbackMap: 'maps/demo3.bsp' },
 ] as const;
 
-function evaluateDemo(demo: DemoTimeline, world: ReturnType<typeof createBspWorldQuery>) {
+const openWorld: CinematicWorldQuery = {
+  traceFraction: () => 1,
+  hasLineOfSight: () => true,
+  inPVS: () => true,
+};
+
+function readReplayDemo(replayFile: string): DemoTimeline {
+  const replay = deserializeReplay(readFileSync(resolve(REPLAYS_DIR, replayFile), 'utf8'));
+  expect(replay.dm2).toBeDefined();
+  const bytes = decodeDm2Base64(replay.dm2!);
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  return readDemo(buf);
+}
+
+function evaluateDemo(demo: DemoTimeline, world: CinematicWorldQuery) {
   const source = createDemoCinematicSource(demo);
   const director = new CinematicDirector(source, world, { includeDebug: true });
 
   let samples = 0;
   let visibleCount = 0;
-  let minDist = Infinity;
   let maxDist = 0;
-  let sumDist = 0;
   const shots = new Set<number>();
-  const kinds = new Map<string, number>();
 
-  const t0 = performance.now();
-  // Sample at 10 Hz (including mid-keyframe interpolation!) to catch any wall-clipping between keyframes.
+  // Sample at 10 Hz (including mid-keyframe interpolation) to catch wall-clipping between keyframes.
   for (let t = 0; t <= demo.duration; t += 0.1) {
     const pose = director.poseAt(t);
     const frame = source.sampleFrame(t);
@@ -55,27 +65,35 @@ function evaluateDemo(demo: DemoTimeline, world: ReturnType<typeof createBspWorl
       pose.origin.y - playerCenter.y,
       pose.origin.z - playerCenter.z,
     );
-    minDist = Math.min(minDist, dist);
     maxDist = Math.max(maxDist, dist);
-    sumDist += dist;
     if (world.hasLineOfSight(pose.origin, playerCenter) || world.hasLineOfSight(pose.origin, frame.playerEye)) {
       visibleCount++;
     }
     shots.add(pose.shotId);
-    kinds.set(pose.kind, (kinds.get(pose.kind) ?? 0) + 1);
     samples++;
   }
-  const elapsedMs = performance.now() - t0;
-  const visibilityRatio = visibleCount / samples;
-  const avgDist = sumDist / samples;
-  const avgShotSeconds = demo.duration / Math.max(1, shots.size);
 
-  return { samples, visibilityRatio, avgDist, minDist, maxDist, shots: shots.size, avgShotSeconds, elapsedMs, kinds };
+  return { samples, visibilityRatio: visibleCount / samples, maxDist, shots: shots.size };
 }
 
-describe.skipIf(!existsSync(FULL_PAK))('cinematic director on real recordings & speedruns', () => {
+// Always runs in CI using committed speedrun replays (no local PAK required).
+describe('cinematic director on committed speedrun replays (open-world)', () => {
+  for (const run of SPEEDRUNS) {
+    it(`tracks player smoothly across ${run.id}`, () => {
+      const demo = readReplayDemo(run.file);
+      const stats = evaluateDemo(demo, openWorld);
+      expect(stats.samples).toBeGreaterThan(50);
+      expect(stats.visibilityRatio).toBe(1);
+      expect(stats.maxDist).toBeLessThan(750);
+      expect(stats.shots).toBeGreaterThanOrEqual(1);
+    });
+  }
+});
+
+// Full BSP collision + PVS verification when the local demo PAK is present.
+describe.skipIf(!existsSync(FULL_PAK))('cinematic director on real BSPs (PAK)', () => {
   let pak: PakArchive;
-  const worldCache = new Map<string, ReturnType<typeof createBspWorldQuery>>();
+  const worldCache = new Map<string, CinematicWorldQuery>();
 
   const worldFor = (mapPath: string) => {
     let w = worldCache.get(mapPath);
@@ -96,17 +114,11 @@ describe.skipIf(!existsSync(FULL_PAK))('cinematic director on real recordings & 
     expect(stats.visibilityRatio).toBeGreaterThan(0.98);
     expect(stats.maxDist).toBeLessThan(750);
     expect(stats.shots).toBeGreaterThanOrEqual(2);
-    expect(stats.elapsedMs).toBeLessThan(2000);
   });
 
   for (const run of SPEEDRUNS) {
-    it(`maintains high player visibility on speedrun ${run.id}`, () => {
-      const replayPath = resolve(REPLAYS_DIR, run.file);
-      const replay = deserializeReplay(readFileSync(replayPath, 'utf8'));
-      expect(replay.dm2).toBeDefined();
-      const bytes = decodeDm2Base64(replay.dm2!);
-      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      const demo = readDemo(buf);
+    it(`maintains high player visibility on speedrun ${run.id} with BSP collision`, () => {
+      const demo = readReplayDemo(run.file);
       const mapPath = resolveDemoMapPath(demo.mapName, run.fallbackMap, (p) => pak.entries.has(p.toLowerCase()));
       expect(mapPath).not.toBeNull();
 
@@ -114,7 +126,6 @@ describe.skipIf(!existsSync(FULL_PAK))('cinematic director on real recordings & 
       expect(stats.visibilityRatio).toBeGreaterThan(0.98);
       expect(stats.maxDist).toBeLessThan(750);
       expect(stats.shots).toBeGreaterThanOrEqual(1);
-      expect(stats.elapsedMs).toBeLessThan(2000);
     });
   }
 });

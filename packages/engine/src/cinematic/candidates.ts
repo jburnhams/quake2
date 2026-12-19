@@ -11,6 +11,9 @@ import type {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
+/** Distance threshold (world units) above which player displacement is treated as a teleport. */
+export const TELEPORT_DIST = 256;
+
 export function dist3(a: CinematicVec3, b: CinematicVec3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
@@ -367,7 +370,7 @@ export function generateCandidates(
           y: futureCenter.y + py * sign * 85 + (dy / h) * 45,
           z: futureCenter.z + 48,
         };
-        // Trace from futureCenter so the camera is guaranteed inside the destination room.
+        // Trace from futureCenter so the camera stops short of walls between the destination point and the camera.
         rawPoints.push({ origin: clipCameraPos(futureCenter, desired, world, radius), kind: 'lead_in' });
       }
     }
@@ -388,6 +391,7 @@ export function generateCandidates(
   }
 
   // Deduplicate nearby positions (keeping static 'hold' candidates first).
+  // Invariant: trackingSpecs always adds 7 entries and the first element is always kept, so deduped is non-empty.
   const deduped: { origin: CinematicVec3; kind: CandidateKind }[] = [];
   for (const pt of rawPoints) {
     if (pt.kind !== 'hold' && deduped.some((d) => dist3(d.origin, pt.origin) < 26)) continue;
@@ -397,21 +401,6 @@ export function generateCandidates(
   const evaluated = deduped.map((pt) =>
     evaluateCandidate(pt.origin, pt.kind, frame, salience, world, config),
   );
-
-  // Always keep a safe fallback if somehow empty.
-  if (evaluated.length === 0) {
-    const fallback = clipCameraPos(
-      playerCenter,
-      {
-        x: playerCenter.x - Math.cos(baseYaw) * 110,
-        y: playerCenter.y - Math.sin(baseYaw) * 110,
-        z: playerCenter.z + 32,
-      },
-      world,
-      radius,
-    );
-    evaluated.push(evaluateCandidate(fallback, 'chase', frame, salience, world, config));
-  }
 
   // Keep top candidates (plus always preserve any 'hold' candidate so smooth/static continuity is available).
   evaluated.sort((a, b) => b.score - a.score);

@@ -216,7 +216,7 @@ describe('cinematic camera optimizer', () => {
     expect(p01.shotId).toBe(p0.shotId);
   });
 
-  it('works in live-play mode via createLiveCinematicSource', () => {
+  it('works in live-play mode via createLiveCinematicSource and bounds cache growth', () => {
     let now = 0;
     const liveSource = createLiveCinematicSource(() => ({
       time: now,
@@ -229,10 +229,120 @@ describe('cinematic camera optimizer', () => {
       entities: [],
     }));
 
+    // sampleFrame preserves the requested timestamp even when <= now.time
+    expect(liveSource.sampleFrame(0).time).toBe(0);
+    now = 0.5;
+    expect(liveSource.sampleFrame(0.25).time).toBe(0.25);
+
+    now = 0;
     const director = new CinematicDirector(liveSource, openWorld, LIVE_CINEMATIC_CONFIG);
     const pose0 = director.poseAt(0);
-    now = 0.25;
-    const pose1 = director.poseAt(0.25);
-    expect(pose1.origin.x).toBeGreaterThanOrEqual(pose0.origin.x - 50);
+    now = 1.0;
+    const pose1 = director.poseAt(1.0);
+    now = 2.0;
+    const pose2 = director.poseAt(2.0);
+
+    // Camera should follow the advancing player across steps
+    expect(pose2.origin.x).toBeGreaterThan(pose0.origin.x + 100);
+    expect(Math.hypot(pose2.origin.x - 360, pose2.origin.y)).toBeLessThan(350);
+    expect(pose1.time).toBe(1.0);
+
+    // Advance far into a live session (20s = 100 keyframes) and verify cache pruning bounds memory
+    for (let t = 2.2; t <= 20.0; t += 0.2) {
+      now = t;
+      director.poseAt(t);
+    }
+    expect(director.committedCount).toBeLessThanOrEqual(70);
+  });
+
+  it('detects upcoming damage even after a heal in extractSalience', () => {
+    const attacker: CinematicEntity = {
+      id: 9,
+      origin: { x: 240, y: 60, z: 24 },
+      kind: 'monster',
+      modelName: 'models/monsters/soldier/tris.md2',
+    };
+    const withHealThenHit = makeLinearSource({
+      duration: 5,
+      playerAt: (t) => ({
+        playerOrigin: { x: 100, y: 0, z: 24 },
+        // Starts at 60 HP, heals to 100 at 0.4s, then gets hit down to 70 at 1.5s
+        health: t < 0.35 ? 60 : t < 1.2 ? 100 : 70,
+      }),
+      entitiesAt: () => [attacker],
+    });
+    const noHitAfterHeal = makeLinearSource({
+      duration: 5,
+      playerAt: (t) => ({
+        playerOrigin: { x: 100, y: 0, z: 24 },
+        health: t < 0.35 ? 60 : 100,
+      }),
+      entitiesAt: () => [attacker],
+    });
+
+    const sHit = extractSalience(withHealThenHit, openWorld, 0, 2.5);
+    const sNoHit = extractSalience(noHitAfterHeal, openWorld, 0, 2.5);
+    expect(sHit[0]!.weight).toBeGreaterThan(sNoHit[0]!.weight);
+  });
+
+  it('respects allowCuts=false during smooth motion and snaps on impossible teleports', () => {
+    const smoothSource = makeLinearSource({ duration: 4 });
+    const smoothDirector = new CinematicDirector(smoothSource, openWorld, {
+      allowCuts: false,
+      horizonSeconds: 2.0,
+      keyframeStep: 0.25,
+    });
+    const firstShot = smoothDirector.poseAt(0).shotId;
+    for (let t = 0.25; t <= 3.0; t += 0.25) {
+      expect(smoothDirector.poseAt(t).shotId).toBe(firstShot);
+    }
+
+    // Even with allowCuts=false, a teleport forces a snap rather than leaving camera behind
+    const teleportSource = makeLinearSource({
+      duration: 4,
+      playerAt: (t) =>
+        t < 1.5
+          ? { playerOrigin: { x: t * 100, y: 0, z: 24 } }
+          : { playerOrigin: { x: 4000, y: 0, z: 24 } },
+    });
+    const teleDirector = new CinematicDirector(teleportSource, openWorld, { allowCuts: false });
+    const before = teleDirector.poseAt(1.0);
+    const after = teleDirector.poseAt(1.75);
+    expect(before.origin.x).toBeLessThan(600);
+    expect(after.origin.x).toBeGreaterThan(3500);
+  });
+
+  it('pulls mid-segment camera out of walls and re-solves on backward scrub to uncached time', () => {
+    const room = makeBoxRoomWorld(-140, 140, -140, 140, 0, 140);
+    const source = makeLinearSource({
+      duration: 8,
+      playerAt: (t) => ({
+        playerOrigin: { x: Math.sin(t) * 90, y: Math.cos(t) * 90, z: 24 },
+        playerVelocity: { x: Math.cos(t) * 90, y: -Math.sin(t) * 90, z: 0 },
+      }),
+    });
+
+    const director = new CinematicDirector(source, room, {
+      horizonSeconds: 2.0,
+      keyframeStep: 0.25,
+      commitStep: 0.5,
+    });
+
+    // Start late in the demo so early timestamps are uncached
+    const late = director.poseAt(6.0);
+    expect(late.origin.x).toBeGreaterThanOrEqual(-140);
+    expect(late.origin.x).toBeLessThanOrEqual(140);
+
+    // Backward scrub to uncached t = 0.37s (mid-keyframe) must re-solve and stay inside room walls
+    const earlyMid = director.poseAt(0.37);
+    expect(earlyMid.origin.x).toBeGreaterThanOrEqual(-140);
+    expect(earlyMid.origin.x).toBeLessThanOrEqual(140);
+    expect(earlyMid.origin.y).toBeGreaterThanOrEqual(-140);
+    expect(earlyMid.origin.y).toBeLessThanOrEqual(140);
+
+    // Updating a solver-affecting config field resets the committed cache
+    expect(director.committedCount).toBeGreaterThan(0);
+    director.updateConfig({ cameraRadius: 10 });
+    expect(director.committedCount).toBe(0);
   });
 });

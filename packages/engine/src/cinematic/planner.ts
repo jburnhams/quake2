@@ -1,4 +1,4 @@
-import { anglesFromLookAt, dist3, generateCandidates } from './candidates.js';
+import { TELEPORT_DIST, anglesFromLookAt, dist3, generateCandidates } from './candidates.js';
 import { extractSalience } from './salience.js';
 import {
   type CameraCandidate,
@@ -15,7 +15,8 @@ import {
   type SaliencePoint,
 } from './types.js';
 
-const TELEPORT_DIST = 256;
+/** Maximum committed keyframes retained behind the playhead during unbounded live sessions. */
+const LIVE_CACHE_HISTORY_KEYFRAMES = 60;
 
 interface SolvedKeyframe {
   readonly index: number;
@@ -87,15 +88,14 @@ export class CinematicDirector {
     this.config = { ...DEFAULT_CINEMATIC_CONFIG, ...config };
   }
 
-  /** Update config at runtime (e.g. toggling `includeDebug` or `allowCuts`). */
+  /** Update config at runtime (resets cached trajectory if any solver-affecting field changes). */
   updateConfig(patch: Partial<CinematicConfig>): void {
-    const needsReset =
-      (patch.horizonSeconds !== undefined && patch.horizonSeconds !== this.config.horizonSeconds) ||
-      (patch.keyframeStep !== undefined && patch.keyframeStep !== this.config.keyframeStep) ||
-      (patch.allowCuts !== undefined && patch.allowCuts !== this.config.allowCuts) ||
-      (patch.cutPenalty !== undefined && patch.cutPenalty !== this.config.cutPenalty) ||
-      (patch.minShotDuration !== undefined && patch.minShotDuration !== this.config.minShotDuration);
-    this.config = { ...this.config, ...patch };
+    const prev = this.config;
+    const next: CinematicConfig = { ...prev, ...patch };
+    const needsReset = (Object.keys(patch) as (keyof CinematicConfig)[]).some(
+      (key) => key !== 'includeDebug' && next[key] !== prev[key],
+    );
+    this.config = next;
     if (needsReset) this.reset();
   }
 
@@ -306,6 +306,16 @@ export class CinematicDirector {
       if (start > maxIdx) break;
       const end = Math.min(maxIdx, start + horizonSteps);
       this.solveAndCommitWindow(start, end, commitSteps);
+    }
+
+    // In unbounded live sessions, prune committed keyframes well behind the playhead.
+    if (!Number.isFinite(this.source.duration)) {
+      const cutoff = currentIdx - LIVE_CACHE_HISTORY_KEYFRAMES;
+      if (cutoff > 0) {
+        for (const key of this.committed.keys()) {
+          if (key < cutoff) this.committed.delete(key);
+        }
+      }
     }
   }
 
@@ -576,7 +586,7 @@ export class CinematicDirector {
 
 /**
  * Create a `CinematicSource` for live gameplay by kinematically extrapolating
- * player and projectile motion slightly into the future.
+ * player and projectile motion up to 1.0 s into the future (clamped at 1.0 s).
  */
 export function createLiveCinematicSource(
   getCurrentFrame: () => CinematicFrame,
@@ -587,7 +597,9 @@ export function createLiveCinematicSource(
     sampleFrame(time: number): CinematicFrame {
       const now = getCurrentFrame();
       const dt = Math.max(0, Math.min(1.0, time - now.time));
-      if (dt < 1e-4) return now;
+      if (dt < 1e-4) {
+        return now.time === time ? now : { ...now, time };
+      }
 
       const playerOrigin: CinematicVec3 = {
         x: now.playerOrigin.x + now.playerVelocity.x * dt,

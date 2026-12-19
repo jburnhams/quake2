@@ -11,7 +11,7 @@ import type { Vec } from '../orbit';
 import { frameIndexAt, viewAt, type DemoTimeline } from './timeline';
 
 const EXPLOSION_TENTS = new Set([5, 6, 7, 8, 17, 18]); // TE_EXPLOSION1/2, TE_ROCKET/GRENADE_EXPLOSION(_WATER)
-const IMPACT_TENTS = new Set([0, 2, 3, 12, 13, 14]); // TE_GUNSHOT, TE_BLASTER, TE_RAILTRAIL, SPARKS
+const IMPACT_TENTS = new Set([0, 2, 3, 12, 13, 14]); // TE_GUNSHOT, TE_BLASTER, TE_RAILTRAIL, SCREEN/SHIELD/BULLET_SPARKS
 
 /** Adapt a decoded `DemoTimeline` to the engine's `CinematicSource` interface. */
 export function createDemoCinematicSource(demo: DemoTimeline): CinematicSource {

@@ -1,3 +1,4 @@
+import { TELEPORT_DIST, dist3 } from './candidates.js';
 import type {
   CinematicEntity,
   CinematicEntityKind,
@@ -9,7 +10,6 @@ import type {
 } from './types.js';
 
 const DEG2RAD = Math.PI / 180;
-const TELEPORT_DIST = 256;
 
 /** Classify a Quake 2 model path into a cinematic entity category. */
 export function classifyModelKind(modelName: string | undefined): CinematicEntityKind {
@@ -31,10 +31,6 @@ export function classifyModelKind(modelName: string | undefined): CinematicEntit
   }
   if (lower.includes('models/items/') || lower.includes('models/weapons/g_')) return 'item';
   return 'other';
-}
-
-function dist3(a: CinematicVec3, b: CinematicVec3): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 function forwardFromAngles(angles: CinematicVec3): CinematicVec3 {
@@ -90,7 +86,7 @@ export function extractSalience(
       soonestDamageDt = Math.min(soonestDamageDt, dt);
       maxDamageDrop = Math.max(maxDamageDrop, drop);
     }
-    prevVital = Math.min(prevVital, vital);
+    prevVital = vital;
   }
 
   // 2. Scan discrete events around the playhead (slightly past for lingering explosions, and future for anticipation).
