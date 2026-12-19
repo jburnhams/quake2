@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CinematicDirector, createBspWorldQuery, type CinematicWorldQuery } from '@quake2ts/engine';
+import {
+  CinematicDirector,
+  DEFAULT_CINEMATIC_CONFIG,
+  createBspWorldQuery,
+  projectToNdc,
+  type CinematicWorldQuery,
+} from '@quake2ts/engine';
 import { PakArchive, parseBsp } from '@quake2ts/formats';
 import { decodeDm2Base64, deserializeReplay } from '@quake2ts/shared';
 import { collisionModelFromBsp } from '@quake2ts/shared/bsp/fromBsp';
@@ -48,6 +54,7 @@ function evaluateDemo(demo: DemoTimeline, world: CinematicWorldQuery) {
 
   let samples = 0;
   let visibleCount = 0;
+  let framedCount = 0;
   let maxDist = 0;
   const shots = new Set<number>();
 
@@ -69,21 +76,38 @@ function evaluateDemo(demo: DemoTimeline, world: CinematicWorldQuery) {
     if (world.hasLineOfSight(pose.origin, playerCenter) || world.hasLineOfSight(pose.origin, frame.playerEye)) {
       visibleCount++;
     }
+    const ndc = projectToNdc(
+      pose.origin,
+      pose.yaw,
+      pose.pitch,
+      DEFAULT_CINEMATIC_CONFIG.fovDegrees,
+      DEFAULT_CINEMATIC_CONFIG.aspectRatio,
+      playerCenter,
+    );
+    if (ndc && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1) {
+      framedCount++;
+    }
     shots.add(pose.shotId);
     samples++;
   }
 
-  return { samples, visibilityRatio: visibleCount / samples, maxDist, shots: shots.size };
+  return {
+    samples,
+    visibilityRatio: visibleCount / samples,
+    framedRatio: framedCount / samples,
+    maxDist,
+    shots: shots.size,
+  };
 }
 
 // Always runs in CI using committed speedrun replays (no local PAK required).
 describe('cinematic director on committed speedrun replays (open-world)', () => {
   for (const run of SPEEDRUNS) {
-    it(`tracks player smoothly across ${run.id}`, () => {
+    it(`tracks and frames player smoothly across ${run.id}`, () => {
       const demo = readReplayDemo(run.file);
       const stats = evaluateDemo(demo, openWorld);
       expect(stats.samples).toBeGreaterThan(50);
-      expect(stats.visibilityRatio).toBe(1);
+      expect(stats.framedRatio).toBeGreaterThan(0.95);
       expect(stats.maxDist).toBeLessThan(750);
       expect(stats.shots).toBeGreaterThanOrEqual(1);
     });
