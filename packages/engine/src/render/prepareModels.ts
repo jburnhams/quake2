@@ -37,8 +37,9 @@ export async function prepareModels(files: FileSource, names: Iterable<string>):
 
   await Promise.all(
     wanted.map(async (name) => {
+      let bytes: Uint8Array;
       try {
-        models.set(name, parseMd2(toArrayBuffer(await files.readFile(name))));
+        bytes = await files.readFile(name);
       } catch {
         const fallback = fallbackPlayerModelFor(name);
         if (fallback) {
@@ -47,6 +48,12 @@ export async function prepareModels(files: FileSource, names: Iterable<string>):
         } else {
           missing.push(name);
         }
+        return;
+      }
+      try {
+        models.set(name, parseMd2(toArrayBuffer(bytes)));
+      } catch {
+        missing.push(name);
       }
     })
   );

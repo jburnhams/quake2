@@ -167,17 +167,17 @@ function poseForFrame(frame: number): PoseParams {
     p.kneeL = 1.25;
     p.kneeR = 1.2;
   } else if (frame <= 177) {
-    // crdeath1..crdeath5: collapse forward from crouch
+    // crdeath1..crdeath5: collapse forward rigidly from crouch
     const t = (frame - 173) / 4;
     p.pelvisZ = -10.5;
-    p.deathPitch = -t * 1.35;
-    p.deathDropZ = -t * 10;
+    p.deathPitch = -t * 1.25;
+    p.deathDropZ = -t * 1.5;
   } else {
-    // death101..death308: fall onto back
+    // death101..death308: tip backward rigidly onto the floor
     const group = frame <= 183 ? (frame - 178) / 5 : frame <= 189 ? (frame - 184) / 5 : (frame - 190) / 7;
     const t = Math.min(1, Math.max(0, group));
-    p.deathPitch = t * 1.45;
-    p.deathDropZ = -t * 19.5;
+    p.deathPitch = t * 1.42;
+    p.deathDropZ = -t * 1.5;
     p.kneeL = 0.2 + t * 0.3;
     p.kneeR = 0.15 + t * 0.2;
   }
@@ -214,8 +214,8 @@ function rotZ(v: Vec3, pivot: Vec3, angle: number): Vec3 {
 function applyDeathAndPelvis(v: Vec3, pose: PoseParams): Vec3 {
   const shifted: Vec3 = { x: v.x, y: v.y, z: v.z + pose.pelvisZ };
   if (pose.deathPitch === 0 && pose.deathDropZ === 0) return shifted;
-  const pitched = rotY(shifted, { x: 0, y: 0, z: -20 }, -pose.deathPitch);
-  return { x: pitched.x, y: pitched.y, z: Math.max(-23.5, pitched.z + pose.deathDropZ) };
+  const pitched = rotY(shifted, { x: 0, y: 0, z: -18 }, -pose.deathPitch);
+  return { x: pitched.x, y: pitched.y, z: pitched.z + pose.deathDropZ };
 }
 
 function applyTorso(v: Vec3, pose: PoseParams): Vec3 {
