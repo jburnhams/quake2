@@ -36,7 +36,7 @@ export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
 }
 
 /** monster_death_use: what a dying monster triggers. */
-function monster_death_use(self: Entity, sys: EntitySystem): void {
+export function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
   self.flags &= ~(EntityFlags.Fly | EntityFlags.Swim);
   self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC; // and AI_DOUBLE_TROUBLE, AI_STINKY, AI_SPAWNED_WIDOW, kept elsewhere
@@ -133,8 +133,8 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
     mi.aiflags &= ~AIFlags.TargetAnger;
   }
 
-  // we recently switched from reacting to damage, don't do it
-  if ((mi.react_to_damage_time ?? 0) > sys.timeSeconds) return;
+  // we recently switched from reacting to damage, don't do it (rerelease only; absent in 3.21 g_combat.c)
+  if (sys.ruleset !== 'v321' && (mi.react_to_damage_time ?? 0) > sys.timeSeconds) return;
 
   // PMM - if we're healing someone, do like above and try to stay with them
   if (targ.enemy && mi.aiflags & AIFlags.Medic) {
@@ -144,7 +144,9 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   }
 
   // we now know that we are not both good guys
-  mi.react_to_damage_time = Math.round(sys.timeSeconds * 1000 + sys.rng.randomTimeRange(3000, 5000)) / 1000;
+  if (sys.ruleset !== 'v321') {
+    mi.react_to_damage_time = Math.round(sys.timeSeconds * 1000 + sys.rng.randomTimeRange(3000, 5000)) / 1000;
+  }
 
   const getMad = (enemy: Entity) => {
     if (targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;

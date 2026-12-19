@@ -4,7 +4,11 @@ import { AIFlags, AttackState } from '../../../src/ai/constants.js';
 import { anglemod321, M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
 import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
 import { createBlasterBolt } from '../../../src/entities/projectiles.js';
+import { T_Damage } from '../../../src/combat/damage.js';
+import { DamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
+import { GIB_ORGANIC, ThrowGib } from '../../../src/entities/monsters/support.js';
+import { PlayerTrail_Add, PlayerTrail_Init321, PlayerTrail_Pick } from '../../../src/player/trail.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
 
@@ -229,5 +233,78 @@ describe('v3.21 RNG & AI parity', () => {
     ai_stand(s, 0, entities);
     expect(s.monsterinfo.aiflags & (AIFlags.StandGround | AIFlags.TempStandGround)).toBe(0);
     expect(runSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('matches v3.21 PlayerTrail_Pick, immediate T_Damage pain/die, berserk_search, and ThrowGib RNG', () => {
+    const berserkSpec = `{ "classname" "monster_berserk" "origin" "100 0 40" "angle" "0" }`;
+    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${berserkSpec}`, { ruleset: 'v321' });
+    PlayerTrail_Init321(entities);
+    run(0.1);
+    const s = spawned[0]!;
+    const b = spawned[1]!;
+    const p = player({ x: 300, y: 0, z: 24 });
+
+    // PlayerTrail_Pick321 returns a marker from the v3.21 circular buffer (not null).
+    p.old_origin = { x: 260, y: 40, z: 24 };
+    PlayerTrail_Add(p, entities);
+    s.enemy = p;
+    s.monsterinfo.trail_time = 0;
+    const marker = PlayerTrail_Pick(s, false, entities);
+    expect(marker).not.toBeNull();
+    expect(marker!.classname).toBe('player_trail');
+
+    // berserk_search consumes 0 RNG under v3.21 (m_berserk.c:44).
+    const randSpy = vi.spyOn(entities.rng as Glibc321Random, 'rand');
+    b.monsterinfo.search?.(b, entities);
+    expect(randSpy).not.toHaveBeenCalled();
+
+    // T_Damage under v3.21 calls pain/die immediately (no M_ProcessPain deferral) and M_ReactToDamage consumes 0 RNG.
+    const painSpy = vi.fn();
+    const dieSpy = vi.fn();
+    b.pain = painSpy;
+    b.die = dieSpy;
+    b.health = 50;
+    randSpy.mockClear();
+    T_Damage(
+      b as any,
+      p as any,
+      p as any,
+      { x: -1, y: 0, z: 0 },
+      b.origin,
+      { x: 1, y: 0, z: 0 },
+      10,
+      0,
+      DamageFlags.NONE,
+      DamageMod.BLASTER,
+      entities.timeSeconds,
+      undefined,
+      { sys: entities },
+      entities,
+    );
+    expect(painSpy).toHaveBeenCalledTimes(1);
+    expect(randSpy).not.toHaveBeenCalled();
+
+    T_Damage(
+      b as any,
+      p as any,
+      p as any,
+      { x: -1, y: 0, z: 0 },
+      b.origin,
+      { x: 1, y: 0, z: 0 },
+      100,
+      0,
+      DamageFlags.NONE,
+      DamageMod.BLASTER,
+      entities.timeSeconds,
+      undefined,
+      { sys: entities },
+      entities,
+    );
+    expect(dieSpy).toHaveBeenCalledTimes(1);
+
+    // ThrowGib under v3.21 consumes 10 RNG draws (3 origin + 3 VelocityForDamage + 3 avelocity + 1 nextthink), not 13.
+    randSpy.mockClear();
+    ThrowGib(s, 'models/objects/gibs/sm_meat/tris.md2', 50, GIB_ORGANIC, 1, entities);
+    expect(randSpy).toHaveBeenCalledTimes(10);
   });
 });

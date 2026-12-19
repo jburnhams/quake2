@@ -265,6 +265,18 @@ function gunner_grenade_check(self: Entity, sys: EntitySystem): boolean {
 }
 
 function GunnerGrenade(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_gunner.c:449: fires straight along forward at 600 speed, no pitch/spread RNG.
+    const flash_number =
+      self.frame === FRAME.attak105 ? MZ2.GUNNER_GRENADE_1
+      : self.frame === FRAME.attak108 ? MZ2.GUNNER_GRENADE_2
+      : self.frame === FRAME.attak111 ? MZ2.GUNNER_GRENADE_3
+      : MZ2.GUNNER_GRENADE_4;
+    const { forward, right } = fAngleVectors(self.angles);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+    monster_fire_grenade(self, start, forward, 50, 600, flash_number, 0, 0, sys);
+    return;
+  }
   const f = Math.fround;
   const enemy = self.enemy;
   if (!enemy || !enemy.inUse) return; // PGM
@@ -359,6 +371,19 @@ const gunner_move_attack_grenade = move(FRAME.attak101, FRAME.attak121, ofDists(
 const gunner_move_attack_grenade2 = move(FRAME.attak305, FRAME.attak324, ofDists(ai_charge, zeros(20), grenadeThinks), runEnd);
 
 function gunner_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_gunner.c:547: RANGE_MELEE (< 80u) -> chain, else 50/50 grenade vs chain (no blindfire/checkclearshot/grenade2).
+    const enemy = self.enemy!;
+    const dist = Math.hypot(self.origin.x - enemy.origin.x, self.origin.y - enemy.origin.y, self.origin.z - enemy.origin.z);
+    if (dist < 80) {
+      M_SetAnimation(self, gunner_move_attack_chain, sys);
+    } else if (sys.rng.frandom() <= 0.5) {
+      M_SetAnimation(self, gunner_move_attack_grenade, sys);
+    } else {
+      M_SetAnimation(self, gunner_move_attack_chain, sys);
+    }
+    return;
+  }
   const mi = self.monsterinfo;
   monster_done_dodge(self);
 

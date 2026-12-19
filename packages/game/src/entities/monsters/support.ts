@@ -15,7 +15,7 @@ import { AIFlags, AttackState } from '../../ai/constants.js';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
-import { createBlasterBolt, fire_grenade, fire_rocket } from '../projectiles.js';
+import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
 
@@ -105,7 +105,11 @@ export function monster_fire_grenade(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, flashtype: number, right_adjust: number, up_adjust: number,
   sys: EntitySystem,
 ): void {
-  fire_grenade(self, start, aimdir, damage, speed, 2.5, Math.fround(damage + 40), right_adjust, up_adjust, true, sys);
+  if (sys.ruleset === 'v321') {
+    fire_grenade321(self, start, aimdir, damage, speed, 2.5, Math.fround(damage + 40), sys);
+  } else {
+    fire_grenade(self, start, aimdir, damage, speed, 2.5, Math.fround(damage + 40), right_adjust, up_adjust, true, sys);
+  }
   monster_muzzleflash(self, start, flashtype, sys);
 }
 
@@ -359,20 +363,30 @@ export function ThrowGib(self: Entity, gibname: string, damage: number, type: nu
   }
 
   const size = { x: f(self.size.x * 0.5), y: f(self.size.y * 0.5), z: f(self.size.z * 0.5) };
-  // since absmin is bloated by 1, un-bloat it here
-  const origin = { x: f(self.absmin.x + 1 + size.x), y: f(self.absmin.y + 1 + size.y), z: f(self.absmin.z + 1 + size.z) };
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_misc.c:145-149: no +1 un-bloat and no 3-try pointcontents retry loop.
+    const origin = { x: f(self.absmin.x + size.x), y: f(self.absmin.y + size.y), z: f(self.absmin.z + size.z) };
+    gib.origin = {
+      x: f(origin.x + f(sys.rng.crandom() * size.x)),
+      y: f(origin.y + f(sys.rng.crandom() * size.y)),
+      z: f(origin.z + f(sys.rng.crandom() * size.z)),
+    };
+  } else {
+    // since absmin is bloated by 1, un-bloat it here
+    const origin = { x: f(self.absmin.x + 1 + size.x), y: f(self.absmin.y + 1 + size.y), z: f(self.absmin.z + 1 + size.z) };
 
-  let i = 0;
-  for (; i < 3; i++) {
-    const c = { x: sys.rng.crandom(), y: sys.rng.crandom(), z: sys.rng.crandom() };
-    gib.origin = { x: f(origin.x + f(c.x * size.x)), y: f(origin.y + f(c.y * size.y)), z: f(origin.z + f(c.z * size.z)) };
-    // try 3 times to get a good, non-solid position
-    if (!(sys.pointcontents(gib.origin) & MASK_SOLID)) break;
-  }
-  if (i === 3 && gib !== self) {
-    // only free us if we're not being turned into the gib, otherwise just spawn inside a wall
-    sys.free(gib);
-    return null;
+    let i = 0;
+    for (; i < 3; i++) {
+      const c = { x: sys.rng.crandom(), y: sys.rng.crandom(), z: sys.rng.crandom() };
+      gib.origin = { x: f(origin.x + f(c.x * size.x)), y: f(origin.y + f(c.y * size.y)), z: f(origin.z + f(c.z * size.z)) };
+      // try 3 times to get a good, non-solid position
+      if (!(sys.pointcontents(gib.origin) & MASK_SOLID)) break;
+    }
+    if (i === 3 && gib !== self) {
+      // only free us if we're not being turned into the gib, otherwise just spawn inside a wall
+      sys.free(gib);
+      return null;
+    }
   }
 
   gib.model = gibname;
@@ -430,7 +444,10 @@ export function ThrowGib(self: Entity, gibname: string, damage: number, type: nu
   }
 
   gib.avelocity = { x: sys.rng.frandomMax(600), y: sys.rng.frandomMax(600), z: sys.rng.frandomMax(600) };
-  gib.angles = { x: sys.rng.frandomMax(359), y: sys.rng.frandomMax(359), z: sys.rng.frandomMax(359) };
+  // 3.21 g_misc.c:173-175 does not randomize gib.angles.
+  if (sys.ruleset !== 'v321') {
+    gib.angles = { x: sys.rng.frandomMax(359), y: sys.rng.frandomMax(359), z: sys.rng.frandomMax(359) };
+  }
 
   gib.think = (g) => sys.free(g);
   gib.nextthink = sys.timeSeconds + randomTime(sys, 10000, 20000);

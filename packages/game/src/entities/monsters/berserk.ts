@@ -94,6 +94,11 @@ function berserk_sight(self: Entity, sys: EntitySystem): void {
 }
 
 function berserk_search(self: Entity, sys: EntitySystem): void {
+  // 3.21 m_berserk.c:44 plays sound_search unconditionally without consuming RNG.
+  if (sys.ruleset === 'v321') {
+    sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
+    return;
+  }
   if (brandom(sys)) sys.sound(self, CHAN_VOICE, sound.idle2, 1, ATTN_NORM, 0);
   else sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }

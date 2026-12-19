@@ -7,7 +7,8 @@ import { EntityFlags, MoveType, ServerFlags, type Entity } from '../entities/ent
 import { fAngleVectors, fadd, fdot, fnormalized, fscale, fsub } from '../fvec.js';
 import { ItemId } from '../items/itemlist.js';
 import { G_CheckPowerArmor } from '../player/commands.js';
-import { M_ReactToDamage } from '../ai/monsterPain.js';
+import { G_MonsterKilled, M_ReactToDamage, monster_death_use } from '../ai/monsterPain.js';
+import { AIFlags } from '../ai/constants.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ATTN_NORM, ServerCommand, SoundChannel, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
 import { MulticastType } from '../imports.js';
@@ -445,22 +446,40 @@ export function T_Damage(
 
   const ent = targ as Entity;
   const isMonster = !!(ent.svflags & ServerFlags.Monster) && !!ent.monsterinfo;
+  const v321 = sys?.ruleset === 'v321';
   const killed = targ.health <= 0;
   if (killed && hasImmortalFlag(targ.flags)) {
     targ.health = Math.max(1, targ.health);
   } else if (killed) {
     if (isMonster || client) {
-      ent.flags |= EntityFlags.AliveKnockbackOnly;
+      ent.flags |= v321 ? EntityFlags.NoKnockback : EntityFlags.AliveKnockbackOnly;
       ent.dead_time = time;
     }
-    if (isMonster) queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
-    // Killed: [Paril-KEX] monsters call die in their damage handler (M_ProcessPain)
     if (targ.health < -999) targ.health = -999;
     ent.enemy = (attacker as Entity | null) ?? null; // Killed(): every victim, not only monsters
-    if (!isMonster) {
+    if (isMonster && v321) {
+      // 3.21 g_combat.c Killed(): call die() immediately instead of deferring to M_ProcessPain.
+      if (!ent.deadflag) {
+        if (!(ent.monsterinfo.aiflags & AIFlags.GoodGuy) && sys) G_MonsterKilled(ent, sys);
+        ent.touch = undefined;
+        if (sys) monster_death_use(ent, sys);
+      }
+      targ.die?.(targ, inflictor, attacker, actualTake, point, currentMod);
+      ent.monsterinfo?.setskin?.(ent);
+    } else if (isMonster) {
+      queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
+    } else {
       targ.die?.(targ, inflictor, attacker, actualTake, point, currentMod);
       ent.monsterinfo?.setskin?.(ent);
     }
+  } else if (isMonster && v321) {
+    // 3.21 g_combat.c T_Damage: react and call pain() immediately (no M_ProcessPain deferral).
+    if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
+    if (!(ent.monsterinfo.aiflags & AIFlags.Ducked) && actualTake > 0) {
+      targ.pain?.(targ, attacker, knockback, actualTake, currentMod);
+      if (sys && sys.skill === 3) ent.pain_debounce_time = sys.timeSeconds + 5;
+    }
+    ent.monsterinfo.setskin?.(ent);
   } else if (isMonster) {
     // the rerelease queues a monster's pain for its next think (M_ProcessPain)
     if (damage > 0) {
