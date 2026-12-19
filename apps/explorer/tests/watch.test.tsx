@@ -3,6 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderRoutes } from 'strata-react/testing';
 import { routes } from '../src/routes';
+import { resolveDemoMapPath } from '../src/labs/demo/WatchScreen';
 
 // /watch on the committed pak.pak, which has no q2demo1.dm2 and only the 3.00 demo1.dm2: the
 // page says which recording is missing, offers the ones there are, and says why 3.00 cannot play.
@@ -37,5 +38,18 @@ describe('a recording in the explorer', () => {
   it('links to the player', async () => {
     render('/explore?file=demos%2Fdemo1.dm2');
     expect(await screen.findByRole('link', { name: 'Watch it' })).toHaveAttribute('href', '/watch?demo=demos%2Fdemo1.dm2');
+  });
+});
+
+describe('resolveDemoMapPath', () => {
+  it('falls back between trial demo1-3 and retail base1-3 maps', () => {
+    const retailFiles = new Set(['maps/base1.bsp', 'maps/base2.bsp', 'maps/base3.bsp']);
+    expect(resolveDemoMapPath('maps/base1.bsp', 'maps/demo1.bsp', (p) => retailFiles.has(p))).toBe('maps/base1.bsp');
+    expect(resolveDemoMapPath('maps/demo2.bsp', 'maps/demo2.bsp', (p) => retailFiles.has(p))).toBe('maps/base2.bsp');
+
+    const trialFiles = new Set(['maps/demo1.bsp', 'maps/demo2.bsp', 'maps/demo3.bsp']);
+    expect(resolveDemoMapPath('maps/base1.bsp', 'maps/demo1.bsp', (p) => trialFiles.has(p))).toBe('maps/demo1.bsp');
+    expect(resolveDemoMapPath('maps/base3.bsp', undefined, (p) => trialFiles.has(p))).toBe('maps/demo3.bsp');
+    expect(resolveDemoMapPath('maps/q2dm1.bsp', undefined, (p) => trialFiles.has(p))).toBeNull();
   });
 });
