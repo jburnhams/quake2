@@ -7,7 +7,7 @@ import { createBlasterBolt } from '../../../src/entities/projectiles.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
-import { GIB_ORGANIC, ThrowGib } from '../../../src/entities/monsters/support.js';
+import { GIB_NONE, ThrowGib } from '../../../src/entities/monsters/support.js';
 import { PlayerTrail_Add, PlayerTrail_Init321, PlayerTrail_Pick } from '../../../src/player/trail.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
@@ -360,7 +360,7 @@ describe('v3.21 RNG & AI parity', () => {
 
     // ThrowGib under v3.21 consumes 10 RNG draws (3 origin + 3 VelocityForDamage + 3 avelocity + 1 nextthink), not 13.
     randSpy.mockClear();
-    ThrowGib(s, 'models/objects/gibs/sm_meat/tris.md2', 50, GIB_ORGANIC, 1, entities);
+    ThrowGib(s, 'models/objects/gibs/sm_meat/tris.md2', 50, GIB_NONE, 1, entities);
     expect(randSpy).toHaveBeenCalledTimes(10);
   });
 });
