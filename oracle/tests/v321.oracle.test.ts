@@ -331,22 +331,24 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       let fi = 0;
       let maxMonsterDiff = 0;
       let maxPlayerDiff = 0;
-      for (let i = 0; i < maxCmds && fi < 75; i++) {
+      let monstersChecked = 0;
+      for (let i = 0; i < maxCmds && fi < 75 && fi < cFrames.length; i++) {
         const fr = rep.frames[i]!;
         for (const c of fr.commands ?? []) {
           try { host.command(c); } catch { /* ignore */ }
         }
         host.stepClientCmd(fr.cmd);
         accum += fr.cmd.msec;
-        while (accum >= 100 && fi < 75) {
+        while (accum >= 100 && fi < 75 && fi < cFrames.length) {
           accum -= 100;
-          const cf = cFrames[fi]!;
+          const cf = cFrames[fi];
+          expect(cf).toBeDefined();
           const p = host.player!;
           maxPlayerDiff = Math.max(
             maxPlayerDiff,
-            Math.hypot(p.origin.x - cf.player.origin[0], p.origin.y - cf.player.origin[1], p.origin.z - cf.player.origin[2]),
+            Math.hypot(p.origin.x - cf!.player.origin[0], p.origin.y - cf!.player.origin[1], p.origin.z - cf!.player.origin[2]),
           );
-          const cMonsters = (cf.boxes ?? []).filter((b) => b.classname.startsWith('monster_'));
+          const cMonsters = (cf!.boxes ?? []).filter((b) => b.classname.startsWith('monster_'));
           const tsMonsters: Array<{ origin: { x: number; y: number; z: number } }> = [];
           host.map.game.entities.forEachEntity((e) => {
             if (e.inUse && e.solid === 2 && e.classname.startsWith('monster_')) tsMonsters.push(e);
@@ -361,13 +363,18 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
                 tsMonsters[k]!.origin.z - cMonsters[k]!.origin[2],
               ),
             );
+            monstersChecked++;
           }
           fi++;
         }
       }
+      const endCHp = cFrames[fi - 1]!.player.health;
+      const endTsHp = host.player!.health;
       host.map.game.shutdown();
       expect(fi).toBe(75);
-      expect(maxPlayerDiff).toBeLessThan(0.001);
+      expect(endTsHp).toBe(endCHp);
+      expect(monstersChecked).toBeGreaterThan(2000);
+      expect(maxPlayerDiff).toBeLessThan(0.001); // host321.c dumps origins with %.4f JSON precision
       expect(maxMonsterDiff).toBeLessThan(0.05);
     }, 30_000);
 
@@ -458,7 +465,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       host.map.game.shutdown();
       expect(fi).toBe(cFrames.length);
       expect(fi).toBeGreaterThanOrEqual(126);
-      expect(maxPlayerDiff).toBeLessThan(0.001);
+      expect(maxPlayerDiff).toBe(0);
       expect(maxMonsterDiff).toBeLessThan(0.05);
     }, 30_000);
 

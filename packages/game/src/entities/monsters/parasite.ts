@@ -512,6 +512,7 @@ function parasite_drain_attack321(self: Entity, sys: EntitySystem): void {
       if (!parasite_drain_attack_ok321(start, end)) return;
     }
   }
+  // 3.21 m_parasite.c:337 intentionally resets `end` back to `enemy->s.origin` before tracing.
   const targetOrigin = { ...enemy.origin };
   const tr = sys.trace(start, null, null, targetOrigin, self, MASK_SHOT);
   if (tr.ent !== enemy) return;

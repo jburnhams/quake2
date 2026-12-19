@@ -207,20 +207,23 @@ describe('v3.21 RNG & AI parity', () => {
     expect(dodgeSpy.mock.calls[0]![2]).toBeGreaterThan(0);
   });
 
-  it('matches v3.21 ai_stand TempStandGround on player_noise and parasite yaw_speed = 20', () => {
+  it('matches v3.21 ai_stand TempStandGround on player_noise, parasite yaw_speed/drain, and infantry pain/attack', () => {
     const parasiteSpec = `{ "classname" "monster_parasite" "origin" "0 0 40" "angle" "0" }`;
-    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${parasiteSpec}`, { ruleset: 'v321' });
+    const infantrySpec = `{ "classname" "monster_infantry" "origin" "400 0 40" "angle" "180" }`;
+    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${parasiteSpec}\n${infantrySpec}`, { ruleset: 'v321' });
     run(0.1);
     const s = spawned[0]!;
     const par = spawned[1]!;
+    const inf = spawned[2]!;
 
     // 3.21 m_parasite.c leaves yaw_speed at walkmonster_start_go's default 20 (rerelease sets 30).
     expect(par.yaw_speed).toBe(20);
 
     // 3.21 g_ai.c:113-125: ai_stand clears StandGround | TempStandGround and resumes run()
-    // when angles.y !== ideal_yaw even if enemy is a player_noise.
-    const p = player({ x: 300, y: 100, z: 24 });
-    PlayerNoise(p, { x: 300, y: 100, z: 24 }, PNOISE_SELF, entities);
+    // when angles.y !== ideal_yaw even within FacingIdeal's 45-degree window (~6 deg here)
+    // and even when enemy is a player_noise.
+    const p = player({ x: 300, y: 10, z: 24 });
+    PlayerNoise(p, { x: 300, y: 10, z: 24 }, PNOISE_SELF, entities);
     s.enemy = p.client!.sound_entity;
     s.angles = { x: 0, y: 0, z: 0 };
     s.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround | AIFlags.SoundTarget;
@@ -229,5 +232,40 @@ describe('v3.21 RNG & AI parity', () => {
     ai_stand(s, 0, entities);
     expect(s.monsterinfo.aiflags & (AIFlags.StandGround | AIFlags.TempStandGround)).toBe(0);
     expect(runSpy).toHaveBeenCalledTimes(1);
+
+    // 3.21 m_infantry.c: infantry_pain returns early at skill 3 without consuming RNG.
+    entities.skill = 3;
+    inf.pain_debounce_time = 0;
+    const randSpy = vi.spyOn(entities.rng as Glibc321Random, 'rand');
+    inf.pain?.(inf, p, 0, 10);
+    expect(randSpy).not.toHaveBeenCalled();
+
+    // 3.21 m_infantry.c: infantry_attack uses 80u melee threshold (attack2 when < 80u, attack1_321 otherwise).
+    entities.skill = 0;
+    inf.enemy = p;
+    p.origin = { x: 350, y: 0, z: 40 }; // 50u from inf at (400, 0, 40) -> melee
+    entities.linkentity(p);
+    inf.monsterinfo.attack?.(inf, entities);
+    const meleeMove = inf.monsterinfo.current_move;
+    p.origin = { x: 100, y: 0, z: 40 }; // 300u from inf -> ranged attack1_321
+    entities.linkentity(p);
+    inf.monsterinfo.attack?.(inf, entities);
+    expect(inf.monsterinfo.current_move).not.toBe(meleeMove);
+
+    // 3.21 m_parasite.c: parasite_attack uses direct hitscan drain (5 dmg on drain03, 2 dmg on drain04; skill 1 avoids easy halving).
+    entities.skill = 1;
+    p.origin = { x: 120, y: 0, z: 40 };
+    p.health = 100;
+    entities.linkentity(p);
+    par.angles = { x: 0, y: 0, z: 0 };
+    par.enemy = p;
+    par.monsterinfo.attack?.(par, entities);
+    const drainMove = par.monsterinfo.current_move!;
+    par.frame = drainMove.firstframe + 2; // FRAME_drain03 -> 5 dmg
+    drainMove.frames[2]?.think?.(par, entities);
+    expect(p.health).toBe(95);
+    par.frame = drainMove.firstframe + 3; // FRAME_drain04 -> 2 dmg
+    drainMove.frames[3]?.think?.(par, entities);
+    expect(p.health).toBe(93);
   });
 });
