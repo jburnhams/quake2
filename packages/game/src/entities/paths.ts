@@ -62,25 +62,34 @@ export function path_corner_touch(self: Entity, other: Entity | null, sys: Entit
 export function point_combat_touch(self: Entity, other: Entity | null, sys: EntitySystem): void {
   if (!other || other.movetarget !== self) return;
 
+  const isV321 = sys.ruleset === 'v321';
+
   if (self.target) {
     other.target = self.target;
     other.goalentity = other.movetarget = G_PickTarget(other.target, sys);
     if (!other.goalentity) {
       other.movetarget = self;
     }
+    if (isV321) self.target = undefined;
   } else if (self.spawnflags & SPAWNFLAG_POINT_COMBAT_HOLD && !(other.flags & (EntityFlags.Swim | EntityFlags.Fly))) {
-    // already standing
-    if (other.monsterinfo.aiflags & AIFlags.StandGround) return;
-    other.monsterinfo.pausetime = HOLD_FOREVER;
-    other.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.ThirdEye;
-    other.monsterinfo.reached_hold_combat = true;
-    other.monsterinfo.stand?.(other, sys);
+    if (isV321) {
+      other.monsterinfo.pausetime = HOLD_FOREVER;
+      other.monsterinfo.aiflags |= AIFlags.StandGround;
+      other.monsterinfo.stand?.(other, sys);
+    } else {
+      // already standing
+      if (other.monsterinfo.aiflags & AIFlags.StandGround) return;
+      other.monsterinfo.pausetime = HOLD_FOREVER;
+      other.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.ThirdEye;
+      other.monsterinfo.reached_hold_combat = true;
+      other.monsterinfo.stand?.(other, sys);
+    }
   }
 
   if (other.movetarget === self) {
     // [Paril-KEX] a holding monster keeps its movetarget, to check it hasn't moved too far from
-    // where it guards.
-    if (!(self.spawnflags & SPAWNFLAG_POINT_COMBAT_HOLD)) {
+    // where it guards. 1998 v3.21 always clears target/movetarget.
+    if (isV321 || !(self.spawnflags & SPAWNFLAG_POINT_COMBAT_HOLD)) {
       other.target = undefined;
       other.movetarget = null;
     }

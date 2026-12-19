@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LocalHost } from '@quake2ts/server';
+import { applyReplayInitialState, LocalHost } from '@quake2ts/server';
 import { deserializeReplay } from '@quake2ts/shared';
 import { COracleSession, recedingHorizonOptimizeAgainstCOracle } from './c-demo-optimizer';
 import { demoPointsFromBuffer } from './demoroute';
@@ -373,6 +373,111 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(fi).toBeGreaterThanOrEqual(447);
       expect(maxPlayerDiff).toBeLessThan(0.001); // host321.c dumps origins with %.4f JSON precision
       expect(endTsHp).toBe(endCHp);
+      expect(monstersChecked).toBeGreaterThan(10_000);
+      expect(maxMonsterDiff).toBeLessThan(0.05);
+    }, 45_000);
+
+    it('matches full 44.7s demo3 with applyReplayInitialState (machinegun + 50 bullets) bit-exact against v3.21 C', () => {
+      const { file: bspPath, data } = extractMap('maps/demo3.bsp', FULL_PAK_PATH);
+      const mapBytes = new Uint8Array(data);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[2].route, 'utf8'));
+      const init = rep.metadata.initialState!;
+      const initCmds: string[] = [];
+      for (const item of init.giveItems ?? []) initCmds.push(`give ${item}`);
+      for (const [k, v] of Object.entries(init.ammo ?? {})) {
+        if (v > 0) initCmds.push(`give ${k} ${v}`);
+      }
+      const maxCmds = rep.frames.length;
+      const routeLines = rep.frames.map((f, idx) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        const cmds = [...(idx === 0 ? initCmds : []), ...(f.commands ?? [])];
+        return cmds.length ? `${base} | ${cmds.join(' | ')}` : base;
+      });
+      const routePath = join(workDir, 'demo3-initstate.route');
+      writeFileSync(routePath, `${routeLines.join('\n')}\n`);
+
+      const outPath = join(workDir, 'demo3-initstate.jsonl');
+      const st = rep.metadata.start!;
+      const cArgs = [
+        bspPath,
+        'demo3',
+        String(maxCmds),
+        outPath,
+        `route=${routePath}`,
+        `skill=${rep.metadata.skill ?? 0}`,
+        'god=0',
+        `start=${st.origin.x},${st.origin.y},${st.origin.z},${st.yaw}`,
+      ];
+      if (init.velocity) cArgs.push(`vel=${init.velocity.x},${init.velocity.y},${init.velocity.z}`);
+      if (init.health !== undefined) cArgs.push(`hp=${init.health}`);
+      execFileSync(Q2GAME321_BIN, cArgs);
+      const cFrames: V321Frame[] = readFileSync(outPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as V321Frame);
+
+      const host = new LocalHost({
+        readFile: (p) => (p === 'maps/demo3.bsp' ? mapBytes : undefined),
+        skill: rep.metadata.skill ?? 0,
+        ruleset: 'v321',
+      });
+      host.loadMap('demo3');
+      const p0 = host.player!;
+      p0.origin = { ...st.origin };
+      p0.old_origin = { ...st.origin };
+      p0.angles = { x: 0, y: st.yaw, z: 0 };
+      host.map.world.link(p0);
+      applyReplayInitialState(host, init);
+
+      let accum = 0;
+      let fi = 0;
+      let maxPlayerDiff = 0;
+      let maxMonsterDiff = 0;
+      let monstersChecked = 0;
+      for (let i = 0; i < maxCmds && fi < cFrames.length; i++) {
+        const fr = rep.frames[i]!;
+        for (const c of fr.commands ?? []) {
+          try { host.command(c); } catch { /* ignore */ }
+        }
+        host.stepClientCmd(fr.cmd);
+        accum += fr.cmd.msec;
+        while (accum >= 100 && fi < cFrames.length) {
+          accum -= 100;
+          const cf = cFrames[fi]!;
+          const p = host.player!;
+          maxPlayerDiff = Math.max(
+            maxPlayerDiff,
+            Math.hypot(p.origin.x - cf.player.origin[0], p.origin.y - cf.player.origin[1], p.origin.z - cf.player.origin[2]),
+          );
+          const cMonsters = (cf.boxes ?? []).filter((b) => b.classname.startsWith('monster_'));
+          const tsMonsters: Array<{ origin: { x: number; y: number; z: number } }> = [];
+          host.map.game.entities.forEachEntity((e) => {
+            if (e.inUse && e.solid === 2 && e.classname.startsWith('monster_')) tsMonsters.push(e);
+          });
+          expect(tsMonsters.length).toBe(cMonsters.length);
+          for (let k = 0; k < cMonsters.length; k++) {
+            maxMonsterDiff = Math.max(
+              maxMonsterDiff,
+              Math.hypot(
+                tsMonsters[k]!.origin.x - cMonsters[k]!.origin[0],
+                tsMonsters[k]!.origin.y - cMonsters[k]!.origin[1],
+                tsMonsters[k]!.origin.z - cMonsters[k]!.origin[2],
+              ),
+            );
+            monstersChecked++;
+          }
+          fi++;
+        }
+      }
+      const endCHp = cFrames[fi - 1]!.player.health;
+      const endTsHp = host.player!.health;
+      host.map.game.shutdown();
+      expect(fi).toBe(cFrames.length);
+      expect(fi).toBeGreaterThanOrEqual(447);
+      expect(maxPlayerDiff).toBeLessThan(0.001);
+      expect(endTsHp).toBe(endCHp);
+      expect(endTsHp).toBe(33);
       expect(monstersChecked).toBeGreaterThan(10_000);
       expect(maxMonsterDiff).toBeLessThan(0.05);
     }, 45_000);

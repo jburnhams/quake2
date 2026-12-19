@@ -564,7 +564,8 @@ export function SP_monster_gunner(self: Entity, context: SpawnContext): void {
   sys.modelIndex('models/monsters/gunner/gibs/head.md2');
 
   self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: 36 };
+  // 1998 m_gunner.c:604 uses maxs[2] = 32 (rerelease raised it to 36).
+  self.maxs = { x: 16, y: 16, z: sys.ruleset === 'v321' ? 32 : 36 };
 
   self.health = 175 * context.health_multiplier;
   self.gib_health = -70;

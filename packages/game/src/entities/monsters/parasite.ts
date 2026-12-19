@@ -13,7 +13,7 @@ import { BlockedJumpResult, PredictAim, blocked_checkjump, blocked_checkplat, mo
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles, vectoangles321 } from '../../fvec.js';
 import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
@@ -492,7 +492,7 @@ const parasite_move_fire_proboscis: MonsterMove = move(
 function parasite_drain_attack_ok321(start: Vec3, end: Vec3): boolean {
   const dir = fsub(start, end);
   if (flength(dir) > 256) return false;
-  const angles = fvectoangles(dir);
+  const angles = vectoangles321(dir);
   let pitch = angles.x;
   if (pitch < -180) pitch += 360;
   return Math.abs(pitch) <= 30;
@@ -698,10 +698,25 @@ const parasite_move_pain1 = move(
   (s, sys) => parasite_start_run(s, sys),
 );
 
+const parasite_move_pain1_321 = move(
+  FRAME.pain101,
+  FRAME.pain111,
+  ofDists(ai_move, [0, 0, 0, 0, 0, 0, 6, 16, -6, -7, 0]),
+  (s, sys) => parasite_start_run(s, sys),
+);
+
 function parasite_pain(self: Entity, _other: Entity | null, _kick: number, _damage: number, mod: DamageMod, sys: EntitySystem): void {
   if (sys.timeSeconds < self.pain_debounce_time) return;
   if (self.proboscus && self.proboscus.style !== 2) proboscis_retract(self.proboscus, sys);
   self.pain_debounce_time = sys.timeSeconds + 3;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_parasite.c:285: skill 3 returns before sound RNG; pain1 plays all 11 frames without skipping pain104.
+    if (sys.skill === 3) return;
+    if (sys.rng.frandom() < 0.5) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+    else sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
+    M_SetAnimation(self, parasite_move_pain1_321, sys);
+    return;
+  }
   if (sys.rng.frandom() < 0.5) sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
   else sys.sound(self, CHAN_VOICE, sound.pain2, 1, ATTN_NORM, 0);
   if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare

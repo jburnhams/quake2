@@ -368,7 +368,7 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
   mi.melee = (s) => flyer_melee(s, sys);
   mi.sight = (s, other) => flyer_sight(s, other, sys);
   mi.idle = (s) => flyer_idle(s, sys);
-  mi.blocked = (s, dist) => flyer_blocked(s, dist, sys);
+  if (sys.ruleset !== 'v321') mi.blocked = (s, dist) => flyer_blocked(s, dist, sys);
   mi.setskin = flyer_setskin;
 
   sys.linkentity(self);
@@ -381,7 +381,7 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
     self.mass = 100;
     self.yaw_speed = 5;
     self.touch = (s) => kamikaze_touch(s, sys);
-  } else {
+  } else if (sys.ruleset !== 'v321') {
     mi.aiflags |= AIFlags.AlternateFly;
     mi.fly_buzzard = true;
     flyer_set_fly_parameters(self, false);

@@ -154,6 +154,9 @@ export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem, 
 
 /** M_ShouldReactToPain: no pain animations while ducked or at a combat point, or in nightmare. */
 export function M_ShouldReactToPain(self: Entity, mod: DamageMod, sys: EntitySystem): boolean {
+  // 1998 v3.21 has no M_ShouldReactToPain helper; monster pain callbacks only check `skill == 3`
+  // (they do not suppress pain for AI_DUCKED or AI_COMBAT_POINT).
+  if (sys.ruleset === 'v321') return sys.skill < 3;
   if (self.monsterinfo.aiflags & (AIFlags.Ducked | AIFlags.CombatPoint)) return false;
   return mod === DamageMod.CHAINFIST || sys.skill < 3;
 }
