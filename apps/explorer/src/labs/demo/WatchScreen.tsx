@@ -43,6 +43,7 @@ import { decodeDm2Base64, deserializeReplay, type ReplaySession } from '@quake2t
 import { FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
 import { consumeStashedReplayWithLabel, stashReplayForNavigation } from '../../play/replayBridge';
+import { useBuiltinReplays, type BuiltinReplayEntry } from '../../play/replays';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
@@ -71,7 +72,29 @@ const BEHIND_HOME: Orbit = { target: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 20, di
 const PLAYER_MINS = { x: -16, y: -16, z: -24 };
 const PLAYER_MAXS = { x: 16, y: 16, z: 32 };
 
-type Watched = { demo: DemoTimeline; map: BspMap; world: LabWorld };
+const REPLAY_PREFIX = 'replay:';
+
+/** Resolve a demo's BSP path against the open PAKs, falling back between trial demo1-3 and retail base1-3. */
+export function resolveDemoMapPath(
+  demoMapName: string,
+  fallbackMap: string | undefined,
+  hasFile: (path: string) => boolean,
+): string | null {
+  const candidates: string[] = [demoMapName];
+  if (fallbackMap) candidates.push(fallbackMap);
+  for (const c of [...candidates]) {
+    const demoMatch = c.match(/^maps\/demo([123])\.bsp$/i);
+    if (demoMatch) candidates.push(`maps/base${demoMatch[1]}.bsp`);
+    const baseMatch = c.match(/^maps\/base([123])\.bsp$/i);
+    if (baseMatch) candidates.push(`maps/demo${baseMatch[1]}.bsp`);
+  }
+  for (const c of candidates) {
+    if (hasFile(c)) return c;
+  }
+  return null;
+}
+
+type Watched = { demo: DemoTimeline; map: BspMap; world: LabWorld; mapPath: string; replay?: ReplaySession };
 
 /** The demos in the open PAKs, by path. */
 function useDemoFiles(): string[] {
@@ -85,37 +108,48 @@ function useDemoFiles(): string[] {
 type UploadedDemo = { id: string; label: string; bytes: Uint8Array; replay?: ReplaySession };
 
 /** The recording and the map it was made on, read whole; null when no open PAK has the file. */
-function useWatched(path: string, gameId?: string, uploaded?: UploadedDemo | null): Load<Watched | null> {
+function useWatched(
+  path: string,
+  gameId?: string,
+  uploaded?: UploadedDemo | null,
+  builtinReplay?: BuiltinReplayEntry | null,
+): Load<Watched | null> {
   const demoPak = useDemoPak(undefined, gameId);
   const { library, version } = useLibrary();
+  const isBuiltinPath = path.startsWith(REPLAY_PREFIX);
   return useLoad({
-    queryKey: ['watch', version, uploaded ? `uploaded:${uploaded.id}` : path],
-    enabled: demoPak.status !== 'loading',
+    queryKey: ['watch', version, uploaded ? `uploaded:${uploaded.id}` : builtinReplay ? `builtin:${builtinReplay.id}` : path],
+    enabled: demoPak.status !== 'loading' && (!isBuiltinPath || Boolean(builtinReplay)),
     staleTime: Infinity,
     retry: false,
     queryFn: async () => {
       let buf: ArrayBuffer;
+      let replay: ReplaySession | undefined = uploaded?.replay;
       if (uploaded) {
         buf = uploaded.bytes.buffer.slice(
           uploaded.bytes.byteOffset,
           uploaded.bytes.byteOffset + uploaded.bytes.byteLength,
         ) as ArrayBuffer;
+      } else if (builtinReplay) {
+        const base = import.meta.env.BASE_URL ?? '/';
+        const res = await fetch(`${base}replays/${encodeURIComponent(builtinReplay.file)}`);
+        if (!res.ok) throw new Error(`could not fetch ${builtinReplay.file} (${res.status})`);
+        replay = deserializeReplay(await res.text());
+        if (!replay.dm2) throw new Error(`${builtinReplay.file} has no embedded .dm2 recording`);
+        const bytes = decodeDm2Base64(replay.dm2);
+        buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
       } else {
         if (!library.vfs.hasFile(path)) return null;
         buf = await library.read(path);
       }
       const demo = readDemo(buf);
-      const fallbackMap = uploaded?.replay ? `maps/${uploaded.replay.metadata.map}.bsp` : undefined;
-      const mapPath = library.vfs.hasFile(demo.mapName)
-        ? demo.mapName
-        : fallbackMap && library.vfs.hasFile(fallbackMap)
-          ? fallbackMap
-          : null;
+      const fallbackMap = replay ? `maps/${replay.metadata.map}.bsp` : undefined;
+      const mapPath = resolveDemoMapPath(demo.mapName, fallbackMap, (p) => library.vfs.hasFile(p));
       if (!mapPath) throw new Error(`it was recorded on ${demo.mapName}, which no open PAK has`);
       const map = parseBsp(await library.read(mapPath));
-      return { demo, map, world: worldFromMap(map) };
+      return { demo, map, world: worldFromMap(map), mapPath, replay };
     },
-    describeError: (e) => `${uploaded ? uploaded.label : path} cannot be played: ${e instanceof Error ? e.message : String(e)}.`,
+    describeError: (e) => `${uploaded ? uploaded.label : builtinReplay ? builtinReplay.label : path} cannot be played: ${e instanceof Error ? e.message : String(e)}.`,
   });
 }
 
@@ -128,9 +162,14 @@ export function WatchScreen() {
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
+  const { library } = useLibrary();
   const files = useDemoFiles();
+  const builtinReplays = useBuiltinReplays({ requireDm2: true });
   const [rawPath, setPath] = useSearchParam<string>('demo', { default: '' });
   const path = rawPath || (catalog && !files.includes(DEFAULT_DEMO) ? files[0] ?? DEFAULT_DEMO : DEFAULT_DEMO);
+  const selectedBuiltin = path.startsWith(REPLAY_PREFIX)
+    ? builtinReplays.find((r) => `${REPLAY_PREFIX}${r.id}` === path) ?? null
+    : null;
   const [camera, setCamera] = useSearchParam<WatchCamera>('camera', { default: 'eyes', parse: parseCamera });
   const [uploaded, setUploaded] = React.useState<UploadedDemo | null>(() => {
     if (!embeddedParam) return null;
@@ -149,9 +188,11 @@ export function WatchScreen() {
   });
   const [uploadError, setUploadError] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const watched = useWatched(path, activeGame?.id, uploaded);
+  const watched = useWatched(path, activeGame?.id, uploaded, selectedBuiltin);
   const [muted, setMuted] = React.useState(false);
-  const choices = files.includes(path) ? files : [path, ...files];
+  const pakChoices = !path.startsWith(REPLAY_PREFIX) && !files.includes(path) ? [path, ...files] : files;
+  const activeReplay = uploaded?.replay ?? (watched.status === 'ready' ? watched.data?.replay : undefined);
+  const activeLabel = uploaded ? uploaded.label : selectedBuiltin ? selectedBuiltin.label : path;
 
   const handleOpenFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -184,10 +225,14 @@ export function WatchScreen() {
   };
 
   const playLiveReplay = () => {
-    if (!uploaded?.replay) return;
-    stashReplayForNavigation(uploaded.replay, uploaded.label);
-    const game = uploaded.replay.metadata.game ?? activeGame?.id;
-    const qs = new URLSearchParams({ map: uploaded.replay.metadata.map });
+    if (!activeReplay) return;
+    stashReplayForNavigation(activeReplay, activeLabel);
+    const game = activeReplay.metadata.game ?? activeGame?.id;
+    const resolvedMap =
+      resolveDemoMapPath(`maps/${activeReplay.metadata.map}.bsp`, undefined, (p) => library.vfs.hasFile(p))
+        ?.replace(/^maps\//i, '')
+        .replace(/\.bsp$/i, '') ?? activeReplay.metadata.map;
+    const qs = new URLSearchParams({ map: resolvedMap });
     if (game) qs.set('game', game);
     navigate(`/play?${qs.toString()}`);
   };
@@ -215,7 +260,7 @@ export function WatchScreen() {
               ))}
             </NativeSelect>
           ) : null}
-          <p className="type-body-sm text-muted-foreground">{uploaded ? uploaded.label : path}</p>
+          <p className="type-body-sm text-muted-foreground">{activeLabel}</p>
           <div className="ms-auto flex items-center gap-2">
             <TextLink to={activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore'}>Explorer</TextLink>
             <ColorSchemeChoice compact />
@@ -224,7 +269,7 @@ export function WatchScreen() {
         <Split direction="row">
           <Pane id="controls" name="Controls" size={320} min={260} max={480} collapsible>
             <div className="grid gap-4 p-3">
-              <Field label="Recording" hint="Every .dm2 in the open PAKs (protocols 25–36: retail 3.00–3.21, mission packs, R1Q2, Q2PRO, and rerelease).">
+              <Field label="Recording" hint="PAK .dm2 recordings and built-in speedruns (protocols 25–36: retail 3.00–3.21, mission packs, R1Q2, Q2PRO, and rerelease).">
                 <NativeSelect
                   value={path}
                   onChange={(e) => {
@@ -232,11 +277,24 @@ export function WatchScreen() {
                     setPath(e.currentTarget.value);
                   }}
                 >
-                  {choices.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
+                  {pakChoices.length > 0 ? (
+                    <optgroup label="PAK recordings (.dm2)">
+                      {pakChoices.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  {builtinReplays.length > 0 ? (
+                    <optgroup label="Speedruns & built-in replays">
+                      {builtinReplays.map((r) => (
+                        <option key={r.id} value={`${REPLAY_PREFIX}${r.id}`}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
                 </NativeSelect>
               </Field>
               <div className="flex flex-wrap items-center gap-2">
@@ -255,7 +313,7 @@ export function WatchScreen() {
                   <FolderOpen className="size-4" />
                   Open .q2rep / .dm2
                 </Button>
-                {uploaded?.replay ? (
+                {activeReplay ? (
                   <Button
                     size="sm"
                     onClick={playLiveReplay}
@@ -361,14 +419,14 @@ function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: 
   const lightStyles = React.useMemo(() => demo.lightStyles, [demo]);
   const units = (n: number, unit: string) => `${format.integer.format(Math.round(n))} ${unit}`;
   const startNewHereUrl = React.useMemo(() => {
-    const mapShortName = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
+    const mapShortName = watched.mapPath.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
     const params = new URLSearchParams({
       map: mapShortName,
       start: formatStartPose({ origin: view.origin, yaw: view.angles.y }),
     });
     if (gameId) params.set('game', gameId);
     return `/play?${params.toString()}`;
-  }, [demo.mapName, view.origin, view.angles.y, gameId]);
+  }, [watched.mapPath, view.origin, view.angles.y, gameId]);
 
   const handlePlayFromHere = React.useCallback(() => {
     const takeover = captureDemoTakeover(demo, clock.time);
