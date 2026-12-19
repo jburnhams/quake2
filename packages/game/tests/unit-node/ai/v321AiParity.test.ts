@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AI_GetSightClient, ai_run, FindTarget } from '../../../src/ai/g_ai.js';
-import { AIFlags } from '../../../src/ai/constants.js';
-import { M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
+import { AI_GetSightClient, ai_run, FindTarget, M_CheckAttack } from '../../../src/ai/g_ai.js';
+import { AIFlags, AttackState } from '../../../src/ai/constants.js';
+import { anglemod321, M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
 import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
+import { createBlasterBolt } from '../../../src/entities/projectiles.js';
+import { DamageMod } from '../../../src/combat/damageMods.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
 
@@ -154,5 +156,42 @@ describe('v3.21 RNG & AI parity', () => {
     PlayerNoise(p, { x: 300, y: 0, z: 24 }, PNOISE_IMPACT, entities);
     expect(FindTarget(ambush, entities)).toBe(true);
     expect(ambush.enemy).toBe(p);
+  });
+
+  it('quantizes angles via anglemod321, scales M_CheckAttack by skill, and runs check_dodge321 on client blaster shots', () => {
+    // 3.21 q_shared.c anglemod quantizes to 16 bits: 295 -> 294.9993896484375, +20 -> 314.9945068359375 (< 315).
+    expect(anglemod321(anglemod321(295) + 20)).toBeCloseTo(314.9945068359375, 6);
+    expect(anglemod321(anglemod321(295) + 20)).toBeLessThan(315);
+
+    const { entities, spawned, run, player } = floorWorld(soldier(200, 0), { ruleset: 'v321' });
+    run(0.1);
+    const s = spawned[0]!;
+    const p = player({ x: 350, y: 0, z: 24 });
+    s.enemy = p;
+    s.monsterinfo.attack = vi.fn();
+
+    // M_CheckAttack321 returns false when attack_finished > now without drawing RNG.
+    s.monsterinfo.attack_finished = entities.timeSeconds + 5;
+    const randSpy = vi.spyOn(entities.rng as Glibc321Random, 'rand');
+    expect(M_CheckAttack(s, entities)).toBe(false);
+    expect(randSpy).not.toHaveBeenCalled();
+
+    // When attack_finished <= now and enemy is in RANGE_NEAR, M_CheckAttack321 draws frandom()
+    // and on attack sets AttackState.Missile + attack_finished = now + 2 * random().
+    s.monsterinfo.attack_finished = 0;
+    entities.skill = 2; // 2x chance -> 0.2
+    const origFrandom = entities.rng.frandom.bind(entities.rng);
+    let calls = 0;
+    vi.spyOn(entities.rng, 'frandom').mockImplementation(() => (++calls === 1 ? 0.05 : 0.5));
+    expect(M_CheckAttack(s, entities)).toBe(true);
+    expect(s.monsterinfo.attack_state).toBe(AttackState.Missile);
+    expect(s.monsterinfo.attack_finished).toBeCloseTo(entities.timeSeconds + 1.0, 5);
+    vi.spyOn(entities.rng, 'frandom').mockImplementation(origFrandom);
+
+    // check_dodge321 consumes 1 frandom() on skill === 0 when a client fires a blaster bolt.
+    entities.skill = 0;
+    randSpy.mockClear();
+    createBlasterBolt(entities, p, { x: 350, y: 0, z: 46 }, { x: 1, y: 0, z: 0 }, 15, 1000, DamageMod.BLASTER);
+    expect(randSpy).toHaveBeenCalledTimes(1);
   });
 });

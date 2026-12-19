@@ -160,8 +160,8 @@ export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys
     let l = player.health < 25 ? 0 : player.health < 50 ? 2 : player.health < 75 ? 4 : 6;
     if (sys.rng.irandom(2) === 0) l |= 1;
     sys.sound(player, SoundChannel.Voice, PAIN_SOUNDS[l]!, 1, ATTN_NORM, 0);
-    // Paril: pain noises alert monsters
-    PlayerNoise(player, player.origin, PNOISE_SELF, sys);
+    // Paril (rerelease): pain noises alert monsters (not in 3.21 p_view.c).
+    if (sys.ruleset !== 'v321') PlayerNoise(player, player.origin, PNOISE_SELF, sys);
   }
 
   // the total alpha of the blend is always proportional to count
