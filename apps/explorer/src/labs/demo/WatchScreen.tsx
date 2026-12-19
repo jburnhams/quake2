@@ -37,10 +37,11 @@ import {
   useWorkspaceState,
   type Load,
 } from 'strata-react';
+import { CinematicDirector, createBspWorldQuery } from '@quake2ts/engine';
 import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
 import { formatStartPose } from '@quake2ts/server';
 import { decodeDm2Base64, deserializeReplay, type ReplaySession } from '@quake2ts/shared';
-import { FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
+import { Eye, FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
 import { consumeStashedReplayWithLabel, stashReplayForNavigation } from '../../play/replayBridge';
 import { useBuiltinReplays, type BuiltinReplayEntry } from '../../play/replays';
@@ -48,6 +49,7 @@ import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
 import { worldFromMap, type LabWorld } from '../world';
+import { createDemoCinematicSource, drawCinematicDebug } from './cinematic';
 import { DemoAudio } from './sound';
 import { captureDemoTakeover } from './takeover';
 import { FRAME_SECONDS, effectsAt, readDemo, viewAt, type DemoTimeline } from './timeline';
@@ -57,13 +59,15 @@ export const WATCH_PATH = '/watch';
 /** The recording the page opens on: the one the 3.14 demo plays when it sits idle. */
 export const DEFAULT_DEMO = 'demos/q2demo1.dm2';
 
-export type WatchCamera = 'eyes' | 'behind';
+export type WatchCamera = 'eyes' | 'behind' | 'cinematic';
 
 const CAMERAS = [
   { value: 'eyes', label: "Through the player's eyes", detail: 'What the person playing saw. Drag to look round; 0 looks where they looked.' },
   { value: 'behind', label: 'Behind the player', detail: 'Circle the player as they move. Drag to go round, Control and the wheel to zoom.' },
+  { value: 'cinematic', label: 'Cinematic director', detail: 'Looks ahead to frame the player and upcoming action with smooth tracking and cuts. Drag to look round; 0 resets.' },
 ];
-const parseCamera = (v: string): WatchCamera | undefined => (v === 'eyes' || v === 'behind' ? v : undefined);
+const parseCamera = (v: string): WatchCamera | undefined =>
+  v === 'eyes' || v === 'behind' || v === 'cinematic' ? v : undefined;
 
 /** The person's own turn on top of the recording's: none through the eyes, a little above and behind otherwise. */
 const EYES_HOME: Orbit = { target: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, distance: 64 };
@@ -190,6 +194,7 @@ export function WatchScreen() {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const watched = useWatched(path, activeGame?.id, uploaded, selectedBuiltin);
   const [muted, setMuted] = React.useState(false);
+  const [cinematicDebug, setCinematicDebug] = React.useState(false);
   const pakChoices = !path.startsWith(REPLAY_PREFIX) && !files.includes(path) ? [path, ...files] : files;
   const activeReplay = uploaded?.replay ?? (watched.status === 'ready' ? watched.data?.replay : undefined);
   const activeLabel = uploaded ? uploaded.label : selectedBuiltin ? selectedBuiltin.label : path;
@@ -325,7 +330,18 @@ export function WatchScreen() {
               </div>
               {uploadError ? <p className="type-body-sm text-destructive">{uploadError}</p> : null}
               <ChoiceGroup legend="Camera" name="camera" value={camera} onChange={(v) => setCamera(v as WatchCamera)} choices={CAMERAS} />
-              <Toggle className="justify-self-start" label="Mute" icon={VolumeX} pressed={muted} onChange={setMuted} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Toggle className="justify-self-start" label="Mute" icon={VolumeX} pressed={muted} onChange={setMuted} />
+                {camera === 'cinematic' ? (
+                  <Toggle
+                    className="justify-self-start"
+                    label="Director debug"
+                    icon={Eye}
+                    pressed={cinematicDebug}
+                    onChange={setCinematicDebug}
+                  />
+                ) : null}
+              </div>
               {watched.status === 'ready' && watched.data ? <Facts demo={watched.data.demo} /> : null}
             </div>
           </Pane>
@@ -343,7 +359,16 @@ export function WatchScreen() {
                 </EmptyState>
               }
             >
-              {(w) => <Player key={uploaded ? uploaded.id : path} watched={w!} camera={camera} muted={muted} gameId={activeGame?.id} />}
+              {(w) => (
+                <Player
+                  key={uploaded ? uploaded.id : path}
+                  watched={w!}
+                  camera={camera}
+                  cinematicDebug={cinematicDebug}
+                  muted={muted}
+                  gameId={activeGame?.id}
+                />
+              )}
             </DataView>
           </Pane>
         </Split>
@@ -368,7 +393,19 @@ function Facts({ demo }: { demo: DemoTimeline }) {
 
 const parseTenths = (raw: string) => (/^\d+$/.test(raw) ? raw : undefined);
 
-function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: WatchCamera; muted: boolean; gameId?: string }) {
+function Player({
+  watched,
+  camera,
+  cinematicDebug,
+  muted,
+  gameId,
+}: {
+  watched: Watched;
+  camera: WatchCamera;
+  cinematicDebug: boolean;
+  muted: boolean;
+  gameId?: string;
+}) {
   const { demo, map, world } = watched;
   const { library } = useLibrary();
   const [audio, setAudio] = React.useState<DemoAudio | null>(null);
@@ -388,6 +425,17 @@ function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: 
   const effects = React.useMemo(() => effectsAt(demo, clock.time, view), [demo, clock.time, view]);
   React.useEffect(() => audio?.at(clock.time, clock.playing, view), [audio, clock.time, clock.playing, view]);
   const eyes = camera === 'eyes';
+  const cinematic = camera === 'cinematic';
+
+  const director = React.useMemo(
+    () => new CinematicDirector(createDemoCinematicSource(demo), createBspWorldQuery(world.model)),
+    [demo, world.model],
+  );
+  const cinematicPose = React.useMemo(() => {
+    if (!cinematic) return null;
+    director.updateConfig({ includeDebug: cinematicDebug });
+    return director.poseAt(clock.time);
+  }, [cinematic, cinematicDebug, director, clock.time]);
 
   const entities = React.useMemo<LabEntities>(
     () => ({
@@ -400,8 +448,13 @@ function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: 
     [demo, view, effects, eyes],
   );
   const follow = React.useMemo<LabFollow>(
-    () => (eyes ? { target: view.eye, yaw: view.angles.y, pitch: view.angles.x } : { target: view.origin, yaw: view.angles.y }),
-    [eyes, view],
+    () =>
+      cinematic && cinematicPose
+        ? { target: cinematicPose.origin, yaw: cinematicPose.yaw, pitch: cinematicPose.pitch }
+        : eyes
+          ? { target: view.eye, yaw: view.angles.y, pitch: view.angles.x }
+          : { target: view.origin, yaw: view.angles.y },
+    [cinematic, cinematicPose, eyes, view],
   );
   const draw = React.useCallback(
     (lines: Lines) => {
@@ -412,8 +465,11 @@ function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: 
         { x: o.x + PLAYER_MAXS.x, y: o.y + PLAYER_MAXS.y, z: o.z + PLAYER_MAXS.z },
         AMBER,
       );
+      if (cinematic && cinematicDebug && cinematicPose) {
+        drawCinematicDebug(lines, cinematicPose, o);
+      }
     },
-    [eyes, view.origin],
+    [eyes, view.origin, cinematic, cinematicDebug, cinematicPose],
   );
   const navigate = useNavigate();
   const lightStyles = React.useMemo(() => demo.lightStyles, [demo]);
@@ -433,18 +489,31 @@ function Player({ watched, camera, muted, gameId }: { watched: Watched; camera: 
     navigate(startNewHereUrl, { state: { takeover } });
   }, [demo, clock.time, navigate, startNewHereUrl]);
 
+  const shows = eyes
+    ? `${demo.mapName} through the recorded player's eyes.`
+    : cinematic
+      ? `${demo.mapName} through the cinematic director camera.`
+      : `${demo.mapName} from behind the recorded player, whose box is amber.`;
+  const legend = eyes
+    ? 'What the player saw, as the renderer draws it.'
+    : cinematic && cinematicDebug && cinematicPose
+      ? `Shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}). Amber: player. Red/coral: threats & explosions. Green: lead. Cyan: planned path. Magenta: cut.`
+      : cinematic && cinematicPose
+        ? `Cinematic director — shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}). Amber: the player’s box.`
+        : 'Amber: the player’s box.';
+
   return (
     // a browser lets the page make sound only after a press on it: the first one (play, most often) does
     <div className="grid gap-4 p-4" onPointerDownCapture={() => audio?.resume()} onKeyDownCapture={() => audio?.resume()}>
       <LabScene
         label="The recording in 3D"
-        shows={eyes ? `${demo.mapName} through the recorded player's eyes.` : `${demo.mapName} from behind the recorded player, whose box is amber.`}
-        legend={eyes ? 'What the player saw, as the renderer draws it.' : 'Amber: the player’s box.'}
+        shows={shows}
+        legend={legend}
         map={map}
         model={world.model}
-        home={eyes ? EYES_HOME : BEHIND_HOME}
+        home={eyes || cinematic ? EYES_HOME : BEHIND_HOME}
         draw={draw}
-        standAt={eyes}
+        standAt={eyes || cinematic}
         follow={follow}
         entities={entities}
         particles={effects.particles}
