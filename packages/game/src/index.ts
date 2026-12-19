@@ -27,6 +27,7 @@ export { DamageFlags } from './combat/damageFlags.js';
 export { DamageMod } from './combat/damageMods.js';
 export { FoundTarget } from './ai/g_ai.js';
 export * from './ai/index.js';
+import { PlayerNoise, PNOISE_SELF } from './ai/noise.js';
 export * from './ai/noise.js';
 export { visible as aiVisible, range_to } from './ai/g_ai.js';
 import { resetAiStatics } from './ai/g_ai.js';
@@ -598,7 +599,16 @@ export function createGame(
     player.maxs = next.maxs;
     client.cmd_angles = { ...command.angles };
 
-    if (next.jumpSound && !(next.pmFlags & PmFlag.OnLadder)) entities.sound(player, 2, '*jump1.wav', 1, 1, 0); // CHAN_VOICE
+    if (entities.ruleset === 'v321') {
+      // Preserve explicit 0 in recordings/oracle; default omitted live-client lightlevel to lit (128).
+      player.light_level = command.lightlevel ?? 128;
+    }
+
+    if (next.jumpSound && !(next.pmFlags & PmFlag.OnLadder)) {
+      entities.sound(player, 2, '*jump1.wav', 1, 1, 0); // CHAN_VOICE
+      // 3.21 p_client.c:1655: jumping emits PNOISE_SELF so nearby monsters hear the player.
+      if (entities.ruleset === 'v321') PlayerNoise(player, player.origin, PNOISE_SELF, entities);
+    }
 
     player.viewheight = Math.trunc(next.viewHeight);
     player.waterlevel = next.waterlevel;

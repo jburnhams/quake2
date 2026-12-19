@@ -781,6 +781,13 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       return out;
     };
 
+    // Map 10 Hz bucket (Math.round(time * 10)) -> DemoPoint for time-aligned stat lookups
+    // even if readDemo dropped an invalid frame.
+    const pointByDecisec = new Map<number, DemoPoint>();
+    for (const pt of points) {
+      pointByDecisec.set(Math.round(pt.time * 10), pt);
+    }
+
     const scoreHorizon = async (
       startFrame: number,
       genes: readonly FrameGene[],
@@ -795,9 +802,10 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       let maxErr = 0;
       let hpErr0 = 0;
       for (let h = 0; h < genes.length; h++) {
+        const ranFrame = res.frames[h] !== undefined;
         const st = res.frames[h] ?? res.endState;
         const target = demoAt(points, (startFrame + h + 1) * 0.1);
-        const snapPt = points[Math.min(points.length - 1, startFrame + h + 1)];
+        const snapPt = pointByDecisec.get(startFrame + h + 1);
         const dPos = Math.hypot(
           st.origin.x - target.origin.x,
           st.origin.y - target.origin.y,
@@ -815,15 +823,21 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         if (snapPt?.health !== undefined && snapPt.health > 0) {
           const dHp = Math.abs(st.health - snapPt.health);
           if (h === 0) hpErr0 = dHp;
-          cost += w * 0.35 * dHp * dHp;
+          cost += w * Math.min(35, 0.35 * dHp * dHp);
+          const prevSnap = pointByDecisec.get(startFrame + h);
+          const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? res.endState.health);
+          if (ranFrame && prevSnap?.health !== undefined && snapPt.health >= prevSnap.health && st.health < prevHp) {
+            // Unexpected damage on a frame where the .dm2 took none
+            cost += 120;
+          }
         }
         if (snapPt?.armor !== undefined) {
           const dArm = st.armor - snapPt.armor;
-          cost += w * 0.35 * dArm * dArm;
+          cost += w * Math.min(25, 0.35 * dArm * dArm);
         }
         if (snapPt?.ammo !== undefined && snapPt.ammo > 0) {
           const dAmmo = st.ammo - snapPt.ammo;
-          cost += w * 0.15 * dAmmo * dAmmo;
+          cost += w * Math.min(20, 0.15 * dAmmo * dAmmo);
         }
         if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
           cost += 40;

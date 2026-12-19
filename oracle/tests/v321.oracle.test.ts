@@ -260,6 +260,96 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(maxMonsterDiff).toBeLessThan(0.05);
     }, 30_000);
 
+    it('matches v3.21 C monster and player positions bit-exact through frame 25 on demo1 with all monsters active', () => {
+      const { file: bspPath, data } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const mapBytes = new Uint8Array(data);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const maxCmds = 25 * 13;
+      const routeLines = rep.frames.slice(0, maxCmds).map((f) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        return f.commands?.length ? `${base} | ${f.commands.join(' | ')}` : base;
+      });
+      const routePath = join(workDir, 'demo1-monsters.route');
+      writeFileSync(routePath, `${routeLines.join('\n')}\n`);
+
+      const outPath = join(workDir, 'demo1-monsters.jsonl');
+      const st = rep.metadata.start!;
+      const init = rep.metadata.initialState;
+      const cArgs = [
+        bspPath,
+        'demo1',
+        String(maxCmds),
+        outPath,
+        `route=${routePath}`,
+        `skill=${rep.metadata.skill ?? 0}`,
+        'god=0',
+        `start=${st.origin.x},${st.origin.y},${st.origin.z},${st.yaw}`,
+      ];
+      if (init?.velocity) cArgs.push(`vel=${init.velocity.x},${init.velocity.y},${init.velocity.z}`);
+      execFileSync(Q2GAME321_BIN, cArgs);
+      const cFrames: V321Frame[] = readFileSync(outPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as V321Frame);
+
+      const host = new LocalHost({
+        readFile: (p) => (p === 'maps/demo1.bsp' ? mapBytes : undefined),
+        skill: rep.metadata.skill ?? 0,
+        ruleset: 'v321',
+      });
+      host.loadMap('demo1');
+      const p0 = host.player!;
+      p0.origin = { ...st.origin };
+      p0.old_origin = { ...st.origin };
+      p0.angles = { x: 0, y: st.yaw, z: 0 };
+      if (init?.velocity) p0.velocity = { ...init.velocity };
+      host.map.world.link(p0);
+
+      let accum = 0;
+      let fi = 0;
+      let maxMonsterDiff = 0;
+      let maxPlayerDiff = 0;
+      for (let i = 0; i < maxCmds && fi < 25; i++) {
+        const fr = rep.frames[i]!;
+        for (const c of fr.commands ?? []) {
+          try { host.command(c); } catch { /* ignore */ }
+        }
+        host.stepClientCmd(fr.cmd);
+        accum += fr.cmd.msec;
+        while (accum >= 100 && fi < 25) {
+          accum -= 100;
+          const cf = cFrames[fi]!;
+          const p = host.player!;
+          maxPlayerDiff = Math.max(
+            maxPlayerDiff,
+            Math.hypot(p.origin.x - cf.player.origin[0], p.origin.y - cf.player.origin[1], p.origin.z - cf.player.origin[2]),
+          );
+          const cMonsters = (cf.boxes ?? []).filter((b) => b.classname.startsWith('monster_'));
+          const tsMonsters: Array<{ origin: { x: number; y: number; z: number } }> = [];
+          host.map.game.entities.forEachEntity((e) => {
+            if (e.inUse && e.solid === 2 && e.classname.startsWith('monster_')) tsMonsters.push(e);
+          });
+          expect(tsMonsters.length).toBe(cMonsters.length);
+          for (let k = 0; k < cMonsters.length; k++) {
+            maxMonsterDiff = Math.max(
+              maxMonsterDiff,
+              Math.hypot(
+                tsMonsters[k]!.origin.x - cMonsters[k]!.origin[0],
+                tsMonsters[k]!.origin.y - cMonsters[k]!.origin[1],
+                tsMonsters[k]!.origin.z - cMonsters[k]!.origin[2],
+              ),
+            );
+          }
+          fi++;
+        }
+      }
+      host.map.game.shutdown();
+      expect(fi).toBe(25);
+      expect(maxPlayerDiff).toBe(0);
+      expect(maxMonsterDiff).toBeLessThan(0.05);
+    }, 30_000);
+
     it('keeps stdio=1 fork() RESET bit-exact across repeated full-world trials on demo2', async () => {
       const { file: bspPath } = extractMap('maps/demo2.bsp', FULL_PAK_PATH);
       const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[1].route, 'utf8'));

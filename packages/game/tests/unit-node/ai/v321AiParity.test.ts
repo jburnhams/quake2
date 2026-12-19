@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AI_GetSightClient } from '../../../src/ai/g_ai.js';
+import { AI_GetSightClient, ai_run, FindTarget } from '../../../src/ai/g_ai.js';
+import { AIFlags } from '../../../src/ai/constants.js';
 import { M_MoveToGoal, SV_StepDirection } from '../../../src/ai/m_move.js';
+import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
 import { Glibc321Random } from '../../../src/random321.js';
 import { floorWorld } from './floorWorld.js';
 
@@ -35,8 +37,16 @@ describe('v3.21 RNG & AI parity', () => {
     const m = spawned[0]!;
     run(0.1);
 
+    // Players with light_level <= 5 are invisible to sight under v3.21 (g_ai.c:499).
+    const p = player({ x: 100, y: 0, z: 0 });
+    p.light_level = 5;
+    expect(AI_GetSightClient(m, entities)).toBeNull();
+    p.light_level = 64;
+    expect(AI_GetSightClient(m, entities)).toBe(p);
+
     // Shoulder position (dot = 0.0) at 200u is rejected under v3.21 (would be seen under rerelease -0.3 cone).
-    const p = player({ x: 0, y: 200, z: 0 });
+    p.origin = { x: 0, y: 200, z: 24 };
+    entities.linkentity(p);
     expect(AI_GetSightClient(m, entities)).toBeNull();
 
     // Behind monster at melee range (< 80u) alerts under v3.21 and consumes 0 RNG draws for 1 player.
@@ -92,5 +102,57 @@ describe('v3.21 RNG & AI parity', () => {
     const uintSpy = vi.spyOn(entities.rng, 'irandomUint32');
     M_MoveToGoal(m, 8, entities);
     expect(uintSpy).toHaveBeenCalled();
+  });
+
+  it('sets viewheight = 25 in *_start_go, runs monster_start_go before TRIGGER_SPAWN, and preserves FindTarget/ai_run v3.21 parity', () => {
+    const trigSoldier = `{ "classname" "monster_soldier" "origin" "0 0 40" "spawnflags" "2" }`;
+    const ambushSoldier = `{ "classname" "monster_soldier" "origin" "100 0 40" "angle" "0" "spawnflags" "1" }`;
+    const { entities, spawned, run, player } = floorWorld(`${soldier(200, 0)}\n${trigSoldier}\n${ambushSoldier}`, { ruleset: 'v321' });
+    const normal = spawned[0]!;
+    const triggered = spawned[1]!;
+    const ambush = spawned[2]!;
+
+    // On first think, walkmonster_start_go sets viewheight = 25 (3.21 g_monster.c:684),
+    // and TRIGGER_SPAWN runs monster_start_go (setting pausetime = HOLD_FOREVER)
+    // before monster_triggered_start sets nextthink = 0.
+    run(0.1);
+    expect(normal.viewheight).toBe(25);
+    expect(triggered.viewheight).toBe(25);
+    expect(triggered.nextthink).toBe(0);
+    expect(triggered.monsterinfo.pausetime).toBeGreaterThan(1e6);
+
+    // Darkness rejection: light_level <= 5 cannot be acquired via sight_client (g_ai.c:499).
+    const p = player({ x: 300, y: 0, z: 24 });
+    p.light_level = 0;
+    expect(AI_GetSightClient(normal, entities)).toBeNull();
+    expect(FindTarget(normal, entities)).toBe(false);
+
+    // Strict precedence: when sound_entity (PNOISE_SELF) and a lit sight_client both exist
+    // in the same frame, sound_entity takes precedence and suppresses sight_client (g_ai.c:445).
+    p.light_level = 128;
+    PlayerNoise(p, { x: 300, y: 0, z: 24 }, PNOISE_SELF, entities);
+    expect(FindTarget(normal, entities)).toBe(true);
+    expect(normal.enemy?.classname).toBe('player_noise');
+
+    // FindTarget returns true immediately when client === self.enemy (reused player_noise)
+    // without overwriting ideal_yaw (3.21 g_ai.c:482).
+    normal.ideal_yaw = 123;
+    PlayerNoise(p, { x: 200, y: 200, z: 24 }, PNOISE_SELF, entities);
+    expect(FindTarget(normal, entities)).toBe(true);
+    expect(normal.ideal_yaw).toBe(123);
+
+    // ai_run < 64u sound-target stop (3.21 g_ai.c:934-942): sets StandGround | TempStandGround.
+    normal.enemy!.origin = { x: normal.origin.x + 20, y: normal.origin.y, z: normal.origin.z };
+    ai_run(normal, 8, entities);
+    expect(normal.monsterinfo.aiflags & (AIFlags.StandGround | AIFlags.TempStandGround)).toBe(
+      AIFlags.StandGround | AIFlags.TempStandGround,
+    );
+
+    // Ambush gating on sound2_entity (PNOISE_IMPACT): ambush monster skips sound2_entity
+    // and falls through to the visible lit sight_client (g_ai.c:450).
+    p.client!.sound_entity = null;
+    PlayerNoise(p, { x: 300, y: 0, z: 24 }, PNOISE_IMPACT, entities);
+    expect(FindTarget(ambush, entities)).toBe(true);
+    expect(ambush.enemy).toBe(p);
   });
 });
