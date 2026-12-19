@@ -234,7 +234,19 @@ function GunnerFire(self: Entity, sys: EntitySystem): void {
   const flash_number = MZ2.GUNNER_MACHINEGUN_1 + (self.frame - FRAME.attak216);
   const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
-  const aim = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
+  let aim: Vec3;
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_gunner.c:440-445: project enemy back -0.2s and add viewheight (no PredictAim RNG/offset).
+    const f = Math.fround;
+    const target = {
+      x: f(enemy.origin.x + f(f(-0.2) * enemy.velocity.x)),
+      y: f(enemy.origin.y + f(f(-0.2) * enemy.velocity.y)),
+      z: f(f(enemy.origin.z + f(f(-0.2) * enemy.velocity.z)) + enemy.viewheight),
+    };
+    aim = fnormalized(fsub(target, start));
+  } else {
+    aim = PredictAim(sys, self, enemy, start, 0, true, Math.fround(-0.2)).aimdir;
+  }
   monster_fire_bullet(self, start, aim, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash_number, sys);
 }
 

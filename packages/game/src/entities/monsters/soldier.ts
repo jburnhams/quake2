@@ -365,9 +365,22 @@ function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: b
   if (self.count <= 1) {
     monster_fire_blaster(self, start, aim, 5, 600, flashIndex, EntityEffects.Blaster, sys);
   } else if (self.count <= 3) {
-    monster_fire_shotgun(self, start, aim, 2, 1, 1500, 750, 9, flashIndex, sys);
-    // [Paril-KEX] indicates to soldier that he must cock
-    self.dmg = 1;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_soldier.c:510: DEFAULT_SHOTGUN_HSPREAD (1000), DEFAULT_SHOTGUN_VSPREAD (500), DEFAULT_SHOTGUN_COUNT (12)
+      monster_fire_shotgun(self, start, aim, 2, 1, 1000, 500, 12, flashIndex, sys);
+    } else {
+      monster_fire_shotgun(self, start, aim, 2, 1, 1500, 750, 9, flashIndex, sys);
+      // [Paril-KEX] indicates to soldier that he must cock
+      self.dmg = 1;
+    }
+  } else if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:514-522: pausetime = level.time + (3 + rand() % 8) * FRAMETIME
+    if (!(self.monsterinfo.aiflags & AIFlags.HoldFrame)) {
+      self.monsterinfo.pausetime = Math.round((sys.timeSeconds + (3 + sys.rng.irandom(8)) * 0.1) * 1000) / 1000;
+    }
+    monster_fire_bullet(self, start, aim, 2, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flashIndex, sys);
+    if (sys.timeSeconds >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+    else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
   } else {
     // PMM - changed to wait from pausetime to not interfere with dodge code
     if (!(self.monsterinfo.aiflags & AIFlags.HoldFrame)) self.monsterinfo.fire_wait = Math.round((sys.timeSeconds + randomTime(sys, 300, 1100)) * 1000) / 1000;
