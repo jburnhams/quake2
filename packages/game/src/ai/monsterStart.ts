@@ -297,7 +297,7 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
 
   // PMM - get this so I don't have to do it in all of the monsters
   self.monsterinfo.base_height = self.maxs.z;
-  // 3.21 g_monster.c: walkmonster/flymonster/swimmonster_start_go set viewheight = 25.
+  // 3.21 g_monster.c: walkmonster_start_go and flymonster_start_go set viewheight = 25 (swimmonster sets 10).
   // Paril (rerelease): calculate the viewheight from maxs when a monster has none.
   if (sys.ruleset === 'v321') self.viewheight = 25;
   else if (!self.viewheight) self.viewheight = Math.trunc(self.maxs.z - 8);
@@ -335,9 +335,9 @@ export function G_FixStuckObject(self: Entity, check: Vec3, sys: EntitySystem): 
 }
 
 /** monster_start_go: drops the monster to the floor, unsticks it and starts it thinking. */
-export function monster_start_go(self: Entity, sys: EntitySystem): void {
+export function monster_start_go(self: Entity, sys: EntitySystem, initialDrop = true): void {
   // Paril: moved here so this applies to swim/fly monsters too
-  if (!(self.flags & EntityFlags.Stationary)) {
+  if (initialDrop && !(self.flags & EntityFlags.Stationary)) {
     const check = { ...self.origin };
     const goodGuyOrFloats = self.monsterinfo.aiflags & AIFlags.GoodGuy || self.flags & (EntityFlags.Fly | EntityFlags.Swim);
     let stuck = goodGuyOrFloats ? stuckTrace(self, sys) : !M_droptofloor(self, sys) || !M_walkmove(self, 0, 0, sys);
@@ -481,9 +481,11 @@ function startGo(defaultYawSpeed: number) {
   return (self: Entity, sys: EntitySystem) => {
     if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
     if (sys.ruleset === 'v321') {
-      // 3.21 g_monster.c: always runs monster_start_go before monster_triggered_start.
-      monster_start_go(self, sys);
-      if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
+      // 3.21 g_monster.c: always runs monster_start_go before monster_triggered_start,
+      // skipping the initial floor drop when TRIGGER_SPAWN is set.
+      const isTriggerSpawn = !!(self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN);
+      monster_start_go(self, sys, !isTriggerSpawn);
+      if (isTriggerSpawn) monster_triggered_start(self, sys);
     } else {
       if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
       else monster_start_go(self, sys);
@@ -516,6 +518,8 @@ export function swimmonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= EntityFlags.Swim;
   self.think = (s) => swimmonster_start_go(s, sys);
   monster_start(self, sys);
+  // 3.21 g_monster.c: swimmonster_start_go sets viewheight = 10.
+  if (sys.ruleset === 'v321') self.viewheight = 10;
 }
 
 /** stationarymonster_start */

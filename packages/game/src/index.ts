@@ -600,7 +600,8 @@ export function createGame(
     client.cmd_angles = { ...command.angles };
 
     if (entities.ruleset === 'v321') {
-      player.light_level = command.lightlevel ?? 0;
+      // Preserve explicit 0 in recordings/oracle; default omitted live-client lightlevel to lit (128).
+      player.light_level = command.lightlevel ?? 128;
     }
 
     if (next.jumpSound && !(next.pmFlags & PmFlag.OnLadder)) {
