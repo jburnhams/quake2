@@ -479,7 +479,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(endTsHp).toBe(endCHp);
       expect(endTsHp).toBe(33);
       expect(monstersChecked).toBeGreaterThan(10_000);
-      expect(maxMonsterDiff).toBeLessThan(0.001); // host321.c dumps monster origins with %.4f JSON precision
+      expect(maxMonsterDiff).toBeLessThan(0.001); // host321.c dumps box origins with %.3f JSON precision (max hypot ~0.00087)
     }, 45_000);
 
     it('matches v3.21 C monster and player positions bit-exact across the full 12.6s demo1 speedrun with all monsters active', () => {
