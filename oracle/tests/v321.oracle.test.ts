@@ -11,15 +11,16 @@ import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LocalHost } from '@quake2ts/server';
 import { deserializeReplay } from '@quake2ts/shared';
-import { COracleSession } from './c-demo-optimizer';
+import { COracleSession, recedingHorizonOptimizeAgainstCOracle } from './c-demo-optimizer';
+import { demoPointsFromBuffer } from './demoroute';
 import { extractMap, FULL_PAK_PATH } from './oracle';
 
 const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
 
 const SPEEDRUN_CASES = [
   { map: 'demo1', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo1.q2rep.json'), god: false, desc: 'demo1 (1575 cmds, double-jumps & movers)' },
-  { map: 'demo2', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo2.q2rep.json'), god: false, desc: 'demo2 (2337 cmds, Blaster barrel double-jump & splash)' },
-  { map: 'demo3', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo3.q2rep.json'), god: false, desc: 'demo3 (1875 cmds, 125 Hz strafe-jumping & movers)' },
+  { map: 'demo2', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo2.q2rep.json'), god: false, desc: 'demo2 (2338 cmds, Blaster barrel double-jump & splash)' },
+  { map: 'demo3', route: resolve(__dirname, 'demo-routes/trial-q2dq2-demo3.q2rep.json'), god: false, desc: 'demo3 (full 44.7s, 5588 cmds, double-barrel jump & movers)' },
 ] as const;
 
 interface V321Frame {
@@ -288,6 +289,64 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       } finally {
         session.close();
       }
+    }, 30_000);
+
+    it('isolates TRIAL leaf forks from COMMIT checkpoints in stdio=1 mode', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const lines = rep.frames.slice(0, 125).map((f) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        return f.commands?.length ? `${base} | ${f.commands.join(' | ')}` : base;
+      });
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo1',
+        start: rep.metadata.start!,
+        skill: rep.metadata.skill ?? 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+      });
+      try {
+        await session.ready();
+        const full = await session.trial(lines);
+        expect(full.frames.length).toBe(10);
+        // Commit first half, run two identical trials of second half — must match full endState bit-exact
+        await session.commit(lines.slice(0, 62));
+        const t1 = await session.trial(lines.slice(62));
+        const t2 = await session.trial(lines.slice(62));
+        expect(t1.endState).toEqual(full.endState);
+        expect(t2.endState).toEqual(full.endState);
+      } finally {
+        session.close();
+      }
+    }, 30_000);
+
+    it('optimizes 5 frames of demo1 cleanly via recedingHorizonOptimizeAgainstCOracle', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const dm2Bytes = new Uint8Array(Buffer.from(rep.dm2!.data, 'base64'));
+      const parsed = demoPointsFromBuffer(
+        dm2Bytes.buffer.slice(dm2Bytes.byteOffset, dm2Bytes.byteOffset + dm2Bytes.byteLength) as ArrayBuffer,
+      );
+      const res = await recedingHorizonOptimizeAgainstCOracle({
+        id: 'test-rh-demo1',
+        game: 'baseq2',
+        map: 'demo1',
+        protocol: parsed.protocol,
+        bspPath,
+        points: parsed.points,
+        maxFrames: 5,
+        clFps: 125,
+        skill: 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+        horizonFrames: 3,
+        itersPerFrame: 12,
+      });
+      expect(res.route.lines.length).toBeGreaterThanOrEqual(60);
+      expect(res.medianErr3d).toBeLessThan(15);
+      expect(res.endHealth).toBeGreaterThan(0);
     }, 30_000);
   },
 );

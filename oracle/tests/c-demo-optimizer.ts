@@ -32,6 +32,9 @@ export interface COracleState {
   exited: boolean;
   deltaPitch: number;
   deltaYaw: number;
+  ammo: number;
+  armor: number;
+  moverDisp: number;
 }
 
 function parseStateLine(line: string): COracleState {
@@ -46,6 +49,9 @@ function parseStateLine(line: string): COracleState {
     exited: Number(p[11]) !== 0,
     deltaPitch: Number(p[12]),
     deltaYaw: Number(p[13]),
+    ammo: p[14] !== undefined ? Number(p[14]) : 0,
+    armor: p[15] !== undefined ? Number(p[15]) : 0,
+    moverDisp: p[16] !== undefined ? Number(p[16]) : 0,
   };
 }
 
@@ -123,10 +129,27 @@ export class COracleSession {
     });
   }
 
-  private nextLine(): Promise<string> {
+  private nextLine(timeoutMs = 60_000): Promise<string> {
     if (this.buffer.length > 0) return Promise.resolve(this.buffer.shift()!);
     if (this.closedError) return Promise.reject(this.closedError);
-    return new Promise((resolve, reject) => this.queue.push({ resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve: (line: string) => {
+          clearTimeout(timer);
+          resolve(line);
+        },
+        reject: (err: Error) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        const idx = this.queue.indexOf(entry);
+        if (idx >= 0) this.queue.splice(idx, 1);
+        reject(new Error(`q2game321 timed out after ${timeoutMs}ms waiting for response`));
+      }, timeoutMs);
+      this.queue.push(entry);
+    });
   }
 
   async ready(): Promise<COracleState> {
@@ -158,6 +181,36 @@ export class COracleSession {
       this.proc.stdin.write(`${routeLines.join('\n')}\n`);
     }
     return parseStateLine(await this.nextLine());
+  }
+
+  /** Advance the live checkpoint state by `routeLines` (same as `batch`, used with `trial`). */
+  async commit(routeLines: readonly string[]): Promise<COracleState> {
+    this.proc.stdin.write(`COMMIT ${routeLines.length}\n`);
+    if (routeLines.length > 0) {
+      this.proc.stdin.write(`${routeLines.join('\n')}\n`);
+    }
+    return parseStateLine(await this.nextLine());
+  }
+
+  /**
+   * Fork a copy-on-write leaf child from the current checkpoint, execute `routeLines`,
+   * and return every 100ms server-frame state (`frames`) plus the final state (`endState`),
+   * leaving the session checkpoint completely untouched.
+   */
+  async trial(routeLines: readonly string[]): Promise<{ frames: COracleState[]; endState: COracleState }> {
+    this.proc.stdin.write(`TRIAL ${routeLines.length}\n`);
+    if (routeLines.length > 0) {
+      this.proc.stdin.write(`${routeLines.join('\n')}\n`);
+    }
+    const frames: COracleState[] = [];
+    for (;;) {
+      const line = await this.nextLine();
+      if (line.startsWith('F ')) {
+        frames.push(parseStateLine(line));
+      } else {
+        return { frames, endState: parseStateLine(line) };
+      }
+    }
   }
 
   close(): void {
@@ -484,6 +537,443 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
       endErr3d: errs.at(-1) ?? 0,
       endHealth: verState.health,
       exited: verState.exited,
+    };
+  } finally {
+    session.close();
+  }
+}
+
+export interface RecedingHorizonOptions {
+  readonly id: string;
+  readonly game: string;
+  readonly map: string;
+  readonly protocol?: number;
+  readonly bspPath: string;
+  readonly points: DemoPoint[];
+  readonly maxFrames?: number;
+  readonly clFps?: number;
+  readonly skill?: number;
+  readonly god?: boolean;
+  readonly nomonsters?: boolean;
+  readonly initialState?: ReplayInitialState;
+  readonly horizonFrames?: number;
+  readonly itersPerFrame?: number;
+  readonly verbose?: boolean;
+}
+
+interface FrameGene {
+  fwd0: number;
+  side0: number;
+  fwd1: number;
+  side1: number;
+  upMode: 'none' | 'crouch' | 'jump';
+  jumpStart: number;
+  jumpEnd: number;
+  yawBias: number;
+  fireTick: number;
+  fireLen: number;
+  firePitchBias: number;
+}
+
+const PMF_DUCKED = 1;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function cloneGene(g: FrameGene): FrameGene {
+  return { ...g };
+}
+
+function seedGeneFromDemo(
+  points: DemoPoint[],
+  frameIdx: number,
+  nTicks: number,
+  curOrigin: { x: number; y: number; z: number },
+): FrameGene {
+  const t0 = frameIdx * 0.1;
+  const p0 = demoAt(points, t0);
+  const p1 = demoAt(points, t0 + 0.1);
+  const dx = p1.origin.x - curOrigin.x;
+  const dy = p1.origin.y - curOrigin.y;
+  const yawRad = (p0.yaw * Math.PI) / 180;
+  const fx = Math.cos(yawRad);
+  const fy = Math.sin(yawRad);
+  const rx = fy;
+  const ry = -fx;
+  const wishFwd = dx * fx + dy * fy;
+  const wishSide = dx * rx + dy * ry;
+  const mag = Math.hypot(wishFwd, wishSide);
+  let fwd = 0;
+  let side = 0;
+  if (mag > 0.5) {
+    const scale = Math.min(400, (mag / 0.1) * 1.35);
+    fwd = Math.round(clamp((wishFwd / mag) * scale, -400, 400));
+    side = Math.round(clamp((wishSide / mag) * scale, -400, 400));
+  }
+  const wantCrouch = Boolean(p0.ducked || p1.ducked);
+  const wantJump = !wantCrouch && Boolean(p0.jumping || p1.jumping || p1.velocity.z > 160);
+  const hasFire = Boolean(points[frameIdx]?.firing);
+  return {
+    fwd0: fwd,
+    side0: side,
+    fwd1: fwd,
+    side1: side,
+    upMode: wantCrouch ? 'crouch' : wantJump ? 'jump' : 'none',
+    jumpStart: 0,
+    jumpEnd: wantJump ? Math.max(2, Math.min(nTicks, 6)) : 0,
+    yawBias: 0,
+    fireTick: hasFire ? 0 : -1,
+    fireLen: hasFire ? 3 : 0,
+    firePitchBias: 0,
+  };
+}
+
+function mutateFrameGene(g: FrameGene, nTicks: number, rand: () => number, scale: number, allowFire: boolean): FrameGene {
+  const out = cloneGene(g);
+  const pick = rand();
+  if (pick < 0.45) {
+    const step = Math.max(8, Math.round(400 * scale));
+    const delta = () => Math.round((rand() * 2 - 1) * step);
+    if (rand() < 0.5) {
+      out.fwd0 = clamp(out.fwd0 + delta(), -400, 400);
+      out.side0 = clamp(out.side0 + delta(), -400, 400);
+      if (rand() < 0.6) {
+        out.fwd1 = out.fwd0;
+        out.side1 = out.side0;
+      }
+    } else {
+      out.fwd1 = clamp(out.fwd1 + delta(), -400, 400);
+      out.side1 = clamp(out.side1 + delta(), -400, 400);
+    }
+  } else if (pick < 0.65) {
+    // Cardinal / diagonal snap (speedrunners hold WASD = +-400 / 0)
+    const vals = [-400, 0, 400];
+    const nf = vals[Math.floor(rand() * 3)]!;
+    const ns = vals[Math.floor(rand() * 3)]!;
+    if (rand() < 0.5) {
+      out.fwd0 = nf;
+      out.side0 = ns;
+    } else {
+      out.fwd1 = nf;
+      out.side1 = ns;
+    }
+  } else if (pick < 0.85) {
+    // Jump / crouch timing
+    const r = rand();
+    if (r < 0.25) {
+      out.upMode = 'none';
+    } else if (r < 0.4) {
+      out.upMode = 'crouch';
+    } else {
+      out.upMode = 'jump';
+      const s = Math.floor(rand() * nTicks);
+      const len = 1 + Math.floor(rand() * Math.max(1, nTicks - s));
+      out.jumpStart = s;
+      out.jumpEnd = Math.min(nTicks, s + len);
+    }
+  } else if (pick < 0.94 || !allowFire) {
+    out.yawBias = clamp(out.yawBias + (rand() * 2 - 1) * 18 * scale, -25, 25);
+    if (rand() < 0.25) out.yawBias = 0;
+  } else {
+    if (rand() < 0.2) {
+      out.fireTick = -1;
+      out.fireLen = 0;
+      out.firePitchBias = 0;
+    } else {
+      out.fireTick = Math.floor(rand() * nTicks);
+      out.fireLen = 1 + Math.floor(rand() * 4);
+      out.firePitchBias = clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35);
+    }
+  }
+  return out;
+}
+
+/**
+ * Incremental receding-horizon hill-climber against `q2game321` using `TRIAL` + `COMMIT`
+ * copy-on-write `fork()` checkpointing at every 100 ms server frame.
+ */
+export async function recedingHorizonOptimizeAgainstCOracle(
+  opts: RecedingHorizonOptions,
+): Promise<COptimizeDemoResult> {
+  const { points, map } = opts;
+  const startOrigin = { ...points[0]!.origin };
+  const startYaw = points[0]!.yaw;
+  const cmdMsec = opts.clFps ? Math.max(1, Math.min(255, Math.round(1000 / opts.clFps))) : 8;
+  const stepSec = cmdMsec / 1000;
+  const baseHorizon = opts.horizonFrames ?? 5;
+  const itersPerFrame = opts.itersPerFrame ?? 180;
+
+  // Trim trailing intermission camera teleports (>800u single-frame jump at end of level)
+  let effectiveEndTime = points.at(-1)!.time || 0;
+  for (let i = Math.max(1, points.length - 5); i < points.length; i++) {
+    const prev = points[i - 1]!;
+    const cur = points[i]!;
+    if (Math.hypot(cur.origin.x - prev.origin.x, cur.origin.y - prev.origin.y, cur.origin.z - prev.origin.z) > 800) {
+      effectiveEndTime = prev.time;
+      break;
+    }
+  }
+  const demoTail = Math.max(1, Math.floor(effectiveEndTime / 0.1 + 1e-6));
+  const maxServerFrames =
+    opts.maxFrames !== undefined ? Math.max(1, Math.min(opts.maxFrames, demoTail)) : demoTail;
+
+  // Precompute exact tick counts per 100 ms server frame at `cmdMsec`
+  const frameTickCounts: number[] = [];
+  const frameStartTicks: number[] = [];
+  let accum = 0;
+  let totalTicks = 0;
+  for (let f = 0; f < maxServerFrames; f++) {
+    frameStartTicks.push(totalTicks);
+    const n = Math.ceil((100 - accum) / cmdMsec);
+    frameTickCounts.push(n);
+    totalTicks += n;
+    accum = (accum + n * cmdMsec) % 100;
+  }
+
+  const session = new COracleSession({
+    bspPath: opts.bspPath,
+    map,
+    start: { origin: startOrigin, yaw: startYaw },
+    skill: opts.skill ?? 0,
+    god: opts.god ?? false,
+    nomonsters: opts.nomonsters ?? false,
+    initialState: opts.initialState,
+  });
+
+  try {
+    let curState = await session.ready();
+    const rand = mulberry32(4242);
+    const committedLines: string[] = [];
+    let prevHorizon: FrameGene[] = [];
+
+    const renderFrame = (
+      frameIdx: number,
+      gene: FrameGene,
+      deltaPitch: number,
+      deltaYaw: number,
+    ): string[] => {
+      const n = frameTickCounts[frameIdx]!;
+      const startTick = frameStartTicks[frameIdx]!;
+      const half = n >> 1;
+      const wpnCmd = points[frameIdx]?.weaponCmd;
+      const out: string[] = [];
+      for (let j = 0; j < n; j++) {
+        const time = (startTick + j) * stepSec;
+        const target = demoAt(points, time);
+        const firing = gene.fireTick >= 0 && j >= gene.fireTick && j < gene.fireTick + gene.fireLen;
+        const pitch = clamp(target.pitch + (firing ? gene.firePitchBias : 0), -89, 89);
+        const yaw = target.yaw + gene.yawBias;
+        const lookPitch = Math.fround(pitch - deltaPitch);
+        const lookYaw = Math.fround(yaw - deltaYaw);
+        const fwd = j < half ? gene.fwd0 : gene.fwd1;
+        const side = j < half ? gene.side0 : gene.side1;
+        const up =
+          gene.upMode === 'crouch'
+            ? -400
+            : gene.upMode === 'jump' && j >= gene.jumpStart && j < gene.jumpEnd
+              ? 400
+              : 0;
+        const buttons = firing ? 1 : 0;
+        const base = `${cmdMsec} ${buttons} ${lookPitch} ${lookYaw} 0 ${fwd} ${side} ${up}`;
+        out.push(j === 0 && wpnCmd ? `${base} | ${wpnCmd}` : base);
+      }
+      return out;
+    };
+
+    const scoreHorizon = async (
+      startFrame: number,
+      genes: readonly FrameGene[],
+    ): Promise<{ cost: number; err0: number; maxErr: number; hpErr0: number; frames: COracleState[]; lines: string[] }> => {
+      const lines: string[] = [];
+      for (let h = 0; h < genes.length; h++) {
+        lines.push(...renderFrame(startFrame + h, genes[h]!, curState.deltaPitch, curState.deltaYaw));
+      }
+      const res = await session.trial(lines);
+      let cost = 0;
+      let err0 = 9999;
+      let maxErr = 0;
+      let hpErr0 = 0;
+      for (let h = 0; h < genes.length; h++) {
+        const st = res.frames[h] ?? res.endState;
+        const target = demoAt(points, (startFrame + h + 1) * 0.1);
+        const snapPt = points[Math.min(points.length - 1, startFrame + h + 1)];
+        const dPos = Math.hypot(
+          st.origin.x - target.origin.x,
+          st.origin.y - target.origin.y,
+          st.origin.z - target.origin.z,
+        );
+        const dVel = Math.hypot(
+          st.velocity.x - target.velocity.x,
+          st.velocity.y - target.velocity.y,
+          st.velocity.z - target.velocity.z,
+        );
+        if (h === 0) err0 = dPos;
+        if (dPos > maxErr) maxErr = dPos;
+        const w = h === 0 ? 2.8 : h === 1 ? 1.6 : 1.0;
+        cost += w * (dPos * dPos + 0.006 * dVel * dVel);
+        if (snapPt?.health !== undefined && snapPt.health > 0) {
+          const dHp = Math.abs(st.health - snapPt.health);
+          if (h === 0) hpErr0 = dHp;
+          cost += w * 0.35 * dHp * dHp;
+        }
+        if (snapPt?.armor !== undefined) {
+          const dArm = st.armor - snapPt.armor;
+          cost += w * 0.35 * dArm * dArm;
+        }
+        if (snapPt?.ammo !== undefined && snapPt.ammo > 0) {
+          const dAmmo = st.ammo - snapPt.ammo;
+          cost += w * 0.15 * dAmmo * dAmmo;
+        }
+        if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
+          cost += 40;
+        }
+        cost += 0.03 * genes[h]!.yawBias * genes[h]!.yawBias;
+        if (st.health <= 0) {
+          cost += 1e8;
+        }
+      }
+      return { cost, err0, maxErr, hpErr0, frames: res.frames, lines };
+    };
+
+    for (let f = 0; f < maxServerFrames; f++) {
+      // Expand lookahead near firing frames (barrel boosts) and the final 1.2s approaching level exit
+      let nearFire = false;
+      for (let k = Math.max(0, f - 1); k < Math.min(maxServerFrames, f + 6); k++) {
+        if (points[k]?.firing) {
+          nearFire = true;
+          break;
+        }
+      }
+      const nearTrigger = f >= maxServerFrames - 12;
+      const wantH = nearFire ? Math.max(baseHorizon, 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
+      const H = Math.min(wantH, maxServerFrames - f);
+
+      // Build warm-start horizon from previous step's tail
+      const warmGenes: FrameGene[] = [];
+      for (let h = 0; h < H; h++) {
+        if (h < prevHorizon.length) {
+          warmGenes.push(cloneGene(prevHorizon[h]!));
+        } else {
+          const refOrigin = h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin;
+          warmGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
+        }
+      }
+
+      // Also build a fresh demo-velocity seed
+      const freshGenes: FrameGene[] = [];
+      for (let h = 0; h < H; h++) {
+        const refOrigin = h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin;
+        freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
+      }
+
+      let bestGenes = warmGenes;
+      let bestEval = await scoreHorizon(f, bestGenes);
+      const freshEval = await scoreHorizon(f, freshGenes);
+      if (freshEval.cost < bestEval.cost) {
+        bestGenes = freshGenes;
+        bestEval = freshEval;
+      }
+
+      // If firing occurs on frame f, probe a quick grid of (fireTick, firePitchBias)
+      if (points[f]?.firing) {
+        const n0 = frameTickCounts[f]!;
+        for (const ft of [0, Math.floor(n0 / 3), Math.floor((2 * n0) / 3)]) {
+          for (const pb of [-20, -10, 0, 10, 20, 30]) {
+            const cand = bestGenes.map(cloneGene);
+            cand[0]!.fireTick = ft;
+            cand[0]!.fireLen = 3;
+            cand[0]!.firePitchBias = pb;
+            const ev = await scoreHorizon(f, cand);
+            if (ev.cost < bestEval.cost) {
+              bestGenes = cand;
+              bestEval = ev;
+            }
+          }
+        }
+      }
+
+      // Stochastic hill-climbing with coarse-to-fine step schedule
+      const budget = nearFire ? Math.round(itersPerFrame * 1.5) : nearTrigger ? Math.round(itersPerFrame * 1.35) : itersPerFrame;
+      for (let it = 0; it < budget; it++) {
+        if (bestEval.err0 < 0.35 && bestEval.maxErr < 1.2 && bestEval.hpErr0 === 0) break;
+        const progress = it / budget;
+        const scale = Math.max(0.06, 1 - progress * 0.9);
+        const cand = bestGenes.map(cloneGene);
+        const numMut = rand() < 0.7 ? 1 : 2;
+        for (let m = 0; m < numMut; m++) {
+          // Focus mutations on frame 0 and 1, with tail exploration
+          const r = rand();
+          const h = r < 0.5 ? 0 : r < 0.8 && H > 1 ? 1 : Math.floor(rand() * H);
+          const allowFire = Boolean(points[f + h]?.firing || points[f + h - 1]?.firing || points[f + h + 1]?.firing);
+          cand[h] = mutateFrameGene(cand[h]!, frameTickCounts[f + h]!, rand, scale, allowFire);
+        }
+        const ev = await scoreHorizon(f, cand);
+        if (ev.cost < bestEval.cost) {
+          bestGenes = cand;
+          bestEval = ev;
+        }
+      }
+
+      const frame0Lines = renderFrame(f, bestGenes[0]!, curState.deltaPitch, curState.deltaYaw);
+      committedLines.push(...frame0Lines);
+      curState = await session.commit(frame0Lines);
+      prevHorizon = bestGenes.slice(1);
+
+      if (opts.verbose && (f % 20 === 0 || f === maxServerFrames - 1 || bestEval.err0 > 12)) {
+        const target0 = demoAt(points, (f + 1) * 0.1);
+        const actualErr = Math.hypot(
+          curState.origin.x - target0.origin.x,
+          curState.origin.y - target0.origin.y,
+          curState.origin.z - target0.origin.z,
+        );
+        console.log(
+          `  [RH ${opts.id}] f=${f + 1}/${maxServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}`,
+        );
+      }
+      if (curState.exited) break;
+    }
+
+    // Final full verification pass from tick 0
+    await session.reset();
+    const ver = await session.trial(committedLines);
+    const expectedFrames = Math.floor((committedLines.length * cmdMsec) / 100);
+    if (!ver.endState.exited && ver.frames.length < expectedFrames) {
+      throw new Error(
+        `TRIAL verification truncated: got ${ver.frames.length} server frames for ${committedLines.length} cmds (expected ${expectedFrames})`,
+      );
+    }
+    const errs: number[] = [];
+    for (let i = 0; i < ver.frames.length; i++) {
+      const st = ver.frames[i]!;
+      const target = demoAt(points, (i + 1) * 0.1);
+      errs.push(
+        Math.hypot(st.origin.x - target.origin.x, st.origin.y - target.origin.y, st.origin.z - target.origin.z),
+      );
+    }
+    const sorted = [...errs].sort((a, b) => a - b);
+    const pct = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+
+    return {
+      route: {
+        id: opts.id,
+        game: opts.game,
+        map,
+        protocol: opts.protocol ?? 34,
+        start: { origin: startOrigin, yaw: startYaw, preserveDeltaAngles: true },
+        god: opts.god ?? false,
+        skill: opts.skill ?? 0,
+        tickMs: cmdMsec,
+        ruleset: 'v321',
+        initialState: opts.initialState,
+        lines: committedLines,
+      },
+      medianErr3d: pct(0.5),
+      p95Err3d: pct(0.95),
+      maxErr3d: sorted.at(-1) ?? 0,
+      endErr3d: errs.at(-1) ?? 0,
+      endHealth: ver.endState.health,
+      exited: ver.endState.exited,
     };
   } finally {
     session.close();

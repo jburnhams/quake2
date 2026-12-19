@@ -623,8 +623,16 @@ static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_
 static void print_stdio_state(const char *tag, edict_t *player) {
 	double dp = SHORT2ANGLE(player->client->ps.pmove.delta_angles[0]);
 	double dy = SHORT2ANGLE(player->client->ps.pmove.delta_angles[1]);
+	int ammo = player->client->ps.stats[STAT_AMMO];
+	int armor = player->client->ps.stats[STAT_ARMOR];
+	double mover_disp = 0.0;
+	for (int i = 1; i < ge->num_edicts; i++) {
+		edict_t *e = EDICT(i);
+		if (!e->inuse || !e->model || e->model[0] != '*') continue;
+		mover_disp += fabs(e->s.origin[0]) + fabs(e->s.origin[1]) + fabs(e->s.origin[2]);
+	}
 	fprintf(stdout,
-		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f\n",
+		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f %d %d %.2f\n",
 		tag,
 		player->s.origin[0], player->s.origin[1], player->s.origin[2],
 		player->velocity[0], player->velocity[1], player->velocity[2],
@@ -633,7 +641,8 @@ static void print_stdio_state(const char *tag, edict_t *player) {
 		player->client->ps.pmove.pm_flags,
 		player->health,
 		level_exited ? 1 : 0,
-		dp, dy);
+		dp, dy,
+		ammo, armor, mover_disp);
 	fflush(stdout);
 }
 
@@ -850,8 +859,8 @@ int main(int argc, char **argv) {
 						print_stdio_state("S", player);
 						continue;
 					}
-					if (!strncmp(line, "BATCH ", 6)) {
-						int n = atoi(line + 6);
+					if (!strncmp(line, "BATCH ", 6) || !strncmp(line, "COMMIT ", 7)) {
+						int n = atoi(line + (line[0] == 'B' ? 6 : 7));
 						for (int k = 0; k < n; k++) {
 							if (!fgets(line, sizeof(line), stdin)) break;
 							usercmd_t cmd;
@@ -868,6 +877,59 @@ int main(int argc, char **argv) {
 							}
 						}
 						print_stdio_state("S", player);
+						continue;
+					}
+					if (!strncmp(line, "TRIAL ", 6)) {
+						int n = atoi(line + 6);
+						if (n < 0) n = 0;
+						char (*tbuf)[512] = (n > 0 && n <= 1000000) ? (char (*)[512])malloc((size_t)n * 512) : NULL;
+						int got = 0;
+						for (int k = 0; k < n; k++) {
+							char *dst = tbuf ? tbuf[k] : line;
+							if (!fgets(dst, 512, stdin)) break;
+							if (tbuf) got++;
+						}
+						if (n > 0 && !tbuf) {
+							fprintf(stderr, "TRIAL: allocation failed for %d lines\n", n);
+							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+							fflush(stdout);
+							continue;
+						}
+						fflush(stdout);
+						pid_t tpid = fork();
+						if (tpid == 0) {
+							for (int k = 0; k < got; k++) {
+								usercmd_t cmd;
+								char extra[256];
+								if (parse_step_line(tbuf[k], &cmd, extra, sizeof(extra))) {
+									exec_extra_cmds(player, extra);
+									ge->ClientThink(player, &cmd);
+									accum_ms += cmd.msec;
+									while (accum_ms >= 100) {
+										accum_ms -= 100;
+										ge->RunFrame();
+										print_stdio_state("F", player);
+										if (level_exited) break;
+									}
+								}
+								if (level_exited) break;
+							}
+							print_stdio_state("S", player);
+							_exit(0);
+						}
+						if (tpid > 0) {
+							int tstatus = 0;
+							waitpid(tpid, &tstatus, 0);
+							if (!WIFEXITED(tstatus) || WEXITSTATUS(tstatus) != 0) {
+								fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+								fflush(stdout);
+							}
+						} else {
+							perror("fork");
+							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+							fflush(stdout);
+						}
+						free(tbuf);
 						continue;
 					}
 				}
