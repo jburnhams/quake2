@@ -36,6 +36,7 @@ import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
+import { useBuiltinReplays } from '../play/replays';
 import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
@@ -57,26 +58,6 @@ const CONTROLS: [string, string][] = [
 export const EMBED_PATH = '/embed/play';
 
 type PendingTransition = { map: string; spawnpoint?: string; carry?: PlayerCarryState };
-
-type BuiltinReplayEntry = { id: string; label: string; map: string; file: string; hasDm2: boolean };
-
-function useBuiltinReplays(): BuiltinReplayEntry[] {
-  const [entries, setEntries] = React.useState<BuiltinReplayEntry[]>([]);
-  React.useEffect(() => {
-    let cancelled = false;
-    const base = import.meta.env.BASE_URL ?? '/';
-    fetch(`${base}replays/manifest.json`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: unknown) => {
-        if (!cancelled && Array.isArray(data)) setEntries(data as BuiltinReplayEntry[]);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return entries;
-}
 
 export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const location = useLocation();

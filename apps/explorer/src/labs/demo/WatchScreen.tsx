@@ -43,6 +43,7 @@ import { decodeDm2Base64, deserializeReplay, type ReplaySession } from '@quake2t
 import { FolderOpen, Gamepad2, RotateCcw, VolumeX } from 'lucide-react';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../../library/context';
 import { consumeStashedReplayWithLabel, stashReplayForNavigation } from '../../play/replayBridge';
+import { useBuiltinReplays, type BuiltinReplayEntry } from '../../play/replays';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, LabScene, type LabEntities, type LabFollow, type Lines } from '../LabScene';
 import type { Orbit } from '../orbit';
@@ -71,29 +72,7 @@ const BEHIND_HOME: Orbit = { target: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 20, di
 const PLAYER_MINS = { x: -16, y: -16, z: -24 };
 const PLAYER_MAXS = { x: 16, y: 16, z: 32 };
 
-type BuiltinReplayEntry = { id: string; label: string; map: string; file: string; hasDm2: boolean };
-
 const REPLAY_PREFIX = 'replay:';
-
-function useBuiltinDm2Replays(): BuiltinReplayEntry[] {
-  const [entries, setEntries] = React.useState<BuiltinReplayEntry[]>([]);
-  React.useEffect(() => {
-    let cancelled = false;
-    const base = import.meta.env.BASE_URL ?? '/';
-    fetch(`${base}replays/manifest.json`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: unknown) => {
-        if (!cancelled && Array.isArray(data)) {
-          setEntries((data as BuiltinReplayEntry[]).filter((e) => e.hasDm2));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return entries;
-}
 
 /** Resolve a demo's BSP path against the open PAKs, falling back between trial demo1-3 and retail base1-3. */
 export function resolveDemoMapPath(
@@ -185,7 +164,7 @@ export function WatchScreen() {
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
   const { library } = useLibrary();
   const files = useDemoFiles();
-  const builtinReplays = useBuiltinDm2Replays();
+  const builtinReplays = useBuiltinReplays({ requireDm2: true });
   const [rawPath, setPath] = useSearchParam<string>('demo', { default: '' });
   const path = rawPath || (catalog && !files.includes(DEFAULT_DEMO) ? files[0] ?? DEFAULT_DEMO : DEFAULT_DEMO);
   const selectedBuiltin = path.startsWith(REPLAY_PREFIX)

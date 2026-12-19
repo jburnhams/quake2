@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderRoutes } from 'strata-react/testing';
@@ -38,6 +38,46 @@ describe('a recording in the explorer', () => {
   it('links to the player', async () => {
     render('/explore?file=demos%2Fdemo1.dm2');
     expect(await screen.findByRole('link', { name: 'Watch it' })).toHaveAttribute('href', '/watch?demo=demos%2Fdemo1.dm2');
+  });
+});
+
+describe('built-in speedruns on /watch', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('lists hasDm2 manifest entries in the speedruns optgroup and selects replay:<id> in the URL', async () => {
+    const origFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('replays/manifest.json')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: 'trial-q2dq2-demo1', label: 'Q2dQ2 — Outer Base (demo1)', map: 'demo1', file: 'trial-q2dq2-demo1.q2rep.json', hasDm2: true },
+              { id: 'usercmd-only', label: 'Usercmd Only', map: 'demo3', file: 'usercmd.q2rep.json', hasDm2: false },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('trial-q2dq2-demo1.q2rep.json')) {
+        return Promise.resolve(new Response('not found', { status: 404 }));
+      }
+      return origFetch(input, init);
+    });
+
+    const { router } = render();
+    const select = await screen.findByRole('combobox', { name: 'Recording' });
+    const speedrunOpt = await screen.findByRole('option', { name: 'Q2dQ2 — Outer Base (demo1)' });
+    expect(speedrunOpt).toHaveValue('replay:trial-q2dq2-demo1');
+    expect(screen.queryByRole('option', { name: 'Usercmd Only' })).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(select, 'replay:trial-q2dq2-demo1');
+    expect(router.state.location.search).toBe('?demo=replay%3Atrial-q2dq2-demo1');
+    // PAK optgroup must not duplicate the replay:<id> value
+    expect(screen.getAllByRole('option', { name: /Outer Base|replay:/ })).toHaveLength(1);
+    expect(await screen.findByText(/Q2dQ2 — Outer Base \(demo1\) cannot be played/)).toBeInTheDocument();
   });
 });
 
