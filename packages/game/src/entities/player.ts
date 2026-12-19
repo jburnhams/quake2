@@ -75,10 +75,13 @@ function LookAtKiller(self: Entity, inflictor: Entity | null, attacker: Entity |
 }
 const DEG_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 
+/** 3.21 p_client.c player_die's static death-animation counter, scoped per game instance. */
+const deathAnimCounter321 = new WeakMap<EntitySystem, number>();
+
 /** ThrowClientHead: the player (or a body in the queue) becomes its head. */
 function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {
     let gibname: string;
-    if (sys.rng.irandom(2) === 0) {
+    if (sys.ruleset === 'v321' ? (sys.rng.irandomUint32() & 1) !== 0 : sys.rng.irandom(2) === 0) {
         gibname = 'models/objects/gibs/head2/tris.md2';
         self.skin = 1; // second skin is player
     } else {
@@ -91,13 +94,18 @@ function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void 
     self.mins = { x: -16, y: -16, z: 0 };
     self.maxs = { x: 16, y: 16, z: 16 };
 
-    self.takedamage = true; // [Paril-KEX] allow takedamage so we get crushed
-    self.solid = Solid.Trigger; // [Paril-KEX] make 'trigger' so we still move but don't block shots/explode
-    self.svflags |= ServerFlags.DeadMonster;
+    if (sys.ruleset === 'v321') {
+        self.takedamage = false;
+        self.solid = Solid.Not;
+    } else {
+        self.takedamage = true; // [Paril-KEX] allow takedamage so we get crushed
+        self.solid = Solid.Trigger; // [Paril-KEX] make 'trigger' so we still move but don't block shots/explode
+        self.svflags |= ServerFlags.DeadMonster;
+        self.renderfx |= RenderFx.IrVisible;
+    }
     self.effects = EntityEffects.Gib;
-    self.renderfx |= RenderFx.IrVisible;
     self.sound = 0;
-    self.flags |= EntityFlags.NoKnockback | EntityFlags.NoDamageEffects;
+    self.flags |= EntityFlags.NoKnockback | (sys.ruleset === 'v321' ? 0 : EntityFlags.NoDamageEffects);
 
     self.movetype = MoveType.Bounce;
     const vd = VelocityForDamage(damage, sys);
@@ -188,7 +196,15 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
             self.frame = FRAME_crdeath1 - 1;
             client.anim_end = FRAME_crdeath5;
         } else {
-            switch (sys.rng.irandom(3)) {
+            // 3.21 p_client.c:563 cycles static `i = (i + 1) % 3` without consuming RNG.
+            let animIdx: number;
+            if (sys.ruleset === 'v321') {
+                animIdx = ((deathAnimCounter321.get(sys) ?? 0) + 1) % 3;
+                deathAnimCounter321.set(sys, animIdx);
+            } else {
+                animIdx = sys.rng.irandom(3);
+            }
+            switch (animIdx) {
                 case 0:
                     self.frame = FRAME_death101 - 1;
                     client.anim_end = FRAME_death106;

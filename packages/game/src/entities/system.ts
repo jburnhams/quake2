@@ -933,8 +933,8 @@ export class EntitySystem {
 
   /** G_RunEntity: one entity's physics for this frame, by its movetype. */
   private runEntity(ent: Entity): void {
-    // PGM: a stepping monster's origin before it moves, put back below if the move left it in a solid
-    const previousOrigin = ent.movetype === MoveType.Step ? { ...ent.origin } : null;
+    // PGM: a stepping monster's origin before it moves, put back below if the move left it in a solid (ROGUE / rerelease only; absent in 1998 v3.21 g_phys.c)
+    const previousOrigin = this.ruleset !== 'v321' && ent.movetype === MoveType.Step ? { ...ent.origin } : null;
 
     ent.prethink?.(ent, this);
 

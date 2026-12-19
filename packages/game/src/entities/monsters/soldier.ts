@@ -365,9 +365,22 @@ function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: b
   if (self.count <= 1) {
     monster_fire_blaster(self, start, aim, 5, 600, flashIndex, EntityEffects.Blaster, sys);
   } else if (self.count <= 3) {
-    monster_fire_shotgun(self, start, aim, 2, 1, 1500, 750, 9, flashIndex, sys);
-    // [Paril-KEX] indicates to soldier that he must cock
-    self.dmg = 1;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_soldier.c:510: DEFAULT_SHOTGUN_HSPREAD (1000), DEFAULT_SHOTGUN_VSPREAD (500), DEFAULT_SHOTGUN_COUNT (12)
+      monster_fire_shotgun(self, start, aim, 2, 1, 1000, 500, 12, flashIndex, sys);
+    } else {
+      monster_fire_shotgun(self, start, aim, 2, 1, 1500, 750, 9, flashIndex, sys);
+      // [Paril-KEX] indicates to soldier that he must cock
+      self.dmg = 1;
+    }
+  } else if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:514-522: pausetime = level.time + (3 + rand() % 8) * FRAMETIME
+    if (!(self.monsterinfo.aiflags & AIFlags.HoldFrame)) {
+      self.monsterinfo.pausetime = Math.round((sys.timeSeconds + (3 + sys.rng.irandom(8)) * 0.1) * 1000) / 1000;
+    }
+    monster_fire_bullet(self, start, aim, 2, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flashIndex, sys);
+    if (sys.timeSeconds >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+    else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
   } else {
     // PMM - changed to wait from pausetime to not interfere with dodge code
     if (!(self.monsterinfo.aiflags & AIFlags.HoldFrame)) self.monsterinfo.fire_wait = Math.round((sys.timeSeconds + randomTime(sys, 300, 1100)) * 1000) / 1000;
@@ -426,7 +439,25 @@ function soldier_fire1(self: Entity, sys: EntitySystem): void {
   soldier_fire(self, 0, false, sys);
 }
 
+function v321IsMeleeRange(self: Entity, enemy: Entity): boolean {
+  const dx = self.origin.x - enemy.origin.x;
+  const dy = self.origin.y - enemy.origin.y;
+  const dz = self.origin.z - enemy.origin.z;
+  return Math.hypot(dx, dy, dz) < 80;
+}
+
 function soldier_attack1_refire1(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:533: only refire on skill 3 (50%) or RANGE_MELEE (< 80u).
+    if (self.count > 1) return;
+    if (!self.enemy || self.enemy.health <= 0) return;
+    if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, self.enemy)) {
+      self.monsterinfo.nextframe = FRAME.attak102;
+    } else {
+      self.monsterinfo.nextframe = FRAME.attak110;
+    }
+    return;
+  }
   // [Paril-KEX]
   if (self.count <= 0) self.monsterinfo.nextframe = FRAME.attak110;
 
@@ -450,6 +481,14 @@ function soldier_attack1_refire2(self: Entity, sys: EntitySystem): void {
   if (!enemy) return;
   if (self.count < 2) return;
   if (enemy.health <= 0) return;
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:547
+    if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, enemy)) {
+      self.monsterinfo.nextframe = FRAME.attak102;
+    }
+    return;
+  }
 
   if (((self.radius_dmg || sys.rng.frandom() < 0.5) && visible(self, enemy, sys)) || range_to(self, enemy) <= RANGE_MELEE) {
     self.monsterinfo.nextframe = FRAME.attak102;
@@ -507,6 +546,17 @@ function soldier_fire2(self: Entity, sys: EntitySystem): void {
 }
 
 function soldier_attack2_refire1(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:583
+    if (self.count > 1) return;
+    if (!self.enemy || self.enemy.health <= 0) return;
+    if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, self.enemy)) {
+      self.monsterinfo.nextframe = FRAME.attak204;
+    } else {
+      self.monsterinfo.nextframe = FRAME.attak216;
+    }
+    return;
+  }
   if (self.count <= 0) self.monsterinfo.nextframe = FRAME.attak216;
 
   const enemy = self.enemy;
@@ -522,6 +572,14 @@ function soldier_attack2_refire2(self: Entity, sys: EntitySystem): void {
   if (!enemy) return;
   if (self.count < 2) return;
   if (enemy.health <= 0) return;
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:597
+    if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, enemy)) {
+      self.monsterinfo.nextframe = FRAME.attak204;
+    }
+    return;
+  }
 
   // RAFAEL
   if (
@@ -693,6 +751,15 @@ const soldier_move_attack6 = move(
 );
 
 function soldier_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_soldier.c:772: no ROGUE run-shoot (attack6), blindfire, or M_CheckClearShot.
+    if (self.count < 4) {
+      M_SetAnimation(self, sys.rng.frandom() < 0.5 ? soldier_move_attack1 : soldier_move_attack2, sys);
+    } else {
+      M_SetAnimation(self, soldier_move_attack4, sys);
+    }
+    return;
+  }
   const mi = self.monsterinfo;
   monster_done_dodge(self);
 
@@ -923,7 +990,7 @@ function soldier_die(self: Entity, inflictor: Entity | null, _attacker: Entity |
   else if (n === 3) sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NORM, 0);
   else sys.sound(self, CHAN_VOICE, sound.death_ss, 1, ATTN_NORM, 0);
 
-  if (Math.abs(self.origin.z + self.viewheight - point.z) <= 4 && self.velocity.z < 65) {
+  if (Math.abs(self.origin.z + self.viewheight - point.z) <= 4 && (sys.ruleset === 'v321' || self.velocity.z < 65)) {
     // head shot
     M_SetAnimation(self, soldier_move_death3, sys);
     return;
