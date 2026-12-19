@@ -428,6 +428,33 @@ export { CoordinateSystem } from './render/types/coordinates.js';
 
 export { ClientConnection, ConnectionState, type ConnectionEvents, type ClientConnectionOptions } from './network/clientConnection.js';
 export { ClientFrames, copyEntities, deltaEntity, deltaPlayerState, type ClientFrame } from './network/frames.js';
+export {
+  CinematicDirector,
+  DEFAULT_CINEMATIC_CONFIG,
+  LIVE_CINEMATIC_CONFIG,
+  anglesFromLookAt,
+  classifyModelKind,
+  createBspWorldQuery,
+  createLiveCinematicSource,
+  evaluateCandidate,
+  extractSalience,
+  generateCandidates,
+  projectToNdc,
+  type CameraCandidate,
+  type CandidateKind,
+  type CinematicConfig,
+  type CinematicDebugFrame,
+  type CinematicEntity,
+  type CinematicEntityKind,
+  type CinematicEvent,
+  type CinematicFrame,
+  type CinematicPathPoint,
+  type CinematicPose,
+  type CinematicSource,
+  type CinematicVec3,
+  type CinematicWorldQuery,
+  type SaliencePoint,
+} from './cinematic/index.js';
 
 export { mat4, vec3, vec2, quat } from 'gl-matrix';
 export { DebugMode } from './render/debugMode.js';
