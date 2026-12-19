@@ -193,5 +193,17 @@ describe('v3.21 RNG & AI parity', () => {
     randSpy.mockClear();
     createBlasterBolt(entities, p, { x: 350, y: 0, z: 46 }, { x: 1, y: 0, z: 0 }, 15, 1000, DamageMod.BLASTER);
     expect(randSpy).toHaveBeenCalledTimes(1);
+
+    // On skill >= 1 (no RNG gate), firing at a facing monster invokes its dodge callback with owner + finite eta.
+    entities.skill = 2;
+    const dodgeSpy = vi.fn();
+    s.angles = { x: 0, y: 0, z: 0 }; // facing +x toward player at x=350
+    s.monsterinfo.dodge = dodgeSpy;
+    createBlasterBolt(entities, p, { x: 330, y: 0, z: 32 }, { x: -1, y: 0, z: 0 }, 15, 1000, DamageMod.BLASTER);
+    expect(dodgeSpy).toHaveBeenCalledTimes(1);
+    expect(dodgeSpy.mock.calls[0]![0]).toBe(s);
+    expect(dodgeSpy.mock.calls[0]![1]).toBe(p);
+    expect(Number.isFinite(dodgeSpy.mock.calls[0]![2])).toBe(true);
+    expect(dodgeSpy.mock.calls[0]![2]).toBeGreaterThan(0);
   });
 });

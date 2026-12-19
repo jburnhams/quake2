@@ -52,7 +52,10 @@ export function extractMap(mapPath: string, pakPath = PAK_PATH): { file: string;
   const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
   const bytes = pak.readFile(mapPath);
   mkdirSync(BUILD_DIR, { recursive: true });
-  const file = join(BUILD_DIR, mapPath.replace(/[\\/]/g, '_'));
+  // Namespace by PAK source so parallel tests extracting maps/demo1.bsp from pak.pak (3.00)
+  // and .paks/demo/pak0.pak (3.14) never overwrite each other's BSP on disk.
+  const pakTag = pakPath === PAK_PATH ? '' : `${pakPath.replace(/[^a-zA-Z0-9]+/g, '_').slice(-24)}_`;
+  const file = join(BUILD_DIR, `${pakTag}${mapPath.replace(/[\\/]/g, '_')}`);
   // test files run in parallel and share this file: write it whole or not at all (a reader of a
   // half-written map failed CI with "wrong version number (0 should be 38)")
   const tmp = `${file}.${process.pid}.tmp`;

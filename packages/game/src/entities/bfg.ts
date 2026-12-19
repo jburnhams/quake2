@@ -8,6 +8,7 @@
  * The CTF team check (CheckTeamDamage) is not ported: there are no teams outside CTF.
  */
 import { fvectoangles } from '../fvec.js';
+import { check_dodge321 } from './projectiles.js';
 import {
   CONTENTS_DEADMONSTER,
   CONTENTS_MONSTER,
@@ -312,5 +313,6 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   bfg.teammaster = bfg;
   bfg.teamchain = null;
   sys.linkentity(bfg);
+  check_dodge321(sys, self, bfg.origin, dir, speed);
   return bfg;
 }

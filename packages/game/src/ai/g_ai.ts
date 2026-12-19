@@ -39,6 +39,7 @@ const HACKFLAG_ATTACK_PLAYER = 1;
 /** Classic Quake II v3.21 g_ai.c range() thresholds (rerelease constants.ts uses 20 / 440). */
 const V321_RANGE_MELEE = 80;
 const V321_RANGE_NEAR = 500;
+const V321_RANGE_MID = 1000;
 
 // The C keeps these as globals that ai_checkattack sets and ai_run reads.
 let enemy_vis = false;
@@ -766,9 +767,9 @@ function M_CheckAttack321(self: Entity, sys: EntitySystem): boolean {
   }
 
   const dist = len(sub(self.origin, enemy.origin));
-  const isMelee = dist < 80;
-  const isNear = !isMelee && dist < 500;
-  const isMid = !isMelee && !isNear && dist < 1000;
+  const isMelee = dist < V321_RANGE_MELEE;
+  const isNear = !isMelee && dist < V321_RANGE_NEAR;
+  const isMid = !isMelee && !isNear && dist < V321_RANGE_MID;
 
   if (isMelee) {
     if (sys.skill === 0 && (sys.rng.irandomUint32() & 3) !== 0) return false;

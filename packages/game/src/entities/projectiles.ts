@@ -18,7 +18,7 @@ import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/
 
 
 /** 3.21 g_weapon.c check_dodge: trace ahead for client-fired projectiles and alert a facing monster. */
-function check_dodge321(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, speed: number): void {
+export function check_dodge321(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, speed: number): void {
     if (sys.ruleset !== 'v321' || !owner.client) return;
     if (sys.skill === 0 && sys.rng.frandom() > 0.25) return;
     const end = { x: start.x + 8192 * dir.x, y: start.y + 8192 * dir.y, z: start.z + 8192 * dir.z };
@@ -466,7 +466,6 @@ export function createPhalanxBall(sys: EntitySystem, owner: Entity, start: Vec3,
     };
 
     sys.finalizeSpawn(ball);
-    check_dodge321(sys, owner, ball.origin, dir, speed);
 }
 
 // Heat-Seeking Missile Think
