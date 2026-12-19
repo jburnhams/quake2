@@ -475,11 +475,11 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       host.map.game.shutdown();
       expect(fi).toBe(cFrames.length);
       expect(fi).toBeGreaterThanOrEqual(447);
-      expect(maxPlayerDiff).toBeLessThan(0.001);
+      expect(maxPlayerDiff).toBe(0);
       expect(endTsHp).toBe(endCHp);
       expect(endTsHp).toBe(33);
       expect(monstersChecked).toBeGreaterThan(10_000);
-      expect(maxMonsterDiff).toBeLessThan(0.05);
+      expect(maxMonsterDiff).toBeLessThan(0.001); // host321.c dumps monster origins with %.4f JSON precision
     }, 45_000);
 
     it('matches v3.21 C monster and player positions bit-exact across the full 12.6s demo1 speedrun with all monsters active', () => {
