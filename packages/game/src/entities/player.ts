@@ -75,10 +75,10 @@ function LookAtKiller(self: Entity, inflictor: Entity | null, attacker: Entity |
 }
 const DEG_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 
-/** ThrowClientHead: the player (or a body in the queue) becomes its head. */
 /** 3.21 p_client.c player_die's static death-animation counter, scoped per game instance. */
 const deathAnimCounter321 = new WeakMap<EntitySystem, number>();
 
+/** ThrowClientHead: the player (or a body in the queue) becomes its head. */
 function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {
     let gibname: string;
     if (sys.ruleset === 'v321' ? (sys.rng.irandomUint32() & 1) !== 0 : sys.rng.irandom(2) === 0) {

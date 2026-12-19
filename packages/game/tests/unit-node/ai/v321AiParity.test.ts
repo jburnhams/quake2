@@ -244,14 +244,32 @@ describe('v3.21 RNG & AI parity', () => {
     const b = spawned[1]!;
     const p = player({ x: 300, y: 0, z: 24 });
 
-    // PlayerTrail_Pick321 returns a marker from the v3.21 circular buffer (not null).
+    // PlayerTrail_Pick321 advances past nodes with timestamp <= trail_time and returns the
+    // exact first newer marker (PickFirst) and subsequent marker (PickNext).
+    // Place player below the floor slab so PlayerTrail_Add321's !visible(player, last) triggers.
+    const t1 = entities.timeSeconds;
+    p.origin = { x: 260, y: 40, z: -500 };
     p.old_origin = { x: 260, y: 40, z: 24 };
     PlayerTrail_Add(p, entities);
+    run(0.2);
+    const t2 = entities.timeSeconds;
+    p.origin = { x: 280, y: 60, z: -500 };
+    p.old_origin = { x: 280, y: 60, z: 24 };
+    PlayerTrail_Add(p, entities);
+    p.origin = { x: 300, y: 0, z: 24 };
+
     s.enemy = p;
     s.monsterinfo.trail_time = 0;
-    const marker = PlayerTrail_Pick(s, false, entities);
-    expect(marker).not.toBeNull();
-    expect(marker!.classname).toBe('player_trail');
+    const first = PlayerTrail_Pick(s, false, entities);
+    expect(first).not.toBeNull();
+    expect(first!.origin).toEqual({ x: 260, y: 40, z: 24 });
+    expect(first!.timestamp).toBe(t1);
+
+    s.monsterinfo.trail_time = t1;
+    const next = PlayerTrail_Pick(s, true, entities);
+    expect(next).not.toBeNull();
+    expect(next!.origin).toEqual({ x: 280, y: 60, z: 24 });
+    expect(next!.timestamp).toBe(t2);
 
     // berserk_search consumes 0 RNG under v3.21 (m_berserk.c:44).
     const randSpy = vi.spyOn(entities.rng as Glibc321Random, 'rand');
