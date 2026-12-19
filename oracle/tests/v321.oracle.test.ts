@@ -11,7 +11,8 @@ import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LocalHost } from '@quake2ts/server';
 import { deserializeReplay } from '@quake2ts/shared';
-import { COracleSession } from './c-demo-optimizer';
+import { COracleSession, recedingHorizonOptimizeAgainstCOracle } from './c-demo-optimizer';
+import { demoPointsFromBuffer } from './demoroute';
 import { extractMap, FULL_PAK_PATH } from './oracle';
 
 const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
@@ -319,6 +320,33 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       } finally {
         session.close();
       }
+    }, 30_000);
+
+    it('optimizes 5 frames of demo1 cleanly via recedingHorizonOptimizeAgainstCOracle', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const dm2Bytes = new Uint8Array(Buffer.from(rep.dm2!.data, 'base64'));
+      const parsed = demoPointsFromBuffer(
+        dm2Bytes.buffer.slice(dm2Bytes.byteOffset, dm2Bytes.byteOffset + dm2Bytes.byteLength) as ArrayBuffer,
+      );
+      const res = await recedingHorizonOptimizeAgainstCOracle({
+        id: 'test-rh-demo1',
+        game: 'baseq2',
+        map: 'demo1',
+        protocol: parsed.protocol,
+        bspPath,
+        points: parsed.points,
+        maxFrames: 5,
+        clFps: 125,
+        skill: 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+        horizonFrames: 3,
+        itersPerFrame: 12,
+      });
+      expect(res.route.lines.length).toBeGreaterThanOrEqual(60);
+      expect(res.medianErr3d).toBeLessThan(15);
+      expect(res.endHealth).toBeGreaterThan(0);
     }, 30_000);
   },
 );

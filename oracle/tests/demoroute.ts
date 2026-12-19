@@ -50,6 +50,14 @@ export interface DemoPoint {
   firing?: boolean;
   /** Quake II `use <weapon>` command when the recorded player switched weapons on this frame. */
   weaponCmd?: string;
+  /** Recorded player health (`STAT_HEALTH`, stats[1]) on this 10 Hz snapshot. */
+  health?: number;
+  /** Recorded active-weapon ammo (`STAT_AMMO`, stats[3]) on this 10 Hz snapshot. */
+  ammo?: number;
+  /** Recorded player armor (`STAT_ARMOR`, stats[5]) on this 10 Hz snapshot. */
+  armor?: number;
+  /** True when the `.dm2` recorded an item pickup (`STAT_PICKUP_ICON`, stats[7] != 0) on this frame. */
+  pickup?: boolean;
 }
 
 const VIEWMODEL_TO_USE_CMD: readonly [RegExp, string][] = [
@@ -307,6 +315,10 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
       ducked,
       jumping,
       firing,
+      health: fr.player.stats[1],
+      ammo: fr.player.stats[3],
+      armor: fr.player.stats[5],
+      pickup: (fr.player.stats[7] ?? 0) !== 0,
       ...(weaponCmd ? { weaponCmd } : {}),
     };
   });
