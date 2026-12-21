@@ -179,4 +179,36 @@ describe('demo-to-route CLI helpers', () => {
     expect(b.velocity!.z).toBeCloseTo(100, 5);
     expect(b.angularVelocity!.y).toBeCloseTo(100, 5);
   });
+
+  it('parses and validates --c-oracle, --threads, --skill, --horizon-frames, and --iters', () => {
+    const opts = parseCliArgs([
+      'run.dm2',
+      '--c-oracle',
+      '--threads',
+      '8',
+      '--skill',
+      '2',
+      '--horizon-frames',
+      '6',
+      '--iters',
+      '120',
+    ]);
+    expect(opts.cOracle).toBe(true);
+    expect(opts.format).toBe('q2rep');
+    expect(opts.ruleset).toBe('v321');
+    expect(opts.clFps).toBe(125);
+    expect(opts.threads).toBe(8);
+    expect(opts.skill).toBe(2);
+    expect(opts.horizonFrames).toBe(6);
+    expect(opts.optIters).toBe(120);
+
+    expect(() => parseCliArgs(['run.dm2', '--threads', '0'])).toThrow(/Invalid --threads/);
+    expect(() => parseCliArgs(['run.dm2', '--threads', '1.5'])).toThrow(/Invalid --threads/);
+    expect(() => parseCliArgs(['run.dm2', '--c-oracle', '--format', 'txt'])).toThrow(/requires --format q2rep/);
+    expect(() => parseCliArgs(['run.dm2', '--c-oracle', '--ruleset', 'rerelease'])).toThrow(/cannot be combined/);
+    expect(() => parseCliArgs(['run.dm2', '--c-oracle', '--verify'])).toThrow(/cannot be combined/);
+    expect(() => parseCliArgs(['run.dm2', '--skill', '4'])).toThrow(/Invalid --skill/);
+    expect(() => parseCliArgs(['run.dm2', '--horizon-frames', '0'])).toThrow(/Invalid --horizon-frames/);
+    expect(() => parseCliArgs(['run.dm2', '--iters', '0'])).toThrow(/Invalid --iters/);
+  });
 });

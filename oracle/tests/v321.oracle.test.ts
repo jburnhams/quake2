@@ -662,6 +662,73 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(res.endHealth).toBeGreaterThan(0);
     }, 30_000);
 
+    it('matches parallel TRIALS leaf forks bit-exact against sequential TRIAL without mutating checkpoint', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const prefix = rep.frames.slice(0, 62).map((f) => {
+        const c = f.cmd;
+        const base = [c.msec, c.buttons, c.angles.x, c.angles.y, c.angles.z, c.forwardmove, c.sidemove, c.upmove].join(' ');
+        return f.commands?.length ? `${base} | ${f.commands.join(' | ')}` : base;
+      });
+      const candidates = Array.from({ length: 12 }, (_, idx) =>
+        Array.from({ length: 30 + (idx % 5) * 6 }, () => {
+          const fwd = ((idx % 3) - 1) * 400;
+          const side = (Math.floor(idx / 3) % 3 - 1) * 400;
+          const up = idx % 2 === 0 ? 400 : 0;
+          return `8 0 0 ${idx * 10} 0 ${fwd} ${side} ${up}`;
+        }),
+      );
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo1',
+        start: rep.metadata.start!,
+        skill: rep.metadata.skill ?? 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+      });
+      try {
+        await session.ready();
+        const before = await session.commit(prefix);
+        const sequential = [];
+        for (const cand of candidates) sequential.push(await session.trial(cand));
+        const parallel = await session.trials(candidates, 6);
+        expect(parallel).toEqual(sequential);
+        // Checkpoint state must be untouched after TRIALS.
+        const after = await session.commit([]);
+        expect(after).toEqual(before);
+      } finally {
+        session.close();
+      }
+    }, 30_000);
+
+    it('optimizes 5 frames of demo1 cleanly via parallel recedingHorizonOptimizeAgainstCOracle (workers=4)', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const dm2Bytes = new Uint8Array(Buffer.from(rep.dm2!.data, 'base64'));
+      const parsed = demoPointsFromBuffer(
+        dm2Bytes.buffer.slice(dm2Bytes.byteOffset, dm2Bytes.byteOffset + dm2Bytes.byteLength) as ArrayBuffer,
+      );
+      const res = await recedingHorizonOptimizeAgainstCOracle({
+        id: 'test-rh-demo1-par',
+        game: 'baseq2',
+        map: 'demo1',
+        protocol: parsed.protocol,
+        bspPath,
+        points: parsed.points,
+        maxFrames: 5,
+        clFps: 125,
+        skill: 0,
+        god: false,
+        initialState: rep.metadata.initialState,
+        horizonFrames: 3,
+        itersPerFrame: 12,
+        workers: 4,
+      });
+      expect(res.route.lines.length).toBeGreaterThanOrEqual(60);
+      expect(res.medianErr3d).toBeLessThan(15);
+      expect(res.endHealth).toBeGreaterThan(0);
+    }, 30_000);
+
     it('matches replay-state @ commands and 9th-column lightlevel bit-exact between q2game321 and LocalHost', async () => {
       const { file: bspPath, data } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
       const mapBytes = new Uint8Array(data);

@@ -35,6 +35,7 @@ import {
 } from '@quake2ts/shared';
 import { demoPointsFromBuffer, recordDemoUsercmds, type RecordedDemoRoute } from '../oracle/tests/demoroute';
 import { optimizeDemoUsercmds } from '../oracle/tests/demo-optimizer';
+import { recedingHorizonOptimizeAgainstCOracle } from '../oracle/tests/c-demo-optimizer';
 import { BUILD_DIR, RETAIL_GAMEDIR } from '../oracle/tests/oracle';
 
 export type OutputFormat = 'txt' | 'q2rep';
@@ -54,6 +55,10 @@ export interface CliOptions {
   ruleset?: 'rerelease' | 'v321';
   optimize: boolean;
   optIters?: number;
+  cOracle: boolean;
+  threads: number;
+  skill?: number;
+  horizonFrames?: number;
   verify: boolean;
   dryRun: boolean;
   help: boolean;
@@ -85,6 +90,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     format: 'txt',
     embedDm2: true,
     optimize: false,
+    cOracle: false,
+    threads: 1,
     verify: false,
     dryRun: false,
     help: false,
@@ -141,6 +148,27 @@ export function parseCliArgs(argv: string[]): CliOptions {
       opts.optimize = true;
     } else if (arg === '--opt-iters') {
       opts.optIters = Number(requireVal(arg, argv[++i]));
+    } else if (arg === '--iters') {
+      const n = Number(requireVal(arg, argv[++i]));
+      if (!Number.isInteger(n) || n < 1) throw new Error(`Invalid --iters value: ${n}`);
+      opts.optIters = n;
+    } else if (arg === '--c-oracle') {
+      opts.cOracle = true;
+    } else if (arg === '--threads') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`Invalid --threads value: ${raw}`);
+      opts.threads = n;
+    } else if (arg === '--skill') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 3) throw new Error(`Invalid --skill value: ${raw}`);
+      opts.skill = n;
+    } else if (arg === '--horizon-frames') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`Invalid --horizon-frames value: ${raw}`);
+      opts.horizonFrames = n;
     } else if (arg === '--verify') {
       opts.verify = true;
     } else if (arg === '--dry-run') {
@@ -154,6 +182,20 @@ export function parseCliArgs(argv: string[]): CliOptions {
 
   if (!explicitFormat && (opts.out.toLowerCase().endsWith('.q2rep') || opts.out.toLowerCase().endsWith('.q2rep.json'))) {
     opts.format = 'q2rep';
+  }
+  if (opts.cOracle) {
+    if (explicitFormat && opts.format !== 'q2rep') {
+      throw new Error('--c-oracle requires --format q2rep');
+    }
+    opts.format = 'q2rep';
+    if (opts.ruleset === 'rerelease') {
+      throw new Error('--c-oracle uses the v3.21 C oracle and cannot be combined with --ruleset rerelease');
+    }
+    opts.ruleset = 'v321';
+    if (opts.clFps === undefined) opts.clFps = 125;
+    if (opts.verify) {
+      throw new Error('--verify uses the rerelease C++ oracle and cannot be combined with --c-oracle');
+    }
   }
   if (opts.ruleset === 'v321' && opts.format !== 'q2rep') {
     throw new Error('--ruleset v321 requires --format q2rep (text .txt routes do not preserve ruleset metadata)');
@@ -420,6 +462,11 @@ Options:
   --no-god              Disable godmode in the generated route header
   -f, --format <fmt>    Output format: txt (default) or q2rep (.q2rep.json with embedded .dm2)
   --no-embed-dm2        When --format q2rep, omit the embedded raw .dm2 bytes
+  --c-oracle            Reconstruct 125 Hz v3.21 usercmds via q2game321 receding-horizon optimizer (implies -f q2rep --ruleset v321)
+  --threads <N>         Parallelism across demos and C-oracle leaf forks (default: 1)
+  --skill <N>           Skill level for --c-oracle (0..3, default: 0)
+  --horizon-frames <N>  Lookahead window in 100 ms frames for --c-oracle
+  --iters <N>           Optimization iterations per frame for --c-oracle
   --verify              Run C++ rerelease lockstep on each route (requires oracle/build/q2rgame)
   --dry-run             Convert and print stats without writing files
   -h, --help            Show this help
@@ -430,7 +477,7 @@ Examples:
   ORACLE_DEMO_FUZZ=1 ROUTES_DIR=/tmp/routes pnpm run test:oracle oracle/tests/retail-demos.oracle.test.ts -t "fuzz "`);
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.help || opts.inputs.length === 0) {
     printHelp();
@@ -450,11 +497,13 @@ function main(): void {
     process.exit(1);
   }
 
+  // Reserve unique output IDs upfront so parallel demo workers stay deterministic.
+  const demoJobs: Array<{ demo: DemoInput; parsed: ReturnType<typeof demoPointsFromBuffer>; demoBytes: Uint8Array; resolved: ResolvedMap; id: string }> = [];
   let converted = 0;
   let skipped = 0;
   const usedIds = new Set<string>();
   const verifyPaks: Record<string, string> = {};
-  const tempVerifyDir = opts.verify ? mkdtempSync(join(tmpdir(), 'q2-demo-routes-')) : null;
+  const tempVerifyDir = opts.verify || opts.cOracle ? mkdtempSync(join(tmpdir(), 'q2-demo-routes-')) : null;
   let verifyExit = 0;
 
   try {
@@ -505,59 +554,135 @@ function main(): void {
         id = `${baseId}-${suffix++}`;
       }
       usedIds.add(id);
+      demoJobs.push({ demo, parsed, demoBytes, resolved, id });
+    }
 
-      let route: RecordedDemoRoute;
-      try {
-        const recordOpts = {
-          id,
-          game: resolved.game,
-          map: parsed.map,
-          protocol: parsed.protocol,
-          mapBytes: resolved.mapBytes,
-          points: parsed.points,
-          maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
-          god: opts.god,
-          clFps: opts.clFps,
-          ruleset: opts.ruleset,
-          initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
-          demo: opts.format === 'q2rep' ? parsed.demo : undefined,
-        };
-        route = opts.optimize
-          ? optimizeDemoUsercmds({ ...recordOpts, iterations: opts.optIters })
-          : recordDemoUsercmds(recordOpts);
-      } catch (err) {
-        console.error(`SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`);
-        skipped++;
-        continue;
+    const demoConcurrency = opts.threads > 1 ? Math.min(demoJobs.length, opts.threads) : 1;
+    const cOracleWorkers = opts.cOracle ? Math.max(1, Math.floor(opts.threads / Math.max(1, demoConcurrency))) : 1;
+    const bspCache = new Map<string, string>();
+    const getBspPath = (mapName: string, mapBytes: Uint8Array): string => {
+      let p = bspCache.get(mapName);
+      if (!p) {
+        p = join(tempVerifyDir!, `${mapName}.bsp`);
+        writeFileSync(p, mapBytes);
+        bspCache.set(mapName, p);
       }
+      return p;
+    };
 
-      const txtContent = formatRouteFile(route, demo.source, opts.god);
-      const content =
-        opts.format === 'q2rep'
-          ? formatQ2RepFile(route, demo.source, opts.god, resolved.mapBytes, opts.embedDm2 ? demoBytes : undefined)
-          : txtContent;
-      const defaultExt = opts.format === 'q2rep' ? '.q2rep.json' : '.txt';
-      const outPath = singleFileOut ? opts.out : join(opts.out, `${id}${defaultExt}`);
-      const routeFileName = `${id}.txt`;
-      if (!opts.dryRun) {
-        mkdirSync(dirname(outPath), { recursive: true });
-        writeFileSync(outPath, content, 'utf8');
-      }
-      if (opts.verify && tempVerifyDir) {
-        writeFileSync(join(tempVerifyDir, routeFileName), txtContent, 'utf8');
-        if (resolved.pakPath) {
-          verifyPaks[routeFileName] = resolved.pakPath;
-        } else {
-          const synthPak = join(tempVerifyDir, `${id}.pak`);
-          writeSingleEntryPak(synthPak, `maps/${parsed.map}.bsp`, resolved.mapBytes);
-          verifyPaks[routeFileName] = synthPak;
+    const jobOutputs: Array<{ ok: true; log: string; verifyEntry?: [string, string] } | { ok: false; err: string }> = new Array(demoJobs.length);
+    let nextJob = 0;
+    const runWorker = async () => {
+      while (nextJob < demoJobs.length) {
+        const idx = nextJob++;
+        const { demo, parsed, demoBytes, resolved, id } = demoJobs[idx]!;
+        let route: RecordedDemoRoute;
+        try {
+          if (opts.cOracle) {
+            const bspPath = getBspPath(parsed.map, resolved.mapBytes);
+            const maxFrames =
+              opts.maxTicks > 0 ? Math.max(1, Math.ceil((opts.maxTicks * Math.round(1000 / (opts.clFps ?? 125))) / 100)) : undefined;
+            const res = await recedingHorizonOptimizeAgainstCOracle({
+              id,
+              game: resolved.game,
+              map: parsed.map,
+              protocol: parsed.protocol,
+              bspPath,
+              points: parsed.points,
+              maxFrames,
+              clFps: opts.clFps ?? 125,
+              skill: opts.skill ?? 0,
+              god: opts.god,
+              initialState: parsed.initialState,
+              horizonFrames: opts.horizonFrames,
+              itersPerFrame: opts.optIters,
+              workers: cOracleWorkers,
+            });
+            const s = res.route.start;
+            route = {
+              id: res.route.id,
+              game: res.route.game,
+              map: res.route.map,
+              protocol: res.route.protocol,
+              start: `${s.origin.x},${s.origin.y},${s.origin.z},${s.yaw}`,
+              lines: res.route.lines,
+              medianError: res.medianErr3d,
+              maxError: res.maxErr3d,
+              tickMs: res.route.tickMs,
+              ruleset: 'v321',
+              skill: res.route.skill,
+              ...(res.route.initialState ? { initialState: res.route.initialState } : {}),
+            };
+          } else {
+            const recordOpts = {
+              id,
+              game: resolved.game,
+              map: parsed.map,
+              protocol: parsed.protocol,
+              mapBytes: resolved.mapBytes,
+              points: parsed.points,
+              maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
+              god: opts.god,
+              clFps: opts.clFps,
+              ruleset: opts.ruleset,
+              initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
+              demo: opts.format === 'q2rep' ? parsed.demo : undefined,
+            };
+            route = opts.optimize
+              ? optimizeDemoUsercmds({ ...recordOpts, iterations: opts.optIters })
+              : recordDemoUsercmds(recordOpts);
+          }
+        } catch (err) {
+          jobOutputs[idx] = {
+            ok: false,
+            err: `SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`,
+          };
+          continue;
         }
-      }
 
-      console.log(
-        `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
-      );
-      converted++;
+        const txtContent = formatRouteFile(route, demo.source, opts.god);
+        const content =
+          opts.format === 'q2rep'
+            ? formatQ2RepFile(route, demo.source, opts.god, resolved.mapBytes, opts.embedDm2 ? demoBytes : undefined)
+            : txtContent;
+        const defaultExt = opts.format === 'q2rep' ? '.q2rep.json' : '.txt';
+        const outPath = singleFileOut ? opts.out : join(opts.out, `${id}${defaultExt}`);
+        const routeFileName = `${id}.txt`;
+        if (!opts.dryRun) {
+          mkdirSync(dirname(outPath), { recursive: true });
+          writeFileSync(outPath, content, 'utf8');
+        }
+        let verifyEntry: [string, string] | undefined;
+        if (opts.verify && tempVerifyDir) {
+          writeFileSync(join(tempVerifyDir, routeFileName), txtContent, 'utf8');
+          if (resolved.pakPath) {
+            verifyEntry = [routeFileName, resolved.pakPath];
+          } else {
+            const synthPak = join(tempVerifyDir, `${id}.pak`);
+            writeSingleEntryPak(synthPak, `maps/${parsed.map}.bsp`, resolved.mapBytes);
+            verifyEntry = [routeFileName, synthPak];
+          }
+        }
+
+        jobOutputs[idx] = {
+          ok: true,
+          log: `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
+          verifyEntry,
+        };
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.max(1, demoConcurrency) }, runWorker));
+    for (const out of jobOutputs) {
+      if (!out) continue;
+      if (out.ok) {
+        console.log(out.log);
+        if (out.verifyEntry) verifyPaks[out.verifyEntry[0]] = out.verifyEntry[1];
+        converted++;
+      } else {
+        console.error(out.err);
+        skipped++;
+      }
     }
 
     if (opts.verify && converted > 0) {
@@ -594,5 +719,8 @@ function main(): void {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }
