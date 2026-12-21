@@ -72,6 +72,11 @@ let pain2_move: MonsterMove;
 let pain3_move: MonsterMove;
 let death_move: MonsterMove;
 
+function supertank_search(self: Entity, sys: EntitySystem): void {
+  const snd = sys.rng.frandom() < 0.5 ? 'bosstank/btkunqv1.wav' : 'bosstank/btkunqv2.wav';
+  sys.sound(self, 2, snd, 1, 1, 0);
+}
+
 function supertank_stand(self: Entity): void {
   self.monsterinfo.current_move = stand_move;
 }
@@ -400,6 +405,10 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
   };
 
   if (context.entities.ruleset === 'v321') {
+    const sys = context.entities;
+    sys.soundIndex('bosstank/btkunqv1.wav');
+    sys.soundIndex('bosstank/btkunqv2.wav');
+    self.monsterinfo.search = (ent) => supertank_search(ent, sys);
     self.monsterinfo.walk = (ent) => {
       ent.monsterinfo.current_move = walk_move;
     };

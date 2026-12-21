@@ -343,13 +343,15 @@ export function T_Damage(
   if (sys) currentDamage *= ((targ as Entity).svflags ?? 0) & ServerFlags.Monster ? Math.trunc(sys.aiDamageScale ?? 1) : Math.trunc(sys.damageScale ?? 1);
 
   // bonus damage for surprising a monster: a player's non-radius hit on one with no enemy (or
-  // one already surprised this frame) does double
+  // in rerelease, one already surprised this frame) does double
   {
     const t = targ as Entity;
+    const isV321 = sys?.ruleset === 'v321';
+    const frameTime = Math.round(time * 1000) / 1000;
     if (!hasAnyDamageFlag(dflags, DamageFlags.RADIUS) && (t.svflags ?? 0) & ServerFlags.Monster && t.monsterinfo
-      && (attacker as Entity | null)?.client && (!t.enemy || t.monsterinfo.surprise_time === Math.round(time * 1000) / 1000) && targ.health > 0) {
+      && (attacker as Entity | null)?.client && (!t.enemy || (!isV321 && t.monsterinfo.surprise_time === frameTime)) && targ.health > 0) {
       currentDamage *= 2;
-      t.monsterinfo.surprise_time = Math.round(time * 1000) / 1000;
+      if (!isV321) t.monsterinfo.surprise_time = frameTime;
     }
   }
 

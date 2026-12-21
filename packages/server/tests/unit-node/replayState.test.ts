@@ -428,4 +428,47 @@ describe('applyReplayInitialState', () => {
       host.map?.game.shutdown();
     }
   });
+
+  it('infers STATE_BOTTOM (1) at end_origin and STATE_TOP (0) at start_origin for func_plat while preserving func_door mapping', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      let plat: Entity | undefined;
+      let door: Entity | undefined;
+      host.map.game.entities.forEachEntity((entity) => {
+        if (!door && entity.classname === 'func_door' && entity.model?.startsWith('*') && entity.moveinfo?.end_origin && entity.moveinfo.start_origin) {
+          door = entity;
+        } else if (!plat && entity.model?.startsWith('*') && entity.moveinfo?.end_origin && entity.moveinfo.start_origin && entity !== door) {
+          plat = entity;
+        }
+      });
+      expect(door, 'demo1 needs a func_door fixture').toBeDefined();
+      expect(plat, 'demo1 needs a second moving brush fixture').toBeDefined();
+
+      const p = plat!;
+      const pStart = { ...p.moveinfo!.start_origin! };
+      const pEnd = { ...p.moveinfo!.end_origin! };
+      p.classname = 'func_plat';
+      p.moveinfo!.state = 0;
+      applyReplayInitialState(host, { movedBrushes: [{ model: p.model!, origin: pEnd }] });
+      expect(p.moveinfo!.state).toBe(1);
+
+      p.moveinfo!.state = 1;
+      applyReplayInitialState(host, { movedBrushes: [{ model: p.model!, origin: pStart }] });
+      expect(p.moveinfo!.state).toBe(0);
+
+      const d = door!;
+      const dStart = { ...d.moveinfo!.start_origin! };
+      const dEnd = { ...d.moveinfo!.end_origin! };
+      d.moveinfo!.state = 1;
+      applyReplayInitialState(host, { movedBrushes: [{ model: d.model!, origin: dEnd }] });
+      expect(d.moveinfo!.state).toBe(0);
+
+      d.moveinfo!.state = 0;
+      applyReplayInitialState(host, { movedBrushes: [{ model: d.model!, origin: dStart }] });
+      expect(d.moveinfo!.state).toBe(1);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
 });

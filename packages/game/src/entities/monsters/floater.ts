@@ -201,7 +201,7 @@ function floater_run321(self: Entity, context: EntitySystem): void {
     floater_run(self);
     return;
   }
-  if ((self.monsterinfo.aiflags & AIFlags.StandGround) || !self.enemy || self.enemy.health <= 0) {
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) {
     self.monsterinfo.current_move = stand_move;
   } else {
     self.monsterinfo.current_move = run_move_v321;

@@ -283,6 +283,7 @@ export class LocalHost {
     }
     this.options.beforeSpawn?.(game);
 
+    game.entities.level.mapname = name;
     const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;
     const spawned = spawnEntitiesFromText(raw, {
       registry: { get: (classname: string) => game!.entities.getSpawnFunction(classname) } as never,

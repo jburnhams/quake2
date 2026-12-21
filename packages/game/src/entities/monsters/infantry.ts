@@ -314,6 +314,13 @@ const infantry_move_death2 = move(
   deadEnd,
 );
 
+const infantry_move_death3_v321 = move(
+  FRAME.death301,
+  FRAME.death309,
+  ofDists(ai_move, [0, 0, 0, -6, -11, -3, -11, 0, 0]),
+  deadEnd,
+);
+
 const infantry_move_death3 = move(
   FRAME.death301,
   FRAME.death309,
@@ -331,7 +338,8 @@ export function infantry_die(self: Entity, inflictor: Entity | null, _attacker: 
   // check for gib
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
-    const headGib = self.monsterinfo.current_move !== infantry_move_death3 ? 'models/objects/gibs/sm_meat/tris.md2' : 'models/monsters/infantry/gibs/head.md2';
+    const isDeath3 = self.monsterinfo.current_move === infantry_move_death3 || self.monsterinfo.current_move === infantry_move_death3_v321;
+    const headGib = !isDeath3 ? 'models/objects/gibs/sm_meat/tris.md2' : 'models/monsters/infantry/gibs/head.md2';
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(
       self,
@@ -365,12 +373,12 @@ export function infantry_die(self: Entity, inflictor: Entity | null, _attacker: 
     M_SetAnimation(self, infantry_move_death2, sys);
     sys.sound(self, CHAN_VOICE, sound.die1, 1, ATTN_NORM, 0);
   } else {
-    M_SetAnimation(self, infantry_move_death3, sys);
+    M_SetAnimation(self, sys.ruleset === 'v321' ? infantry_move_death3_v321 : infantry_move_death3, sys);
     sys.sound(self, CHAN_VOICE, sound.die2, 1, ATTN_NORM, 0);
   }
 
   // don't always pop a head gib, it gets old
-  if (n !== 2 && sys.rng.frandom() <= 0.25) {
+  if (sys.ruleset !== 'v321' && n !== 2 && sys.rng.frandom() <= 0.25) {
     const head = ThrowGib(self, 'models/monsters/infantry/gibs/head.md2', damage, GIB_NONE, self.scale, sys);
     if (head && inflictor) {
       head.angles = { ...self.angles };

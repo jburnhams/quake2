@@ -50,7 +50,7 @@ interface Pushed {
   angles: Vec3;
   rotated: boolean;
   yaw: number;
-  /** 3.21: the client's delta_angles yaw before the push, put back if the push is blocked. */
+  /** 3.21: g_phys.c never records check's deltayaw in pushed_t, so rollback restores 0. */
   deltaYaw?: number;
 }
 
@@ -125,7 +125,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
         angles: { ...check.angles },
         rotated,
         yaw: rotated ? pusher.angles.y : 0,
-        deltaYaw: sys.ruleset === 'v321' ? check.client?.delta_angles?.y : undefined,
+        deltaYaw: sys.ruleset === 'v321' ? (check.client ? 0 : undefined) : undefined,
       });
 
       const oldPosition = { ...check.origin };

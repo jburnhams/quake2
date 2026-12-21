@@ -345,8 +345,8 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
   sys.modelIndex('models/monsters/flyer/gibs/head.md2');
 
   self.mins = { x: -16, y: -16, z: -24 };
-  // PMM - shortened to 16 from 32
-  self.maxs = { x: 16, y: 16, z: 16 };
+  // PMM - shortened to 16 from 32 in rerelease
+  self.maxs = { x: 16, y: 16, z: sys.ruleset === 'v321' ? 32 : 16 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
 
@@ -386,6 +386,12 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
     mi.fly_buzzard = true;
     flyer_set_fly_parameters(self, false);
     self.touch = (s, other, _plane, _surf, _touching, trace) => flyer_touch(s, other, trace?.endpos ?? s.origin, sys);
+  }
+
+  // m_flyer.c:581-586 - fix a map bug in jail5.bsp
+  if (sys.ruleset === 'v321' && sys.level.mapname?.toLowerCase() === 'jail5' && self.origin.z === -104) {
+    self.targetname = self.target;
+    self.target = undefined;
   }
 
   flymonster_start(self, sys);

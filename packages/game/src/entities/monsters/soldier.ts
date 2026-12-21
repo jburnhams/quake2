@@ -734,6 +734,34 @@ function soldierh_hyperripper8(self: Entity, sys: EntitySystem): void {
   if (self.skin >= 6 && self.count < 4) soldier_fire(self, 7, true, sys);
 }
 
+function soldier_attack6_refire_v321(self: Entity, sys: EntitySystem): void {
+  if (!self.enemy || self.enemy.health <= 0) return;
+  if (flength(fsub(self.origin, self.enemy.origin)) < 500) return;
+  if (sys.skill === 3) self.monsterinfo.nextframe = FRAME.runs03;
+}
+
+const soldier_move_attack6_v321 = move(
+  FRAME.runs01,
+  FRAME.runs14,
+  [
+    fr(ai_charge, 10),
+    fr(ai_charge, 4),
+    fr(ai_charge, 12),
+    fr(ai_charge, 11, (s, sys) => soldier_fire(s, 7, false, sys)),
+    fr(ai_charge, 13),
+    fr(ai_charge, 18),
+    fr(ai_charge, 15),
+    fr(ai_charge, 14),
+    fr(ai_charge, 11),
+    fr(ai_charge, 8),
+    fr(ai_charge, 11),
+    fr(ai_charge, 12),
+    fr(ai_charge, 12),
+    fr(ai_charge, 17, soldier_attack6_refire_v321),
+  ],
+  runEnd,
+);
+
 const soldier_move_attack6 = move(
   FRAME.runs01,
   FRAME.runs14,
@@ -836,7 +864,7 @@ function soldier_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
     // Original m_soldier.c: only skill > 0 and range(self, enemy) >= RANGE_MID (500 units) enables
     // the independent 50% attack-6 roll. Visibility is not part of this choice.
     if (sys.skill > 0 && enemy && flength(fsub(enemy.origin, self.origin)) >= 500 && sys.rng.frandom() > 0.5) {
-      M_SetAnimation(self, soldier_move_attack6, sys);
+      M_SetAnimation(self, soldier_move_attack6_v321, sys);
     }
     return;
   }
@@ -1060,8 +1088,9 @@ function soldier_sidestep(self: Entity, sys: EntitySystem): boolean {
   if (m === soldier_move_trip || m === soldier_move_attack5 || m === soldier_move_pain4) return false;
 
   if (self.count <= 3) {
-    if (m !== soldier_move_attack6) {
-      M_SetAnimation(self, soldier_move_attack6, sys);
+    const attack6 = sys.ruleset === 'v321' ? soldier_move_attack6_v321 : soldier_move_attack6;
+    if (m !== attack6) {
+      M_SetAnimation(self, attack6, sys);
       soldierh_hyper_laser_sound_end(self, sys);
     }
   } else if (m !== soldier_move_start_run && m !== soldier_move_run) {
@@ -1074,7 +1103,8 @@ function soldier_sidestep(self: Entity, sys: EntitySystem): boolean {
 function soldier_duck(self: Entity, _eta: number, sys: EntitySystem): boolean {
   self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
 
-  if (self.monsterinfo.current_move === soldier_move_attack6) M_SetAnimation(self, soldier_move_trip, sys);
+  const m = self.monsterinfo.current_move;
+  if (m === soldier_move_attack6 || m === soldier_move_attack6_v321) M_SetAnimation(self, soldier_move_trip, sys);
   else if (self.dmg || sys.rng.irandom(2) === 0) M_SetAnimation(self, soldier_move_duck, sys);
   else M_SetAnimation(self, soldier_move_attack3, sys);
 

@@ -1,5 +1,5 @@
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, TempEntity, ServerCommand, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
+import { normalizeVec3, subtractVec3, Vec3, TempEntity, ServerCommand, addVec3, scaleVec3, lengthVec3, MASK_OPAQUE } from '@quake2ts/shared';
 import {
   ai_charge,
   ai_move,
@@ -24,6 +24,7 @@ import { T_Damage } from '../../combat/damage.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_footstep } from './support.js';
+import { FoundTarget, M_CheckAttack } from '../../ai/g_ai.js';
 import { rangeTo, RangeCategory, infront, visible, TraceResult } from '../../ai/perception.js';
 import { checkGroundSpawnPoint, findSpawnPoint } from '../../ai/spawn_utils.js';
 import { monster_fire_blaster } from './attack.js';
@@ -74,6 +75,7 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 let stand_move: MonsterMove;
 let walk_move: MonsterMove;
 let run_move: MonsterMove;
+let run_move_v321: MonsterMove;
 let attack_hyper_move: MonsterMove;
 let attack_cable_move: MonsterMove; // Healing animation
 let call_reinforcements_move: MonsterMove; // Commander reinforcement spawn
@@ -88,7 +90,12 @@ function medic_walk(self: Entity): void {
   self.monsterinfo.current_move = walk_move;
 }
 
-function medic_run(self: Entity): void {
+function medic_run(self: Entity, context?: EntitySystem): void {
+  if (context?.ruleset === 'v321') {
+    medic_run_v321(self, context);
+    return;
+  }
+
   if (self.classname === 'monster_medic') {
     // Check if we have a goalentity that is a dead monster
     if (self.enemy && self.enemy.deadflag === DeadFlag.Dead) {
@@ -109,12 +116,78 @@ function medic_run(self: Entity): void {
   }
 }
 
+function visible_v321(self: Entity, other: Entity, context: EntitySystem): boolean {
+  const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
+  const spot2: Vec3 = { x: other.origin.x, y: other.origin.y, z: other.origin.z + other.viewheight };
+  const tr = context.trace(spot1, null, null, spot2, self, MASK_OPAQUE);
+  return tr.fraction === 1.0;
+}
+
+// 3.21 m_medic.c:45-77 (picks highest max_health, NOT closest; does not exclude monster_medic)
+function medic_FindDeadMonster_v321(self: Entity, context: EntitySystem): Entity | null {
+  let best: Entity | null = null;
+
+  for (const ent of context.findByRadius(self.origin, 1024)) {
+    if (ent === self) continue;
+    if (!(ent.svflags & ServerFlags.Monster)) continue;
+    if (ent.monsterinfo.aiflags & AiFlags.GoodGuy) continue;
+    if (ent.owner) continue;
+    if (ent.health > 0) continue;
+    if (ent.nextthink) continue;
+    if (!visible_v321(self, ent, context)) continue;
+    if (!best) {
+      best = ent;
+      continue;
+    }
+    if (ent.max_health <= best.max_health) continue;
+    best = ent;
+  }
+
+  return best;
+}
+
+// 3.21 m_medic.c:261-283
+function medic_run_v321(self: Entity, context: EntitySystem): void {
+  if (!(self.monsterinfo.aiflags & AiFlags.Medic)) {
+    const ent = medic_FindDeadMonster_v321(self, context);
+    if (ent) {
+      self.oldenemy = self.enemy;
+      self.enemy = ent;
+      self.enemy.owner = self;
+      self.monsterinfo.aiflags |= AiFlags.Medic;
+      FoundTarget(self, context);
+      return;
+    }
+  }
+
+  if (self.monsterinfo.aiflags & AiFlags.StandGround) {
+    self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = run_move_v321;
+  }
+}
+
+// 3.21 m_medic.c:707-716
+function medic_checkattack_v321(self: Entity, context: EntitySystem): boolean {
+  if (self.monsterinfo.aiflags & AiFlags.Medic) {
+    medic_attack(self, context);
+    return true;
+  }
+
+  return M_CheckAttack(self, context);
+}
+
 function medic_slots_left(self: Entity): number {
     if (!self.monsterinfo.monster_slots) return 0;
     return self.monsterinfo.monster_slots - (self.monsterinfo.monster_used || 0);
 }
 
 function medic_attack(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321' && (self.monsterinfo.aiflags & AiFlags.Medic)) {
+    self.monsterinfo.current_move = attack_cable_move;
+    return;
+  }
+
   // If enemy is dead (and is a monster), heal it
   if (self.classname === 'monster_medic' && self.enemy && self.enemy.deadflag === DeadFlag.Dead) {
       self.monsterinfo.current_move = attack_cable_move;
@@ -659,6 +732,23 @@ run_move = {
   endfunc: medic_run,
 };
 
+// 3.21 m_medic.c:250-259, FRAME_run1..FRAME_run6 = 102..107
+const run_frames_v321: MonsterFrame[] = [
+  { ai: ai_run, dist: 18 },
+  { ai: ai_run, dist: 22.5 },
+  { ai: ai_run, dist: 25.4 },
+  { ai: ai_run, dist: 23.4 },
+  { ai: ai_run, dist: 24 },
+  { ai: ai_run, dist: 35.6 },
+];
+
+run_move_v321 = {
+  firstframe: 102,
+  lastframe: 107,
+  frames: run_frames_v321,
+  endfunc: null,
+};
+
 const attack_hyper_frames: MonsterFrame[] = Array.from({ length: 16 }, (_, i) => ({
     ai: monster_ai_charge,
     dist: 0,
@@ -800,8 +890,13 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
 
   self.monsterinfo.stand = medic_stand;
   self.monsterinfo.walk = medic_walk;
-  self.monsterinfo.run = medic_run;
+  self.monsterinfo.run = sys.ruleset === 'v321'
+    ? (ent, ctx) => medic_run_v321(ent, ctx ?? sys)
+    : medic_run;
   self.monsterinfo.attack = (ent) => medic_attack(ent, sys);
+  if (sys.ruleset === 'v321') {
+    self.monsterinfo.checkattack = medic_checkattack_v321;
+  }
   self.monsterinfo.idle = (ent) => {
     sys.sound?.(ent, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
   };

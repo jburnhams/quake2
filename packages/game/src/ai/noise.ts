@@ -59,7 +59,7 @@ export function PlayerNoise(who: Entity, where: { x: number; y: number; z: numbe
 
     if (context.deathmatch) return;
     if (who.flags & EntityFlags.NoTarget) return;
-    if (type === PNOISE_SELF && (client.landmark_free_fall || (client.landmark_noise_time ?? 0) >= now)) return;
+    if (context.ruleset !== 'v321' && type === PNOISE_SELF && (client.landmark_free_fall || (client.landmark_noise_time ?? 0) >= now)) return;
 
     // ROGUE
     if (who.flags & EntityFlags.Disguised) {
