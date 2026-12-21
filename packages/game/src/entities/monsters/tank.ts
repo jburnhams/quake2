@@ -598,7 +598,7 @@ export function SP_monster_tank(self: Entity, context: SpawnContext): void {
   self.model = 'models/monsters/tank/tris.md2';
   self.modelindex = sys.modelIndex(self.model);
   self.mins = { x: -32, y: -32, z: -16 };
-  self.maxs = { x: 32, y: 32, z: 64 };
+  self.maxs = { x: 32, y: 32, z: sys.ruleset === 'v321' ? 72 : 64 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
 

@@ -6,6 +6,7 @@ import {
   ai_run,
   ai_stand,
   ai_walk,
+  AIFlags,
   monster_think,
   RANGE_MELEE,
 } from '../../ai/index.js';
@@ -69,7 +70,16 @@ function gladiator_walk(self: Entity): void {
   self.monsterinfo.current_move = walk_move;
 }
 
-function gladiator_run(self: Entity): void {
+function gladiator_run(self: Entity, context?: EntitySystem): void {
+  if (context?.ruleset === 'v321') {
+    // 3.21 m_gladiator.c:120-126: only checks AI_STAND_GROUND so health === 0 player_noise still runs.
+    if (self.monsterinfo.aiflags & AIFlags.StandGround) {
+      self.monsterinfo.current_move = stand_move;
+    } else {
+      self.monsterinfo.current_move = run_move;
+    }
+    return;
+  }
   if (self.enemy && self.enemy.health > 0) {
     self.monsterinfo.current_move = run_move;
   } else {
@@ -403,7 +413,7 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
 
   self.monsterinfo.stand = gladiator_stand;
   self.monsterinfo.walk = gladiator_walk;
-  self.monsterinfo.run = gladiator_run;
+  self.monsterinfo.run = (ent, ctx) => gladiator_run(ent, ctx ?? sys);
   self.monsterinfo.attack = (ent) => gladiator_attack(ent, sys);
   self.monsterinfo.melee = gladiator_melee_start;
   self.monsterinfo.idle = (ent) => {

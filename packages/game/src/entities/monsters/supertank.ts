@@ -6,6 +6,7 @@ import {
   ai_run,
   ai_stand,
   ai_walk,
+  AIFlags,
   monster_think,
 } from '../../ai/index.js';
 import {
@@ -59,7 +60,9 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 
 // Forward declarations
 let stand_move: MonsterMove;
+let walk_move: MonsterMove;
 let run_move: MonsterMove;
+let run_move_v321: MonsterMove;
 let attack_rocket_move: MonsterMove;
 let attack_grenade_move: MonsterMove;
 let attack_chain_move: MonsterMove;
@@ -254,17 +257,46 @@ run_move = {
   endfunc: supertank_run,
 };
 
+// v3.21 Walk/Run tables matching m_supertank.c:139-197
+const walk_frames: MonsterFrame[] = Array.from({ length: 18 }, () => ({
+  ai: monster_ai_walk,
+  dist: 4,
+}));
+
+walk_move = {
+  firstframe: 60,
+  lastframe: 77,
+  frames: walk_frames,
+  endfunc: null,
+};
+
+const run_frames_v321: MonsterFrame[] = Array.from({ length: 18 }, () => ({
+  ai: (self, dist, context) => ai_run(self, dist, context),
+  dist: 12,
+}));
+
+run_move_v321 = {
+  firstframe: 60,
+  lastframe: 77,
+  frames: run_frames_v321,
+  endfunc: null,
+};
+
+const finishToRun = (self: Entity, context: EntitySystem): void => {
+  (self.monsterinfo.run ?? supertank_run)(self, context);
+};
+
 // Pain 3: 4 frames
 const pain3_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain3_move = { firstframe: 78, lastframe: 81, frames: pain3_frames, endfunc: supertank_run };
+pain3_move = { firstframe: 78, lastframe: 81, frames: pain3_frames, endfunc: finishToRun };
 
 // Pain 2: 4 frames
 const pain2_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain2_move = { firstframe: 82, lastframe: 85, frames: pain2_frames, endfunc: supertank_run };
+pain2_move = { firstframe: 82, lastframe: 85, frames: pain2_frames, endfunc: finishToRun };
 
 // Pain 1: 4 frames
 const pain1_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain1_move = { firstframe: 86, lastframe: 89, frames: pain1_frames, endfunc: supertank_run };
+pain1_move = { firstframe: 86, lastframe: 89, frames: pain1_frames, endfunc: finishToRun };
 
 // Death: 24 frames
 const death_frames: MonsterFrame[] = Array.from({ length: 24 }, () => ({ ai: monster_ai_move, dist: 0 }));
@@ -276,7 +308,7 @@ const attack_grenade_frames: MonsterFrame[] = Array.from({ length: 6 }, (_, i) =
     dist: 0,
     think: (i === 0 || i === 3) ? supertank_fire_grenade : null
 }));
-attack_grenade_move = { firstframe: 114, lastframe: 119, frames: attack_grenade_frames, endfunc: supertank_run };
+attack_grenade_move = { firstframe: 114, lastframe: 119, frames: attack_grenade_frames, endfunc: finishToRun };
 
 // Attack 2 (Rocket): 27 frames
 const attack_rocket_frames: MonsterFrame[] = Array.from({ length: 27 }, (_, i) => ({
@@ -284,7 +316,7 @@ const attack_rocket_frames: MonsterFrame[] = Array.from({ length: 27 }, (_, i) =
     dist: 0,
     think: (i === 7 || i === 10 || i === 13) ? supertank_fire_rocket : null // Indices 7, 10, 13 (frame 8, 11, 14)
 }));
-attack_rocket_move = { firstframe: 120, lastframe: 146, frames: attack_rocket_frames, endfunc: supertank_run };
+attack_rocket_move = { firstframe: 120, lastframe: 146, frames: attack_rocket_frames, endfunc: finishToRun };
 
 // Attack 1 (Chaingun): 6 frames (fire loop)
 const attack_chain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
@@ -296,7 +328,7 @@ attack_chain_move = { firstframe: 147, lastframe: 152, frames: attack_chain_fram
 
 // Attack 1 End: 14 frames
 const attack_chain_end_frames: MonsterFrame[] = Array.from({ length: 14 }, () => ({ ai: monster_ai_move, dist: 0 }));
-attack_chain_end_move = { firstframe: 153, lastframe: 166, frames: attack_chain_end_frames, endfunc: supertank_run };
+attack_chain_end_move = { firstframe: 153, lastframe: 166, frames: attack_chain_end_frames, endfunc: finishToRun };
 
 
 export function SP_monster_supertank(self: Entity, context: SpawnContext): void {
@@ -362,16 +394,26 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
   };
 
   self.monsterinfo.stand = supertank_stand;
-  self.monsterinfo.walk = supertank_walk;
-  self.monsterinfo.run = supertank_run;
   self.monsterinfo.attack = (ent) => supertank_attack(ent, context.entities);
   self.monsterinfo.sight = (self, other) => {
       context.entities.sound?.(self, 0, 'boss1/sight1.wav', 1, 1, 0);
   };
 
-  walkmonster_start(self, context.entities);
-
-  supertank_stand(self);
+  if (context.entities.ruleset === 'v321') {
+    self.monsterinfo.walk = (ent) => {
+      ent.monsterinfo.current_move = walk_move;
+    };
+    self.monsterinfo.run = (ent) => {
+      ent.monsterinfo.current_move = (ent.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move : run_move_v321;
+    };
+    supertank_stand(self);
+    walkmonster_start(self, context.entities);
+  } else {
+    self.monsterinfo.walk = supertank_walk;
+    self.monsterinfo.run = supertank_run;
+    walkmonster_start(self, context.entities);
+    supertank_stand(self);
+  }
 }
 
 export function registerSupertankSpawns(registry: SpawnRegistry): void {

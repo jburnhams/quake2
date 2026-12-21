@@ -54,6 +54,7 @@ function monster_ai_move(self: Entity, dist: number, context: any): void {
 // Forward declarations
 let stand_move: MonsterMove;
 let walk_move: MonsterMove;
+let start_run_move: MonsterMove;
 let run_start_move: MonsterMove;
 let run_loop_move: MonsterMove;
 let attack_move: MonsterMove;
@@ -139,6 +140,19 @@ walk_move = {
   firstframe: 41,
   lastframe: 64,
   frames: walk_frames,
+  endfunc: null
+};
+
+// v3.21 start_run matching m_flipper.c:141-155 (FRAME_flphor01=41..FRAME_flphor05=45)
+const start_run_frames: MonsterFrame[] = Array.from({ length: 5 }, (_, i) => ({
+  ai: monster_ai_run,
+  dist: 8,
+  think: i === 4 ? flipper_run : null,
+}));
+start_run_move = {
+  firstframe: 41,
+  lastframe: 45,
+  frames: start_run_frames,
   endfunc: null
 };
 
@@ -303,7 +317,9 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
 
   self.monsterinfo.stand = flipper_stand;
   self.monsterinfo.walk = flipper_walk;
-  self.monsterinfo.run = flipper_start_run;
+  self.monsterinfo.run = sys.ruleset === 'v321'
+    ? (ent) => { ent.monsterinfo.current_move = start_run_move; }
+    : flipper_start_run;
   self.monsterinfo.melee = flipper_melee;
   self.monsterinfo.sight = (s, o) => {
       sys.sound?.(s, 2, 'flipper/flpsght1.wav', 1, 1, 0);

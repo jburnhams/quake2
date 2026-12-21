@@ -32,6 +32,7 @@ import { getClipMask } from '../physics/pusher.js';
 import { AIFlags, AttackState, RANGE_NEAR } from './constants.js';
 import { range_to, visible } from './g_ai.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
+import { MASK_MONSTERSOLID_321 } from './m_move321.js';
 import { SV_flystep } from './movement.js';
 import { G_TouchProjectiles } from '../physics/toss.js';
 import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub } from '../fvec.js';
@@ -165,7 +166,7 @@ function M_CheckBottom321(ent: Entity, sys: EntitySystem): boolean {
   const zero = { x: 0, y: 0, z: 0 };
   const midX = f(f(mins.x + maxs.x) * 0.5);
   const midY = f(f(mins.y + maxs.y) * 0.5);
-  let trace = sys.trace({ x: midX, y: midY, z: mins.z }, zero, zero, { x: midX, y: midY, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID);
+  let trace = sys.trace({ x: midX, y: midY, z: mins.z }, zero, zero, { x: midX, y: midY, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID_321);
   if (trace.fraction === 1) return false;
   const mid = trace.endpos.z;
   // the corners must be within 16 of the midpoint
@@ -173,7 +174,7 @@ function M_CheckBottom321(ent: Entity, sys: EntitySystem): boolean {
     for (let y = 0; y <= 1; y++) {
       const cx = x ? maxs.x : mins.x;
       const cy = y ? maxs.y : mins.y;
-      trace = sys.trace({ x: cx, y: cy, z: mins.z }, zero, zero, { x: cx, y: cy, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID);
+      trace = sys.trace({ x: cx, y: cy, z: mins.z }, zero, zero, { x: cx, y: cy, z: f(mins.z - f(2 * STEPSIZE)) }, ent, MASK_MONSTERSOLID_321);
       if (trace.fraction === 1 || f(mid - trace.endpos.z) > STEPSIZE) return false;
     }
   return true;
@@ -201,7 +202,7 @@ function SV_movestep321(ent: Entity, move: Vec3, relink: boolean, sys: EntitySys
           else neworg.z = f(neworg.z + dz);
         }
       }
-      const trace = sys.trace(ent.origin, ent.mins, ent.maxs, neworg, ent, MASK_MONSTERSOLID);
+      const trace = sys.trace(ent.origin, ent.mins, ent.maxs, neworg, ent, MASK_MONSTERSOLID_321);
       if (ent.flags & EntityFlags.Fly) {
         if (!ent.waterlevel) {
           const test = { x: trace.endpos.x, y: trace.endpos.y, z: f(f(trace.endpos.z + ent.mins.z) + 1) };
@@ -231,11 +232,11 @@ function SV_movestep321(ent: Entity, move: Vec3, relink: boolean, sys: EntitySys
   const stepsize = ent.monsterinfo.aiflags & AIFlags.NoStep ? 1 : STEPSIZE;
   neworg.z = f(neworg.z + stepsize);
   const end = { x: neworg.x, y: neworg.y, z: f(neworg.z - f(stepsize * 2)) };
-  let trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID);
+  let trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID_321);
   if (trace.allsolid) return false;
   if (trace.startsolid) {
     neworg.z = f(neworg.z - stepsize);
-    trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID);
+    trace = sys.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID_321);
     if (trace.allsolid || trace.startsolid) return false;
   }
   // don't go in to water

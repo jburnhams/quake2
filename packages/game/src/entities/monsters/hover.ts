@@ -284,7 +284,9 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   self.max_health = self.health;
   self.gib_health = -100;
   self.mass = isDaedalus ? 225 : 150;
-  self.yaw_speed = isDaedalus ? 23 : 18;
+  if (sys.ruleset !== 'v321') {
+    self.yaw_speed = isDaedalus ? 23 : 18;
+  }
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
   self.viewheight = 18;

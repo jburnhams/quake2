@@ -107,7 +107,7 @@ const both =
 
 const infantry_move_stand = move(FRAME.stand50, FRAME.stand71, ofDists(ai_stand, new Array(22).fill(0)), null);
 
-function infantry_stand(self: Entity, sys: EntitySystem): void {
+export function infantry_stand(self: Entity, sys: EntitySystem): void {
   M_SetAnimation(self, infantry_move_stand, sys);
 }
 
@@ -327,7 +327,7 @@ const infantry_move_death3 = move(
   deadEnd,
 );
 
-function infantry_die(self: Entity, inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
+export function infantry_die(self: Entity, inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   // check for gib
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);

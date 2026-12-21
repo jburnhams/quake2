@@ -130,7 +130,7 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         dest: { x: number; y: number; z: number } | undefined,
         motion: { x: number; y: number; z: number },
       ): boolean => !dest || (dest.x - current.x) * motion.x + (dest.y - current.y) * motion.y + (dest.z - current.z) * motion.z >= 0;
-      const isLinearDoor = ent.classname === 'func_door' || ent.classname === 'func_water' || ent.classname === 'func_door_secret';
+      const isLinearDoor = ent.classname === 'func_door' || ent.classname === 'func_water';
       const linearMotion = hasMotion(targetOriginAndMotion.velocity) ? targetOriginAndMotion.velocity : undefined;
       const angularMotion = hasMotion(targetOriginAndMotion.angularVelocity) ? targetOriginAndMotion.angularVelocity : undefined;
       if (linearMotion && isLinearDoor && ent.moveinfo?.end_origin && ent.moveinfo.start_origin) {

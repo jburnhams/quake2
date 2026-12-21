@@ -864,9 +864,14 @@ export function createGame(
            // A co-op player who died put the weapon away (Think_Weapon): take back the one held
            // before, or the blaster, as the rerelease's coop respawn restores pers.weapon.
            const inv = ent.client.inventory;
-           if (!inv.currentWeapon) {
+           if (!inv.currentWeapon || !inv.ownedWeapons.has(inv.currentWeapon)) {
              const last = (ent.client.pers as { lastweapon?: WeaponId } | undefined)?.lastweapon;
-             inv.currentWeapon = last !== undefined && inv.ownedWeapons.has(last) ? last : WeaponId.Blaster;
+             if (last !== undefined && inv.ownedWeapons.has(last)) {
+               inv.currentWeapon = last;
+             } else {
+               inv.currentWeapon = WeaponId.Blaster;
+               inv.ownedWeapons.add(WeaponId.Blaster);
+             }
            }
        }
 

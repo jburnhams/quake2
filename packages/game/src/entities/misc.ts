@@ -11,6 +11,7 @@ import { T_Damage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { M_CatagorizePosition, M_WorldEffects, M_droptofloor } from '../ai/monsterStart.js';
 import { M_walkmove, vectoyaw } from '../ai/m_move.js';
+import { MASK_MONSTERSOLID_321 } from '../ai/m_move321.js';
 import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, registerMiscBigViper } from './misc/flyers.js';
 import { registerMiscViperMissile } from './misc/viperMissile.js';
 import { registerMiscSatelliteDish, registerMiscBlackhole, registerMiscEasterTank, registerMiscEasterChick, registerMiscEasterChick2 } from './misc/decorative.js';
@@ -56,6 +57,8 @@ function func_object_touch(self: Entity, other: Entity | null, plane?: Collision
 }
 
 export const SP_func_object: SpawnFunction = (entity, context) => {
+    const isV321 = context.entities.ruleset === 'v321';
+
     // Adjust bounds
     entity.mins = {
         x: entity.mins.x + 1,
@@ -70,9 +73,34 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
 
     if (!entity.dmg) entity.dmg = 100;
 
+    const func_object_touch_321 = (self: Entity, other: Entity | null, plane?: CollisionPlane | null) => {
+        if (!other || other === self) return;
+        // g_misc.c: only squash thing we fall on top of
+        if (!plane || !plane.normal || plane.normal.z < 1.0) return;
+        if (!other.takedamage) return;
+        const sys = context.entities;
+        const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
+        T_Damage(
+            other as any,
+            self as any,
+            self as any,
+            ZERO_VEC3,
+            self.origin,
+            ZERO_VEC3,
+            self.dmg,
+            1,
+            0,
+            DamageMod.CRUSH,
+            sys.timeSeconds,
+            multicast,
+            undefined,
+            sys,
+        );
+    };
+
     const func_object_release = (self: Entity, ctx: EntitySystem) => {
         self.movetype = MoveType.Toss;
-        self.touch = func_object_touch;
+        self.touch = isV321 ? func_object_touch_321 : func_object_touch;
     };
 
     // Need to bind context for think
@@ -82,8 +110,8 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
         entity.solid = Solid.Bsp;
         entity.movetype = MoveType.Push;
         entity.think = thinkWrapper;
-        // 20_hz = 0.05s. Rounding to 0.1s tick? Let's use 0.1s.
-        context.entities.scheduleThink(entity, context.entities.timeSeconds + 0.1);
+        // 3.21 g_misc.c: level.time + 2 * FRAMETIME (0.2s); keep 0.1s for rerelease.
+        context.entities.scheduleThink(entity, context.entities.timeSeconds + (isV321 ? 0.2 : 0.1));
     } else {
         entity.solid = Solid.Not;
         entity.movetype = MoveType.Push;
@@ -91,8 +119,13 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
             self.solid = Solid.Bsp;
             self.svflags &= ~ServerFlags.NoClient;
             self.use = undefined;
-            func_object_release(self, context.entities);
-            context.entities.killBox(self);
+            if (isV321) {
+                context.entities.killBox(self);
+                func_object_release(self, context.entities);
+            } else {
+                func_object_release(self, context.entities);
+                context.entities.killBox(self);
+            }
         };
         entity.svflags |= ServerFlags.NoClient;
     }
@@ -104,7 +137,7 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
         entity.effects |= EntityEffects.AnimAllFast;
     }
 
-    entity.clipmask = MASK_MONSTERSOLID;
+    entity.clipmask = isV321 ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
     entity.flags |= (1 << 29); // FL_NO_STANDING
 
     // linkentity done by system
