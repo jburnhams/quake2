@@ -242,12 +242,12 @@ export function verifyQ2RepAgainstDm2(
     errXy.push(dXy);
     err3d.push(d3d);
     errZ.push(absDz);
-    yawErrs.push(angleDiffDeg(liveP.client?.v_angle.y ?? liveP.angles.y, dm2P.viewangles.y));
-    pitchErrs.push(angleDiffDeg(liveP.client?.v_angle.x ?? liveP.angles.x, dm2P.viewangles.x));
+    const liveViewAngles = liveP.client?.ps?.viewangles ?? liveP.client?.v_angle ?? liveP.angles;
+    yawErrs.push(angleDiffDeg(liveViewAngles.y, dm2P.viewangles.y));
+    pitchErrs.push(angleDiffDeg(liveViewAngles.x, dm2P.viewangles.x));
 
-    const dm2Ducked = (dm2P.pm_flags & PMF_DUCKED) !== 0 || dm2P.viewoffset.z < 10;
-    // The network snapshot carries the movement-state flags themselves; camera height
-    // also varies with bobbing and water effects and is not a duck-state indicator.
+    // Compare PMF_DUCKED on both sides; viewheight/viewoffset also drop on gibbed players.
+    const dm2Ducked = (dm2P.pm_flags & PMF_DUCKED) !== 0;
     const liveDucked = ((liveP.client?.pm_flags ?? 0) & PMF_DUCKED) !== 0;
     duckSamples++;
     if (dm2Ducked === liveDucked) duckMatches++;

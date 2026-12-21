@@ -184,20 +184,27 @@ export class COracleSession {
 
   async ready(): Promise<COracleState> {
     const line = await this.nextLine();
+    if (this.initCmds.length === 0) return parseStateLine(line);
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    this.proc.stdin.write('STATE\n');
+    return parseStateLine(await this.nextLine());
   }
 
   async reset(): Promise<COracleState> {
     this.proc.stdin.write('RESET\n');
     const line = await this.nextLine();
+    if (this.initCmds.length === 0) return parseStateLine(line);
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    this.proc.stdin.write('STATE\n');
+    return parseStateLine(await this.nextLine());
   }
 
   async cmd(text: string): Promise<void> {
     this.proc.stdin.write(`CMD ${text}\n`);
-    await this.nextLine();
+    const reply = await this.nextLine();
+    if (reply !== 'OK') {
+      throw new Error(`q2game321 rejected command "${text}": ${reply}`);
+    }
   }
 
   async step(routeLine: string): Promise<COracleState> {
@@ -235,6 +242,9 @@ export class COracleSession {
     const frames: COracleState[] = [];
     for (;;) {
       const line = await this.nextLine();
+      if (line.startsWith('ERR')) {
+        throw new Error(`q2game321 TRIAL failed: ${line}`);
+      }
       if (line.startsWith('F ')) {
         frames.push(parseStateLine(line));
       } else {

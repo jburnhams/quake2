@@ -714,7 +714,9 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
 
       const session = new COracleSession({ bspPath, map: 'demo1', start: st, skill: 0, god: false, initialState });
       try {
-        await session.ready();
+        const readyState = await session.ready();
+        expect(readyState.deltaYaw).toBeCloseTo(15, 2);
+        await expect(session.cmd('@brush *999 0 0 0')).rejects.toThrow(/rejected command/);
         const cState = await session.batch(lines);
         for (const c of cmds) host.stepClientCmd(c);
         const p = host.player!;
