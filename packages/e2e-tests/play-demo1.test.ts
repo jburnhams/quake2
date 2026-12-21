@@ -109,11 +109,12 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
       const ctx = (window as unknown as { q2play: { audioState(): string } }).q2play.audioState();
       return ctx === 'running';
     }, null, { timeout: 10_000 });
+    // where the browser did grant the click's lock, let it go before seeding the mouse position:
+    // synthetic mouse moves under a real lock arrive with no movementX/Y, and moving before
+    // exitPointerLock leaves Chromium's baseline offset skewed.
+    await page.evaluate(() => document.exitPointerLock());
     await page.mouse.move(512, 320);
     await page.evaluate(() => {
-      // where the browser did grant the click's lock, let it go: synthetic mouse moves under a real
-      // lock arrive with no movementX/Y, so the test drives the page's own (faked) capture instead
-      document.exitPointerLock();
       const canvas = document.querySelector('canvas');
       Object.defineProperty(document, 'pointerLockElement', { get: () => canvas, configurable: true });
       document.dispatchEvent(new Event('pointerlockchange'));
@@ -167,15 +168,22 @@ describe.skipIf(!havePak)('/play on demo1 in the browser', () => {
     await page.evaluate(() => (window as unknown as { q2play: { restart(): void } }).q2play.restart());
     await page.waitForTimeout(600);
     await take();
+    let jump: { peak: number; sounds: string[] };
     await page.keyboard.down('Space');
-    await page.waitForTimeout(100);
-    await page.keyboard.up('Space');
-    const jump = await hear('*jump1.wav');
+    try {
+      jump = await hear('*jump1.wav');
+    } finally {
+      await page.keyboard.up('Space');
+    }
     expect(jump.peak).toBeGreaterThan(0.05);
+
+    let shot: { peak: number; sounds: string[] };
     await page.mouse.down();
-    await page.waitForTimeout(100);
-    await page.mouse.up();
-    const shot = await hear('weapons/blastf1a.wav');
+    try {
+      shot = await hear('weapons/blastf1a.wav');
+    } finally {
+      await page.mouse.up();
+    }
     expect(shot.peak).toBeGreaterThan(0.05);
     expect(errors).toEqual([]);
   });
