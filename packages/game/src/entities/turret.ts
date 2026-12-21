@@ -29,16 +29,12 @@ const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
 
 type MutableVec3 = { x: number; y: number; z: number };
 
-const moveAnglesMap = new WeakMap<Entity, MutableVec3>();
-
-/** Returns the entity's mutable `move_angles` vector without adding fields to `Entity`. */
+/** Returns the entity's mutable `move_angles` vector (stored on `Entity` so snapshots persist it). */
 export function getMoveAngles(ent: Entity): MutableVec3 {
-  let angles = moveAnglesMap.get(ent);
-  if (!angles) {
-    angles = { x: 0, y: 0, z: 0 };
-    moveAnglesMap.set(ent, angles);
+  if (!ent.move_angles) {
+    ent.move_angles = { x: 0, y: 0, z: 0 };
   }
-  return angles;
+  return ent.move_angles;
 }
 
 function frameTime(sys: EntitySystem): number {
@@ -58,14 +54,20 @@ function parseSpawnFloat(kv: Record<string, string> | undefined, key: string): n
   const raw = kv[key] ?? kv[key.toLowerCase()];
   if (raw === undefined) return 0;
   const parsed = Number.parseFloat(raw);
-  return Number.isNaN(parsed) ? 0 : Math.fround(parsed);
+  return Number.isFinite(parsed) ? Math.fround(parsed) : 0;
+}
+
+function normalizeAngle(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (value === 360) return 360;
+  const mod = value % 360;
+  if (mod < 0) return mod + 360;
+  return mod === 0 ? 0 : mod;
 }
 
 export function AnglesNormalize(vec: MutableVec3): void {
-  while (vec.x > 360) vec.x -= 360;
-  while (vec.x < 0) vec.x += 360;
-  while (vec.y > 360) vec.y -= 360;
-  while (vec.y < 0) vec.y += 360;
+  vec.x = normalizeAngle(vec.x);
+  vec.y = normalizeAngle(vec.y);
 }
 
 export function SnapToEights(x: number): number {
@@ -214,7 +216,10 @@ export function turret_breach_finish_init(self: Entity, sys: EntitySystem): void
     self.target_ent = G_PickTarget(self.target, sys);
     if (self.target_ent) {
       self.move_origin = fsub(self.target_ent.origin, self.origin);
-      sys.free(self.target_ent);
+      // g_turret.c:71 — only consume disposable info_notnull muzzle markers.
+      if (self.target_ent.classname === 'info_notnull') {
+        sys.free(self.target_ent);
+      }
     }
   }
 
@@ -245,7 +250,7 @@ export function SP_turret_breach(self: Entity, context: SpawnContext): void {
   self.pos2 = { x: -1 * maxpitch, y: maxyaw, z: 0 };
 
   self.ideal_yaw = self.angles.y;
-  moveAnglesMap.set(self, { x: 0, y: self.ideal_yaw, z: 0 });
+  self.move_angles = { x: 0, y: self.ideal_yaw, z: 0 };
 
   self.blocked = (s, other) => turret_blocked(s, other, sys);
 
@@ -274,25 +279,28 @@ export function turret_driver_die(
 ): void {
   const targetEnt = self.target_ent;
   if (targetEnt) {
-    // level the gun
-    getMoveAngles(targetEnt).x = 0;
-
-    // remove the driver from the end of the team chain
     const master = targetEnt.teammaster;
-    if (master) {
-      let ent: Entity | null = master;
-      while (ent && ent.teamchain !== self) {
-        ent = ent.teamchain;
-      }
-      if (ent) ent.teamchain = null;
-      master.owner = null;
-    } else if (targetEnt.teamchain === self) {
-      targetEnt.teamchain = null;
+    // Only reset aim and owner when this driver still owns the breach.
+    if (targetEnt.owner === self) {
+      getMoveAngles(targetEnt).x = 0;
+      targetEnt.owner = null;
     }
 
-    targetEnt.owner = null;
+    // Remove only this driver from the team chain without truncating later drivers.
+    const chainRoot = master ?? targetEnt;
+    if (master && master.owner === self) {
+      master.owner = null;
+    }
+    let ent: Entity | null = chainRoot;
+    while (ent && ent.teamchain !== self) {
+      ent = ent.teamchain;
+    }
+    if (ent) {
+      ent.teamchain = self.teamchain;
+    }
   }
 
+  self.teamchain = null;
   self.teammaster = null;
   self.flags &= ~EntityFlags.TeamSlave;
 
@@ -355,6 +363,10 @@ export function turret_driver_link(self: Entity, sys: EntitySystem): void {
   if (!targetEnt) return;
 
   const master = targetEnt.teammaster ?? targetEnt;
+  // Do not let a second live driver clobber an already-assigned breach owner.
+  if (targetEnt.owner && targetEnt.owner !== self && targetEnt.owner.inUse && targetEnt.owner.health > 0) {
+    return;
+  }
   targetEnt.owner = self;
   master.owner = self;
   self.angles = { ...targetEnt.angles };

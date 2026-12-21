@@ -208,7 +208,7 @@ describe('v3.21 misc monster and player parity', () => {
       expect(res?.take).toBe(10);
     });
 
-    it('preserves keys while clearing armor in v321 coop', () => {
+    it('preserves keys and currentWeapon while clearing armor and ownedWeapons in v321 coop', () => {
       const { game } = createTestGame({ coop: true });
       const sys = game.entities;
       setRuleset(sys, 'v321');
@@ -220,11 +220,15 @@ describe('v3.21 misc monster and player parity', () => {
       }));
       player.client!.inventory.armor = { armorType: ArmorType.BODY, armorCount: 100 };
       player.client!.inventory.keys.add(KeyId.Blue);
+      player.client!.inventory.currentWeapon = 4; // WeaponId.Grenades / non-blaster held weapon
+      player.client!.inventory.ownedWeapons.add(4);
 
       player_die(player, null, null, 10, { x: 0, y: 0, z: 0 }, DamageMod.LAVA, sys);
 
       expect(player.client!.inventory.armor).toBeNull();
       expect(player.client!.inventory.keys.has(KeyId.Blue)).toBe(true);
+      expect(player.client!.inventory.ownedWeapons.size).toBe(0);
+      expect(player.client!.inventory.currentWeapon).toBe(4);
     });
 
     it('does not clear armor in rerelease', () => {

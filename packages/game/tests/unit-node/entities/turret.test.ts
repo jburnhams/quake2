@@ -46,6 +46,10 @@ describe('turret helpers', () => {
     const neg = { x: -370, y: 730, z: -12 };
     AnglesNormalize(neg);
     expect(neg).toEqual({ x: 350, y: 10, z: -12 });
+
+    const invalid = { x: Number.POSITIVE_INFINITY, y: Number.NaN, z: 0 };
+    AnglesNormalize(invalid);
+    expect(invalid).toEqual({ x: 0, y: 0, z: 0 });
   });
 
   it('SnapToEights snaps positive and negative values using truncation toward zero', () => {
@@ -173,6 +177,7 @@ describe('turret brush entities', () => {
     base.teamchain = breach;
 
     const muzzle = sys.spawn();
+    muzzle.classname = 'info_notnull';
     muzzle.targetname = 'muzzle_tip';
     muzzle.origin = { x: 132, y: 200, z: 58 };
     sys.registerTarget?.(muzzle);
@@ -402,5 +407,72 @@ describe('turret brush entities', () => {
       undefined,
       sys,
     );
+  });
+
+  it('preserves non-info_notnull targets during turret_breach_finish_init', () => {
+    const sys = context.entities;
+    const breach = sys.spawn();
+    breach.classname = 'turret_breach';
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.speed = 50;
+    breach.dmg = 10;
+    breach.target = 'shared_target';
+
+    const other = sys.spawn();
+    other.classname = 'func_wall';
+    other.targetname = 'shared_target';
+    other.origin = { x: 16, y: 0, z: 0 };
+    sys.registerTarget?.(other);
+
+    SP_turret_breach(breach, { ...context, keyValues: {} });
+    vi.mocked(sys.free).mockClear();
+
+    turret_breach_finish_init(breach, sys);
+
+    expect(breach.move_origin).toEqual({ x: 16, y: 0, z: 0 });
+    expect(sys.free).not.toHaveBeenCalledWith(other);
+  });
+
+  it('does not let a second driver overwrite owner or truncate siblings on death', () => {
+    const sys = context.entities;
+    const base = sys.spawn();
+    base.classname = 'turret_base';
+    base.teammaster = base;
+
+    const breach = sys.spawn();
+    breach.classname = 'turret_breach';
+    breach.targetname = 't_shared';
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.teammaster = base;
+    base.teamchain = breach;
+    sys.registerTarget?.(breach);
+
+    const driver1 = sys.spawn();
+    driver1.classname = 'turret_driver';
+    driver1.target = 't_shared';
+    driver1.inUse = true;
+    driver1.health = 100;
+
+    const driver2 = sys.spawn();
+    driver2.classname = 'turret_driver';
+    driver2.target = 't_shared';
+    driver2.inUse = true;
+    driver2.health = 100;
+
+    turret_driver_link(driver1, sys);
+    expect(breach.owner).toBe(driver1);
+
+    turret_driver_link(driver2, sys);
+    expect(breach.owner).toBe(driver1);
+    expect(driver1.teamchain).toBeNull();
+
+    // If driver1 dies while another entity follows it in the chain, only driver1 is removed.
+    const trailing = sys.spawn();
+    driver1.teamchain = trailing;
+    turret_driver_die(driver1, null, null, 100, { x: 0, y: 0, z: 0 }, DamageMod.UNKNOWN, sys);
+    expect(breach.owner).toBeNull();
+    expect(breach.teamchain).toBe(trailing);
   });
 });

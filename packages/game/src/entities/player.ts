@@ -157,6 +157,8 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
         if (sys.ruleset === 'v321') {
             // 3.21 p_client.c:533-540: clear inventory on death (preserving keys in coop)
             // so same-frame damage after death does not get absorbed by armor.
+            // Preserve currentWeapon until death weapon cleanup completes (e.g. grenade frame 12).
+            const heldWeapon = client.inventory.currentWeapon;
             if (sys.coop) {
                 const keys = new Set(client.inventory.keys);
                 resetInventory(client.inventory);
@@ -166,6 +168,7 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
             } else {
                 resetInventory(client.inventory);
             }
+            client.inventory.currentWeapon = heldWeapon;
         }
     }
     sys.scriptHooks?.onPlayerDeath?.(self, inflictor, attacker, damage);

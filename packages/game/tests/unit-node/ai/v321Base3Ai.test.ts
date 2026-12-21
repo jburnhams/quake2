@@ -96,4 +96,41 @@ describe('v3.21 base3 AI parity', () => {
     expect(FindTarget(m, entities)).toBe(true);
     expect(m.enemy).toBe(p);
   });
+
+  it('FindTarget rotates the unfiltered candidate across co-op players between frames in v321', () => {
+    const { entities, spawned, run, player } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
+    run(0.1);
+    const m = spawned[0]!;
+    const p1 = player({ x: -200, y: 0, z: 24 });
+    p1.light_level = 0;
+
+    const p2 = entities.spawn();
+    p2.classname = 'player';
+    p2.client = { ...p1.client! };
+    p2.svflags = p1.svflags;
+    p2.solid = p1.solid;
+    p2.mins = { ...p1.mins };
+    p2.maxs = { ...p1.maxs };
+    p2.viewheight = p1.viewheight;
+    p2.origin = { x: 200, y: 0, z: 24 };
+    p2.light_level = 128;
+    p2.health = 100;
+    p2.inUse = true;
+    entities.linkentity(p2);
+    if (entities.maxClients > 0 && p2.index > entities.maxClients) {
+      Object.defineProperty(entities, 'maxClients', { value: p2.index, configurable: true });
+    }
+
+    // At least one of two consecutive 0.1s frames selects p2 instead of permanently sticking on p1.
+    let acquiredP2 = false;
+    for (let i = 0; i < 2; i++) {
+      m.enemy = null;
+      if (FindTarget(m, entities) && m.enemy === p2) {
+        acquiredP2 = true;
+        break;
+      }
+      run(0.1);
+    }
+    expect(acquiredP2).toBe(true);
+  });
 });

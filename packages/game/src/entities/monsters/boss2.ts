@@ -83,6 +83,12 @@ let attack_pre_mg_move: MonsterMove;
 let attack_mg_move: MonsterMove;
 let attack_post_mg_move: MonsterMove;
 let attack_rocket_move: MonsterMove;
+let walk_move_v321: MonsterMove;
+let run_move_v321: MonsterMove;
+let attack_pre_mg_move_v321: MonsterMove;
+let attack_mg_move_v321: MonsterMove;
+let attack_post_mg_move_v321: MonsterMove;
+let attack_rocket_move_v321: MonsterMove;
 let pain_heavy_move: MonsterMove;
 let pain_light_move: MonsterMove;
 let death_move: MonsterMove;
@@ -91,13 +97,13 @@ function boss2_stand(self: Entity): void {
   self.monsterinfo.current_move = stand_move;
 }
 
-function boss2_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+function boss2_walk(self: Entity, sys?: EntitySystem): void {
+  self.monsterinfo.current_move = sys?.ruleset === 'v321' ? walk_move_v321 : walk_move;
 }
 
-function boss2_run(self: Entity): void {
+function boss2_run(self: Entity, sys?: EntitySystem): void {
   if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
+    self.monsterinfo.current_move = sys?.ruleset === 'v321' ? run_move_v321 : run_move;
   } else {
     self.monsterinfo.current_move = stand_move;
   }
@@ -109,21 +115,21 @@ function boss2_attack(self: Entity, context: EntitySystem): void {
     const range = rangeTo(self, self.enemy);
 
     if (range <= BOSS2_MACHINEGUN_RANGE || context.rng.frandom() <= BOSS2_MACHINEGUN_CHANCE) {
-        self.monsterinfo.current_move = attack_pre_mg_move;
+        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_pre_mg_move_v321 : attack_pre_mg_move;
     } else {
-        self.monsterinfo.current_move = attack_rocket_move;
+        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_rocket_move_v321 : attack_rocket_move;
     }
 }
 
-function boss2_attack_mg(self: Entity): void {
-    self.monsterinfo.current_move = attack_mg_move;
+function boss2_attack_mg(self: Entity, sys?: EntitySystem): void {
+    self.monsterinfo.current_move = sys?.ruleset === 'v321' ? attack_mg_move_v321 : attack_mg_move;
 }
 
 function boss2_reattack_mg(self: Entity, context: EntitySystem): void {
     if (self.enemy && infront(self, self.enemy) && context.rng.frandom() <= BOSS2_MACHINEGUN_REFIRE_CHANCE) {
-        boss2_attack_mg(self);
+        boss2_attack_mg(self, context);
     } else {
-        self.monsterinfo.current_move = attack_post_mg_move;
+        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_post_mg_move_v321 : attack_post_mg_move;
     }
 }
 
@@ -215,14 +221,19 @@ function boss2_dead(self: Entity): void {
   self.nextthink = -1;
 }
 
-// Frames
-// Walk: 20 frames (1-20)
-const walk_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_walk, dist: 8 }));
+// Frames (rerelease)
+// Walk/Run: 20 frames (1-20)
+const walk_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_walk, dist: 10 }));
 walk_move = { firstframe: 0, lastframe: 19, frames: walk_frames, endfunc: boss2_walk };
 
-// Run: 20 frames (1-20)
-const run_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_run, dist: 8 }));
-run_move = { firstframe: 0, lastframe: 19, frames: run_frames, endfunc: boss2_run };
+run_move = { firstframe: 0, lastframe: 19, frames: walk_frames, endfunc: boss2_run };
+
+// Classic v3.21 frames
+const walk_frames_v321: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_walk, dist: 8 }));
+walk_move_v321 = { firstframe: 0, lastframe: 19, frames: walk_frames_v321, endfunc: boss2_walk };
+
+const run_frames_v321: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_run, dist: 8 }));
+run_move_v321 = { firstframe: 0, lastframe: 19, frames: run_frames_v321, endfunc: boss2_run };
 
 // Stand: 21 frames (30-50)
 const stand_frames: MonsterFrame[] = Array.from({ length: 21 }, () => ({ ai: monster_ai_stand, dist: 0 }));
@@ -231,31 +242,56 @@ stand_move = { firstframe: 29, lastframe: 49, frames: stand_frames, endfunc: bos
 // Attack Pre MG: 9 frames (51-59)
 const attack_pre_mg_frames: MonsterFrame[] = Array.from({ length: 9 }, (_, i) => ({
     ai: monster_ai_charge,
-    dist: 1,
+    dist: 2,
     think: (i === 8) ? boss2_attack_mg : null
 }));
 attack_pre_mg_move = { firstframe: 50, lastframe: 58, frames: attack_pre_mg_frames, endfunc: null };
 
+const attack_pre_mg_frames_v321: MonsterFrame[] = Array.from({ length: 9 }, (_, i) => ({
+    ai: monster_ai_charge,
+    dist: 1,
+    think: (i === 8) ? boss2_attack_mg : null
+}));
+attack_pre_mg_move_v321 = { firstframe: 50, lastframe: 58, frames: attack_pre_mg_frames_v321, endfunc: null };
+
 // Attack MG: 6 frames (60-65) - Loops
 const attack_mg_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
     ai: monster_ai_charge,
-    dist: 1,
+    dist: 2,
     think: boss2_fire_mg
 }));
 attack_mg_move = { firstframe: 59, lastframe: 64, frames: attack_mg_frames, endfunc: boss2_reattack_mg };
 
+const attack_mg_frames_v321: MonsterFrame[] = Array.from({ length: 6 }, () => ({
+    ai: monster_ai_charge,
+    dist: 1,
+    think: boss2_fire_mg
+}));
+attack_mg_move_v321 = { firstframe: 59, lastframe: 64, frames: attack_mg_frames_v321, endfunc: boss2_reattack_mg };
+
 // Attack Post MG: 4 frames (66-69)
-const attack_post_mg_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_charge, dist: 1 }));
+const attack_post_mg_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_charge, dist: 2 }));
 attack_post_mg_move = { firstframe: 65, lastframe: 68, frames: attack_post_mg_frames, endfunc: boss2_run };
+
+const attack_post_mg_frames_v321: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_charge, dist: 1 }));
+attack_post_mg_move_v321 = { firstframe: 65, lastframe: 68, frames: attack_post_mg_frames_v321, endfunc: boss2_run };
 
 // Attack Rocket: 21 frames (70-90)
 const attack_rocket_frames: MonsterFrame[] = Array.from({ length: 21 }, (_, i) => ({
+    ai: monster_ai_charge,
+    dist: 2,
+    think: (i === 12) ? boss2_fire_rocket : null // Fire around middle
+}));
+// To match C behavior of firing 4 rockets, we should fire multiple times
+attack_rocket_move = { firstframe: 69, lastframe: 89, frames: attack_rocket_frames, endfunc: boss2_run };
+
+const attack_rocket_frames_v321: MonsterFrame[] = Array.from({ length: 21 }, (_, i) => ({
     ai: (i === 12) ? monster_ai_move : monster_ai_charge,
     dist: (i === 12) ? -20 : 1,
     think: (i === 12) ? boss2_fire_rocket : null // Fire around middle
 }));
 // C code: frame 12 calls Boss2Rocket which fires 4 rockets in spread.
-attack_rocket_move = { firstframe: 69, lastframe: 89, frames: attack_rocket_frames, endfunc: boss2_run };
+attack_rocket_move_v321 = { firstframe: 69, lastframe: 89, frames: attack_rocket_frames_v321, endfunc: boss2_run };
 
 
 // Pain Heavy: 18 frames (91-108)
@@ -319,8 +355,8 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   };
 
   self.monsterinfo.stand = boss2_stand;
-  self.monsterinfo.walk = boss2_walk;
-  self.monsterinfo.run = boss2_run;
+  self.monsterinfo.walk = (ent) => boss2_walk(ent, context.entities);
+  self.monsterinfo.run = (ent) => boss2_run(ent, context.entities);
   self.monsterinfo.attack = (ent) => boss2_attack(ent, context.entities);
   self.monsterinfo.sight = (self, other) => {
       context.entities.sound?.(self, 0, 'boss2/sight.wav', 1, 1, 0);

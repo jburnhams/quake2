@@ -447,8 +447,10 @@ export class Entity {
   style = 0;
   /** The parasite's proboscis tip (and the tip's segment, on the tip). */
   proboscus: Entity | null = null;
-  /** move_origin: where a stuck proboscis sits, relative to what it sticks to. */
+  /** move_origin: where a stuck proboscis sits, relative to what it sticks to (and turret attachment offset). */
   move_origin: Vec3 = copyVec3();
+  /** move_angles: target aim angles for brush turrets / base angles for pendulums. */
+  move_angles: Vec3 = copyVec3();
   sounds = 0;
   /** s.sound: the sound the entity loops (a sound index); `sounds` is the map's style key. */
   sound = 0;
@@ -733,6 +735,7 @@ export class Entity {
     this.style = 0;
     this.proboscus = null;
     this.move_origin = copyVec3();
+    this.move_angles = copyVec3();
     this.attenuation = 0;
     this.volume = 0;
     this.prethink = undefined;
@@ -825,6 +828,8 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'gravity', type: 'float', save: true },
   { name: 'movetype', type: 'int', save: true },
   { name: 'movedir', type: 'vec3', save: true },
+  { name: 'move_origin', type: 'vec3', save: true },
+  { name: 'move_angles', type: 'vec3', save: true },
   { name: 'modelindex', type: 'int', save: true },
   { name: 'modelindex2', type: 'int', save: true },
   { name: 'frame', type: 'int', save: true },

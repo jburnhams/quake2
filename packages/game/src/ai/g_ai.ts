@@ -569,7 +569,9 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
       heardit = true;
     } else {
       const players = activePlayers(sys).filter((p) => !isDead(p) && !(p.flags & EntityFlags.NoTarget));
-      client = players[0] ?? null; // matches SP level.sight_client (no light_level/visible/infront filter)
+      if (!players.length) return false;
+      const idx = players.length === 1 ? 0 : Math.floor(Math.round(sys.timeSeconds * 1000) / 100) % players.length;
+      client = players[idx] ?? null; // matches SP level.sight_client (no light_level/visible/infront filter)
       if (!client) return false;
     }
   } else {
