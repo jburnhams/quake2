@@ -8,8 +8,10 @@
  * Phase 2 an exact ground-truth input stream for testing TypeScript engine parity.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { cpus } from 'node:os';
 import { createInterface, type Interface } from 'node:readline';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ReplayInitialState } from '@quake2ts/shared';
 import { demoAt, followDemo, type DemoPoint } from './demoroute';
 import {
@@ -19,7 +21,7 @@ import {
   type WindowGenome,
 } from './demo-optimizer';
 
-const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
+const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../build/q2game321');
 const PMF_JUMP_HELD = 2;
 
 /** Builds replay-only initialization commands for `q2game321`, matching `applyReplayInitialState`. */
@@ -251,6 +253,56 @@ export class COracleSession {
         return { frames, endState: parseStateLine(line) };
       }
     }
+  }
+
+  /**
+   * Fork up to `workers` concurrent copy-on-write leaf children from the current checkpoint,
+   * execute each candidate's `routeLines` in parallel, and return results in input order.
+   */
+  async trials(
+    candidates: readonly (readonly string[])[],
+    workers = Math.max(1, Math.min(cpus().length, 16)),
+  ): Promise<Array<{ frames: COracleState[]; endState: COracleState }>> {
+    if (candidates.length === 0) return [];
+    const w = Math.max(1, Math.min(64, Math.floor(workers)));
+    this.proc.stdin.write(`TRIALS ${candidates.length} ${w}\n`);
+    for (const c of candidates) {
+      this.proc.stdin.write(`LINES ${c.length}\n`);
+      if (c.length > 0) this.proc.stdin.write(`${c.join('\n')}\n`);
+    }
+    const results: Array<{ frames: COracleState[]; endState: COracleState } | undefined> = Array.from(
+      { length: candidates.length },
+      () => undefined,
+    );
+    let curIdx = -1;
+    let curFrames: COracleState[] = [];
+    for (;;) {
+      const line = await this.nextLine();
+      if (line.startsWith('ERR')) {
+        throw new Error(`q2game321 TRIALS failed: ${line}`);
+      }
+      if (line === 'ENDTRIALS') break;
+      if (line.startsWith('T ')) {
+        curIdx = Number(line.slice(2).trim());
+        curFrames = [];
+        continue;
+      }
+      if (line.startsWith('F ')) {
+        curFrames.push(parseStateLine(line));
+      } else if (line.startsWith('S ')) {
+        if (curIdx >= 0 && curIdx < candidates.length) {
+          results[curIdx] = { frames: curFrames, endState: parseStateLine(line) };
+        }
+        curIdx = -1;
+      }
+    }
+    const out: Array<{ frames: COracleState[]; endState: COracleState }> = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const r = results[i];
+      if (!r) throw new Error(`q2game321 TRIALS missing result for candidate ${i}`);
+      out.push(r);
+    }
+    return out;
   }
 
   close(): void {
@@ -591,6 +643,7 @@ export interface RecedingHorizonOptions {
   readonly bspPath: string;
   readonly points: DemoPoint[];
   readonly maxFrames?: number;
+  readonly maxTicks?: number;
   readonly clFps?: number;
   readonly skill?: number;
   readonly god?: boolean;
@@ -598,6 +651,7 @@ export interface RecedingHorizonOptions {
   readonly initialState?: ReplayInitialState;
   readonly horizonFrames?: number;
   readonly itersPerFrame?: number;
+  readonly workers?: number;
   readonly verbose?: boolean;
 }
 
@@ -743,6 +797,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const stepSec = cmdMsec / 1000;
   const baseHorizon = opts.horizonFrames ?? 5;
   const itersPerFrame = opts.itersPerFrame ?? 180;
+  const workers = Math.max(1, Math.min(64, Math.floor(opts.workers ?? Math.min(cpus().length, 16))));
 
   // Trim trailing intermission camera teleports (>800u single-frame jump at end of level)
   let effectiveEndTime = points.at(-1)!.time || 0;
@@ -758,18 +813,21 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const maxServerFrames =
     opts.maxFrames !== undefined ? Math.max(1, Math.min(opts.maxFrames, demoTail)) : demoTail;
 
-  // Precompute exact tick counts per 100 ms server frame at `cmdMsec`
+  // Precompute exact tick counts per 100 ms server frame at `cmdMsec`, honoring an optional `maxTicks` cap.
   const frameTickCounts: number[] = [];
   const frameStartTicks: number[] = [];
   let accum = 0;
   let totalTicks = 0;
-  for (let f = 0; f < maxServerFrames; f++) {
+  const maxTickCap = opts.maxTicks !== undefined && opts.maxTicks > 0 ? Math.floor(opts.maxTicks) : Infinity;
+  for (let f = 0; f < maxServerFrames && totalTicks < maxTickCap; f++) {
     frameStartTicks.push(totalTicks);
-    const n = Math.ceil((100 - accum) / cmdMsec);
+    const fullN = Math.ceil((100 - accum) / cmdMsec);
+    const n = Math.min(fullN, maxTickCap - totalTicks);
     frameTickCounts.push(n);
     totalTicks += n;
     accum = (accum + n * cmdMsec) % 100;
   }
+  const effectiveServerFrames = frameTickCounts.length;
 
   const session = new COracleSession({
     bspPath: opts.bspPath,
@@ -828,15 +886,20 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       pointByDecisec.set(Math.round(pt.time * 10), pt);
     }
 
-    const scoreHorizon = async (
-      startFrame: number,
-      genes: readonly FrameGene[],
-    ): Promise<{ cost: number; err0: number; maxErr: number; hpErr0: number; frames: COracleState[]; lines: string[] }> => {
+    const buildHorizonLines = (startFrame: number, genes: readonly FrameGene[]): string[] => {
       const lines: string[] = [];
       for (let h = 0; h < genes.length; h++) {
         lines.push(...renderFrame(startFrame + h, genes[h]!, curState.deltaPitch, curState.deltaYaw));
       }
-      const res = await session.trial(lines);
+      return lines;
+    };
+
+    const scoreTrialResult = (
+      startFrame: number,
+      genes: readonly FrameGene[],
+      res: { frames: COracleState[]; endState: COracleState },
+      lines: string[],
+    ): { cost: number; err0: number; maxErr: number; hpErr0: number; frames: COracleState[]; lines: string[] } => {
       let cost = 0;
       let err0 = 9999;
       let maxErr = 0;
@@ -890,18 +953,42 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       return { cost, err0, maxErr, hpErr0, frames: res.frames, lines };
     };
 
-    for (let f = 0; f < maxServerFrames; f++) {
+    const scoreHorizon = async (
+      startFrame: number,
+      genes: readonly FrameGene[],
+    ): Promise<{ cost: number; err0: number; maxErr: number; hpErr0: number; frames: COracleState[]; lines: string[] }> => {
+      const lines = buildHorizonLines(startFrame, genes);
+      const res = await session.trial(lines);
+      return scoreTrialResult(startFrame, genes, res, lines);
+    };
+
+    const scoreHorizonBatch = async (
+      startFrame: number,
+      geneSets: readonly (readonly FrameGene[])[],
+    ): Promise<Array<{ cost: number; err0: number; maxErr: number; hpErr0: number; frames: COracleState[]; lines: string[] }>> => {
+      if (geneSets.length === 0) return [];
+      if (geneSets.length === 1 || workers <= 1) {
+        const out = [];
+        for (const gs of geneSets) out.push(await scoreHorizon(startFrame, gs));
+        return out;
+      }
+      const lineSets = geneSets.map((gs) => buildHorizonLines(startFrame, gs));
+      const resSets = await session.trials(lineSets, workers);
+      return resSets.map((res, i) => scoreTrialResult(startFrame, geneSets[i]!, res, lineSets[i]!));
+    };
+
+    for (let f = 0; f < effectiveServerFrames; f++) {
       // Expand lookahead near firing frames (barrel boosts) and the final 1.2s approaching level exit
       let nearFire = false;
-      for (let k = Math.max(0, f - 1); k < Math.min(maxServerFrames, f + 6); k++) {
+      for (let k = Math.max(0, f - 1); k < Math.min(effectiveServerFrames, f + 6); k++) {
         if (points[k]?.firing) {
           nearFire = true;
           break;
         }
       }
-      const nearTrigger = f >= maxServerFrames - 12;
+      const nearTrigger = f >= effectiveServerFrames - 12;
       const wantH = nearFire ? Math.max(baseHorizon, 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
-      const H = Math.min(wantH, maxServerFrames - f);
+      const H = Math.min(wantH, effectiveServerFrames - f);
 
       // Build warm-start horizon from previous step's tail
       const warmGenes: FrameGene[] = [];
@@ -921,52 +1008,59 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
       }
 
-      let bestGenes = warmGenes;
-      let bestEval = await scoreHorizon(f, bestGenes);
-      const freshEval = await scoreHorizon(f, freshGenes);
-      if (freshEval.cost < bestEval.cost) {
-        bestGenes = freshGenes;
-        bestEval = freshEval;
-      }
-
-      // If firing occurs on frame f, probe a quick grid of (fireTick, firePitchBias)
+      // Evaluate warm seed, fresh seed, and (if firing on frame f) the (fireTick, firePitchBias) grid in one parallel batch.
+      const seedCandidates: FrameGene[][] = [warmGenes, freshGenes];
       if (points[f]?.firing) {
         const n0 = frameTickCounts[f]!;
+        const baseSeed = warmGenes;
         for (const ft of [0, Math.floor(n0 / 3), Math.floor((2 * n0) / 3)]) {
           for (const pb of [-20, -10, 0, 10, 20, 30]) {
-            const cand = bestGenes.map(cloneGene);
+            const cand = baseSeed.map(cloneGene);
             cand[0]!.fireTick = ft;
             cand[0]!.fireLen = 3;
             cand[0]!.firePitchBias = pb;
-            const ev = await scoreHorizon(f, cand);
-            if (ev.cost < bestEval.cost) {
-              bestGenes = cand;
-              bestEval = ev;
-            }
+            seedCandidates.push(cand);
           }
         }
       }
+      const seedEvals = await scoreHorizonBatch(f, seedCandidates);
+      let bestGenes = seedCandidates[0]!;
+      let bestEval = seedEvals[0]!;
+      for (let i = 1; i < seedEvals.length; i++) {
+        if (seedEvals[i]!.cost < bestEval.cost) {
+          bestGenes = seedCandidates[i]!;
+          bestEval = seedEvals[i]!;
+        }
+      }
 
-      // Stochastic hill-climbing with coarse-to-fine step schedule
+      // Stochastic hill-climbing with coarse-to-fine step schedule (batched across `workers` leaf forks).
       const budget = nearFire ? Math.round(itersPerFrame * 1.5) : nearTrigger ? Math.round(itersPerFrame * 1.35) : itersPerFrame;
-      for (let it = 0; it < budget; it++) {
+      for (let it = 0; it < budget; ) {
         if (bestEval.err0 < 0.35 && bestEval.maxErr < 1.2 && bestEval.hpErr0 === 0) break;
-        const progress = it / budget;
-        const scale = Math.max(0.06, 1 - progress * 0.9);
-        const cand = bestGenes.map(cloneGene);
-        const numMut = rand() < 0.7 ? 1 : 2;
-        for (let m = 0; m < numMut; m++) {
-          // Focus mutations on frame 0 and 1, with tail exploration
-          const r = rand();
-          const h = r < 0.5 ? 0 : r < 0.8 && H > 1 ? 1 : Math.floor(rand() * H);
-          const allowFire = Boolean(points[f + h]?.firing || points[f + h - 1]?.firing || points[f + h + 1]?.firing);
-          cand[h] = mutateFrameGene(cand[h]!, frameTickCounts[f + h]!, rand, scale, allowFire);
+        const batchSize = workers > 1 ? Math.min(workers, budget - it) : 1;
+        const batch: FrameGene[][] = [];
+        for (let b = 0; b < batchSize; b++) {
+          const progress = (it + b) / budget;
+          const scale = Math.max(0.06, 1 - progress * 0.9);
+          const cand = bestGenes.map(cloneGene);
+          const numMut = rand() < 0.7 ? 1 : 2;
+          for (let m = 0; m < numMut; m++) {
+            // Focus mutations on frame 0 and 1, with tail exploration
+            const r = rand();
+            const h = r < 0.5 ? 0 : r < 0.8 && H > 1 ? 1 : Math.floor(rand() * H);
+            const allowFire = Boolean(points[f + h]?.firing || points[f + h - 1]?.firing || points[f + h + 1]?.firing);
+            cand[h] = mutateFrameGene(cand[h]!, frameTickCounts[f + h]!, rand, scale, allowFire);
+          }
+          batch.push(cand);
         }
-        const ev = await scoreHorizon(f, cand);
-        if (ev.cost < bestEval.cost) {
-          bestGenes = cand;
-          bestEval = ev;
+        const evals = await scoreHorizonBatch(f, batch);
+        for (let b = 0; b < evals.length; b++) {
+          if (evals[b]!.cost < bestEval.cost) {
+            bestGenes = batch[b]!;
+            bestEval = evals[b]!;
+          }
         }
+        it += batchSize;
       }
 
       const frame0Lines = renderFrame(f, bestGenes[0]!, curState.deltaPitch, curState.deltaYaw);
@@ -974,7 +1068,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       curState = await session.commit(frame0Lines);
       prevHorizon = bestGenes.slice(1);
 
-      if (opts.verbose && (f % 20 === 0 || f === maxServerFrames - 1 || bestEval.err0 > 12)) {
+      if (opts.verbose && (f % 20 === 0 || f === effectiveServerFrames - 1 || bestEval.err0 > 12)) {
         const target0 = demoAt(points, (f + 1) * 0.1);
         const actualErr = Math.hypot(
           curState.origin.x - target0.origin.x,
@@ -982,7 +1076,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
           curState.origin.z - target0.origin.z,
         );
         console.log(
-          `  [RH ${opts.id}] f=${f + 1}/${maxServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}`,
+          `  [RH ${opts.id}] f=${f + 1}/${effectiveServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}`,
         );
       }
       if (curState.exited) break;

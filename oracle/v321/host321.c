@@ -14,6 +14,8 @@
 #include <string.h>
 #include <stdarg.h>
 #include <math.h>
+#include <errno.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <ctype.h>
@@ -1211,6 +1213,282 @@ int main(int argc, char **argv) {
 						}
 						for (int k = 0; k < got; k++) free(tbuf[k]);
 						free(tbuf);
+						continue;
+					}
+					if (!strncmp(line, "TRIALS ", 7)) {
+						int num_trials = -1, workers = 16;
+						int parsed_hdr = sscanf(line + 7, "%d %d", &num_trials, &workers);
+						if (parsed_hdr < 1 || num_trials < 0 || num_trials > 1024) {
+							fprintf(stdout, "ERR TRIALS invalid count\n");
+							fflush(stdout);
+							continue;
+						}
+						if (parsed_hdr < 2) workers = 16;
+						if (workers < 1) workers = 1;
+						if (workers > 64) workers = 64;
+						if (num_trials == 0) {
+							fputs("ENDTRIALS\n", stdout);
+							fflush(stdout);
+							continue;
+						}
+
+						char ***tbufs = (char ***)calloc((size_t)num_trials, sizeof(char **));
+						int *tcounts = (int *)calloc((size_t)num_trials, sizeof(int));
+						char **outputs = (char **)calloc((size_t)num_trials, sizeof(char *));
+						size_t *out_lens = (size_t *)calloc((size_t)num_trials, sizeof(size_t));
+						size_t *out_caps = (size_t *)calloc((size_t)num_trials, sizeof(size_t));
+						qboolean ok = (tbufs && tcounts && outputs && out_lens && out_caps);
+						qboolean framing_ok = true;
+						const char *err_msg = "TRIALS allocation failed";
+
+						for (int i = 0; i < num_trials && framing_ok; i++) {
+							if (!fgets(line, sizeof(line), stdin) || strncmp(line, "LINES ", 6) != 0) {
+								ok = false;
+								framing_ok = false;
+								err_msg = "TRIALS expected LINES header";
+								break;
+							}
+							int n = atoi(line + 6);
+							if (n < 0 || n > 1000000) {
+								ok = false;
+								framing_ok = false;
+								err_msg = "TRIALS invalid LINES count";
+								break;
+							}
+							char **tb = (ok && n > 0) ? (char **)calloc((size_t)n, sizeof(char *)) : NULL;
+							if (ok && n > 0 && !tb) {
+								ok = false;
+								err_msg = "TRIALS allocation failed";
+							}
+							int got = 0;
+							for (int k = 0; k < n; k++) {
+								if (!fgets(line, sizeof(line), stdin)) {
+									ok = false;
+									framing_ok = false;
+									err_msg = "TRIALS unexpected EOF";
+									break;
+								}
+								if (ok && tb) {
+									tb[k] = strdup(line);
+									if (!tb[k]) {
+										ok = false;
+										err_msg = "TRIALS allocation failed";
+									} else {
+										got++;
+									}
+								}
+							}
+							if (tb) {
+								tbufs[i] = tb;
+								tcounts[i] = got;
+							}
+						}
+
+						if (!ok) {
+							fprintf(stdout, "ERR %s\n", err_msg);
+							fflush(stdout);
+							if (tbufs && tcounts) {
+								for (int i = 0; i < num_trials; i++) {
+									if (tbufs[i]) {
+										for (int k = 0; k < tcounts[i]; k++) free(tbufs[i][k]);
+										free(tbufs[i]);
+									}
+								}
+							}
+							free(tbufs);
+							free(tcounts);
+							free(outputs);
+							free(out_lens);
+							free(out_caps);
+							continue;
+						}
+
+						static const char SENTINEL_LINE[] = "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+						const size_t sentinel_len = sizeof(SENTINEL_LINE) - 1;
+						typedef struct { pid_t pid; int fd; int trial_idx; qboolean oom; } trial_slot_t;
+						trial_slot_t slots[64];
+						for (int s = 0; s < workers; s++) {
+							slots[s].pid = -1;
+							slots[s].fd = -1;
+							slots[s].trial_idx = -1;
+							slots[s].oom = false;
+						}
+
+						fflush(stdout);
+						fflush(stderr);
+						int next_idx = 0;
+						int active = 0;
+						int completed = 0;
+						while (completed < num_trials) {
+							while (active < workers && next_idx < num_trials) {
+								int s = 0;
+								while (s < workers && slots[s].fd >= 0) s++;
+								int pfd[2];
+								if (pipe(pfd) < 0) {
+									outputs[next_idx] = strdup(SENTINEL_LINE);
+									out_lens[next_idx] = outputs[next_idx] ? sentinel_len : 0;
+									out_caps[next_idx] = outputs[next_idx] ? sentinel_len + 1 : 0;
+									next_idx++;
+									completed++;
+									continue;
+								}
+								pid_t tpid = fork();
+								if (tpid < 0) {
+									close(pfd[0]);
+									close(pfd[1]);
+									outputs[next_idx] = strdup(SENTINEL_LINE);
+									out_lens[next_idx] = outputs[next_idx] ? sentinel_len : 0;
+									out_caps[next_idx] = outputs[next_idx] ? sentinel_len + 1 : 0;
+									next_idx++;
+									completed++;
+									continue;
+								}
+								if (tpid == 0) {
+									close(pfd[0]);
+									for (int j = 0; j < workers; j++) {
+										if (slots[j].fd >= 0) close(slots[j].fd);
+									}
+									if (dup2(pfd[1], STDOUT_FILENO) < 0) _exit(2);
+									close(pfd[1]);
+									char **tb = tbufs[next_idx];
+									int got = tcounts[next_idx];
+									for (int k = 0; k < got; k++) {
+										usercmd_t cmd;
+										char extra[MAX_EXTRA_CMD];
+										if (parse_step_line(tb[k], &cmd, extra, sizeof(extra))) {
+											exec_extra_cmds(player, extra);
+											ge->ClientThink(player, &cmd);
+											accum_ms += cmd.msec;
+											while (accum_ms >= 100) {
+												accum_ms -= 100;
+												ge->RunFrame();
+												print_stdio_state("F", player);
+												if (level_exited) break;
+											}
+										}
+										if (level_exited) break;
+									}
+									print_stdio_state("S", player);
+									fflush(stdout);
+									_exit(0);
+								}
+								close(pfd[1]);
+								slots[s].pid = tpid;
+								slots[s].fd = pfd[0];
+								slots[s].trial_idx = next_idx;
+								slots[s].oom = false;
+								active++;
+								next_idx++;
+							}
+							if (active == 0) break;
+
+							struct pollfd pfds[64];
+							int pmap[64];
+							nfds_t nfds = 0;
+							for (int s = 0; s < workers; s++) {
+								if (slots[s].fd >= 0) {
+									pfds[nfds].fd = slots[s].fd;
+									pfds[nfds].events = POLLIN;
+									pfds[nfds].revents = 0;
+									pmap[nfds] = s;
+									nfds++;
+								}
+							}
+							int pr = poll(pfds, nfds, -1);
+							if (pr < 0) {
+								if (errno == EINTR) continue;
+								break;
+							}
+							char chunk[16384];
+							for (nfds_t p = 0; p < nfds; p++) {
+								if (!(pfds[p].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+								int s = pmap[p];
+								int idx = slots[s].trial_idx;
+								ssize_t r = read(slots[s].fd, chunk, sizeof(chunk));
+								if (r > 0) {
+									if (!slots[s].oom) {
+										size_t need = out_lens[idx] + (size_t)r + 1;
+										if (need > out_caps[idx]) {
+											size_t new_cap = out_caps[idx] ? out_caps[idx] * 2 : 4096;
+											while (new_cap < need) new_cap *= 2;
+											char *nb = (char *)realloc(outputs[idx], new_cap);
+											if (!nb) {
+												slots[s].oom = true;
+											} else {
+												outputs[idx] = nb;
+												out_caps[idx] = new_cap;
+											}
+										}
+										if (!slots[s].oom) {
+											memcpy(outputs[idx] + out_lens[idx], chunk, (size_t)r);
+											out_lens[idx] += (size_t)r;
+											outputs[idx][out_lens[idx]] = '\0';
+										}
+									}
+								} else if (r < 0 && errno == EINTR) {
+									continue;
+								} else {
+									close(slots[s].fd);
+									slots[s].fd = -1;
+									active--;
+									int tstatus = 0;
+									while (waitpid(slots[s].pid, &tstatus, 0) < 0 && errno == EINTR) {}
+									slots[s].pid = -1;
+									if (slots[s].oom || r < 0 || !WIFEXITED(tstatus) || WEXITSTATUS(tstatus) != 0 || out_lens[idx] == 0) {
+										free(outputs[idx]);
+										outputs[idx] = strdup(SENTINEL_LINE);
+										out_lens[idx] = outputs[idx] ? sentinel_len : 0;
+										out_caps[idx] = outputs[idx] ? sentinel_len + 1 : 0;
+									}
+									completed++;
+								}
+							}
+						}
+						for (int s = 0; s < workers; s++) {
+							if (slots[s].fd >= 0 || slots[s].pid > 0) {
+								int idx = slots[s].trial_idx;
+								if (slots[s].fd >= 0) {
+									close(slots[s].fd);
+									slots[s].fd = -1;
+								}
+								if (slots[s].pid > 0) {
+									int tstatus = 0;
+									while (waitpid(slots[s].pid, &tstatus, 0) < 0 && errno == EINTR) {}
+									slots[s].pid = -1;
+								}
+								if (idx >= 0 && idx < num_trials) {
+									free(outputs[idx]);
+									outputs[idx] = strdup(SENTINEL_LINE);
+									out_lens[idx] = outputs[idx] ? sentinel_len : 0;
+									out_caps[idx] = outputs[idx] ? sentinel_len + 1 : 0;
+								}
+							}
+						}
+
+						for (int i = 0; i < num_trials; i++) {
+							fprintf(stdout, "T %d\n", i);
+							if (out_lens[i] > 0 && outputs[i]) {
+								fwrite(outputs[i], 1, out_lens[i], stdout);
+								if (outputs[i][out_lens[i] - 1] != '\n') fputc('\n', stdout);
+							} else {
+								fputs(SENTINEL_LINE, stdout);
+							}
+						}
+						fputs("ENDTRIALS\n", stdout);
+						fflush(stdout);
+
+						for (int i = 0; i < num_trials; i++) {
+							if (tbufs[i]) {
+								for (int k = 0; k < tcounts[i]; k++) free(tbufs[i][k]);
+								free(tbufs[i]);
+							}
+							free(outputs[i]);
+						}
+						free(tbufs);
+						free(tcounts);
+						free(outputs);
+						free(out_lens);
+						free(out_caps);
 						continue;
 					}
 				}
