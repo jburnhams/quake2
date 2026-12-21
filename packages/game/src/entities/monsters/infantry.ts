@@ -26,6 +26,7 @@ import {
   GIB_SKINNED,
   GIB_UPRIGHT,
   MELEE_DISTANCE,
+  MELEE_DISTANCE_321,
   M_CheckClearShot,
   M_CheckGib,
   M_MonsterDodge,
@@ -522,7 +523,8 @@ function infantry_swing(self: Entity, sys: EntitySystem): void {
 
 
 function infantry_smack(self: Entity, sys: EntitySystem): void {
-  if (fire_hit(self, { x: MELEE_DISTANCE, y: 0, z: 0 }, sys.rng.irandomRange(5, 10), 50, sys)) sys.sound(self, CHAN_WEAPON, sound.punch_hit, 1, ATTN_NORM, 0);
+  const reach = sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE;
+  if (fire_hit(self, { x: reach, y: 0, z: 0 }, sys.rng.irandomRange(5, 10), 50, sys)) sys.sound(self, CHAN_WEAPON, sound.punch_hit, 1, ATTN_NORM, 0);
   else self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
 }
 

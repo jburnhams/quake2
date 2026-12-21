@@ -26,6 +26,7 @@ import {
   M_SetAnimation,
   M_ShouldReactToPain,
   MELEE_DISTANCE,
+  MELEE_DISTANCE_321,
   ThrowGibs,
   fire_hit,
   monster_fire_blaster,
@@ -160,13 +161,13 @@ const flyer_move_attack3 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charg
 void flyer_move_attack3;
 
 function flyer_slash_left(self: Entity, sys: EntitySystem): void {
-  const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: 0 };
+  const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: self.mins.x, z: 0 };
   if (!fire_hit(self, aim, 5, 0, sys)) self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
   sys.sound(self, CHAN_WEAPON, sound.slash, 1, ATTN_NORM, 0);
 }
 
 function flyer_slash_right(self: Entity, sys: EntitySystem): void {
-  const aim = { x: MELEE_DISTANCE, y: self.maxs.x, z: 0 };
+  const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: self.maxs.x, z: 0 };
   if (!fire_hit(self, aim, 5, 0, sys)) self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
   sys.sound(self, CHAN_WEAPON, sound.slash, 1, ATTN_NORM, 0);
 }

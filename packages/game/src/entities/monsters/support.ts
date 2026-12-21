@@ -688,6 +688,7 @@ export function ThrowHead321(self: Entity, gibname: string, damage: number, type
   const f = Math.fround;
   damage = Math.trunc(damage);
   self.skin = 0;
+  if (self.monsterinfo) self.monsterinfo.setskin = undefined;
   self.frame = 0;
   self.mins = { x: 0, y: 0, z: 0 };
   self.maxs = { x: 0, y: 0, z: 0 };
