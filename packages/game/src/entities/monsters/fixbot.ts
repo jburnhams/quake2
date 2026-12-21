@@ -320,7 +320,7 @@ function fixbot_fire_blaster_func(self: Entity, context: EntitySystem): void {
 
     const vectors = fAngleVectors(self.angles);
     const start = addVec3(self.origin, addVec3(scaleVec3(vectors.forward, 0), addVec3(scaleVec3(vectors.right, 0), scaleVec3(vectors.up, 0)))); // Offset needed
-    // M_ProjectFlashSource(self, monster_flash_offset[MZ2_HOVER_BLASTER_1], forward, right);
+    // M_ProjectFlashSource(self, monster_flash_offset[MZ2_HOVER_BLASTER_1], forward, right, context);
 
     const end = copyVec3(self.enemy.origin);
     (end as MutableVec3).z += (self.enemy.viewheight || 0);
@@ -379,7 +379,7 @@ function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
     if (!self.enemy) return;
 
     const { forward, right } = fAngleVectors(self.angles);
-    const start = M_ProjectFlashSource(self, { x: 24.0, y: Math.fround(-0.8), z: -10.0 }, forward, right);
+    const start = M_ProjectFlashSource(self, { x: 24.0, y: Math.fround(-0.8), z: -10.0 }, forward, right, context);
 
     context.multicast?.(
         self.origin,

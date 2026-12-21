@@ -22,6 +22,44 @@ import {
 const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
 const PMF_JUMP_HELD = 2;
 
+/** Builds replay-only initialization commands for `q2game321`, matching `applyReplayInitialState`. */
+export function replayInitialStateCommands(state?: ReplayInitialState): string[] {
+  if (!state) return [];
+  const out: string[] = [];
+  if (state.armor && state.armor > 0) {
+    const armorType = state.armorType === 'body' ? 'body' : state.armorType === 'combat' ? 'combat' : 'jacket';
+    out.push(`give ${armorType} armor`, `@armor ${armorType} ${state.armor}`);
+  }
+  for (const item of state.giveItems ?? []) out.push(`give ${item}`);
+  if (state.weaponCmd) {
+    const weaponName = state.weaponCmd.replace(/^use\s+/i, '').trim();
+    if (weaponName) out.push(`give ${weaponName}`, `@weapon ${weaponName}`);
+  } else if (state.giveItems?.length) {
+    out.push('use blaster');
+  }
+  // Weapon grants add ammo; restore exact counts afterwards instead of adding twice.
+  for (const [ammoName, count] of Object.entries(state.ammo ?? {})) {
+    if (Number.isFinite(count) && count >= 0) out.push(`@ammo ${ammoName} ${Math.round(count)}`);
+  }
+  for (const brush of state.movedBrushes ?? []) {
+    out.push(`@brush ${brush.model} ${brush.origin.x} ${brush.origin.y} ${brush.origin.z}`);
+    if (brush.angles) out.push(`@angles ${brush.model} ${brush.angles.x} ${brush.angles.y} ${brush.angles.z}`);
+    if (brush.velocity) out.push(`@velocity ${brush.model} ${brush.velocity.x} ${brush.velocity.y} ${brush.velocity.z}`);
+    if (brush.angularVelocity) out.push(`@avelocity ${brush.model} ${brush.angularVelocity.x} ${brush.angularVelocity.y} ${brush.angularVelocity.z}`);
+  }
+  // Remove monsters against pre-restore spawn positions before moving living actors.
+  for (const pos of state.removedMonsters ?? []) out.push(`@remove ${pos.x} ${pos.y} ${pos.z}`);
+  for (const actor of state.initialActors ?? []) {
+    out.push(`@actor ${actor.id} ${actor.origin.x} ${actor.origin.y} ${actor.origin.z}${actor.angles ? ` ${actor.angles.x} ${actor.angles.y} ${actor.angles.z}` : ''}`);
+    if (actor.frame !== undefined) out.push(`@actorframe ${actor.id} ${actor.frame}`);
+    if (actor.velocity) out.push(`@actorvelocity ${actor.id} ${actor.velocity.x} ${actor.velocity.y} ${actor.velocity.z}`);
+  }
+  if (state.delta_angles) out.push(`@delta_angles ${state.delta_angles.x} ${state.delta_angles.y} ${state.delta_angles.z}`);
+  if (state.hand !== undefined) out.push(`@hand ${state.hand}`);
+  if (state.machinegun_shots !== undefined) out.push(`@mgshots ${state.machinegun_shots}`);
+  return out;
+}
+
 export interface COracleState {
   origin: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
@@ -92,15 +130,7 @@ export class COracleSession {
     if (opts.initialState?.health && opts.initialState.health > 0) {
       args.push(`hp=${opts.initialState.health}`);
     }
-    this.initCmds = [];
-    for (const item of opts.initialState?.giveItems ?? []) {
-      this.initCmds.push(`give ${item}`);
-    }
-    if (opts.initialState?.ammo) {
-      for (const [ammoName, count] of Object.entries(opts.initialState.ammo)) {
-        if (count > 0) this.initCmds.push(`give ${ammoName} ${count}`);
-      }
-    }
+    this.initCmds = replayInitialStateCommands(opts.initialState);
 
     this.proc = spawn(opts.binPath ?? Q2GAME321_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc.stderr.on('data', (chunk: Buffer) => {
@@ -154,20 +184,27 @@ export class COracleSession {
 
   async ready(): Promise<COracleState> {
     const line = await this.nextLine();
+    if (this.initCmds.length === 0) return parseStateLine(line);
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    this.proc.stdin.write('STATE\n');
+    return parseStateLine(await this.nextLine());
   }
 
   async reset(): Promise<COracleState> {
     this.proc.stdin.write('RESET\n');
     const line = await this.nextLine();
+    if (this.initCmds.length === 0) return parseStateLine(line);
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    this.proc.stdin.write('STATE\n');
+    return parseStateLine(await this.nextLine());
   }
 
   async cmd(text: string): Promise<void> {
     this.proc.stdin.write(`CMD ${text}\n`);
-    await this.nextLine();
+    const reply = await this.nextLine();
+    if (reply !== 'OK') {
+      throw new Error(`q2game321 rejected command "${text}": ${reply}`);
+    }
   }
 
   async step(routeLine: string): Promise<COracleState> {
@@ -205,6 +242,9 @@ export class COracleSession {
     const frames: COracleState[] = [];
     for (;;) {
       const line = await this.nextLine();
+      if (line.startsWith('ERR')) {
+        throw new Error(`q2game321 TRIAL failed: ${line}`);
+      }
       if (line.startsWith('F ')) {
         frames.push(parseStateLine(line));
       } else {

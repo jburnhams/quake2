@@ -151,8 +151,8 @@ function shambler_lightning_update(self: Entity, context: EntitySystem): void {
     }
 
     const { forward, right } = fAngleVectors(self.angles);
-    lightning.origin = M_ProjectFlashSource(self, lightning_left_hand[frameIdx], forward, right);
-    lightning.old_origin = M_ProjectFlashSource(self, lightning_right_hand[frameIdx], forward, right);
+    lightning.origin = M_ProjectFlashSource(self, lightning_left_hand[frameIdx], forward, right, context);
+    lightning.old_origin = M_ProjectFlashSource(self, lightning_right_hand[frameIdx], forward, right, context);
     context.linkentity(lightning);
 }
 
@@ -290,7 +290,7 @@ function ShamblerCastLightning(self: Entity, context: EntitySystem): void {
 
     const offset = FindShamblerOffset(self, context);
     const { forward, right } = fAngleVectors(self.angles);
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
 
     const precise = (self.spawnflags & SPAWNFLAG_SHAMBLER_PRECISE) !== 0;
     const { aimdir } = PredictAim(context, self, self.enemy, start, 0, false, precise ? 0 : 0.1);

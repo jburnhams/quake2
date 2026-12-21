@@ -278,7 +278,7 @@ function arachnid_rail(self: Entity, context: EntitySystem) {
 
   const { forward, right } = fAngleVectors(self.angles);
 
-  const start = M_ProjectFlashSource(self, {x: 0, y: 0, z: 0}, forward, right);
+  const start = M_ProjectFlashSource(self, {x: 0, y: 0, z: 0}, forward, right, context);
 
   const dir = subtractVec3(self.pos1, start);
   normalizeVec3(dir);

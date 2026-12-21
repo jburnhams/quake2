@@ -468,9 +468,10 @@ static char *PF_args(void) { return cmd_args_buf; }
 
 /* ---- Route file reader ---- */
 #define MAX_ROUTE_LINES 32768
+#define MAX_EXTRA_CMD 2048
 typedef struct {
 	usercmd_t cmd;
-	char extra_cmd[128];
+	char extra_cmd[MAX_EXTRA_CMD];
 } route_entry_t;
 
 static route_entry_t *route_entries = NULL;
@@ -480,13 +481,13 @@ static void load_route(const char *path) {
 	FILE *f = fopen(path, "r");
 	if (!f) { fprintf(stderr, "Cannot open route %s\n", path); exit(2); }
 	route_entries = (route_entry_t *)calloc(MAX_ROUTE_LINES, sizeof(route_entry_t));
-	char line[1024];
+	char line[MAX_EXTRA_CMD];
 	while (fgets(line, sizeof(line), f) && num_route_entries < MAX_ROUTE_LINES) {
 		char *p = line;
 		while (*p && isspace((unsigned char)*p)) p++;
 		if (!*p || *p == '#') continue;
 		char *bar = strchr(p, '|');
-		char extra[128] = "";
+		char extra[MAX_EXTRA_CMD] = "";
 		if (bar) {
 			*bar = '\0';
 			char *ep = bar + 1;
@@ -495,9 +496,9 @@ static void load_route(const char *path) {
 			while (end > ep && isspace((unsigned char)end[-1])) *--end = '\0';
 			strncpy(extra, ep, sizeof(extra) - 1);
 		}
-		int msec = 0, buttons = 0, fwd = 0, side = 0, up = 0;
+		int msec = 0, buttons = 0, fwd = 0, side = 0, up = 0, lightlevel = 0;
 		float pitch = 0, yaw = 0, roll = 0;
-		if (sscanf(p, "%d %d %f %f %f %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) {
+		if (sscanf(p, "%d %d %f %f %f %d %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up, &lightlevel) < 8 || lightlevel < 0 || lightlevel > 255) {
 			fprintf(stderr, "Invalid route line in %s: %s\n", path, p);
 			fclose(f);
 			exit(2);
@@ -512,6 +513,7 @@ static void load_route(const char *path) {
 		e->cmd.forwardmove = (short)fwd;
 		e->cmd.sidemove = (short)side;
 		e->cmd.upmove = (short)up;
+		e->cmd.lightlevel = (byte)lightlevel;
 		strncpy(e->extra_cmd, extra, sizeof(e->extra_cmd) - 1);
 	}
 	fclose(f);
@@ -569,9 +571,271 @@ static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player)
 	num_frame_te = 0;
 }
 
-static void exec_extra_cmds(edict_t *player, const char *extra_cmd) {
-	if (!extra_cmd || !extra_cmd[0]) return;
-	char buf[256];
+/* Replay-only initialization commands for restoring mid-campaign state. */
+void door_hit_top(edict_t *self);
+void door_hit_bottom(edict_t *self);
+
+static int classic_weapon_idle_frame(const gitem_t *item) {
+	if (!item || !item->classname) return 0;
+	if (!strcmp(item->classname, "weapon_blaster")) return 9;
+	if (!strcmp(item->classname, "weapon_shotgun")) return 19;
+	if (!strcmp(item->classname, "weapon_supershotgun")) return 18;
+	if (!strcmp(item->classname, "weapon_machinegun")) return 6;
+	if (!strcmp(item->classname, "weapon_chaingun")) return 32;
+	if (!strcmp(item->classname, "ammo_grenades")) return 16;
+	if (!strcmp(item->classname, "weapon_grenadelauncher")) return 17;
+	if (!strcmp(item->classname, "weapon_rocketlauncher")) return 13;
+	if (!strcmp(item->classname, "weapon_hyperblaster")) return 21;
+	if (!strcmp(item->classname, "weapon_railgun")) return 19;
+	if (!strcmp(item->classname, "weapon_bfg")) return 33;
+	return 0;
+}
+
+static int classic_max_ammo(const edict_t *player, const gitem_t *item) {
+	if (!player || !player->client || !item || !item->classname) return -1;
+	if (!strcmp(item->classname, "ammo_bullets")) return player->client->pers.max_bullets;
+	if (!strcmp(item->classname, "ammo_shells")) return player->client->pers.max_shells;
+	if (!strcmp(item->classname, "ammo_rockets")) return player->client->pers.max_rockets;
+	if (!strcmp(item->classname, "ammo_grenades")) return player->client->pers.max_grenades;
+	if (!strcmp(item->classname, "ammo_cells")) return player->client->pers.max_cells;
+	if (!strcmp(item->classname, "ammo_slugs")) return player->client->pers.max_slugs;
+	return -1;
+}
+
+/* Returns 0 if not a replay-state command, 1 if applied, -1 if recognized but invalid/unmatched. */
+static int exec_replay_state_cmd(edict_t *player, const char *cmd) {
+	char model[64], name[64], armor_type[32];
+	float x, y, z;
+	int count;
+	if (!strncmp(cmd, "@brush ", 7)) {
+		if (sscanf(cmd, "@brush %63s %f %f %f", model, &x, &y, &z) != 4) return -1;
+		int matched = 0;
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->s.modelindex) continue;
+			if (strcmp(configstrings[CS_MODELS + e->s.modelindex], model)) continue;
+			matched++;
+			e->s.origin[0] = e->s.old_origin[0] = x;
+			e->s.origin[1] = e->s.old_origin[1] = y;
+			e->s.origin[2] = e->s.old_origin[2] = z;
+			if (!e->moveinfo.state || e->moveinfo.state == 1) {
+				qboolean rotating = e->classname && !strcmp(e->classname, "func_door_rotating");
+				if (!rotating) {
+					if (!memcmp(e->s.origin, e->moveinfo.end_origin, sizeof(vec3_t))) e->moveinfo.state = 0;
+					else if (!memcmp(e->s.origin, e->moveinfo.start_origin, sizeof(vec3_t))) e->moveinfo.state = 1;
+				}
+			}
+			PF_linkentity(e);
+			if (e->target) {
+				for (int j = 1; j < ge->num_edicts; j++) {
+					edict_t *portal = EDICT(j);
+					if (portal->inuse && portal->classname && !strcmp(portal->classname, "func_areaportal") &&
+						portal->targetname && !strcmp(portal->targetname, e->target)) {
+						gi_local.SetAreaPortalState(portal->style, true);
+					}
+				}
+			}
+		}
+		return matched > 0 ? 1 : -1;
+	}
+	if (!strncmp(cmd, "@angles ", 8)) {
+		if (sscanf(cmd, "@angles %63s %f %f %f", model, &x, &y, &z) != 4) return -1;
+		int matched = 0;
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->s.modelindex) continue;
+			if (strcmp(configstrings[CS_MODELS + e->s.modelindex], model)) continue;
+			matched++;
+			e->s.angles[0] = x;
+			e->s.angles[1] = y;
+			e->s.angles[2] = z;
+			if (e->classname && !strcmp(e->classname, "func_door_rotating")) {
+				float end_diff = fabsf(x - e->moveinfo.end_angles[0]) + fabsf(y - e->moveinfo.end_angles[1]) + fabsf(z - e->moveinfo.end_angles[2]);
+				float start_diff = fabsf(x - e->moveinfo.start_angles[0]) + fabsf(y - e->moveinfo.start_angles[1]) + fabsf(z - e->moveinfo.start_angles[2]);
+				if (end_diff < 0.01f && start_diff >= 0.01f) e->moveinfo.state = 0;
+				else if (start_diff < 0.01f && end_diff >= 0.01f) e->moveinfo.state = 1;
+			}
+			PF_linkentity(e);
+		}
+		return matched > 0 ? 1 : -1;
+	}
+	if (!strncmp(cmd, "@velocity ", 10)) {
+		if (sscanf(cmd, "@velocity %63s %f %f %f", model, &x, &y, &z) != 4) return -1;
+		int matched = 0;
+		qboolean nonzero = (x != 0.0f || y != 0.0f || z != 0.0f);
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->s.modelindex) continue;
+			if (strcmp(configstrings[CS_MODELS + e->s.modelindex], model)) continue;
+			matched++;
+			e->velocity[0] = x;
+			e->velocity[1] = y;
+			e->velocity[2] = z;
+			/* func_door_secret uses pos1/pos2 and door_secret_move1..6, not regular-door endpoints. */
+			qboolean is_door = e->classname && (
+				!strcmp(e->classname, "func_door") ||
+				!strcmp(e->classname, "func_water")
+			);
+			if (nonzero && is_door) {
+				vec3_t delta;
+				VectorSubtract(e->moveinfo.end_origin, e->s.origin, delta);
+				float dot = delta[0] * x + delta[1] * y + delta[2] * z;
+				e->moveinfo.state = dot >= 0 ? 2 : 3;
+				edict_t *previous = level.current_entity;
+				level.current_entity = ((e->flags & FL_TEAMSLAVE) && e->teammaster) ? e->teammaster : e;
+				Move_Calc(e, dot >= 0 ? e->moveinfo.end_origin : e->moveinfo.start_origin,
+					dot >= 0 ? door_hit_top : door_hit_bottom);
+				level.current_entity = previous;
+			}
+		}
+		return matched > 0 ? 1 : -1;
+	}
+	if (!strncmp(cmd, "@avelocity ", 11)) {
+		if (sscanf(cmd, "@avelocity %63s %f %f %f", model, &x, &y, &z) != 4) return -1;
+		int matched = 0;
+		qboolean nonzero = (x != 0.0f || y != 0.0f || z != 0.0f);
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->s.modelindex) continue;
+			if (strcmp(configstrings[CS_MODELS + e->s.modelindex], model)) continue;
+			matched++;
+			e->avelocity[0] = x;
+			e->avelocity[1] = y;
+			e->avelocity[2] = z;
+			if (!nonzero || !e->classname) continue;
+			if (!strcmp(e->classname, "func_rotating")) {
+				if (e->movedir[0] || e->movedir[1] || e->movedir[2]) {
+					VectorScale(e->movedir, e->speed, e->avelocity);
+				}
+				continue;
+			}
+			if (!strcmp(e->classname, "func_door_rotating")) {
+				vec3_t delta;
+				VectorSubtract(e->moveinfo.end_angles, e->s.angles, delta);
+				float dot = delta[0] * x + delta[1] * y + delta[2] * z;
+				e->moveinfo.state = dot >= 0 ? 2 : 3;
+				edict_t *previous = level.current_entity;
+				level.current_entity = ((e->flags & FL_TEAMSLAVE) && e->teammaster) ? e->teammaster : e;
+				AngleMove_Calc(e, dot >= 0 ? door_hit_top : door_hit_bottom);
+				level.current_entity = previous;
+			}
+		}
+		return matched > 0 ? 1 : -1;
+	}
+	if (!strncmp(cmd, "@actor ", 7)) {
+		int index, matched;
+		float ax, ay, az;
+		matched = sscanf(cmd, "@actor %d %f %f %f %f %f %f", &index, &x, &y, &z, &ax, &ay, &az);
+		if (matched != 4 && matched != 7) return -1;
+		if (index <= 0 || index >= ge->num_edicts) return -1;
+		edict_t *actor = EDICT(index);
+		if (!actor->inuse) return -1;
+		actor->s.origin[0] = actor->s.old_origin[0] = x;
+		actor->s.origin[1] = actor->s.old_origin[1] = y;
+		actor->s.origin[2] = actor->s.old_origin[2] = z;
+		if (matched == 7) {
+			actor->s.angles[0] = ax;
+			actor->s.angles[1] = ay;
+			actor->s.angles[2] = az;
+		}
+		PF_linkentity(actor);
+		return 1;
+	}
+	int actor_index;
+	int actor_frame = -1;
+	if (!strncmp(cmd, "@actorframe ", 12)) {
+		if (sscanf(cmd, "@actorframe %d %d", &actor_index, &actor_frame) != 2) return -1;
+		if (actor_index <= 0 || actor_index >= ge->num_edicts || actor_frame < 0) return -1;
+		edict_t *actor = EDICT(actor_index);
+		if (!actor->inuse) return -1;
+		actor->s.frame = actor_frame;
+		return 1;
+	}
+	if (!strncmp(cmd, "@actorvelocity ", 15)) {
+		if (sscanf(cmd, "@actorvelocity %d %f %f %f", &actor_index, &x, &y, &z) != 4) return -1;
+		if (actor_index <= 0 || actor_index >= ge->num_edicts) return -1;
+		edict_t *actor = EDICT(actor_index);
+		if (!actor->inuse) return -1;
+		actor->velocity[0] = x;
+		actor->velocity[1] = y;
+		actor->velocity[2] = z;
+		return 1;
+	}
+	if (!strncmp(cmd, "@remove ", 8)) {
+		if (sscanf(cmd, "@remove %f %f %f", &x, &y, &z) != 3) return -1;
+		edict_t *best = NULL;
+		float best_dist = 64.0f;
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->classname || strncmp(e->classname, "monster_", 8)) continue;
+			float dx = e->s.origin[0] - x, dy = e->s.origin[1] - y, dz = e->s.origin[2] - z;
+			float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+			/* Match LocalHost's first-visited strict `<` tie-break within 64u. */
+			if (dist <= 64.0f && (!best || dist < best_dist)) { best = e; best_dist = dist; }
+		}
+		if (best) G_FreeEdict(best);
+		return 1;
+	}
+	if (!strncmp(cmd, "@hand ", 6)) {
+		if (sscanf(cmd, "@hand %d", &count) != 1 || count < 0 || count > 2) return -1;
+		player->client->pers.hand = count;
+		return 1;
+	}
+	if (!strncmp(cmd, "@mgshots ", 9)) {
+		if (sscanf(cmd, "@mgshots %d", &count) != 1 || count < 0 || count > 9) return -1;
+		player->client->machinegun_shots = count;
+		return 1;
+	}
+	if (!strncmp(cmd, "@delta_angles ", 14)) {
+		double dx, dy, dz;
+		if (sscanf(cmd, "@delta_angles %lf %lf %lf", &dx, &dy, &dz) != 3) return -1;
+		if (!isfinite(dx) || !isfinite(dy) || !isfinite(dz)) return -1;
+		player->client->ps.pmove.delta_angles[0] = ANGLE2SHORT(dx);
+		player->client->ps.pmove.delta_angles[1] = ANGLE2SHORT(dy);
+		player->client->ps.pmove.delta_angles[2] = ANGLE2SHORT(dz);
+		return 1;
+	}
+	if (!strncmp(cmd, "@weapon ", 8)) {
+		const char *wname = cmd + 8;
+		while (*wname && isspace((unsigned char)*wname)) wname++;
+		strncpy(name, wname, sizeof(name) - 1);
+		name[sizeof(name) - 1] = '\0';
+		size_t nlen = strlen(name);
+		while (nlen > 0 && isspace((unsigned char)name[nlen - 1])) name[--nlen] = '\0';
+		gitem_t *item = FindItem(name);
+		if (!item) return -1;
+		player->client->pers.weapon = item;
+		player->client->newweapon = NULL;
+		player->client->weaponstate = WEAPON_READY;
+		player->client->ps.gunframe = classic_weapon_idle_frame(item);
+		player->client->ps.gunindex = item->view_model ? PF_modelindex(item->view_model) : 0;
+		player->client->ammo_index = item->ammo ? ITEM_INDEX(FindItem(item->ammo)) : 0;
+		return 1;
+	}
+	if (!strncmp(cmd, "@ammo ", 6)) {
+		if (sscanf(cmd, "@ammo %63s %d", name, &count) != 2 || count < 0) return -1;
+		gitem_t *item = FindItem(name);
+		if (!item || !(item->flags & IT_AMMO)) return -1;
+		int cap = classic_max_ammo(player, item);
+		if (cap >= 0 && count > cap) count = cap;
+		player->client->pers.inventory[ITEM_INDEX(item)] = count;
+		return 1;
+	}
+	if (!strncmp(cmd, "@armor ", 7)) {
+		if (sscanf(cmd, "@armor %31s %d", armor_type, &count) != 2 || count < 0) return -1;
+		snprintf(name, sizeof(name), "%s armor", armor_type);
+		gitem_t *item = FindItem(name);
+		if (!item || !(item->flags & IT_ARMOR)) return -1;
+		player->client->pers.inventory[ITEM_INDEX(item)] = count;
+		return 1;
+	}
+	return 0;
+}
+
+static qboolean exec_extra_cmds(edict_t *player, const char *extra_cmd) {
+	if (!extra_cmd || !extra_cmd[0]) return true;
+	qboolean ok = true;
+	char buf[MAX_EXTRA_CMD];
 	strncpy(buf, extra_cmd, sizeof(buf) - 1);
 	buf[sizeof(buf) - 1] = '\0';
 	char *seg = buf;
@@ -582,16 +846,22 @@ static void exec_extra_cmds(edict_t *player, const char *extra_cmd) {
 		char *end = seg + strlen(seg);
 		while (end > seg && isspace((unsigned char)end[-1])) *--end = '\0';
 		if (*seg) {
-			tokenize(seg);
-			ge->ClientCommand(player);
+			int rc = exec_replay_state_cmd(player, seg);
+			if (rc == 0) {
+				tokenize(seg);
+				ge->ClientCommand(player);
+			} else if (rc < 0) {
+				ok = false;
+			}
 		}
 		seg = next;
 	}
+	return ok;
 }
 
 static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_extra, size_t extra_sz) {
 	out_extra[0] = '\0';
-	char copy[512];
+	char copy[MAX_EXTRA_CMD];
 	strncpy(copy, line, sizeof(copy) - 1);
 	copy[sizeof(copy) - 1] = '\0';
 	char *pipe = strchr(copy, '|');
@@ -603,9 +873,9 @@ static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_
 		strncpy(out_extra, pipe, extra_sz - 1);
 		out_extra[extra_sz - 1] = '\0';
 	}
-	int msec = 8, buttons = 0, fwd = 0, side = 0, up = 0;
+	int msec = 8, buttons = 0, fwd = 0, side = 0, up = 0, lightlevel = 0;
 	double pitch = 0, yaw = 0, roll = 0;
-	if (sscanf(copy, "%d %d %lf %lf %lf %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) < 8) {
+	if (sscanf(copy, "%d %d %lf %lf %lf %d %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up, &lightlevel) < 8 || lightlevel < 0 || lightlevel > 255) {
 		return false;
 	}
 	memset(out_cmd, 0, sizeof(*out_cmd));
@@ -617,6 +887,7 @@ static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_
 	out_cmd->forwardmove = (short)fwd;
 	out_cmd->sidemove = (short)side;
 	out_cmd->upmove = (short)up;
+	out_cmd->lightlevel = (byte)lightlevel;
 	return true;
 }
 
@@ -833,19 +1104,22 @@ int main(int argc, char **argv) {
 			if (pid == 0) {
 				int accum_ms = 0;
 				print_stdio_state(is_first ? "READY" : "OK", player);
-				char line[512];
+				char line[MAX_EXTRA_CMD];
 				while (fgets(line, sizeof(line), stdin)) {
 					if (!strncmp(line, "QUIT", 4)) _exit(1);
 					if (!strncmp(line, "RESET", 5)) _exit(0);
 					if (!strncmp(line, "CMD ", 4)) {
-						exec_extra_cmds(player, line + 4);
-						fprintf(stdout, "OK\n");
+						fprintf(stdout, exec_extra_cmds(player, line + 4) ? "OK\n" : "ERR replay command failed\n");
 						fflush(stdout);
+						continue;
+					}
+					if (!strncmp(line, "STATE", 5)) {
+						print_stdio_state("OK", player);
 						continue;
 					}
 					if (!strncmp(line, "STEP ", 5)) {
 						usercmd_t cmd;
-						char extra[256];
+						char extra[MAX_EXTRA_CMD];
 						if (parse_step_line(line + 5, &cmd, extra, sizeof(extra))) {
 							exec_extra_cmds(player, extra);
 							ge->ClientThink(player, &cmd);
@@ -864,7 +1138,7 @@ int main(int argc, char **argv) {
 						for (int k = 0; k < n; k++) {
 							if (!fgets(line, sizeof(line), stdin)) break;
 							usercmd_t cmd;
-							char extra[256];
+							char extra[MAX_EXTRA_CMD];
 							if (parse_step_line(line, &cmd, extra, sizeof(extra))) {
 								exec_extra_cmds(player, extra);
 								ge->ClientThink(player, &cmd);
@@ -882,16 +1156,22 @@ int main(int argc, char **argv) {
 					if (!strncmp(line, "TRIAL ", 6)) {
 						int n = atoi(line + 6);
 						if (n < 0) n = 0;
-						char (*tbuf)[512] = (n > 0 && n <= 1000000) ? (char (*)[512])malloc((size_t)n * 512) : NULL;
+						char **tbuf = (n > 0 && n <= 1000000) ? (char **)calloc((size_t)n, sizeof(char *)) : NULL;
 						int got = 0;
+						qboolean alloc_ok = (n == 0 || tbuf != NULL);
 						for (int k = 0; k < n; k++) {
-							char *dst = tbuf ? tbuf[k] : line;
-							if (!fgets(dst, 512, stdin)) break;
-							if (tbuf) got++;
+							if (!fgets(line, sizeof(line), stdin)) break;
+							if (alloc_ok) {
+								tbuf[k] = strdup(line);
+								if (!tbuf[k]) alloc_ok = false;
+								else got++;
+							}
 						}
-						if (n > 0 && !tbuf) {
+						if (!alloc_ok) {
+							for (int k = 0; k < got; k++) free(tbuf[k]);
+							free(tbuf);
 							fprintf(stderr, "TRIAL: allocation failed for %d lines\n", n);
-							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+							fprintf(stdout, "ERR TRIAL allocation failed for %d lines\n", n);
 							fflush(stdout);
 							continue;
 						}
@@ -900,7 +1180,7 @@ int main(int argc, char **argv) {
 						if (tpid == 0) {
 							for (int k = 0; k < got; k++) {
 								usercmd_t cmd;
-								char extra[256];
+								char extra[MAX_EXTRA_CMD];
 								if (parse_step_line(tbuf[k], &cmd, extra, sizeof(extra))) {
 									exec_extra_cmds(player, extra);
 									ge->ClientThink(player, &cmd);
@@ -929,6 +1209,7 @@ int main(int argc, char **argv) {
 							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
 							fflush(stdout);
 						}
+						for (int k = 0; k < got; k++) free(tbuf[k]);
 						free(tbuf);
 						continue;
 					}
@@ -956,24 +1237,7 @@ int main(int argc, char **argv) {
 		memset(&cmd, 0, sizeof(cmd));
 		if (route_path) {
 			cmd = route_entries[i].cmd;
-			if (route_entries[i].extra_cmd[0]) {
-				char buf[128];
-				strncpy(buf, route_entries[i].extra_cmd, sizeof(buf) - 1);
-				buf[sizeof(buf) - 1] = '\0';
-				char *seg = buf;
-				while (seg && *seg) {
-					char *next = strchr(seg, '|');
-					if (next) *next++ = '\0';
-					while (*seg && isspace((unsigned char)*seg)) seg++;
-					char *end = seg + strlen(seg);
-					while (end > seg && isspace((unsigned char)end[-1])) *--end = '\0';
-					if (*seg) {
-						tokenize(seg);
-						ge->ClientCommand(player);
-					}
-					seg = next;
-				}
-			}
+			exec_extra_cmds(player, route_entries[i].extra_cmd);
 		} else {
 			cmd.msec = 100;
 		}

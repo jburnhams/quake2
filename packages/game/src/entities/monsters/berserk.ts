@@ -209,7 +209,7 @@ function berserk_attack_slam(self: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_WEAPON, sound.thud, 1, ATTN_NORM, 0);
   sys.sound(self, CHAN_AUTO, sound.explod, f(0.75), ATTN_NORM, 0);
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, { x: 20, y: f(-14.3), z: -21 }, forward, right);
+  const start = M_ProjectFlashSource(self, { x: 20, y: f(-14.3), z: -21 }, forward, right, sys);
   const tr = sys.trace(self.origin, null, null, start, self, MASK_SOLID);
   sys.multicast(tr.endpos, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BERSERK_SLAM, tr.endpos, { x: 0, y: 0, z: 1 });
   self.gravity = 1;

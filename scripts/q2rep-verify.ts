@@ -71,6 +71,9 @@ export interface Q2RepVerifyReport {
   readonly maxErr3d: number;
   readonly maxErrZ: number;
   readonly medianYawErr: number;
+  readonly maxYawErr: number;
+  readonly medianPitchErr: number;
+  readonly maxPitchErr: number;
   readonly duckMatchPct: number;
   readonly weaponMatchPct: number | null;
   readonly weaponSamples: number;
@@ -174,6 +177,7 @@ export function verifyQ2RepAgainstDm2(
   const err3d: number[] = [];
   const errZ: number[] = [];
   const yawErrs: number[] = [];
+  const pitchErrs: number[] = [];
   let duckSamples = 0;
   let duckMatches = 0;
   let weaponSamples = 0;
@@ -238,10 +242,13 @@ export function verifyQ2RepAgainstDm2(
     errXy.push(dXy);
     err3d.push(d3d);
     errZ.push(absDz);
-    yawErrs.push(angleDiffDeg(liveP.client?.v_angle.y ?? liveP.angles.y, dm2P.viewangles.y));
+    const liveViewAngles = liveP.client?.ps?.viewangles ?? liveP.client?.v_angle ?? liveP.angles;
+    yawErrs.push(angleDiffDeg(liveViewAngles.y, dm2P.viewangles.y));
+    pitchErrs.push(angleDiffDeg(liveViewAngles.x, dm2P.viewangles.x));
 
-    const dm2Ducked = (dm2P.pm_flags & PMF_DUCKED) !== 0 || dm2P.viewoffset.z < 10;
-    const liveDucked = (liveP.viewheight ?? 22) < 10;
+    // Compare PMF_DUCKED on both sides; viewheight/viewoffset also drop on gibbed players.
+    const dm2Ducked = (dm2P.pm_flags & PMF_DUCKED) !== 0;
+    const liveDucked = ((liveP.client?.pm_flags ?? 0) & PMF_DUCKED) !== 0;
     duckSamples++;
     if (dm2Ducked === liveDucked) duckMatches++;
 
@@ -329,6 +336,7 @@ export function verifyQ2RepAgainstDm2(
   const sorted3d = [...err3d].sort((a, b) => a - b);
   const sortedZ = [...errZ].sort((a, b) => a - b);
   const sortedYaw = [...yawErrs].sort((a, b) => a - b);
+  const sortedPitch = [...pitchErrs].sort((a, b) => a - b);
 
   return {
     label,
@@ -345,6 +353,9 @@ export function verifyQ2RepAgainstDm2(
     maxErr3d: sorted3d.at(-1) ?? 0,
     maxErrZ: sortedZ.at(-1) ?? 0,
     medianYawErr: percentile(sortedYaw, 0.5),
+    maxYawErr: sortedYaw.at(-1) ?? 0,
+    medianPitchErr: percentile(sortedPitch, 0.5),
+    maxPitchErr: sortedPitch.at(-1) ?? 0,
     duckMatchPct: duckSamples > 0 ? (duckMatches / duckSamples) * 100 : 100,
     weaponMatchPct: weaponSamples > 0 ? (weaponMatches / weaponSamples) * 100 : null,
     weaponSamples,
@@ -373,6 +384,8 @@ function formatReportLine(r: Q2RepVerifyReport): string {
     `p95=${r.p95Err3d.toFixed(1)}u`.padEnd(11),
     `max=${r.maxErr3d.toFixed(1)}u`.padEnd(12),
     `maxZ=${r.maxErrZ.toFixed(0)}u`.padEnd(10),
+    `yawMax=${r.maxYawErr.toFixed(2)}°`.padEnd(13),
+    `pitchMax=${r.maxPitchErr.toFixed(2)}°`.padEnd(15),
     `duck=${r.duckMatchPct.toFixed(0)}%`.padEnd(10),
     `wpn=${r.weaponMatchPct !== null ? `${r.weaponMatchPct.toFixed(0)}%` : 'n/a'}`.padEnd(9),
     `movers=${moverStr}`.padEnd(18),

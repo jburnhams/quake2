@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyReplayInitialState, LocalHost } from '@quake2ts/server';
-import { deserializeReplay } from '@quake2ts/shared';
-import { COracleSession, recedingHorizonOptimizeAgainstCOracle } from './c-demo-optimizer';
+import { AmmoType, deserializeReplay } from '@quake2ts/shared';
+import { COracleSession, recedingHorizonOptimizeAgainstCOracle, replayInitialStateCommands } from './c-demo-optimizer';
 import { demoPointsFromBuffer } from './demoroute';
 import { extractMap, FULL_PAK_PATH } from './oracle';
 
@@ -660,6 +660,76 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(res.route.lines.length).toBeGreaterThanOrEqual(60);
       expect(res.medianErr3d).toBeLessThan(15);
       expect(res.endHealth).toBeGreaterThan(0);
+    }, 30_000);
+
+    it('matches replay-state @ commands and 9th-column lightlevel bit-exact between q2game321 and LocalHost', async () => {
+      const { file: bspPath, data } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const mapBytes = new Uint8Array(data);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const st = rep.metadata.start!;
+
+      const host = new LocalHost({
+        readFile: (p) => (p === 'maps/demo1.bsp' ? mapBytes : undefined),
+        skill: 0,
+        ruleset: 'v321',
+      });
+      host.loadMap('demo1');
+      const monsters: Array<{ index: number; origin: { x: number; y: number; z: number } }> = [];
+      host.map.game.entities.forEachEntity((e) => {
+        if (e.inUse && e.classname.startsWith('monster_')) monsters.push({ index: e.index, origin: { ...e.origin } });
+      });
+      expect(monsters.length).toBeGreaterThanOrEqual(2);
+      const removed = monsters[0]!;
+      const survivor = monsters[1]!;
+
+      const initialState = {
+        armor: 45,
+        armorType: 'combat' as const,
+        giveItems: ['shotgun'],
+        weaponCmd: 'use super shotgun',
+        ammo: { shells: 18 },
+        hand: 1,
+        delta_angles: { x: 0, y: 15, z: 0 },
+        removedMonsters: [removed.origin],
+        initialActors: [{ id: survivor.index, origin: { ...removed.origin } }],
+      };
+
+      const p0 = host.player!;
+      p0.origin = { ...st.origin };
+      p0.old_origin = { ...st.origin };
+      p0.angles = { x: 0, y: st.yaw, z: 0 };
+      host.map.world.link(p0);
+      applyReplayInitialState(host, initialState);
+
+      const cmds = Array.from({ length: 20 }, (_, i) => ({
+        msec: 25,
+        buttons: 0,
+        angles: { x: 0, y: 0, z: 0 },
+        forwardmove: i < 10 ? 200 : 0,
+        sidemove: 0,
+        upmove: 0,
+        lightlevel: (i * 11) % 256,
+      }));
+      const lines = cmds.map((c) => `${c.msec} ${c.buttons} ${c.angles.x} ${c.angles.y} ${c.angles.z} ${c.forwardmove} ${c.sidemove} ${c.upmove} ${c.lightlevel}`);
+
+      const session = new COracleSession({ bspPath, map: 'demo1', start: st, skill: 0, god: false, initialState });
+      try {
+        const readyState = await session.ready();
+        expect(readyState.deltaYaw).toBeCloseTo(15, 2);
+        await expect(session.cmd('@brush *999 0 0 0')).rejects.toThrow(/rejected command/);
+        const cState = await session.batch(lines);
+        for (const c of cmds) host.stepClientCmd(c);
+        const p = host.player!;
+        expect(replayInitialStateCommands(initialState).length).toBeGreaterThan(0);
+        expect(Math.hypot(p.origin.x - cState.origin.x, p.origin.y - cState.origin.y, p.origin.z - cState.origin.z)).toBe(0);
+        expect(cState.armor).toBe(45);
+        expect(cState.ammo).toBe(18);
+        expect(p.client?.inventory.ammo.counts[AmmoType.Shells]).toBe(18);
+        expect(cState.deltaYaw).toBeCloseTo(15, 2);
+      } finally {
+        host.map.game.shutdown();
+        session.close();
+      }
     }, 30_000);
   },
 );

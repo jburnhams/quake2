@@ -219,7 +219,7 @@ function GunnerCmdrFire(self: Entity, context: EntitySystem): void {
 
     const { forward, right } = fAngleVectors(self.angles);
 
-    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right, context);
 
     const { aimdir: aim } = PredictAim(context, self, self.enemy, start, 800, false, context.game.random.frandom() * 0.3);
 
@@ -276,7 +276,7 @@ function GunnerCmdrGrenade(self: Entity, context: EntitySystem): void {
     }
 
     const { forward, right, up } = fAngleVectors(self.angles);
-    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number], forward, right, context);
     let aim: Vec3;
 
     // Crouch logic uses Ion Ripper effects (handled here as generic fire for now unless we add ionripper)
@@ -502,12 +502,12 @@ function guncmdr_attack(self: Entity, context: EntitySystem): void {
 
     // Check clear shot for mortar
     let mortarAim: Vec3 = { x: 0, y: 0, z: 0 };
-    const mortarStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_MORTAR_1], forward, right);
+    const mortarStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_MORTAR_1], forward, right, context);
     const mortarResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, mortarStart, normalizeVec3(subtractVec3(self.enemy!.origin, mortarStart)), MORTAR_SPEED, 2.5, true);
 
     // Check clear shot for grenade
     let grenadeAim: Vec3 = { x: 0, y: 0, z: 0 };
-    const grenadeStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_FRONT_1], forward, right);
+    const grenadeStart = M_ProjectFlashSource(self, monster_flash_offset[MZ2_GUNCMDR_GRENADE_FRONT_1], forward, right, context);
     const grenadeResult = M_CalculatePitchToFire(context, self, self.enemy!.origin, grenadeStart, normalizeVec3(subtractVec3(self.enemy!.origin, grenadeStart)), GRENADE_SPEED, 2.5, false);
 
 
