@@ -130,8 +130,11 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
 
       const oldPosition = { ...check.origin };
       check.origin = add(check.origin, move);
-      if (!check.client) check.angles = { ...check.angles, y: Math.fround(check.angles.y + amove.y) };
-      else if (sys.ruleset === 'v321') {
+      if (!check.client) {
+        if (sys.ruleset !== 'v321') {
+          check.angles = { ...check.angles, y: Math.fround(check.angles.y + amove.y) };
+        }
+      } else if (sys.ruleset === 'v321') {
         // 3.21 g_phys.c: `delta_angles[YAW] += amove[YAW]` adds degrees to a short (1/182 degree units), cut back to a short
         const d = check.client.delta_angles ?? { x: 0, y: 0, z: 0 };
         const short = (((Math.trunc(Math.fround(Math.fround(Math.fround(d.y * 65536) / 360))) & 65535) << 16) >> 16);
@@ -174,7 +177,7 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
       const p = pushed[i];
       p.ent.origin = p.origin;
       p.ent.angles = p.angles;
-      if (p.rotated) p.ent.angles = { ...p.ent.angles, y: p.yaw };
+      if (sys.ruleset !== 'v321' && p.rotated) p.ent.angles = { ...p.ent.angles, y: p.yaw };
       if (p.deltaYaw !== undefined && p.ent.client) p.ent.client.delta_angles = { ...(p.ent.client.delta_angles ?? { x: 0, y: 0, z: 0 }), y: p.deltaYaw };
       sys.linkentity(p.ent);
     }

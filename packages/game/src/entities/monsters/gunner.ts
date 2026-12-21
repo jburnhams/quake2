@@ -30,7 +30,9 @@ import {
   M_ProjectFlashSource,
   M_SetAnimation,
   M_ShouldReactToPain,
+  ThrowGib321,
   ThrowGibs,
+  ThrowHead321,
   brandom,
   monster_dead,
   monster_done_dodge,
@@ -192,6 +194,14 @@ function gunner_die(self: Entity, _inflictor: Entity | null, _attacker: Entity |
   // check for gib
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_gunner.c:340-349: 2 bone gibs, 4 sm_meat gibs, and head2 via ThrowHead.
+      for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+      ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(self, damage, [
       { count: 2, name: 'models/objects/gibs/bone/tris.md2' },

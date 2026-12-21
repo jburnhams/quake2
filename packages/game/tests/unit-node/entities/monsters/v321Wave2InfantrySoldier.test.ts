@@ -209,7 +209,7 @@ describe('v3.21 infantry_move_death3_v321 and head-gib roll guard', () => {
     }
   });
 
-  it('recognizes infantry_move_death3_v321 for head gib replacement when gibbed after death3', () => {
+  it('uses classic v3.21 bone, sm_meat, and head2 gibs when gibbed after death3', () => {
     const { entities, spawned, run } = floorWorld(infantryAt(), { ruleset: 'v321' });
     const m = spawned[0]!;
     run(0.1);
@@ -219,8 +219,10 @@ describe('v3.21 infantry_move_death3_v321 and head-gib roll guard', () => {
     expect(m.monsterinfo.current_move?.firstframe).toBe(170);
 
     hurt(m, 200, entities);
-    const models = entities.findByClassname('gib').map((g) => g.model);
-    expect(models).toContain('models/monsters/infantry/gibs/head.md2');
+    const gibModels = entities.findByClassname('gib').map((g) => g.model);
+    expect(gibModels.filter((model) => model === 'models/objects/gibs/bone/tris.md2')).toHaveLength(2);
+    expect(gibModels.filter((model) => model === 'models/objects/gibs/sm_meat/tris.md2')).toHaveLength(4);
+    expect(m.model).toBe('models/objects/gibs/head2/tris.md2');
   });
 
   it('preserves rerelease infantry_move_death3 thinks and head-gib roll', () => {

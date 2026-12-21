@@ -21,8 +21,11 @@ import {
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
-import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
+import { MZ2, monster_flash_offset } from './flash.js';
+import { M_ProjectFlashSource, monster_fire_blaster as monster_fire_blaster_support } from './support.js';
+import { EntityEffects, normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
+import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
 import type { EntitySystem } from '../system.js';
 
 const MONSTER_TICK = 0.1;
@@ -86,6 +89,26 @@ function floater_run(self: Entity): void {
 
 function floater_attack(self: Entity): void {
   self.monsterinfo.current_move = attack_move;
+}
+
+function floater_attack_v321(self: Entity): void {
+  self.monsterinfo.current_move = attack1_move_v321;
+}
+
+function floater_fire_blaster_v321(self: Entity, sys: EntitySystem): void {
+  if (!self.enemy) return;
+
+  const effect = self.frame === 34 || self.frame === 37 ? EntityEffects.HyperBlaster : 0;
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.FLOAT_BLASTER_1]!, forward, right, sys);
+  const end: Vec3 = {
+    x: self.enemy.origin.x,
+    y: self.enemy.origin.y,
+    z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
+  };
+  const dir = fnormalized(fsub(end, start));
+
+  monster_fire_blaster_support(self, start, dir, 1, 1000, MZ2.FLOAT_BLASTER_1, effect, sys);
 }
 
 function floater_fire(self: Entity, context: any): void {
@@ -222,6 +245,20 @@ attack_move = {
     endfunc: floater_run
 };
 
+// v3.21 m_float.c:240-256 (FRAME_attak101..FRAME_attak114)
+const attack1_frames_v321: MonsterFrame[] = Array.from({ length: 14 }, (_, i) => ({
+  ai: monster_ai_charge,
+  dist: 0,
+  think: i >= 3 && i <= 9 ? floater_fire_blaster_v321 : null,
+}));
+
+const attack1_move_v321: MonsterMove = {
+  firstframe: 31,
+  lastframe: 44,
+  frames: attack1_frames_v321,
+  endfunc: floater_run321,
+};
+
 // Pain
 const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
     ai: monster_ai_move,
@@ -234,6 +271,21 @@ pain_move = {
     frames: pain_frames,
     endfunc: floater_run
 }
+
+// v3.21 m_float.c:346-369 (FRAME_pain101..FRAME_pain107, FRAME_pain201..FRAME_pain208)
+const pain1_move_v321: MonsterMove = {
+  firstframe: 117,
+  lastframe: 123,
+  frames: Array.from({ length: 7 }, () => ({ ai: monster_ai_move, dist: 0 })),
+  endfunc: floater_run321,
+};
+
+const pain2_move_v321: MonsterMove = {
+  firstframe: 124,
+  lastframe: 131,
+  frames: Array.from({ length: 8 }, () => ({ ai: monster_ai_move, dist: 0 })),
+  endfunc: floater_run321,
+};
 
 // Death
 const death_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
@@ -292,6 +344,31 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   self.viewheight = 18;
 
   self.pain = (self, other, kick, damage) => {
+    if (sys.ruleset === 'v321') {
+      if (self.health < Math.trunc(self.max_health / 2)) {
+        self.skin = 1;
+      }
+
+      if (sys.timeSeconds < (self.pain_debounce_time ?? 0)) {
+        return;
+      }
+
+      self.pain_debounce_time = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
+      if (sys.skill === 3) {
+        return;
+      }
+
+      const n = ((sys.rng.irandomUint32() + 1) >>> 0) % 3;
+      if (n === 0) {
+        sys.sound?.(self, 2, 'floater/fltpain1.wav', 1, 1, 0);
+        self.monsterinfo.current_move = pain1_move_v321;
+      } else {
+        sys.sound?.(self, 2, 'floater/fltpain2.wav', 1, 1, 0);
+        self.monsterinfo.current_move = pain2_move_v321;
+      }
+      return;
+    }
+
     if (!M_ShouldReactToPain(self, context.entities)) {
         return;
     }
@@ -324,7 +401,7 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   self.monsterinfo.stand = (ent) => floater_stand(ent, sys);
   self.monsterinfo.walk = (ent) => floater_walk(ent, sys);
   self.monsterinfo.run = (ent) => floater_run321(ent, sys);
-  self.monsterinfo.attack = floater_attack;
+  self.monsterinfo.attack = sys.ruleset === 'v321' ? floater_attack_v321 : floater_attack;
   self.monsterinfo.sight = (ent) => {
     sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);
   };

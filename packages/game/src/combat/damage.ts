@@ -175,25 +175,27 @@ function CheckPowerArmor(
     damage = Math.trunc((2 * damage) / 3);
   }
 
+  const isV321 = sys?.ruleset === 'v321';
+
   // Paril: fix small amounts of damage not being absorbed
-  damage = Math.max(1, damage);
+  if (!isV321) damage = Math.max(1, damage);
 
   let save = power * damagePerCell;
   if (!save) return 0;
 
   // [Paril-KEX] energy damage should do more to power armor, not ETF Rifle shots.
-  if (hasAnyDamageFlag(dflags, DamageFlags.ENERGY)) save = Math.max(1, Math.trunc(save / 2));
+  if (!isV321 && hasAnyDamageFlag(dflags, DamageFlags.ENERGY)) save = Math.max(1, Math.trunc(save / 2));
 
   if (save > damage) save = damage;
-
-  let power_used = hasAnyDamageFlag(dflags, DamageFlags.ENERGY) ? Math.trunc(save / damagePerCell) * 2 : Math.trunc(save / damagePerCell);
-  power_used = Math.max(1, power_used);
 
   spawnDamage(TempEntity.SCREEN_SPARKS);
   if (sys) ent.powerarmor_time = Math.round((sys.timeSeconds + 0.2) * 1000) / 1000;
 
+  let power_used = !isV321 && hasAnyDamageFlag(dflags, DamageFlags.ENERGY) ? Math.trunc(save / damagePerCell) * 2 : Math.trunc(save / damagePerCell);
+  if (!isV321) power_used = Math.max(1, power_used);
+
   // Paril: adjustment so that power armor always uses damagePerCell even if it does only a single point of damage
-  const left = Math.max(0, power - Math.max(damagePerCell, power_used));
+  const left = isV321 ? power - power_used : Math.max(0, power - Math.max(damagePerCell, power_used));
   setPower(left);
 
   // check power armor turn-off states

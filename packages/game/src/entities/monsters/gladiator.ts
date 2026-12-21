@@ -11,7 +11,7 @@ import {
   RANGE_MELEE,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, timeAfter } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, fire_hit, monster_footstep, monster_muzzleflash, timeAfter } from './support.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { fAngleVectors } from '../../fvec.js';
 import { EntitySystem } from '../system.js';
@@ -57,6 +57,7 @@ let stand_move: MonsterMove;
 let walk_move: MonsterMove;
 let run_move: MonsterMove;
 let attack_melee_move: MonsterMove;
+let attack_melee_move_v321: MonsterMove;
 let attack_gun_move: MonsterMove;
 let attack_gun_b_move: MonsterMove;
 let pain_move: MonsterMove;
@@ -89,8 +90,8 @@ function gladiator_run(self: Entity, context?: EntitySystem): void {
   }
 }
 
-function gladiator_melee_start(self: Entity): void {
-  self.monsterinfo.current_move = attack_melee_move;
+function gladiator_melee_start(self: Entity, context?: EntitySystem): void {
+  self.monsterinfo.current_move = context?.ruleset === 'v321' ? attack_melee_move_v321 : attack_melee_move;
 }
 
 function gladiator_cleaver_swing(self: Entity, context: EntitySystem): void {
@@ -124,6 +125,16 @@ function gladiator_attack(self: Entity, context: EntitySystem): void {
 }
 
 function gladiator_melee(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321') {
+    // 3.21 m_gladiator.c:129-138: MELEE_DISTANCE = 80, fire_hit, no melee_debounce_time.
+    const aim: Vec3 = { x: 80, y: self.mins.x, z: -4 };
+    if (fire_hit(self, aim, 20 + context.rng.irandom(5), 300, context)) {
+      context.sound?.(self, 0, 'gladiator/melee2.wav', 1, 1, 0);
+    } else {
+      context.sound?.(self, 0, 'gladiator/melee3.wav', 1, 1, 0);
+    }
+    return;
+  }
   const aim: Vec3 = { x: RANGE_MELEE, y: self.mins.x, z: -4 };
   if (monster_fire_hit(self, aim, 20 + context.rng.irandom(5), 300, context)) {
     context.sound?.(self, 0, 'gladiator/melee2.wav', 1, 1, 0);
@@ -266,6 +277,34 @@ attack_melee_move = {
     lastframe: 44, // FRAME_melee16
     frames: attack_melee_frames,
     endfunc: gladiator_run
+};
+
+// 3.21 m_gladiator.c:140-159, m_gladiator.h: FRAME_melee1..17 = 29..45
+const attack_melee_frames_v321: MonsterFrame[] = [
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladiator_cleaver_swing },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladiator_melee },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladiator_cleaver_swing },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0, think: gladiator_melee },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+    { ai: monster_ai_charge, dist: 0 },
+];
+
+attack_melee_move_v321 = {
+    firstframe: 29, // FRAME_melee1
+    lastframe: 45, // FRAME_melee17
+    frames: attack_melee_frames_v321,
+    endfunc: gladiator_run,
 };
 
 const attack_gun_frames: MonsterFrame[] = [
@@ -471,7 +510,7 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.monsterinfo.walk = gladiator_walk;
   self.monsterinfo.run = (ent, ctx) => gladiator_run(ent, ctx ?? sys);
   self.monsterinfo.attack = (ent) => gladiator_attack(ent, sys);
-  self.monsterinfo.melee = gladiator_melee_start;
+  self.monsterinfo.melee = (ent, ctx) => gladiator_melee_start(ent, ctx ?? sys);
   self.monsterinfo.idle = (ent) => {
     sys.sound?.(ent, 2, 'gladiator/gldidle1.wav', 1, 2, 0);
   };

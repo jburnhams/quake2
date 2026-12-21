@@ -17,8 +17,10 @@ import {
   MonsterFrame,
   MonsterMove,
   MoveType,
+  ServerFlags,
   Solid,
 } from '../entity.js';
+import { M_FlyCheck } from './support.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import type { EntitySystem } from '../system.js';
@@ -246,7 +248,18 @@ function mutant_die(self: Entity): void {
     self.monsterinfo.current_move = death_move;
 }
 
-function mutant_dead(self: Entity): void {
+function mutant_dead(self: Entity, sys: EntitySystem): void {
+    if (sys.ruleset === 'v321') {
+        // 3.21 m_mutant.c:534-543: leave nextthink untouched (M_MoveFrame sets level.time + FRAMETIME)
+        // and call M_FlyCheck instead of halting with nextthink = -1.
+        self.mins = { x: -16, y: -16, z: -24 };
+        self.maxs = { x: 16, y: 16, z: -8 };
+        self.movetype = MoveType.Toss;
+        self.svflags |= ServerFlags.DeadMonster;
+        sys.linkentity(self);
+        M_FlyCheck(self, sys);
+        return;
+    }
     self.monsterinfo.nextframe = death_move.lastframe;
     self.nextthink = -1;
     self.mins = { x: -16, y: -16, z: -24 };

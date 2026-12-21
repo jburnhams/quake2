@@ -26,6 +26,7 @@ import {
   GIB_SKINNED,
   GIB_UPRIGHT,
   MELEE_DISTANCE,
+  MELEE_DISTANCE_321,
   M_CheckClearShot,
   M_CheckGib,
   M_MonsterDodge,
@@ -33,7 +34,9 @@ import {
   M_SetAnimation,
   M_ShouldReactToPain,
   ThrowGib,
+  ThrowGib321,
   ThrowGibs,
+  ThrowHead321,
   brandom,
   monster_dead,
   monster_done_dodge,
@@ -42,6 +45,7 @@ import {
   monster_duck_up,
   monster_fire_bullet,
   M_AllowSpawn,
+  M_FlyCheck,
   monster_footstep,
   fire_hit,
   randomTime,
@@ -278,6 +282,15 @@ function infantry_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
 function infantry_dead(self: Entity, sys: EntitySystem): void {
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: -8 };
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_infantry.c:304-313: leave nextthink untouched (M_MoveFrame sets level.time + FRAMETIME)
+    // and call M_FlyCheck instead of switching think to monster_dead_think.
+    self.movetype = MoveType.Toss;
+    self.svflags |= ServerFlags.DeadMonster;
+    sys.linkentity(self);
+    M_FlyCheck(self, sys);
+    return;
+  }
   monster_dead(self, sys);
 }
 
@@ -338,8 +351,14 @@ export function infantry_die(self: Entity, inflictor: Entity | null, _attacker: 
   // check for gib
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
-    const isDeath3 = self.monsterinfo.current_move === infantry_move_death3 || self.monsterinfo.current_move === infantry_move_death3_v321;
-    const headGib = !isDeath3 ? 'models/objects/gibs/sm_meat/tris.md2' : 'models/monsters/infantry/gibs/head.md2';
+    if (sys.ruleset === 'v321') {
+      for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+      ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
+    const headGib = self.monsterinfo.current_move !== infantry_move_death3 ? 'models/objects/gibs/sm_meat/tris.md2' : 'models/monsters/infantry/gibs/head.md2';
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(
       self,
@@ -504,7 +523,8 @@ function infantry_swing(self: Entity, sys: EntitySystem): void {
 
 
 function infantry_smack(self: Entity, sys: EntitySystem): void {
-  if (fire_hit(self, { x: MELEE_DISTANCE, y: 0, z: 0 }, sys.rng.irandomRange(5, 10), 50, sys)) sys.sound(self, CHAN_WEAPON, sound.punch_hit, 1, ATTN_NORM, 0);
+  const reach = sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE;
+  if (fire_hit(self, { x: reach, y: 0, z: 0 }, sys.rng.irandomRange(5, 10), 50, sys)) sys.sound(self, CHAN_WEAPON, sound.punch_hit, 1, ATTN_NORM, 0);
   else self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
 }
 

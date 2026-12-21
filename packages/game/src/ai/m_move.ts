@@ -466,8 +466,9 @@ export function anglemodf(a: number): number {
 }
 
 /** FacingIdeal */
-export function FacingIdeal(self: Entity): boolean {
-  const delta = anglemodf(Math.fround(self.angles.y - self.ideal_yaw));
+export function FacingIdeal(self: Entity, sys?: EntitySystem): boolean {
+  const mod = sys?.ruleset === 'v321' ? anglemod321 : anglemodf;
+  const delta = mod(Math.fround(self.angles.y - self.ideal_yaw));
   if (self.monsterinfo.aiflags & AIFlags.Pathing) return !(delta > 5 && delta < 355);
   return !(delta > 45 && delta < 315);
 }
@@ -514,7 +515,7 @@ export function SV_StepDirection(ent: Entity, yaw: number, dist: number, allowNo
     ent.monsterinfo.aiflags &= ~AIFlags.Blocked;
     if (!ent.inUse) return true;
     if (!ent.classname?.startsWith('monster_widow')) {
-      if (!FacingIdeal(ent)) {
+      if (!FacingIdeal(ent, sys)) {
         // Not turned far enough, so don't take the step, but still turn.
         ent.origin = oldorigin;
         M_CheckGround(ent, getClipMask(ent), sys);
@@ -670,7 +671,7 @@ function M_MoveToPath(self: Entity, sys: EntitySystem): boolean {
 export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void {
   if (sys.aiMovementDisabled) {
     // mal: don't move, but still face toward target
-    if (!FacingIdeal(ent)) M_ChangeYaw(ent, sys);
+    if (!FacingIdeal(ent, sys)) M_ChangeYaw(ent, sys);
     return;
   }
   const goal = ent.goalentity;
@@ -716,7 +717,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   // [Paril-KEX] with a straight shot to the target, just move straight instead of sticking
   // to invisible guide lines.
   if ((ent.monsterinfo.bad_move_time ?? 0) <= now || ent.monsterinfo.aiflags & AIFlags.Charging) {
-    if (!FacingIdeal(ent)) {
+    if (!FacingIdeal(ent, sys)) {
       M_ChangeYaw(ent, sys);
       return;
     }

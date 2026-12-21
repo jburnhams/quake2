@@ -12,7 +12,7 @@ import { vectoyaw } from '../../ai/m_move.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
 import { PredictAim, blocked_checkplat } from '../../ai/rogue.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors } from '../../fvec.js';
+import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../../fvec.js';
 import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
@@ -232,7 +232,11 @@ function TankBlaster(self: Entity, sys: EntitySystem): void {
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
 
   let dir: Vec3;
-  if (blindfire) {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_tank.c:330-354: aim straight at enemy origin + viewheight (fire_blaster normalizes dir).
+    const end = { ...enemy.origin, z: Math.fround(enemy.origin.z + enemy.viewheight) };
+    dir = fnormalized(fsub(end, start));
+  } else if (blindfire) {
     const target = self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 };
     const d = M_AdjustBlindfireTarget(self, start, target, right, sys);
     if (!d) return;
@@ -263,6 +267,14 @@ function TankRocket(self: Entity, sys: EntitySystem): void {
   const { forward, right } = fAngleVectors(self.angles);
   // [Paril-KEX] scale
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_tank.c:361-385: aim straight at enemy origin + viewheight, speed 550, no RNG/PredictAim/trace gate.
+    const vec = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+    const dir = fnormalized(fsub(vec, start));
+    monster_fire_rocket(self, start, dir, 50, 550, flash_number, sys);
+    return;
+  }
 
   let rocketSpeed: number;
   if (self.speed) rocketSpeed = Math.trunc(self.speed);
@@ -322,7 +334,8 @@ function TankMachineGun(self: Entity, sys: EntitySystem): void {
   const { forward: fwd, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, fwd, right, sys);
 
-  const vec = fvectoangles(fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start));
+  const targetVec = fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start);
+  const vec = sys.ruleset === 'v321' ? vectoangles321(targetVec) : fvectoangles(targetVec);
   const dir = {
     x: vec.x,
     y: self.frame <= FRAME.attak415 ? f(self.angles.y - 8 * (self.frame - FRAME.attak411)) : f(self.angles.y + 8 * (self.frame - FRAME.attak419)),
@@ -429,6 +442,33 @@ function tank_attack(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   const mi = self.monsterinfo;
   if (!enemy || !enemy.inUse) return;
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_tank.c:656-698: health < 0 strike check, no M_CheckClearShot, classic range probabilities.
+    if (enemy.health < 0) {
+      M_SetAnimation(self, tank_move_attack_strike, sys);
+      mi.aiflags &= ~AIFlags.Brutal;
+      return;
+    }
+
+    const range = flength(fsub(enemy.origin, self.origin));
+    const r = sys.rng.frandom();
+
+    if (range <= 125) {
+      if (r < 0.4) M_SetAnimation(self, tank_move_attack_chain, sys);
+      else M_SetAnimation(self, tank_move_attack_blast, sys);
+    } else if (range <= 250) {
+      if (r < 0.5) M_SetAnimation(self, tank_move_attack_chain, sys);
+      else M_SetAnimation(self, tank_move_attack_blast, sys);
+    } else {
+      if (r < 0.33) M_SetAnimation(self, tank_move_attack_chain, sys);
+      else if (r < 0.66) {
+        M_SetAnimation(self, tank_move_attack_pre_rocket, sys);
+        self.pain_debounce_time = timeAfter(sys, 5000); // no pain for a while
+      } else M_SetAnimation(self, tank_move_attack_blast, sys);
+    }
+    return;
+  }
 
   if (enemy.health <= 0) {
     M_SetAnimation(self, tank_move_attack_strike, sys);

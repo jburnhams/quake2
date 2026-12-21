@@ -71,7 +71,7 @@ export function monster_fire_bullet_v2(
   // Fire bullet
   const end = addVec3(start, scaleVec3(direction, 8192));
 
-  const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, MASK_SHOT);
+  const tr = context.trace(start, ZERO_VEC3, ZERO_VEC3, end, self, MASK_SHOT);
 
   if (!tr.ent || tr.fraction === 1.0) {
     return;
@@ -253,7 +253,7 @@ export function monster_fire_hit(
     const end = addVec3(start, scaleVec3(forward, range));
 
     // 4. Trace along that line
-    const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, MASK_SHOT);
+    const tr = context.trace(start, ZERO_VEC3, ZERO_VEC3, end, self, MASK_SHOT);
 
     // 5. Check if we hit the enemy
     if (tr.ent === self.enemy || (tr.ent && tr.ent.takedamage)) {
