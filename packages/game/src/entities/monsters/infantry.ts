@@ -249,7 +249,7 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
     else if (self.frame === FRAME.attak416) flashNumber = MZ2.INFANTRY_MACHINEGUN_22;
     else flashNumber = MZ2.INFANTRY_MACHINEGUN_1;
     const v = fAngleVectors(self.angles);
-    start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right);
+    start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right, sys);
     if (sys.ruleset === 'v321') {
       const target = {
         x: Math.fround(enemy.origin.x + Math.fround(-0.2 * enemy.velocity.x)),
@@ -263,7 +263,7 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
   } else {
     flashNumber = MZ2.INFANTRY_MACHINEGUN_2 + (self.frame - FRAME.death211);
     const v = fAngleVectors(self.angles);
-    start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right);
+    start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, v.forward, v.right, sys);
     const a = aimangles[flashNumber - MZ2.INFANTRY_MACHINEGUN_2]!;
     forward = fAngleVectors({ x: self.angles.x - a.x, y: self.angles.y - a.y, z: self.angles.z - a.z }).forward;
   }

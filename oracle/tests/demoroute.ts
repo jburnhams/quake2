@@ -44,12 +44,29 @@ export interface DemoPoint {
   yaw: number;
   /** True when the recorded player is crouching (`PMF_DUCKED` or low viewoffset). */
   ducked?: boolean;
-  /** True when the recorded player is jumping (`PMF_JUMP_HELD` or strong upward impulse). */
+  /** State of PMF_ON_GROUND in this exact recorded player snapshot. */
+  onGround?: boolean;
+  /** State of PMF_JUMP_HELD in this exact snapshot, not the historical button bits. */
+  jumpHeld?: boolean;
+  /** True when the recorded player jumped (`PMF_JUMP_HELD` or strong upward impulse). */
   jumping?: boolean;
   /** True when the recorded player fired a weapon during this frame. */
   firing?: boolean;
-  /** Quake II `use <weapon>` command when the recorded player switched weapons on this frame. */
+  /** A `use` command inferred from the visible weapon model; a real player's request may occur during the preceding model's drop. */
   weaponCmd?: string;
+  /** Recorded model index, for matching original-C weapon transitions. */
+  gunIndex?: number;
+  /** True while the recorded hand grenade is shown, including its raise/drop beyond the hold itself. */
+  handGrenadeViewModel?: boolean;
+  /** Raw Quake II `ps.gunframe`; this is discrete weapon state, not interpolated motion. */
+  gunFrame?: number;
+  /** True while the recorded hand grenade is held/primed (gun frames 1–11). */
+  handGrenadePriming?: boolean;
+  /** Snapshot of the selected actor and its observed death state; hidden actors retain no origin. */
+  contactActor?: { id: number; origin?: { x: number; y: number; z: number }; model?: string; dead?: boolean };
+  secondaryContactActor?: { id: number; origin?: { x: number; y: number; z: number }; model?: string; dead?: boolean };
+  /** Snapshot of the player's thrown hand-grenade brush, when visible in the demo. */
+  grenadeOrigin?: { x: number; y: number; z: number };
   /** Recorded player health (`STAT_HEALTH`, stats[1]) on this 10 Hz snapshot. */
   health?: number;
   /** Recorded active-weapon ammo (`STAT_AMMO`, stats[3]) on this 10 Hz snapshot. */
@@ -58,6 +75,22 @@ export interface DemoPoint {
   armor?: number;
   /** True when the `.dm2` recorded an item pickup (`STAT_PICKUP_ICON`, stats[7] != 0) on this frame. */
   pickup?: boolean;
+}
+
+/** Estimate a replay-start velocity from two actual recorded server-frame positions. */
+export function estimateActorVelocity(
+  first: Readonly<{ origin: { x: number; y: number; z: number } }>,
+  next: Readonly<{ origin: { x: number; y: number; z: number } }> | undefined,
+  seconds: number,
+): { x: number; y: number; z: number } | undefined {
+  if (!next || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const velocity = {
+    x: (next.origin.x - first.origin.x) / seconds,
+    y: (next.origin.y - first.origin.y) / seconds,
+    z: (next.origin.z - first.origin.z) / seconds,
+  };
+  if (!Number.isFinite(velocity.x) || !Number.isFinite(velocity.y) || !Number.isFinite(velocity.z)) return undefined;
+  return velocity;
 }
 
 const VIEWMODEL_TO_USE_CMD: readonly [RegExp, string][] = [
@@ -154,6 +187,10 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     state.weaponCmd = weaponCmd;
   }
 
+  if (p.delta_angles) {
+    state.delta_angles = { ...p.delta_angles };
+  }
+
   // Collect any non-blaster weapons/grenades and first-seen ammo counts across the demo
   // so mid-campaign carry-overs are available in LocalHost from tick 0.
   const giveSet = new Set<string>();
@@ -204,12 +241,29 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   for (const ent of f0.entities.values()) {
     const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
     if (!model || !model.startsWith('*')) continue;
-    if (Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1) {
-      movedBrushes.push({
-        model,
-        origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
-      });
-    }
+    const moved = Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1;
+    const turned = Math.hypot(ent.angles.x, ent.angles.y, ent.angles.z) > 0.01;
+    if (!moved && !turned) continue;
+    const nextFrame = demo.frames.find((fr) => fr.serverFrame > f0.serverFrame);
+    const next = nextFrame?.entities.get(ent.number);
+    const dt = nextFrame && next ? nextFrame.time - f0.time : 0;
+    const velocity = next && dt > 0
+      ? { x: (next.origin.x - ent.origin.x) / dt, y: (next.origin.y - ent.origin.y) / dt, z: (next.origin.z - ent.origin.z) / dt }
+      : undefined;
+    const angleDelta = (a: number, b: number) => {
+      const d = (b - a) % 360;
+      return d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+    };
+    const angularVelocity = next && dt > 0
+      ? { x: angleDelta(ent.angles.x, next.angles.x) / dt, y: angleDelta(ent.angles.y, next.angles.y) / dt, z: angleDelta(ent.angles.z, next.angles.z) / dt }
+      : undefined;
+    movedBrushes.push({
+      model,
+      origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+      angles: { ...ent.angles },
+      ...(velocity && Math.hypot(velocity.x, velocity.y, velocity.z) > 0.01 ? { velocity } : {}),
+      ...(angularVelocity && Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z) > 0.01 ? { angularVelocity } : {}),
+    });
   }
   if (movedBrushes.length > 0) {
     movedBrushes.sort((a, b) => a.model.localeCompare(b.model));
@@ -279,6 +333,29 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   demo: DemoTimeline;
 } {
   const demo: DemoTimeline = readDemo(buffer);
+  const rawActorId = process.env.Q2GAME321_TRACE_ACTOR?.trim();
+  let selectedActorId: number | undefined;
+  if (rawActorId) {
+    selectedActorId = Number(rawActorId);
+    if (!Number.isInteger(selectedActorId) || selectedActorId <= 0) {
+      throw new Error(`Q2GAME321_TRACE_ACTOR must be a positive integer, got ${rawActorId}`);
+    }
+  }
+  const selectedActorDeath = selectedActorId === undefined ? undefined : demo.sounds.find(
+    (sound) => sound.entity === selectedActorId && /\/(?:soldeth|udeath)\d*\.wav$/i.test(sound.name),
+  )?.time;
+  const rawSecondaryActorId = process.env.Q2GAME321_TRACE_SECONDARY_ACTOR?.trim();
+  let secondaryActorId: number | undefined;
+  if (rawSecondaryActorId) {
+    secondaryActorId = Number(rawSecondaryActorId);
+    if (!Number.isInteger(secondaryActorId) || secondaryActorId <= 0) {
+      throw new Error(`Q2GAME321_TRACE_SECONDARY_ACTOR must be a positive integer, got ${rawSecondaryActorId}`);
+    }
+    if (secondaryActorId === selectedActorId) secondaryActorId = undefined;
+  }
+  const secondaryActorDeath = secondaryActorId === undefined ? undefined : demo.sounds.find(
+    (sound) => sound.entity === secondaryActorId && /\/(?:soldeth|udeath)\d*\.wav$/i.test(sound.name),
+  )?.time;
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
 
   // Index player muzzle flashes by frame time (10 Hz buckets) so we can emit BUTTON_ATTACK.
@@ -292,7 +369,7 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
   let lastWeaponCmd: string | undefined;
   const points: DemoPoint[] = demo.frames.map((fr, idx) => {
     const nextFr = demo.frames[idx + 1];
-    const ducked = (fr.player.pm_flags & PMF_DUCKED) !== 0 || fr.player.viewoffset.z < 10;
+    const ducked = (fr.player.pm_flags & PMF_DUCKED) !== 0;
     const dzNext = nextFr ? nextFr.player.origin.z - fr.player.origin.z : 0;
     const jumping =
       (fr.player.pm_flags & PMF_JUMP_HELD) !== 0 ||
@@ -300,6 +377,13 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
       (dzNext > 20 && fr.player.velocity.z > 80);
     const firing = fireTimes.has(Math.round(fr.time * 10));
     const gunModel = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
+    let grenadeOrigin: DemoPoint['grenadeOrigin'];
+    for (const entity of fr.entities.values()) {
+      if (demo.modelName(entity.modelindex)?.includes('objects/grenade')) {
+        grenadeOrigin = { ...entity.origin };
+        break;
+      }
+    }
     const cmd = useCmdForViewmodel(gunModel);
     let weaponCmd: string | undefined;
     if (cmd && cmd !== lastWeaponCmd) {
@@ -313,23 +397,87 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
       pitch: fr.player.viewangles.x,
       yaw: fr.player.viewangles.y,
       ducked,
+      onGround: (fr.player.pm_flags & 4) !== 0,
+      jumpHeld: (fr.player.pm_flags & 2) !== 0,
       jumping,
       firing,
+      handGrenadePriming: gunModel?.includes('/v_handgr') && fr.player.gun_frame >= 1 && fr.player.gun_frame <= 11,
+      ...(grenadeOrigin ? { grenadeOrigin } : {}),
+      ...(() => {
+        const actor = selectedActorId ? fr.entities.get(selectedActorId) : undefined;
+        if (!actor || selectedActorId === undefined) return {};
+        return { contactActor: {
+          id: selectedActorId,
+          origin: { ...actor.origin },
+          model: demo.modelName(actor.modelindex),
+          ...(selectedActorDeath !== undefined ? { dead: fr.time + 1e-6 >= selectedActorDeath } : {}),
+        }};
+      })(),
+      ...(() => {
+        const actor = secondaryActorId ? fr.entities.get(secondaryActorId) : undefined;
+        if (!actor || secondaryActorId === undefined) return {};
+        return { secondaryContactActor: {
+          id: secondaryActorId,
+          origin: { ...actor.origin },
+          model: demo.modelName(actor.modelindex),
+          ...(secondaryActorDeath !== undefined ? { dead: fr.time + 1e-6 >= secondaryActorDeath } : {}),
+        }};
+      })(),
       health: fr.player.stats[1],
       ammo: fr.player.stats[3],
       armor: fr.player.stats[5],
       pickup: (fr.player.stats[7] ?? 0) !== 0,
+      ...(fr.player.gun_index > 0 ? { gunIndex: fr.player.gun_index, gunFrame: fr.player.gun_frame } : {}),
+      ...(gunModel?.includes('/v_handgr') ? { handGrenadeViewModel: true } : {}),
       ...(weaponCmd ? { weaponCmd } : {}),
     };
   });
+  const firstRecordedActorFrame = selectedActorId === undefined ? undefined :
+    demo.frames.find((frame) => frame.entities.has(selectedActorId));
+  const firstRecordedActor = selectedActorId === undefined ? undefined : firstRecordedActorFrame?.entities.get(selectedActorId);
   const initialState = extractInitialStateFromDemo(demo);
+  let actorVelocity: { x: number; y: number; z: number } | undefined;
+  if (firstRecordedActor && firstRecordedActorFrame && selectedActorId !== undefined) {
+    const anchorIndex = demo.frames.indexOf(firstRecordedActorFrame);
+    const nextFrame = demo.frames[anchorIndex + 1];
+    const nextActor = selectedActorId ? nextFrame?.entities.get(selectedActorId) : undefined;
+    actorVelocity = estimateActorVelocity(firstRecordedActor, nextActor, nextFrame && nextActor ? nextFrame.time - firstRecordedActorFrame.time : 0.1);
+    if (!actorVelocity && firstRecordedActor.old_origin) {
+      actorVelocity = estimateActorVelocity({ origin: firstRecordedActor.old_origin }, firstRecordedActor, 0.1);
+    }
+  }
+  const secondaryObservedActor = secondaryActorId === undefined ? undefined : (() => {
+    const frame = demo.frames.find((candidate) => candidate.entities.has(secondaryActorId!));
+    const actor = frame?.entities.get(secondaryActorId);
+    if (!frame || !actor) return undefined;
+    const nextFrame = demo.frames[demo.frames.indexOf(frame) + 1];
+    const nextActor = nextFrame?.entities.get(secondaryActorId);
+    const velocity = estimateActorVelocity(actor, nextActor, nextFrame && nextActor ? nextFrame.time - frame.time : 0.1)
+      ?? (actor.old_origin ? estimateActorVelocity({ origin: actor.old_origin }, actor, 0.1) : undefined);
+    return { id: secondaryActorId, origin: { ...actor.origin }, angles: { ...actor.angles }, frame: actor.frame,
+      ...(velocity ? { velocity } : {}) };
+  })();
+  const initialStateWithActor = (firstRecordedActor && selectedActorId !== undefined) || secondaryObservedActor ? {
+    ...initialState,
+    initialActors: [
+      ...(initialState?.initialActors ?? []),
+      ...(firstRecordedActor && selectedActorId !== undefined ? [{
+        id: selectedActorId,
+        origin: { ...firstRecordedActor.origin },
+        angles: { ...firstRecordedActor.angles },
+        frame: firstRecordedActor.frame,
+        ...(actorVelocity ? { velocity: actorVelocity } : {}),
+      }] : []),
+      ...(secondaryObservedActor && !initialState?.initialActors?.some((actor) => actor.id === secondaryObservedActor.id) ? [secondaryObservedActor] : []),
+    ],
+  } : initialState;
   return {
     protocol: demo.protocol,
     map,
     mapPath: demo.mapName,
     duration: demo.duration,
     points,
-    ...(initialState ? { initialState } : {}),
+    ...(initialStateWithActor ? { initialState: initialStateWithActor } : {}),
     demo,
   };
 }
@@ -475,6 +623,7 @@ export function recordDemoUsercmds(opts: {
   demo?: DemoTimeline;
   /** Client command rate in Hz (default 40 -> 25 ms; e.g. 125 -> 8 ms for classic Q2 physics). */
   clFps?: number;
+  skill?: number;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
 }): RecordedDemoRoute {
@@ -491,6 +640,7 @@ export function recordDemoUsercmds(opts: {
   const host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
     seed: 5489,
+    skill: opts.skill,
     ruleset: opts.ruleset,
   });
   host.loadMap(map);
@@ -559,6 +709,7 @@ export function recordDemoUsercmds(opts: {
     maxError,
     ...(cmdMsec !== 25 ? { tickMs: cmdMsec } : {}),
     ...(opts.ruleset && opts.ruleset !== 'rerelease' ? { ruleset: opts.ruleset } : {}),
+    ...(opts.skill !== undefined ? { skill: opts.skill } : {}),
     ...(initialState ? { initialState } : {}),
   };
 }
@@ -589,8 +740,18 @@ export function demoAt(points: DemoPoint[], time: number): DemoPoint {
     pitch: lerp(a.pitch, b.pitch, k),
     yaw: lerpYaw(a.yaw, b.yaw, k),
     ducked: a.ducked || b.ducked,
+    onGround: a === b ? a.onGround : b.time - t < 1e-9 ? b.onGround : a.onGround,
     jumping: a.jumping,
     firing: a.firing,
+    ...(a.grenadeOrigin && b.grenadeOrigin ? { grenadeOrigin: {
+      x: lerp(a.grenadeOrigin.x, b.grenadeOrigin.x, m),
+      y: lerp(a.grenadeOrigin.y, b.grenadeOrigin.y, m),
+      z: lerp(a.grenadeOrigin.z, b.grenadeOrigin.z, m),
+    } } : {}),
+    handGrenadePriming: a === b ? a.handGrenadePriming : b.time - t < 1e-9 ? b.handGrenadePriming : a.handGrenadePriming ?? b.handGrenadePriming,
+    handGrenadeViewModel: a === b ? a.handGrenadeViewModel : b.time - t < 1e-9 ? b.handGrenadeViewModel : a.handGrenadeViewModel ?? b.handGrenadeViewModel,
+    gunFrame: a === b ? a.gunFrame : b.time - t < 1e-9 ? b.gunFrame : a.gunFrame,
+    gunIndex: a === b ? a.gunIndex : b.time - t < 1e-9 ? b.gunIndex : a.gunIndex,
   };
 }
 
@@ -622,6 +783,7 @@ export function followDemo(
 ): { forward: number; side: number; up: number; buttons: number; pitch: number; yaw: number } {
   const now = demoAt(points, time);
   const ahead = demoAt(points, time + 0.15);
+  const grenadePriming = now.handGrenadePriming === true;
 
   const dx = ahead.origin.x - pos.x;
   const dy = ahead.origin.y - pos.y;
@@ -659,7 +821,7 @@ export function followDemo(
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
   let buttons = 0;
-  if (now.firing) buttons |= BUTTON_ATTACK;
+  if (now.firing || grenadePriming) buttons |= BUTTON_ATTACK;
   if (wantJump) buttons |= BUTTON_JUMP;
   if (wantCrouch) buttons |= BUTTON_CROUCH;
 

@@ -17,6 +17,8 @@ export * from './entities/templates.js';
 export * from './plugins/index.js';
 export { ItemFlag, spawnItem, findItemByClassname } from './entities/items/spawnItem.js';
 export { setMovedir } from './entities/utils.js';
+export { doorHitTop, doorHitBottom } from './entities/doors.js';
+export { moveCalc, angleMoveCalc } from './entities/movers.js';
 export { funcTrainFind, trainUse } from './entities/train.js';
 export { walkmonster_start, flymonster_start, swimmonster_start } from './ai/monsterStart.js';
 export { monster_fire_blaster, monster_fire_bullet, monster_fire_rocket, monster_fire_railgun, monster_fire_hit } from './entities/monsters/attack.js';
@@ -579,6 +581,13 @@ export function createGame(
     // 3.21: the exact port of pmove.c, from the pmove_state_t the C would hold (see player/pmove321.ts)
     const classic = entities.ruleset === 'v321';
     const next = classic ? classicPmove(state, pmoveImports, entities.world, !!player.groundentity) : runPmove(state, pmoveImports);
+    if (classic && process.env.Q2TS_TRACE_PMOVE && entities.timeSeconds >= 2.7 && entities.timeSeconds <= 3.3) {
+      console.error('PMOVE321', JSON.stringify({
+        sequence: command.sequence, time: entities.timeSeconds, msec: command.msec, up: command.upmove,
+        before: { origin: player.origin, velocity: player.velocity, grounded: !!player.groundentity, flags: client.pm_flags },
+        after: { origin: next.origin, velocity: next.velocity, grounded: !!next.groundEntity, flags: next.pmFlags, jumpSound: next.jumpSound },
+      }));
+    }
 
     if (!classic) P_FallingDamage(player, next.impactDelta ?? 0, next.waterlevel, !!(next.pmFlags & PmFlag.OnLadder), entities, next.origin);
     if (client.landmark_free_fall && (next.onGround || next.groundEntity)) {

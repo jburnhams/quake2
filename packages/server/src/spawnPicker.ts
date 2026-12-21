@@ -31,6 +31,7 @@ const DROP_MASK = MASK_PLAYERSOLID | LIQUID_HAZARDS;
 export interface StartPose {
   readonly origin: Vec3;
   readonly yaw: number;
+  readonly preserveDeltaAngles?: boolean;
 }
 
 /** Returns true if `pose` has finite coordinates and yaw. */
@@ -342,11 +343,13 @@ export function applyStartPose(host: LocalHost, pose: StartPose): void {
   player.angles = { x: 0, y: pose.yaw, z: 0 };
   if (player.client) {
     const cmdAngles = player.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
-    player.client.delta_angles = {
-      x: -cmdAngles.x,
-      y: pose.yaw - cmdAngles.y,
-      z: -cmdAngles.z,
-    };
+    if (!pose.preserveDeltaAngles) {
+      player.client.delta_angles = {
+        x: -cmdAngles.x,
+        y: pose.yaw - cmdAngles.y,
+        z: -cmdAngles.z,
+      };
+    }
     player.client.v_angle = { x: 0, y: pose.yaw, z: 0 };
     if (player.client.ps) player.client.ps.viewangles = { x: 0, y: pose.yaw, z: 0 };
   }

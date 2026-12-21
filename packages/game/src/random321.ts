@@ -12,6 +12,7 @@ const f = Math.fround;
 export class Glibc321Random extends RandomGenerator {
   private head = 0;
   private ring = new Uint32Array(34);
+  private traceDraws = 0;
 
   constructor() {
     super();
@@ -35,6 +36,7 @@ export class Glibc321Random extends RandomGenerator {
     for (let i = 0; i < 34; i++) ring[i] = r[i]! >>> 0;
     this.ring = ring;
     this.head = 0;
+    this.traceDraws = 0;
     for (let i = 34; i < 344; i++) this.advance();
   }
 
@@ -51,7 +53,14 @@ export class Glibc321Random extends RandomGenerator {
 
   /** rand(): 31 bits. */
   rand(): number {
-    return this.advance() >>> 1;
+    const value = this.advance() >>> 1;
+    if (process.env.Q2TS_TRACE_RNG_CALLER && (value === 382697713 || value === 1070575321)) {
+      console.error(`CLASS_RAW_PIVOT ${value}\n${new Error().stack}`);
+    }
+    if (process.env.Q2TS_TRACE_RNG) {
+      console.error(`TS_RNG ${this.traceDraws++} ${value} head=${this.head}`);
+    }
+    return value;
   }
 
   /** The C game never calls srand: a seed from the host changes nothing. */

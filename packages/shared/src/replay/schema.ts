@@ -23,6 +23,12 @@ export interface ReplayMovedBrush {
     model: string;
     /** Displaced origin at replay tick 0. */
     origin: { x: number; y: number; z: number };
+    /** Orientation at replay tick 0 (needed for rotating doors). */
+    angles?: { x: number; y: number; z: number };
+    /** Motion already in progress at tick 0, in units/second. */
+    velocity?: { x: number; y: number; z: number };
+    /** Angular motion already in progress at tick 0, in degrees/second. */
+    angularVelocity?: { x: number; y: number; z: number };
 }
 
 /**
@@ -30,18 +36,39 @@ export interface ReplayMovedBrush {
  * applied to `LocalHost` before tick 0 so replays starting mid-level match open doors,
  * initial player velocity, and starting weapon/vitals.
  */
+export interface ReplayInitialActor {
+    /** Stable entity index in the recording's reconstructed client state. */
+    id: number;
+    /** Observed position at the replay anchor, not an inferred future position. */
+    origin: { x: number; y: number; z: number };
+    /** Optional inherited velocity estimate derived from recorded adjacent positions, not assigned AI or health. */
+    velocity?: { x: number; y: number; z: number };
+    /** Observed network animation frame; the inherited movement table supplies its callbacks. */
+    frame?: number;
+    /** Observed orientation when transmitted; hidden AI/timer state is not restored. */
+    angles?: { x: number; y: number; z: number };
+}
+
 export interface ReplayInitialState {
     velocity?: { x: number; y: number; z: number };
+    /** Observed player delta_angles in degrees, converted by native replay adapters to Q2's short-angle encoding. */
+    delta_angles?: { x: number; y: number; z: number };
     health?: number;
     armor?: number;
     /** Armor tier derived from `STAT_ARMOR_ICON` (`'jacket'`, `'combat'`, or `'body'`). */
     armorType?: 'jacket' | 'combat' | 'body';
     weaponCmd?: string;
+    /** Optional inherited hand preference to fit against observed weapon effects; not inferred from camera angles. */
+    hand?: 0 | 1 | 2;
+    /** Optional inherited machinegun firing-history counter for fitting observed weapon effects. */
+    machinegun_shots?: number;
     /** Extra weapons/ammo (e.g. `'grenades'`, `'shotgun'`) carried over into a mid-campaign `.dm2`. */
     giveItems?: string[];
     /** Exact starting ammo counts keyed by Quake II ammo name (`shells`, `bullets`, `grenades`, `rockets`, `cells`, `slugs`). */
     ammo?: Record<string, number>;
     movedBrushes?: ReplayMovedBrush[];
+    /** Observed actor poses, with optional velocity derived from adjacent positions. Does not invent health or AI state. */
+    initialActors?: ReplayInitialActor[];
     /** Spawn origins of monsters already killed/cleared before tick 0 in mid-level `.dm2` recordings. */
     removedMonsters?: Array<{ x: number; y: number; z: number }>;
 }

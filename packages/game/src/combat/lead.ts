@@ -189,6 +189,7 @@ function fire_lead321(
     let { forward, right, up } = fAngleVectors(vectoangles321(aimdir));
     let r = f(sys.rng.crandom() * hspread);
     let u = f(sys.rng.crandom() * vspread);
+    if (process.env.Q2TS_TRACE_BULLETS && start.x > 100 && start.x < 130) console.error(`TS_SPREAD r=${r} u=${u} h=${hspread} v=${vspread}`);
     let end = { x: f(start.x + f(8192 * forward.x)), y: f(start.y + f(8192 * forward.y)), z: f(start.z + f(8192 * forward.z)) };
     end = { x: f(end.x + f(r * right.x)), y: f(end.y + f(r * right.y)), z: f(end.z + f(r * right.z)) };
     end = { x: f(end.x + f(u * up.x)), y: f(end.y + f(u * up.y)), z: f(end.z + f(u * up.z)) };
@@ -198,6 +199,7 @@ function fire_lead321(
       contentMask &= ~MASK_WATER;
     }
     tr = sys.trace(start, null, null, end, self, contentMask);
+    if (process.env.Q2TS_TRACE_BULLETS) console.error(`TS_SHOT_QUERY start=${JSON.stringify(start)} end=${JSON.stringify(end)} fraction=${tr.fraction} out=${JSON.stringify(tr.endpos)} ent=${tr.ent?.index ?? 0} mask=${contentMask}`);
     // see if we hit water
     if (tr.contents & MASK_WATER) {
       waterStart = { ...tr.endpos };
@@ -217,6 +219,7 @@ function fire_lead321(
   // send gun puff / flash
   if (!(tr.surfaceFlags & SURF_SKY) && tr.fraction < 1) {
     const ent = (tr.ent as Entity | null) ?? sys.world;
+    if (process.env.Q2TS_DEBUG_EDICT && tr.ent?.index === Number(process.env.Q2TS_DEBUG_EDICT)) console.error(`TS_BULLET_TRACE start=${JSON.stringify(start)} aim=${JSON.stringify(aimdir)} end=${JSON.stringify(tr.endpos)} fraction=${tr.fraction} ent=${ent.index} absmin=${JSON.stringify(ent.absmin)} absmax=${JSON.stringify(ent.absmax)}`);
     if (ent.takedamage) {
       T_Damage(
         ent as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, aimdir, tr.endpos,

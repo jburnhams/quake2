@@ -9,9 +9,10 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ReplayInitialState } from '@quake2ts/shared';
-import { demoAt, followDemo, type DemoPoint } from './demoroute';
+import { demoAt, followDemo, type DemoPoint, type DemoTimeline } from './demoroute';
 import {
   DEFAULT_GENOME,
   followDemoParameterized,
@@ -19,7 +20,7 @@ import {
   type WindowGenome,
 } from './demo-optimizer';
 
-const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(__dirname, '../build/q2game321');
+const Q2GAME321_BIN = process.env.Q2GAME321_BIN ?? resolve(dirname(fileURLToPath(import.meta.url)), '../build/q2game321');
 const PMF_JUMP_HELD = 2;
 
 export interface COracleState {
@@ -35,10 +36,112 @@ export interface COracleState {
   ammo: number;
   armor: number;
   moverDisp: number;
+  /** Optional added v3.21 oracle telemetry; older stdout rows leave these undefined. */
+  gunFrame?: number;
+  weaponState?: number;
+  /** First player-owned live hand-grenade brush; undefined when no throw is live. */
+  grenadeOrigin?: { x: number; y: number; z: number };
+  /** Optional C `client->ammo_index`; distinguishes grenades from another weapon's readiness. */
+  activeAmmoIndex?: number;
+  /** Whether C has actually changed to the hand-grenade view model, not merely requested it. */
+  handGrenadeActive?: boolean;
+  /** Optional original-C `ps.gunindex` for model/state comparison at snapshot boundaries. */
+  gunIndex?: number;
+  /** Optional original-C `ps.viewangles` (degrees) for recording-camera comparison. */
+  viewYaw?: number;
+  viewPitch?: number;
+  /** Whether an opted-in target name actually completed a `G_UseTargets` call, never a proximity estimate. */
+  requiredTargetActivated?: boolean;
+  /** Optional original-C data for the actor selected by Q2GAME321_TRACE_ACTOR. */
+  actor?: { id: number; classname: string; origin: { x: number; y: number; z: number }; health: number; dead?: boolean; frame?: number; enemyId?: number };
+  /** Optional second independently observed actor, appended without changing the primary actor trace. */
+  secondaryActor?: { id: number; classname: string; origin: { x: number; y: number; z: number }; health: number; dead?: boolean; frame?: number; enemyId?: number };
+  /** Marker for an opted-in actor lookup, including absence; old rows omit this. */
+  /** Called for an optional independent second observed actor. */
+  secondaryActorRequestId?: number;
+  /** Optional original-C level and fuse clocks; these are observations, never assignments. */
+  levelTimeSeconds?: number;
+  grenadeTimerSeconds?: number;
 }
 
-function parseStateLine(line: string): COracleState {
+export interface PlayerContactBounds {
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
+export function parseContactBounds(value: string | undefined): PlayerContactBounds | undefined {
+  if (!value) return undefined;
+  const parts = value.split(',').map((part) => part.trim());
+  if (parts.length !== 6 || parts.some((part) => part === '' || !Number.isFinite(Number(part)))) {
+    throw new Error(`Contact bounds require minX,minY,minZ,maxX,maxY,maxZ, got ${value}`);
+  }
+  const bounds: PlayerContactBounds = {
+    min: [Number(parts[0]), Number(parts[1]), Number(parts[2])],
+    max: [Number(parts[3]), Number(parts[4]), Number(parts[5])],
+  };
+  for (let axis = 0; axis < 3; axis++) if (bounds.min[axis]! > bounds.max[axis]!) throw new Error(`Contact bounds are inverted: ${value}`);
+  return bounds;
+}
+
+/** Distance between the real button AABB and the Quake II player's standing hull. */
+export function playerContactDistance(
+  origin: { readonly x: number; readonly y: number; readonly z: number },
+  bounds: PlayerContactBounds,
+): number {
+  const playerMin = [origin.x - 16, origin.y - 16, origin.z - 24] as const;
+  const playerMax = [origin.x + 16, origin.y + 16, origin.z + 32] as const;
+  let squared = 0;
+  for (let axis = 0; axis < 3; axis++) {
+    const separation = Math.max(0, bounds.min[axis]! - playerMax[axis]!, playerMin[axis]! - bounds.max[axis]!);
+    squared += separation * separation;
+  }
+  return Math.sqrt(squared);
+}
+
+export function parseStateLine(line: string): COracleState {
   const p = line.trim().split(/\s+/);
+  const actorMarker = p.find((part) => /^A\d+:/.test(part));
+  let actorRequestId: number | undefined;
+  let actor: COracleState['actor'];
+  const secondaryActorMarker = p.find((part) => /^B\d+:/.test(part));
+  let secondaryActorRequestId: number | undefined;
+  let secondaryActor: COracleState['secondaryActor'];
+  if (secondaryActorMarker) {
+    const separator = secondaryActorMarker.indexOf(':');
+    const id = Number(secondaryActorMarker.slice(1, separator));
+    const body = secondaryActorMarker.slice(separator + 1);
+    secondaryActorRequestId = id;
+    if (body !== 'absent') {
+      const fields = body.split(',');
+      if ((fields.length !== 8 && fields.length !== 6 && fields.length !== 5) || !fields[0] || fields.slice(1).some((value) => !Number.isFinite(Number(value)))) {
+        throw new Error(`Invalid secondary actor telemetry: ${secondaryActorMarker}`);
+      }
+      secondaryActor = {
+        id, classname: fields[0], health: Number(fields[4]),
+        origin: { x: Number(fields[1]), y: Number(fields[2]), z: Number(fields[3]) },
+        ...(fields.length >= 6 ? { dead: fields[5] !== '0' } : {}),
+        ...(fields.length === 8 ? { enemyId: Number(fields[6]), frame: Number(fields[7]) } : {}),
+      };
+    }
+  }
+  if (actorMarker) {
+    const separator = actorMarker.indexOf(':');
+    const id = Number(actorMarker.slice(1, separator));
+    const body = actorMarker.slice(separator + 1);
+    actorRequestId = id;
+    if (body !== 'absent') {
+      const fields = body.split(',');
+      if ((fields.length !== 5 && fields.length !== 6 && fields.length !== 8) || !fields[0] || fields.slice(1).some((value) => !Number.isFinite(Number(value)))) {
+        throw new Error(`Invalid actor telemetry: ${actorMarker}`);
+      }
+      actor = {
+        id, classname: fields[0], health: Number(fields[4]),
+        origin: { x: Number(fields[1]), y: Number(fields[2]), z: Number(fields[3]) },
+        ...(fields.length === 6 ? { dead: fields[5] !== '0' } : {}),
+        ...(fields.length === 8 ? { dead: fields[5] !== '0', enemyId: Number(fields[6]), frame: Number(fields[7]) } : {}),
+      };
+    }
+  }
   return {
     origin: { x: Number(p[1]), y: Number(p[2]), z: Number(p[3]) },
     velocity: { x: Number(p[4]), y: Number(p[5]), z: Number(p[6]) },
@@ -52,7 +155,57 @@ function parseStateLine(line: string): COracleState {
     ammo: p[14] !== undefined ? Number(p[14]) : 0,
     armor: p[15] !== undefined ? Number(p[15]) : 0,
     moverDisp: p[16] !== undefined ? Number(p[16]) : 0,
+    ...(p[17] !== undefined ? { gunFrame: Number(p[17]), weaponState: Number(p[18]) } : {}),
+    ...(p[23] !== undefined ? { activeAmmoIndex: Number(p[23]) } : {}),
+    ...(p[24] !== undefined ? { handGrenadeActive: p[24] === '1' } : {}),
+    ...(p[25] !== undefined ? { gunIndex: Number(p[25]) } : {}),
+    ...(p[26] !== undefined ? { requiredTargetActivated: p[26] === '1' } : {}),
+    ...(p[27] !== undefined ? { levelTimeSeconds: Number(p[27]) } : {}),
+    ...(p[28] !== undefined ? { grenadeTimerSeconds: Number(p[28]) } : {}),
+    ...(p[29] !== undefined ? { viewYaw: Number(p[29]) } : {}),
+    ...(p[30] !== undefined ? { viewPitch: Number(p[30]) } : {}),
+    ...(p[19] === '1' ? { grenadeOrigin: { x: Number(p[20]), y: Number(p[21]), z: Number(p[22]) } } : {}),
+    ...(actorRequestId !== undefined ? { actorRequestId } : {}),
+    ...(actor ? { actor } : {}),
+    ...(secondaryActorRequestId !== undefined ? { secondaryActorRequestId } : {}),
+    ...(secondaryActor ? { secondaryActor } : {}),
   };
+}
+
+export function replayInitialStateCommands(state?: ReplayInitialState): string[] {
+  if (!state) return [];
+  const out: string[] = [];
+  if (state.armor && state.armor > 0) {
+    const armorType = state.armorType === 'body' ? 'body' : state.armorType === 'combat' ? 'combat' : 'jacket';
+    out.push(`give ${armorType} armor`, `@armor ${armorType} ${state.armor}`);
+  }
+  for (const item of state.giveItems ?? []) out.push(`give ${item}`);
+  if (state.weaponCmd) {
+    const weaponName = state.weaponCmd.replace(/^use\s+/i, '').trim();
+    if (weaponName) out.push(`give ${weaponName}`, `@weapon ${weaponName}`);
+  } else if (state.giveItems?.length) {
+    out.push('use blaster');
+  }
+  // Weapon grants add ammo. Restore captured counts afterwards instead of adding the same ammo twice.
+  for (const [ammoName, count] of Object.entries(state.ammo ?? {})) {
+    if (Number.isFinite(count) && count >= 0) out.push(`@ammo ${ammoName} ${Math.round(count)}`);
+  }
+  for (const brush of state.movedBrushes ?? []) {
+    out.push(`@brush ${brush.model} ${brush.origin.x} ${brush.origin.y} ${brush.origin.z}`);
+    if (brush.angles) out.push(`@angles ${brush.model} ${brush.angles.x} ${brush.angles.y} ${brush.angles.z}`);
+    if (brush.velocity) out.push(`@velocity ${brush.model} ${brush.velocity.x} ${brush.velocity.y} ${brush.velocity.z}`);
+    if (brush.angularVelocity) out.push(`@avelocity ${brush.model} ${brush.angularVelocity.x} ${brush.angularVelocity.y} ${brush.angularVelocity.z}`);
+  }
+  for (const actor of state.initialActors ?? []) {
+    out.push(`@actor ${actor.id} ${actor.origin.x} ${actor.origin.y} ${actor.origin.z}${actor.angles ? ` ${actor.angles.x} ${actor.angles.y} ${actor.angles.z}` : ''}`);
+    if (actor.frame !== undefined) out.push(`@actorframe ${actor.id} ${actor.frame}`);
+    if (actor.velocity) out.push(`@actorvelocity ${actor.id} ${actor.velocity.x} ${actor.velocity.y} ${actor.velocity.z}`);
+  }
+  if (state.delta_angles) out.push(`@delta_angles ${state.delta_angles.x} ${state.delta_angles.y} ${state.delta_angles.z}`);
+  if (state.hand !== undefined) out.push(`@hand ${state.hand}`);
+  if (state.machinegun_shots !== undefined) out.push(`@mgshots ${state.machinegun_shots}`);
+  for (const pos of state.removedMonsters ?? []) out.push(`@remove ${pos.x} ${pos.y} ${pos.z}`);
+  return out;
 }
 
 export class COracleSession {
@@ -73,6 +226,8 @@ export class COracleSession {
     nomonsters?: boolean;
     initialState?: ReplayInitialState;
     binPath?: string;
+    onStderr?: (text: string) => void;
+    onStdout?: (text: string) => void;
   }) {
     const args = [
       opts.bspPath,
@@ -92,19 +247,12 @@ export class COracleSession {
     if (opts.initialState?.health && opts.initialState.health > 0) {
       args.push(`hp=${opts.initialState.health}`);
     }
-    this.initCmds = [];
-    for (const item of opts.initialState?.giveItems ?? []) {
-      this.initCmds.push(`give ${item}`);
-    }
-    if (opts.initialState?.ammo) {
-      for (const [ammoName, count] of Object.entries(opts.initialState.ammo)) {
-        if (count > 0) this.initCmds.push(`give ${ammoName} ${count}`);
-      }
-    }
+    this.initCmds = replayInitialStateCommands(opts.initialState);
 
     this.proc = spawn(opts.binPath ?? Q2GAME321_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc.stderr.on('data', (chunk: Buffer) => {
       if (this.stderrBuf.length < 4096) this.stderrBuf += chunk.toString('utf8');
+      opts.onStderr?.(chunk.toString('utf8'));
     });
     const failPending = (err: Error) => {
       if (!this.closedError) this.closedError = err;
@@ -123,6 +271,7 @@ export class COracleSession {
     });
     this.rl = createInterface({ input: this.proc.stdout });
     this.rl.on('line', (line) => {
+      opts.onStdout?.(line);
       const next = this.queue.shift();
       if (next) next.resolve(line);
       else this.buffer.push(line);
@@ -153,16 +302,16 @@ export class COracleSession {
   }
 
   async ready(): Promise<COracleState> {
-    const line = await this.nextLine();
+    await this.nextLine();
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    return (await this.trial([])).endState;
   }
 
   async reset(): Promise<COracleState> {
     this.proc.stdin.write('RESET\n');
-    const line = await this.nextLine();
+    await this.nextLine();
     for (const c of this.initCmds) await this.cmd(c);
-    return parseStateLine(line);
+    return (await this.trial([])).endState;
   }
 
   async cmd(text: string): Promise<void> {
@@ -253,6 +402,8 @@ export interface COptimizeDemoOptions {
   readonly triggerError?: number;
   readonly maxWindows?: number;
   readonly verbose?: boolean;
+  /** A validated command prefix, ending at a whole 100ms C server-frame boundary. */
+  readonly resume?: { readonly lines: readonly string[]; readonly startFrame: number; readonly replay?: { readonly frames: readonly { readonly cmd: { readonly lightlevel?: number } }[] } };
 }
 
 export interface COptimizedRoute {
@@ -281,6 +432,117 @@ export interface COptimizeDemoResult {
   readonly endErr3d: number;
   readonly endHealth: number;
   readonly exited: boolean;
+}
+
+function weaponPhaseCost(
+  state: Pick<COracleState, 'weaponState' | 'gunFrame' | 'handGrenadeActive' | 'gunIndex'>,
+  target: Pick<DemoPoint, 'handGrenadePriming' | 'handGrenadeViewModel' | 'gunFrame' | 'gunIndex'>,
+): number {
+  if (!target.handGrenadePriming && target.gunFrame === undefined) return 0;
+  let penalty = 0;
+  if (target.handGrenadePriming) {
+    if (state.handGrenadeActive === false) penalty += 250_000;
+    if (state.weaponState !== undefined && state.weaponState !== 3) penalty += 250_000;
+  }
+  if (target.gunFrame !== undefined && (target.handGrenadeViewModel || target.gunIndex !== undefined)) {
+    if (target.gunIndex !== undefined && state.gunIndex !== undefined && state.gunIndex !== target.gunIndex) penalty += 500_000;
+    if (state.gunFrame !== undefined) {
+      const frameError = Math.abs(state.gunFrame - target.gunFrame);
+      penalty += Math.min(100_000, 40_000 * frameError * frameError);
+    }
+  }
+  return penalty;
+}
+
+export function observedHealthConstraintCost(current: number, expected: number | undefined, strict = false): number {
+  // Explicit reconstruction mode only: health is an observable, not a clock or physics knob.
+  if (!strict || expected === undefined) return 0;
+  return current === expected ? 0 : 1e12;
+}
+
+const OBSERVED_PM_STATE_MISMATCH_COST = 1000;
+
+export function healthMismatchCost(current: number, target?: number): number {
+  if (target === undefined) return 0;
+  const delta = Math.abs(current - target);
+  return OBSERVED_PM_STATE_MISMATCH_COST * delta * delta;
+}
+
+function observedActorStateCost(actor: COracleState['actor'], expected: NonNullable<DemoPoint['contactActor']>): number {
+  if (expected.dead !== undefined && actor && Boolean(actor.dead || actor.health <= 0) !== expected.dead) {
+    return 1e12;
+  }
+  if (!expected.origin) return 0;
+  if (!actor) return 500_000;
+  const dx = actor.origin.x - expected.origin.x;
+  const dy = actor.origin.y - expected.origin.y;
+  const dz = actor.origin.z - expected.origin.z;
+  return OBSERVED_PM_STATE_MISMATCH_COST * (dx * dx + dy * dy + dz * dz);
+}
+
+export function observedActorCost(state: COracleState, target: DemoPoint): number {
+  const expected = target.contactActor;
+  if (!expected || state.actorRequestId !== expected.id) return 0;
+  return observedActorStateCost(state.actor, expected);
+}
+
+export function observedSecondaryActorCost(state: COracleState, target: DemoPoint): number {
+  const expected = target.secondaryContactActor;
+  if (!expected || state.secondaryActorRequestId !== expected.id) return 0;
+  return observedActorStateCost(state.secondaryActor, expected);
+}
+
+export function cameraAngleCost(state: Partial<Pick<COracleState, 'viewYaw' | 'viewPitch'>>, target: Pick<DemoPoint, 'yaw' | 'pitch'>): number {
+  const angleError = (actual: number, expected: number) => Math.abs(((actual - expected + 540) % 360) - 180);
+  let error = 0;
+  if (state.viewYaw !== undefined) {
+    const d = angleError(state.viewYaw, target.yaw);
+    error += d * d;
+  }
+  if (state.viewPitch !== undefined) {
+    const d = angleError(state.viewPitch, target.pitch);
+    error += d * d;
+  }
+  return error * OBSERVED_PM_STATE_MISMATCH_COST;
+}
+
+export function sampleWindowCost(state: Pick<COracleState, 'origin' | 'health' | 'grenadeOrigin' | 'weaponState' | 'gunFrame' | 'handGrenadeActive' | 'gunIndex' | 'onGround'> & Partial<Pick<COracleState, 'pmFlags'>>, target: DemoPoint): number {
+  const xy = Math.hypot(state.origin.x - target.origin.x, state.origin.y - target.origin.y);
+  const dz = Math.abs(state.origin.z - target.origin.z);
+  // Preserve ordinary movement scoring. Explosive effects also need an explicit
+  // target: a near-matching player and a stopped, misplaced grenade is a failure.
+  let cost = xy * xy + (target.origin.z > state.origin.z + 12 ? 8 : 4) * dz * dz;
+    cost += healthMismatchCost(state.health, target.health);
+  if (target.grenadeOrigin) {
+    if (!state.grenadeOrigin) {
+      cost += 500_000;
+    } else {
+      const error = Math.hypot(
+        state.grenadeOrigin.x - target.grenadeOrigin.x,
+        state.grenadeOrigin.y - target.grenadeOrigin.y,
+        state.grenadeOrigin.z - target.grenadeOrigin.z,
+      );
+      cost += Math.min(100_000, 4 * error * error);
+    }
+  }
+  cost += observedActorCost(state, target);
+  cost += weaponPhaseCost(state, target);
+  // Do not let a legal but spurious jump mask horizontal tracking errors that
+  // become much larger later. This is an observable original-C/recorded-DM2
+  // constraint, not a rule about what buttons the historical player pressed.
+  if (target.onGround !== undefined && state.onGround !== undefined && target.onGround !== state.onGround) {
+    cost += OBSERVED_PM_STATE_MISMATCH_COST;
+  }
+
+  if (target.jumpHeld !== undefined && state.pmFlags !== undefined && Boolean(state.pmFlags & 2) !== target.jumpHeld) {
+    cost += OBSERVED_PM_STATE_MISMATCH_COST;
+  }
+
+  if (target.ducked !== undefined && state.pmFlags !== undefined && Boolean(state.pmFlags & 1) !== target.ducked) {
+    cost += OBSERVED_PM_STATE_MISMATCH_COST;
+  }
+
+  return cost;
 }
 
 /**
@@ -313,6 +575,8 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
   const windowTicks = Math.max(8, Math.round(windowSec / stepSec));
   const checkpointStride = Math.max(1, Math.round(0.4 / stepSec));
   const sampleStride = Math.max(1, Math.round(0.1 / stepSec));
+  const snapshotByDecisecond = new Map<number, DemoPoint>();
+  for (const point of points) snapshotByDecisecond.set(Math.round(point.time * 10), point);
 
   const session = new COracleSession({
     bspPath: opts.bspPath,
@@ -325,14 +589,24 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
   });
 
   try {
+    const resumeFrame = opts.resume?.startFrame ?? 0;
+    if (opts.resume && opts.resume.lines.length > 0) {
+      const resumeMs = opts.resume.lines.reduce((sum, line) => sum + Number(line.trim().split(/\s+/, 1)[0]), 0);
+      const expectedMs = resumeFrame * 100;
+      if (resumeMs !== expectedMs) throw new Error(`Resume prefix is ${resumeMs}ms; expected ${expectedMs}ms for frame ${resumeFrame}`);
+    }
+    let t = resumeFrame * 100 / cmdMsec;
+    if (!Number.isInteger(t) || t < 0 || t > totalTicks) {
+      throw new Error(`Resume frame ${resumeFrame} is incompatible with ${totalTicks} commands at ${cmdMsec}ms`);
+    }
+    if (opts.resume && opts.resume.lines.length !== t) {
+      throw new Error(`Resume prefix has ${opts.resume.lines.length} commands; expected ${t}`);
+    }
     let state = await session.ready();
-    const lines: string[] = [];
+    if (opts.resume) state = await session.commit(opts.resume.lines);
+    const lines: string[] = [...(opts.resume?.lines ?? [])];
     const rand = mulberry32(1337);
-    const checkpointTicks: number[] = [0];
-    const pushCheckpointTick = (tick: number) => {
-      checkpointTicks.push(tick);
-      if (checkpointTicks.length > 3) checkpointTicks.shift();
-    };
+    let lastWeaponFrameIdx = resumeFrame - 1;
 
     const rolloutWindow = async (
       prefix: readonly string[],
@@ -376,11 +650,10 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
         st = await session.step(line);
 
         if ((t - startTick + 1) % sampleStride === 0 || t === endTick - 1) {
-          const target = demoAt(points, (t + 1) * stepSec);
-          const dXy = Math.hypot(st.origin.x - target.origin.x, st.origin.y - target.origin.y);
-          const dZ = Math.abs(st.origin.z - target.origin.z);
-          const zWeight = target.origin.z > st.origin.z + 12 ? 8 : 4;
-          let cStep = dXy * dXy + zWeight * dZ * dZ;
+          const targetTime = (t + 1) * stepSec;
+          const target = demoAt(points, targetTime);
+          const snap = snapshotByDecisecond.get(Math.round(targetTime * 10));
+          let cStep = sampleWindowCost(st, { ...target, health: snap?.health ?? target.health });
           if (st.health <= 0) cStep += 1e7;
           sumCost += cStep;
           samples++;
@@ -390,13 +663,15 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
       return { cost: (samples > 0 ? sumCost / samples : 0) + 2 * finalCost, endState: st };
     };
 
-    let t = 0;
+    if (opts.resume && opts.verbose) {
+      const expected = demoAt(points, t * stepSec);
+      console.log(`  [C-SA ${opts.id}] resume frame=${resumeFrame}, C origin=${state.origin.x.toFixed(3)},${state.origin.y.toFixed(3)},${state.origin.z.toFixed(3)}, demo=${expected.origin.x.toFixed(3)},${expected.origin.y.toFixed(3)},${expected.origin.z.toFixed(3)}`);
+    }
+
     let cooldownUntilTick = 0;
-    let lastWeaponFrameIdx = -1;
     let windowsOptimized = 0;
 
     while (t < totalTicks) {
-      if (t > 0 && t % checkpointStride === 0) pushCheckpointTick(t);
       const time = t * stepSec;
       const jumpHeld = (state.pmFlags & PMF_JUMP_HELD) !== 0;
       const c = followDemo(points, time, state.origin, state.onGround, state.velocity, jumpHeld, cmdMsec, state.waterlevel);
@@ -416,7 +691,10 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
         const err3d = Math.hypot(state.origin.x - target.origin.x, state.origin.y - target.origin.y, state.origin.z - target.origin.z);
         const errZ = Math.abs(state.origin.z - target.origin.z);
         if (err3d > triggerError || errZ > 16 || state.health <= 0) {
-          const startTick = checkpointTicks[0]!;
+          // t is already simulated and verified in C. Rewinding this window to an older
+          // checkpoint can place its end at the same failing time, causing an identical
+          // search to run repeatedly. Optimize forward from the confirmed boundary.
+          const startTick = t;
           const endTick = Math.min(totalTicks, startTick + windowTicks);
           const prefix = lines.slice(0, startTick);
 
@@ -497,8 +775,6 @@ export async function optimizeDemoAgainstCOracle(opts: COptimizeDemoOptions): Pr
           state = finalRes.endState;
           t = endTick;
           cooldownUntilTick = endTick;
-          checkpointTicks.length = 0;
-          checkpointTicks.push(Math.max(0, endTick - checkpointStride));
           lastWeaponFrameIdx = Math.min(points.length - 1, Math.floor((Math.max(0, endTick - 1) * stepSec) / 0.1));
         }
       }
@@ -556,12 +832,17 @@ export interface RecedingHorizonOptions {
   readonly god?: boolean;
   readonly nomonsters?: boolean;
   readonly initialState?: ReplayInitialState;
+  readonly demo?: DemoTimeline;
   readonly horizonFrames?: number;
   readonly itersPerFrame?: number;
   readonly verbose?: boolean;
+  /** A validated command prefix, ending at a whole 100ms C server-frame boundary. */
+  readonly resume?: { readonly lines: readonly string[]; readonly startFrame: number; readonly replay?: { readonly frames: readonly { readonly cmd: { readonly lightlevel?: number } }[] } };
 }
 
-interface FrameGene {
+export interface FrameGene {
+  /** Explicitly fitted legal lightlevel byte; omitted fields still encode as zero. */
+  lightlevel?: number;
   fwd0: number;
   side0: number;
   fwd1: number;
@@ -569,13 +850,90 @@ interface FrameGene {
   upMode: 'none' | 'crouch' | 'jump';
   jumpStart: number;
   jumpEnd: number;
-  yawBias: number;
   fireTick: number;
   fireLen: number;
-  firePitchBias: number;
+  /** Target the recorded camera on this frame's final command instead of interpolating to it. */
+  cameraAtEnd?: boolean;
+  grenadePrimeLeadTicks?: number;
+  /** Shift this snapshot-derived weapon selection earlier by a bounded number of client commands. */
+  weaponSwitchLeadTicks?: number;
+  /** Switch to the hand grenade a bounded number of client commands before its recorded viewmodel snapshot. */
+  grenadeSwitchLeadTicks?: number;
+}
+
+export function renderFrameForCOracle(
+  frameIdx: number,
+  gene: FrameGene,
+  points: readonly DemoPoint[],
+  cmdMsec: number,
+  frameTickCounts: readonly number[],
+  frameStartTicks: readonly number[],
+  deltaPitch: number,
+  deltaYaw: number,
+  current?: Pick<COracleState, 'handGrenadeActive' | 'weaponState' | 'gunFrame'>,
+): string[] {
+  const n = frameTickCounts[frameIdx]!;
+  const startTick = frameStartTicks[frameIdx]!;
+  const stepSec = cmdMsec / 1000;
+  const half = n >> 1;
+  const grenadeFirst = points.findIndex((point) => point.handGrenadePriming);
+  const grenadeLast = points.findLastIndex((point) => point.handGrenadePriming);
+  const awaitingGrenade = frameIdx >= grenadeFirst - 1 && frameIdx <= grenadeLast && current?.handGrenadeActive === false;
+  const weaponLead = gene.weaponSwitchLeadTicks ?? gene.grenadeSwitchLeadTicks ?? 0;
+  const shiftedWeaponCmd = weaponLead > 0 ? points[frameIdx + weaponLead]?.weaponCmd : undefined;
+  const wpnCmd = weaponLead > 0 ? undefined : points[frameIdx]?.weaponCmd;
+  const emittedWeaponCmd = shiftedWeaponCmd ?? wpnCmd;
+  const out: string[] = [];
+  if (process.env.Q2DQ2_TRACE_STEERING && frameIdx >= 128 && frameIdx < 140) {
+    console.error(`[steering ${frameIdx}] deltaYaw=${deltaYaw} deltaPitch=${deltaPitch} targetYaw=${demoAt(points, startTick * stepSec).yaw}`);
+  }
+  for (let j = 0; j < n; j++) {
+    const time = (startTick + j) * stepSec;
+    const target = demoAt(points, time);
+    const grenadePriming = !awaitingGrenade && demoAt(points, time + (gene.grenadePrimeLeadTicks ?? 0) * stepSec).handGrenadePriming === true;
+    const firing = grenadePriming || (gene.fireTick >= 0 && j >= gene.fireTick && j < gene.fireTick + gene.fireLen);
+    const cameraTarget = gene.cameraAtEnd && j === n - 1 ? demoAt(points, (frameIdx + 1) * 0.1) : target;
+    const pitch = clamp(cameraTarget.pitch, -89, 89);
+    const yaw = cameraTarget.yaw;
+    const lookPitch = Math.fround(pitch - deltaPitch);
+    const lookYaw = Math.fround(yaw - deltaYaw);
+    const fwd = j < half ? gene.fwd0 : gene.fwd1;
+    const side = j < half ? gene.side0 : gene.side1;
+    const up =
+      gene.upMode === 'crouch'
+        ? -400
+        : gene.upMode === 'jump' && j >= gene.jumpStart && j < gene.jumpEnd
+          ? 400
+          : 0;
+    const buttons = firing ? 1 : 0;
+    const base = `${cmdMsec} ${buttons} ${lookPitch} ${lookYaw} 0 ${fwd} ${side} ${up}${gene.lightlevel === undefined ? '' : ` ${gene.lightlevel}`}`;
+    out.push(j === 0 && emittedWeaponCmd ? `${base} | ${emittedWeaponCmd}` : base);
+  }
+  return out;
 }
 
 const PMF_DUCKED = 1;
+
+/** A bounded rejection term for a trajectory-fitting experiment; no effect without an explicit bound. */
+export function trajectoryLimitationCost(
+  actual: { x: number; y: number; z: number },
+  expected: { x: number; y: number; z: number },
+  limit: number | undefined,
+): number {
+  if (limit === undefined) return 0;
+  if (!Number.isFinite(limit) || limit <= 0) throw new Error(`Invalid trajectory error limit ${limit}`);
+  const dx = actual.x - expected.x;
+  const dy = actual.y - expected.y;
+  const dz = actual.z - expected.z;
+  return dx * dx + dy * dy + dz * dz > limit * limit ? 1e12 : 0;
+}
+
+export function readTrajectoryLimit(raw: string | undefined = process.env.Q2DEMO_MAX_PATH_ERROR): number | undefined {
+  if (!raw?.trim()) return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`Q2DEMO_MAX_PATH_ERROR must be a positive finite number, got ${raw}`);
+  return value;
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -585,7 +943,14 @@ function cloneGene(g: FrameGene): FrameGene {
   return { ...g };
 }
 
-function seedGeneFromDemo(
+export function inheritedReplayLightlevel(resume: RecedingHorizonCOptions['resume']): number | undefined {
+  const value = resume?.replay?.frames.at(-1)?.cmd.lightlevel;
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value < 0 || value > 255) throw new Error(`Inherited lightlevel ${value} is not a byte`);
+  return value;
+}
+
+export function seedGeneFromDemo(
   points: DemoPoint[],
   frameIdx: number,
   nTicks: number,
@@ -612,7 +977,8 @@ function seedGeneFromDemo(
     side = Math.round(clamp((wishSide / mag) * scale, -400, 400));
   }
   const wantCrouch = Boolean(p0.ducked || p1.ducked);
-  const wantJump = !wantCrouch && Boolean(p0.jumping || p1.jumping || p1.velocity.z > 160);
+  const boundaryJumpHeld = Boolean(points[frameIdx]?.jumpHeld || points[frameIdx + 1]?.jumpHeld);
+  const wantJump = !wantCrouch && Boolean(p0.jumping || p1.jumping || p1.velocity.z > 160 || boundaryJumpHeld);
   const hasFire = Boolean(points[frameIdx]?.firing);
   return {
     fwd0: fwd,
@@ -621,11 +987,12 @@ function seedGeneFromDemo(
     side1: side,
     upMode: wantCrouch ? 'crouch' : wantJump ? 'jump' : 'none',
     jumpStart: 0,
-    jumpEnd: wantJump ? Math.max(2, Math.min(nTicks, 6)) : 0,
-    yawBias: 0,
+    // Preserve the observed latch to the real recorded boundary as a candidate.
+    // Native C decides whether the resulting contact matches the recording;
+    // the flag is not an assertion about the historical button sequence.
+    jumpEnd: wantJump && points[frameIdx + 1]?.jumpHeld ? nTicks : wantJump ? Math.max(2, Math.min(nTicks, 6)) : 0,
     fireTick: hasFire ? 0 : -1,
     fireLen: hasFire ? 3 : 0,
-    firePitchBias: 0,
   };
 }
 
@@ -673,26 +1040,78 @@ function mutateFrameGene(g: FrameGene, nTicks: number, rand: () => number, scale
       out.jumpEnd = Math.min(nTicks, s + len);
     }
   } else if (pick < 0.94 || !allowFire) {
-    out.yawBias = clamp(out.yawBias + (rand() * 2 - 1) * 18 * scale, -25, 25);
-    if (rand() < 0.25) out.yawBias = 0;
+    out.fwd1 = clamp(out.fwd1 + Math.round((rand() * 2 - 1) * Math.max(8, 160 * scale)), -400, 400);
   } else {
     if (rand() < 0.2) {
       out.fireTick = -1;
       out.fireLen = 0;
-      out.firePitchBias = 0;
     } else {
       out.fireTick = Math.floor(rand() * nTicks);
       out.fireLen = 1 + Math.floor(rand() * 4);
-      out.firePitchBias = clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35);
     }
   }
   return out;
 }
 
 /**
+ * Cumulative signed movement of every visible brush in the recording, in the same
+ * sum-of-absolute-origin coordinates as COracleState.moverDisp. This captures doors
+ * that the player must activate even when a locally close route misses their trigger.
+ */
+export function demoMoverDisplacement(demo?: DemoTimeline): ReadonlyMap<number, number> {
+  const offsets = new Map<number, number>([[0, 0]]);
+  if (!demo) return offsets;
+  const absOrigin = (origin: { x: number; y: number; z: number }) => Math.abs(origin.x) + Math.abs(origin.y) + Math.abs(origin.z);
+  let offset = 0;
+  let previous: DemoTimeline['frames'][number] | undefined;
+  for (const frame of demo.frames) {
+    if (previous) {
+      for (const entity of frame.entities.values()) {
+        const model = demo.modelName(entity.modelindex);
+        if (!model?.startsWith('*')) continue;
+        const before = previous.entities.get(entity.number);
+        if (before) offset += absOrigin(entity.origin) - absOrigin(before.origin);
+      }
+    }
+    offsets.set(Math.round(frame.time * 10), offset);
+    previous = frame;
+  }
+  return offsets;
+}
+
+export function resumeMoverBaseline(currentDisp: number, offsets: ReadonlyMap<number, number>, resumeFrame: number): number {
+  for (let frame = resumeFrame; frame >= 0; frame--) {
+    const reached = offsets.get(frame);
+    if (reached !== undefined) return currentDisp - reached;
+  }
+  return currentDisp;
+}
+
+/**
  * Incremental receding-horizon hill-climber against `q2game321` using `TRIAL` + `COMMIT`
  * copy-on-write `fork()` checkpointing at every 100 ms server frame.
  */
+export interface FutureWeaponSwitch {
+  readonly command: string;
+  /** Lead in the demo's 100ms server-frame indexing, not 125Hz usercmd counts. */
+  readonly leadFrames: number;
+}
+
+/** Find the next recorded weapon model transition without confusing input and snapshot rates. */
+export function findFutureWeaponSwitch(points: readonly DemoPoint[], frame: number): FutureWeaponSwitch | undefined {
+  for (let index = frame; index < Math.min(points.length, frame + 7); index++) {
+    const command = points[index]?.weaponCmd;
+    if (command && command !== 'use grenades') return { command, leadFrames: index - frame };
+  }
+  return undefined;
+}
+
+const readVelocityErrorWeight = (): number => {
+  const value = Number(process.env.Q2DEMO_VELOCITY_COST ?? 0.006);
+  if (!Number.isFinite(value) || value < 0) throw new Error(`Q2DEMO_VELOCITY_COST must be a non-negative finite number, got: ${process.env.Q2DEMO_VELOCITY_COST}`);
+  return value;
+};
+
 export async function recedingHorizonOptimizeAgainstCOracle(
   opts: RecedingHorizonOptions,
 ): Promise<COptimizeDemoResult> {
@@ -703,6 +1122,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const stepSec = cmdMsec / 1000;
   const baseHorizon = opts.horizonFrames ?? 5;
   const itersPerFrame = opts.itersPerFrame ?? 180;
+  const trajectoryLimit = readTrajectoryLimit();
 
   // Trim trailing intermission camera teleports (>800u single-frame jump at end of level)
   let effectiveEndTime = points.at(-1)!.time || 0;
@@ -731,6 +1151,8 @@ export async function recedingHorizonOptimizeAgainstCOracle(
     accum = (accum + n * cmdMsec) % 100;
   }
 
+  const contactBounds = parseContactBounds(process.env.Q2GAME321_CONTACT_BOX);
+
   const session = new COracleSession({
     bspPath: opts.bspPath,
     map,
@@ -743,8 +1165,28 @@ export async function recedingHorizonOptimizeAgainstCOracle(
 
   try {
     let curState = await session.ready();
+    const resumeFrame = opts.resume?.startFrame ?? 0;
+    if (!Number.isInteger(resumeFrame) || resumeFrame < 0 || resumeFrame > maxServerFrames) {
+      throw new Error(`Resume frame ${resumeFrame} is outside the ${maxServerFrames}-frame reconstruction`);
+    }
+    if (opts.resume && opts.resume.lines.length > 0) {
+      const expectedCmds = resumeFrame > 0 ? frameStartTicks[resumeFrame]! : 0;
+      if (opts.resume.lines.length !== expectedCmds) {
+        throw new Error(`Resume prefix has ${opts.resume.lines.length} commands, expected ${expectedCmds} for frame ${resumeFrame}`);
+      }
+      curState = await session.commit(opts.resume.lines);
+    }
+    const moverOffsets = demoMoverDisplacement(opts.demo);
+    const moverOffsetAt = (frame: number): number => {
+      for (let i = frame; i >= 0; i--) {
+        const value = moverOffsets.get(i);
+        if (value !== undefined) return value;
+      }
+      return 0;
+    };
+    const initialMoverDisp = resumeMoverBaseline(curState.moverDisp, moverOffsets, resumeFrame);
     const rand = mulberry32(4242);
-    const committedLines: string[] = [];
+    const committedLines: string[] = [...(opts.resume?.lines ?? [])];
     let prevHorizon: FrameGene[] = [];
 
     const renderFrame = (
@@ -753,32 +1195,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       deltaPitch: number,
       deltaYaw: number,
     ): string[] => {
-      const n = frameTickCounts[frameIdx]!;
-      const startTick = frameStartTicks[frameIdx]!;
-      const half = n >> 1;
-      const wpnCmd = points[frameIdx]?.weaponCmd;
-      const out: string[] = [];
-      for (let j = 0; j < n; j++) {
-        const time = (startTick + j) * stepSec;
-        const target = demoAt(points, time);
-        const firing = gene.fireTick >= 0 && j >= gene.fireTick && j < gene.fireTick + gene.fireLen;
-        const pitch = clamp(target.pitch + (firing ? gene.firePitchBias : 0), -89, 89);
-        const yaw = target.yaw + gene.yawBias;
-        const lookPitch = Math.fround(pitch - deltaPitch);
-        const lookYaw = Math.fround(yaw - deltaYaw);
-        const fwd = j < half ? gene.fwd0 : gene.fwd1;
-        const side = j < half ? gene.side0 : gene.side1;
-        const up =
-          gene.upMode === 'crouch'
-            ? -400
-            : gene.upMode === 'jump' && j >= gene.jumpStart && j < gene.jumpEnd
-              ? 400
-              : 0;
-        const buttons = firing ? 1 : 0;
-        const base = `${cmdMsec} ${buttons} ${lookPitch} ${lookYaw} 0 ${fwd} ${side} ${up}`;
-        out.push(j === 0 && wpnCmd ? `${base} | ${wpnCmd}` : base);
-      }
-      return out;
+      return renderFrameForCOracle(frameIdx, gene, points, cmdMsec, frameTickCounts, frameStartTicks, deltaPitch, deltaYaw, curState);
     };
 
     // Map 10 Hz bucket (Math.round(time * 10)) -> DemoPoint for time-aligned stat lookups
@@ -819,11 +1236,13 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         if (h === 0) err0 = dPos;
         if (dPos > maxErr) maxErr = dPos;
         const w = h === 0 ? 2.8 : h === 1 ? 1.6 : 1.0;
-        cost += w * (dPos * dPos + 0.006 * dVel * dVel);
+        cost += trajectoryLimitationCost(st.origin, target.origin, trajectoryLimit);
+        cost += w * (dPos * dPos + readVelocityErrorWeight() * dVel * dVel);
         if (snapPt?.health !== undefined && snapPt.health > 0) {
           const dHp = Math.abs(st.health - snapPt.health);
           if (h === 0) hpErr0 = dHp;
-          cost += w * Math.min(35, 0.35 * dHp * dHp);
+          cost += w * healthMismatchCost(st.health, snapPt.health);
+          cost += observedHealthConstraintCost(st.health, snapPt.health, process.env.Q2DEMO_STRICT_HEALTH === '1');
           const prevSnap = pointByDecisec.get(startFrame + h);
           const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? res.endState.health);
           if (ranFrame && prevSnap?.health !== undefined && snapPt.health >= prevSnap.health && st.health < prevHp) {
@@ -839,10 +1258,50 @@ export async function recedingHorizonOptimizeAgainstCOracle(
           const dAmmo = st.ammo - snapPt.ammo;
           cost += w * Math.min(20, 0.15 * dAmmo * dAmmo);
         }
-        if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
-          cost += 40;
+        if (snapPt) {
+          cost += w * observedActorCost(st, snapPt);
+          cost += w * observedSecondaryActorCost(st, snapPt);
         }
-        cost += 0.03 * genes[h]!.yawBias * genes[h]!.yawBias;
+        if (snapPt?.onGround !== undefined && st.onGround !== snapPt.onGround) {
+          // Ground state is observed DM2 data, unlike the original usercmd bits.
+          cost += w * 1000;
+        }
+        if (process.env.Q2DEMO_GROUND_DEBUG && startFrame === resumeFrame && h === 0) {
+          console.error(JSON.stringify({ frame: startFrame, doom: target, recorded: snapPt, native: st.origin,
+            nativeGround: st.onGround, nativeVelocity: st.velocity, candidate: genes[0]?.upMode, cost }));
+        }
+        if (snapPt.jumpHeld !== undefined && st.pmFlags !== undefined && Boolean(st.pmFlags & PMF_JUMP_HELD) !== snapPt.jumpHeld) {
+          cost += w * OBSERVED_PM_STATE_MISMATCH_COST;
+        }
+        if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
+          cost += w * OBSERVED_PM_STATE_MISMATCH_COST;
+        }
+        cost += w * cameraAngleCost(st, target);
+        const moverError = Math.abs(st.moverDisp - initialMoverDisp - moverOffsetAt(startFrame + h + 1));
+        cost += w * Math.min(25_000, 20 * moverError * moverError);
+        if (process.env.Q2GAME321_TRACE_TARGET && st.requiredTargetActivated === true) cost -= w * 100_000;
+        if (contactBounds && !st.requiredTargetActivated) {
+          const contactDistance = playerContactDistance(st.origin, contactBounds);
+          cost += w * Math.min(100_000, 400 * contactDistance * contactDistance);
+        }
+        if (snapPt?.grenadeOrigin) {
+          const actualGrenade = st.grenadeOrigin;
+          if (!actualGrenade) {
+            cost += 500_000;
+          } else {
+            const err = Math.hypot(
+              actualGrenade.x - snapPt.grenadeOrigin.x,
+              actualGrenade.y - snapPt.grenadeOrigin.y,
+              actualGrenade.z - snapPt.grenadeOrigin.z,
+            );
+            cost += w * Math.min(100_000, 4 * err * err);
+          }
+        }
+        if (snapPt?.gunFrame !== undefined || snapPt?.handGrenadePriming) {
+          // The exact firing state and actual hand grenade matter; a queued
+          // 'use grenades' or another weapon's firing state is not a prime.
+          cost += w * weaponPhaseCost(st, snapPt);
+        }
         if (st.health <= 0) {
           cost += 1e8;
         }
@@ -850,27 +1309,37 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       return { cost, err0, maxErr, hpErr0, frames: res.frames, lines };
     };
 
-    for (let f = 0; f < maxServerFrames; f++) {
+    for (let f = resumeFrame; f < maxServerFrames; f++) {
+      const velocityErrorWeight = readVelocityErrorWeight();
       // Expand lookahead near firing frames (barrel boosts) and the final 1.2s approaching level exit
       let nearFire = false;
       for (let k = Math.max(0, f - 1); k < Math.min(maxServerFrames, f + 6); k++) {
-        if (points[k]?.firing) {
+        if (points[k]?.firing || points[k]?.handGrenadePriming) {
           nearFire = true;
           break;
         }
       }
+      // A thrown grenade can detonate well after its release. Keep that causal effect in the
+      // lookahead rather than declaring the prime over once another weapon becomes active.
+      let grenadeEffectAhead = false;
+      for (let k = f; k < Math.min(maxServerFrames, f + 20); k++) {
+        if (points[k]?.grenadeOrigin || points[k]?.handGrenadePriming) {
+          grenadeEffectAhead = true;
+          break;
+        }
+      }
       const nearTrigger = f >= maxServerFrames - 12;
-      const wantH = nearFire ? Math.max(baseHorizon, 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
+      const wantH = nearFire ? Math.max(baseHorizon, grenadeEffectAhead ? Math.min(30, baseHorizon + 10) : 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
       const H = Math.min(wantH, maxServerFrames - f);
 
       // Build warm-start horizon from previous step's tail
       const warmGenes: FrameGene[] = [];
       for (let h = 0; h < H; h++) {
         if (h < prevHorizon.length) {
-          warmGenes.push(cloneGene(prevHorizon[h]!));
+          warmGenes.push({ ...cloneGene(prevHorizon[h]!), lightlevel: inheritedReplayLightlevel(opts.resume) });
         } else {
           const refOrigin = h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin;
-          warmGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
+          warmGenes.push({ ...seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin), lightlevel: inheritedReplayLightlevel(opts.resume) });
         }
       }
 
@@ -878,7 +1347,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       const freshGenes: FrameGene[] = [];
       for (let h = 0; h < H; h++) {
         const refOrigin = h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin;
-        freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
+        freshGenes.push({ ...seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin), lightlevel: inheritedReplayLightlevel(opts.resume) });
       }
 
       let bestGenes = warmGenes;
@@ -889,20 +1358,58 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         bestEval = freshEval;
       }
 
-      // If firing occurs on frame f, probe a quick grid of (fireTick, firePitchBias)
+      // Probe a camera-boundary choice only where it can improve the complete observed fit.
+      for (const cameraAtEnd of [true, false] as const) {
+        if ((bestGenes[0]?.cameraAtEnd ?? false) === cameraAtEnd) continue;
+        const cand = bestGenes.map(cloneGene);
+        cand[0]!.cameraAtEnd = cameraAtEnd;
+        const ev = await scoreHorizon(f, cand);
+        if (ev.cost < bestEval.cost) {
+          bestGenes = cand;
+          bestEval = ev;
+        }
+      }
+
+      // If firing occurs on frame f, probe legal start times while preserving camera angles.
       if (points[f]?.firing) {
         const n0 = frameTickCounts[f]!;
         for (const ft of [0, Math.floor(n0 / 3), Math.floor((2 * n0) / 3)]) {
-          for (const pb of [-20, -10, 0, 10, 20, 30]) {
-            const cand = bestGenes.map(cloneGene);
-            cand[0]!.fireTick = ft;
-            cand[0]!.fireLen = 3;
-            cand[0]!.firePitchBias = pb;
-            const ev = await scoreHorizon(f, cand);
-            if (ev.cost < bestEval.cost) {
-              bestGenes = cand;
-              bestEval = ev;
-            }
+          const cand = bestGenes.map(cloneGene);
+          cand[0]!.fireTick = ft;
+          cand[0]!.fireLen = 3;
+          const ev = await scoreHorizon(f, cand);
+          if (ev.cost < bestEval.cost) {
+            bestGenes = cand;
+            bestEval = ev;
+          }
+        }
+      }
+
+      const futureWeapon = findFutureWeaponSwitch(points, f);
+      if (futureWeapon) {
+        // The visible next weapon follows the previous weapon's drop. Explore
+        // bounded request timings without adjusting movement, aim, or fuse physics.
+        for (const serverTicks of [0, 1, 2, 3, 4, 5, 6]) {
+          const cand = bestGenes.map(cloneGene);
+          cand[0]!.weaponSwitchLeadTicks = serverTicks; // `points` and frame indices are 100ms server frames, not client commands.
+          const ev = await scoreHorizon(f, cand);
+          if (ev.cost < bestEval.cost) {
+            bestGenes = cand;
+            bestEval = ev;
+          }
+        }
+      }
+
+      if (points[f + 1]?.handGrenadePriming && !points[f]?.handGrenadePriming) {
+        // The activation/ready tick and first grenade-frame tick can straddle server boundaries.
+        // Lead samples a future snapshot so holding starts earlier; never delay the recorded release.
+        for (const lead of [0, 6, 13, 25, 38]) {
+          const cand = bestGenes.map(cloneGene);
+          cand[0]!.grenadePrimeLeadTicks = lead;
+          const ev = await scoreHorizon(f, cand);
+          if (ev.cost < bestEval.cost) {
+            bestGenes = cand;
+            bestEval = ev;
           }
         }
       }

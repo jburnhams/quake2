@@ -282,8 +282,14 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
 
   self.model = 'models/monsters/flipper/tris.md2';
   sys.setModel(self, self.model);
-  self.mins = { x: -16, y: -16, z: -8 };
-  self.maxs = { x: 16, y: 16, z: 20 };
+  if (sys.ruleset === 'v321') {
+    // g_monster.c's generic -8/+20 hull is rerelease-only; m_flipper.c uses 0/+32.
+    self.mins = { x: -16, y: -16, z: 0 };
+    self.maxs = { x: 16, y: 16, z: 32 };
+  } else {
+    self.mins = { x: -16, y: -16, z: -8 };
+    self.maxs = { x: 16, y: 16, z: 20 };
+  }
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 50 * context.health_multiplier;
@@ -310,7 +316,7 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
   sys.linkentity(self);
 
   flipper_stand(self);
-  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  if (sys.ruleset !== 'v321') self.monsterinfo.aiflags |= AIFlags.AlternateFly;
   flipper_set_fly_parameters(self);
 
   swimmonster_start(self, sys);

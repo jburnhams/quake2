@@ -23,6 +23,7 @@ import { basename, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LocalHost, applyReplayInitialState, applyStartPose } from '@quake2ts/server';
 import {
+  ConfigStringIndex,
   decodeDm2Base64,
   deserializeReplay,
   hashBytesHex,
@@ -71,6 +72,9 @@ export interface Q2RepVerifyReport {
   readonly maxErr3d: number;
   readonly maxErrZ: number;
   readonly medianYawErr: number;
+  readonly maxYawErr: number;
+  readonly medianPitchErr: number;
+  readonly maxPitchErr: number;
   readonly duckMatchPct: number;
   readonly weaponMatchPct: number | null;
   readonly weaponSamples: number;
@@ -174,6 +178,7 @@ export function verifyQ2RepAgainstDm2(
   const err3d: number[] = [];
   const errZ: number[] = [];
   const yawErrs: number[] = [];
+  const pitchErrs: number[] = [];
   let duckSamples = 0;
   let duckMatches = 0;
   let weaponSamples = 0;
@@ -239,15 +244,31 @@ export function verifyQ2RepAgainstDm2(
     err3d.push(d3d);
     errZ.push(absDz);
     yawErrs.push(angleDiffDeg(liveP.client?.v_angle.y ?? liveP.angles.y, dm2P.viewangles.y));
+    pitchErrs.push(angleDiffDeg(liveP.client?.v_angle.x ?? liveP.angles.x, dm2P.viewangles.x));
+    if (process.env.Q2DQ_TRACE_CAMERA) {
+      const yawError = angleDiffDeg(liveP.client?.v_angle.y ?? liveP.angles.y, dm2P.viewangles.y);
+      const pitchError = angleDiffDeg(liveP.client?.v_angle.x ?? liveP.angles.x, dm2P.viewangles.x);
+      if (yawError >= 0.5 || pitchError >= 0.5) {
+        console.error(`CAMERA time=${time.toFixed(3)} recordedFrame=${dm2Frame.time.toFixed(3)} commandYaw=${rf.cmd.angles.y.toFixed(6)} liveYaw=${(liveP.client?.v_angle.y ?? liveP.angles.y).toFixed(6)} recordedYaw=${dm2P.viewangles.y.toFixed(6)} yawError=${yawError.toFixed(6)} livePitch=${(liveP.client?.v_angle.x ?? liveP.angles.x).toFixed(6)} recordedPitch=${dm2P.viewangles.x.toFixed(6)} pitchError=${pitchError.toFixed(6)}`);
+      }
+    }
 
     const dm2Ducked = (dm2P.pm_flags & PMF_DUCKED) !== 0 || dm2P.viewoffset.z < 10;
-    const liveDucked = (liveP.viewheight ?? 22) < 10;
+    // The network snapshot carries the movement-state flags themselves; camera height
+    // also varies with bobbing and water effects and is not a duck-state indicator.
+    const liveDucked = (liveP.client.pm_flags & PMF_DUCKED) !== 0;
     duckSamples++;
     if (dm2Ducked === liveDucked) duckMatches++;
 
     const dm2Gun = dm2P.gun_index > 0 ? normalizeWeaponTag(demo.modelName(dm2P.gun_index)) : null;
     const liveWeaponId = liveP.client?.inventory.currentWeapon;
     const liveGun = liveWeaponId ? (WEAPON_ID_TO_TAG[String(liveWeaponId).toLowerCase()] ?? null) : null;
+    if (process.env.Q2DQ2_TRACE_WEAPONS && time >= 9.5 && time <= 11) {
+      console.error(JSON.stringify({ time, dm2Gun, liveWeaponId, liveGun,
+        newWeapon: liveP.client?.newWeapon, weaponState: liveP.client?.weaponstate,
+        viewGun: host.configstring(ConfigStringIndex.Models + (liveP.client?.gunindex ?? 0)),
+        gunFrame: liveP.client?.gun_frame }));
+    }
     if (dm2Gun && liveGun) {
       weaponSamples++;
       if (dm2Gun === liveGun) weaponMatches++;
@@ -329,6 +350,7 @@ export function verifyQ2RepAgainstDm2(
   const sorted3d = [...err3d].sort((a, b) => a - b);
   const sortedZ = [...errZ].sort((a, b) => a - b);
   const sortedYaw = [...yawErrs].sort((a, b) => a - b);
+  const sortedPitch = [...pitchErrs].sort((a, b) => a - b);
 
   return {
     label,
@@ -345,6 +367,9 @@ export function verifyQ2RepAgainstDm2(
     maxErr3d: sorted3d.at(-1) ?? 0,
     maxErrZ: sortedZ.at(-1) ?? 0,
     medianYawErr: percentile(sortedYaw, 0.5),
+    maxYawErr: sortedYaw.at(-1) ?? 0,
+    medianPitchErr: percentile(sortedPitch, 0.5),
+    maxPitchErr: sortedPitch.at(-1) ?? 0,
     duckMatchPct: duckSamples > 0 ? (duckMatches / duckSamples) * 100 : 100,
     weaponMatchPct: weaponSamples > 0 ? (weaponMatches / weaponSamples) * 100 : null,
     weaponSamples,
@@ -373,6 +398,8 @@ function formatReportLine(r: Q2RepVerifyReport): string {
     `p95=${r.p95Err3d.toFixed(1)}u`.padEnd(11),
     `max=${r.maxErr3d.toFixed(1)}u`.padEnd(12),
     `maxZ=${r.maxErrZ.toFixed(0)}u`.padEnd(10),
+    `yawMax=${r.maxYawErr.toFixed(2)}°`.padEnd(13),
+    `pitchMax=${r.maxPitchErr.toFixed(2)}°`.padEnd(15),
     `duck=${r.duckMatchPct.toFixed(0)}%`.padEnd(10),
     `wpn=${r.weaponMatchPct !== null ? `${r.weaponMatchPct.toFixed(0)}%` : 'n/a'}`.padEnd(9),
     `movers=${moverStr}`.padEnd(18),

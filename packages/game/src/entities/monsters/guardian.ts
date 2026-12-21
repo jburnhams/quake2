@@ -379,7 +379,7 @@ function guardian_fire_update(laser: Entity, context: EntitySystem): void {
 
     const { forward, right } = fAngleVectors(self.angles);
 
-    const start = M_ProjectFlashSource(self, laser_positions[1 - (self.frame & 1)]!, forward, right);
+    const start = M_ProjectFlashSource(self, laser_positions[1 - (self.frame & 1)]!, forward, right, context);
 
     if (!self.enemy) return;
 

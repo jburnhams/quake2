@@ -86,4 +86,35 @@ describe('T_RadiusDamage', () => {
     expect(hits[0].appliedDamage).toBe(expectedDamage);
     expect(attacker.health).toBe(100 - expectedDamage);
   });
+
+  it('passes the raw explosion point in v3.21, and the closest box point otherwise', () => {
+    for (const ruleset of ['v321', undefined]) {
+      const ctx = createTestContext();
+      Object.assign(ctx.entities, { ruleset });
+      const victim = spawnEntity(ctx.entities, createEntityFactory({
+        origin: { x: 0, y: 0, z: 24.03125 }, health: 1, takedamage: true,
+        mins: { x: -16, y: -16, z: -24 }, maxs: { x: 16, y: 16, z: 32 },
+      }));
+      const origin = { x: 171.097, y: -115.785, z: 0.03125 };
+      const inflictor = createEntityFactory({ origin });
+      victim.die = vi.fn();
+      if (process.env.Q2TS_RADIUS_DEBUG) console.log('radius fixture', ruleset, ctx.entities.ruleset, victim.origin, victim.mins, victim.maxs);
+      const hits = T_RadiusDamage([victim], inflictor, null, 150, null, 500,
+        DamageFlags.NONE, DamageMod.HG_SPLASH, 9.2, { sys: ctx.entities });
+      expect(hits).toHaveLength(1);
+      expect(victim.die).toHaveBeenCalledWith(victim, inflictor, null, expect.any(Number),
+        ruleset === 'v321' ? origin : { x: 16, y: -16, z: 0.03125 }, DamageMod.HG_SPLASH);
+    }
+  });
+
+  it('uses the raw inflictor origin under v3.21 even with asymmetric inflictor bounds', () => {
+    const ctx = createTestContext();
+    Object.assign(ctx.entities, { ruleset: 'v321' });
+    const origin = { x: 20, y: -30, z: 40 };
+    const inflictor = createEntityFactory({ origin, mins: { x: -5, y: -4, z: -3 }, maxs: { x: 5, y: 4, z: 3 } });
+    const victim = spawnEntity(ctx.entities, createEntityFactory({ origin: { x: 0, y: 0, z: 24 }, health: 1, takedamage: true }));
+    victim.die = vi.fn();
+    T_RadiusDamage([victim], inflictor, null, 200, null, 500, DamageFlags.NONE, DamageMod.HG_SPLASH, 9.2, { sys: ctx.entities });
+    expect(victim.die).toHaveBeenCalledWith(victim, inflictor, null, expect.any(Number), origin, DamageMod.HG_SPLASH);
+  });
 });

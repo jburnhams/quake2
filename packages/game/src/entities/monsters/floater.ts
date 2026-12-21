@@ -23,6 +23,7 @@ import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
 import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
+import type { EntitySystem } from '../system.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -67,8 +68,12 @@ function floater_stand(self: Entity, context?: any): void {
   }
 }
 
-function floater_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+function floater_walk(self: Entity, context?: EntitySystem): void {
+  if (context?.ruleset === 'v321') {
+    self.monsterinfo.current_move = walk_move_v321;
+  } else {
+    self.monsterinfo.current_move = walk_move;
+  }
 }
 
 function floater_run(self: Entity): void {
@@ -174,6 +179,35 @@ run_move = {
   endfunc: floater_run,
 };
 
+// v3.21 m_float.c has separate walk/run tables, both sharing the stand1
+// animation range. They must not fall back to the generic animation-zero move
+// when this floater acquires a path-corner target.
+const walk_move_v321: MonsterMove = {
+  firstframe: 144,
+  lastframe: 195,
+  frames: Array.from({ length: 52 }, () => ({ ai: monster_ai_walk, dist: 5 })),
+  endfunc: null,
+};
+
+const run_move_v321: MonsterMove = {
+  firstframe: 144,
+  lastframe: 195,
+  frames: Array.from({ length: 52 }, () => ({ ai: monster_ai_run, dist: 13 })),
+  endfunc: null,
+};
+
+function floater_run321(self: Entity, context: EntitySystem): void {
+  if (context.ruleset !== 'v321') {
+    floater_run(self);
+    return;
+  }
+  if ((self.monsterinfo.aiflags & AIFlags.StandGround) || !self.enemy || self.enemy.health <= 0) {
+    self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = run_move_v321;
+  }
+}
+
 // Attack
 const attack_frames: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
     ai: monster_ai_charge,
@@ -244,7 +278,9 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   sys.modelIndex('models/monsters/float/gibs/piece.md2');
 
   self.mins = { x: -24, y: -24, z: -24 };
-  self.maxs = { x: 24, y: 24, z: 48 };
+  self.maxs = context.entities.ruleset === 'v321'
+    ? { x: 24, y: 24, z: 32 }
+    : { x: 24, y: 24, z: 48 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 200 * context.health_multiplier;
@@ -286,8 +322,8 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   };
 
   self.monsterinfo.stand = (ent) => floater_stand(ent, sys);
-  self.monsterinfo.walk = floater_walk;
-  self.monsterinfo.run = floater_run;
+  self.monsterinfo.walk = (ent) => floater_walk(ent, sys);
+  self.monsterinfo.run = (ent) => floater_run321(ent, sys);
   self.monsterinfo.attack = floater_attack;
   self.monsterinfo.sight = (ent) => {
     sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);

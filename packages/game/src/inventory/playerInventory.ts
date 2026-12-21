@@ -345,10 +345,17 @@ export function giveWeapon(inventory: PlayerInventory, weapon: WeaponId, select 
 }
 
 export function hasWeapon(inventory: PlayerInventory, weapon: WeaponId): boolean {
-  return inventory.ownedWeapons.has(weapon);
+  return inventory.ownedWeapons.has(weapon)
+    || (weapon === WeaponId.HandGrenade && (inventory.ammo.counts[AmmoType.Grenades] ?? 0) > 0);
 }
 
 export function selectWeapon(inventory: PlayerInventory, weapon: WeaponId): boolean {
+  // In the original game grenades are an ammo item that can be used as a weapon;
+  // there is no separate weapon_grenades pickup to add to this ownership set.
+  if (weapon === WeaponId.HandGrenade && (inventory.ammo.counts[AmmoType.Grenades] ?? 0) > 0) {
+    inventory.currentWeapon = weapon;
+    return true;
+  }
   if (!inventory.ownedWeapons.has(weapon)) {
     return false;
   }

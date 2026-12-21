@@ -348,6 +348,10 @@ export class World<E extends WorldEntity> {
     const boxMins = mins ?? vec(0, 0, 0);
     const boxMaxs = maxs ?? vec(0, 0, 0);
 
+    const traceStep = process.env.Q2TS_TRACE_STEP && Boolean((passent as { client?: unknown } | null)?.client)
+      && start.x >= 230 && start.x <= 320 && start.y >= -1160 && start.y <= -1090 && start.z >= -110 && start.z <= -10;
+    if (traceStep) console.error('TS_TRACE_IN', JSON.stringify({ start, end, mask: contentmask, mins: boxMins, maxs: boxMaxs }));
+
     let best: WorldTraceResult<E> = {
       ...traceBox({ model: this.model, start, end, mins: boxMins, maxs: boxMaxs, headnode: 0, contentMask: contentmask >>> 0 }),
       ent: world,
@@ -375,6 +379,11 @@ export class World<E extends WorldEntity> {
         if (touch.owner === passent) continue; // own missiles
         if (passent.owner === touch) continue; // owner
       }
+      if (traceStep && touch.index === 453) {
+        console.error('TS_TRACE_ENTITY453', JSON.stringify({ svflags: touch.svflags, origin: touch.origin,
+          mins: touch.mins, maxs: touch.maxs,
+          skipDead: !(contentmask & CONTENTS_DEADMONSTER) && Boolean(touch.svflags & ServerFlags.DeadMonster) }));
+      }
       if (!(contentmask & CONTENTS_DEADMONSTER) && touch.svflags & ServerFlags.DeadMonster) continue;
 
       const headnode = this.hullForEntity(touch);
@@ -391,12 +400,23 @@ export class World<E extends WorldEntity> {
         angles,
       });
 
+      if (traceStep && (t.fraction < best.fraction || t.allsolid || t.startsolid)) {
+        console.error('TS_TRACE_TOUCH', JSON.stringify({ id: touch.index, headnode, origin: touch.origin, angles, fraction: t.fraction,
+          endpos: t.endpos, normal: t.plane?.normal, allsolid: t.allsolid, startsolid: t.startsolid,
+          svflags: touch.svflags, mins: touch.mins, maxs: touch.maxs }));
+      }
+
       if (t.allsolid || t.startsolid || t.fraction < best.fraction) {
         best = best.startsolid ? { ...t, ent: touch, startsolid: true } : { ...t, ent: touch };
       } else if (t.startsolid) {
         best = { ...best, startsolid: true };
       }
     }
+    if (process.env.Q2TS_TRACE_MONSTERS && passent?.index === 499) {
+      console.error('TS_MONSTEP', JSON.stringify({ start, end, mins: boxMins, maxs: boxMaxs, mask: contentmask, fraction: best.fraction, endpos: best.endpos, normalz: best.plane?.normal.z ?? 0, hit: best.ent?.index ?? -2, allsolid: best.allsolid, startsolid: best.startsolid }));
+    }
+    if (traceStep) console.error('TS_TRACE_OUT', JSON.stringify({ fraction: best.fraction, endpos: best.endpos,
+      normal: best.plane?.normal, ent: best.ent?.index, allsolid: best.allsolid, startsolid: best.startsolid }));
     return best;
   }
 }

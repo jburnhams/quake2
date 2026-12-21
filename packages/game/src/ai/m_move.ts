@@ -679,7 +679,17 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   if (sys.ruleset === 'v321') {
     // 3.21 m_move.c M_MoveToGoal: no Paril-KEX straight-line or pathfinding shortcuts.
     if (ent.enemy && SV_CloseEnough(ent, ent.enemy, dist)) return;
-    if ((sys.rng.irandomUint32() & 3) === 1 || !SV_StepDirection(ent, ent.ideal_yaw, dist, true, sys)) {
+    if (process.env.Q2TS_TRACE_MOVES && [453, 499, 523, 524].includes(ent.index)) {
+      console.error('TS_MOVE_ENTRY', JSON.stringify({ time: sys.timeSeconds, entity: ent.index, dist, origin: ent.origin, yaw: ent.angles.y, ideal: ent.ideal_yaw, goal: goal.origin, frame: ent.frame, currentEntity: sys.currentEntity?.index ?? -1 }));
+    }
+    const spin = sys.rng.irandomUint32();
+    let straight = false;
+    // Keep C's short-circuit: no straight step under the spin branch.
+    if ((spin & 3) !== 1) straight = SV_StepDirection(ent, ent.ideal_yaw, dist, true, sys);
+    if (process.env.Q2TS_TRACE_MOVES && [453, 499, 523, 524].includes(ent.index)) {
+      console.error('TS_MOVE_RESULT', JSON.stringify({ time: sys.timeSeconds, spin, straight, origin: ent.origin, yaw: ent.angles.y, ideal: ent.ideal_yaw, ground: ent.groundentity?.index ?? -1 }));
+    }
+    if ((spin & 3) === 1 || !straight) {
       if (ent.inUse) SV_NewChaseDir(ent, goal.origin, dist, sys);
     }
     return;

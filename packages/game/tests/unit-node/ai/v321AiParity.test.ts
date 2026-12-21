@@ -4,14 +4,21 @@ import { AIFlags, AttackState } from '../../../src/ai/constants.js';
 import { anglemod321, M_MoveToGoal, SV_movestep, SV_StepDirection } from '../../../src/ai/m_move.js';
 import { PlayerNoise, PNOISE_IMPACT, PNOISE_SELF } from '../../../src/ai/noise.js';
 import { point_combat_touch } from '../../../src/entities/paths.js';
+import { M_MoveFrame } from '../../../src/ai/monster.js';
 import { createBlasterBolt } from '../../../src/entities/projectiles.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageFlags } from '../../../src/combat/damageFlags.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
-import { GIB_NONE, M_ShouldReactToPain, ThrowGib } from '../../../src/entities/monsters/support.js';
+import { GIB_NONE, M_ProjectFlashSource, M_ShouldReactToPain, ThrowGib } from '../../../src/entities/monsters/support.js';
+import { monster_flash_offset } from '../../../src/entities/monsters/flash.js';
+import { EntityFlags, type Entity } from '../../../src/entities/entity.js';
+import { M_ReactToDamage } from '../../../src/ai/monsterPain.js';
 import { PlayerTrail_Add, PlayerTrail_Init321, PlayerTrail_Pick } from '../../../src/player/trail.js';
 import { Glibc321Random } from '../../../src/random321.js';
+import { SP_monster_flipper } from '../../../src/entities/monsters/flipper.js';
+import { soldier_move_run, soldier_move_start_run, soldier_run, soldierMachinegunHolds, soldierMachinegunPauseTime } from '../../../src/entities/monsters/soldier.js';
 import { floorWorld } from './floorWorld.js';
+import { player_box_skin } from '../../../src/entities/entity.js';
 
 const soldier = (x: number, angle = 0) =>
   `{ "classname" "monster_soldier" "origin" "${x} 0 40" "angle" "${angle}" }`;
@@ -163,10 +170,139 @@ describe('v3.21 RNG & AI parity', () => {
     expect(ambush.enemy).toBe(p);
   });
 
+  it('uses the classic soldier blaster-2 muzzle offset under v3.21 only', () => {
+    const self = { origin: { x: 100, y: 200, z: 8 }, scale: 0 } as Entity;
+    const forward = { x: 1, y: 0, z: 0 };
+    const right = { x: 0, y: 1, z: 0 };
+    const offset = monster_flash_offset[40]!;
+    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).x).toBeCloseTo(125.3200016, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).y).toBeCloseTo(204.32, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).z).toBeCloseTo(30.8000011, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right).x).toBeCloseTo(130.1200008, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right).y).toBeCloseTo(204.32, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right).z).toBeCloseTo(30.8000011, 4);
+
+    const { entities, spawned, run } = floorWorld(soldier(200, 0), { ruleset: 'v321' });
+    run(0.1);
+    const bolt = createBlasterBolt(entities, spawned[0]!, { x: 200, y: 0, z: 32 }, { x: -3, y: 4, z: -1 }, 5, 600, DamageMod.BLASTER);
+    expect(bolt.angles.y).toBe(Math.trunc(Math.atan2(4, -3) * 180 / Math.PI));
+  });
+
+  it('does not apply low-health skin immediately when classic pain is ducked', () => {
+    const { entities, spawned, run, player } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
+    run(0.1);
+    const m = spawned[0]!;
+    const p = player({ x: 100, y: 0, z: 24 });
+    const setskin = vi.fn();
+    m.monsterinfo.setskin = setskin;
+    m.monsterinfo.aiflags |= AIFlags.Ducked;
+    T_Damage(m, p, p, { x: 1, y: 0, z: 0 }, m.origin, { x: -1, y: 0, z: 0 }, 8, 0, 0, DamageMod.UNKNOWN, entities.timeSeconds, undefined, { sys: entities });
+    expect(setskin).not.toHaveBeenCalled();
+  });
+
+  it('rescinds a completed run when classic HuntTarget fires while already running, but preserves it in rerelease', () => {
+    const { entities, spawned, run } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
+    run(0.1);
+    const m = spawned[0]!;
+    m.monsterinfo.current_move = soldier_move_run;
+    soldier_run(m, entities);
+    expect(m.monsterinfo.current_move).toBe(soldier_move_start_run);
+    entities.ruleset = 'rerelease';
+    m.monsterinfo.current_move = soldier_move_run;
+    soldier_run(m, entities);
+    expect(m.monsterinfo.current_move).toBe(soldier_move_run);
+  });
+
+  it('preserves the v3.21 pursuit temporary goal zero absolute bounds', () => {
+    const { entities, spawned, run, player } = floorWorld(soldier(0, 0), { walls: [50], ruleset: 'v321' });
+    run(0.1);
+    const self = spawned[0]!;
+    self.origin = { x: 0, y: 0, z: 24 };
+    self.groundentity = entities.world;
+    entities.linkentity(self);
+
+    const soundOwner = player({ x: 80, y: 0, z: 24 });
+    PlayerNoise(soundOwner, { x: 80, y: 0, z: 24 }, PNOISE_SELF, entities);
+    const sound = soundOwner.client!.sound_entity!;
+    sound.flags |= EntityFlags.NoVisible;
+    self.enemy = sound;
+    self.goalentity = sound;
+    self.monsterinfo.aiflags = AIFlags.SoundTarget | AIFlags.PursueNext | AIFlags.PursuitLastSeen | AIFlags.PursuitTemp;
+    self.monsterinfo.last_sighting = { x: 8, y: 0, z: 24 };
+    self.monsterinfo.saved_goal = { x: 80, y: 0, z: 24 };
+
+    const goalSpawns: Entity[] = [];
+    const goalBounds: Entity['absmin'][] = [];
+    const goalOrigins: Entity['origin'][] = [];
+    const spawn = entities.spawn.bind(entities);
+    vi.spyOn(entities, 'spawn').mockImplementation(() => {
+      const ent = spawn();
+      goalSpawns.push(ent);
+      for (const key of ['absmin', 'absmax'] as const) {
+        let value = ent[key];
+        Object.defineProperty(ent, key, {
+          configurable: true,
+          get: () => value,
+          set: (next: Entity['absmin']) => { value = next; goalBounds.push({ ...next }); },
+        });
+      }
+      let origin = ent.origin;
+      Object.defineProperty(ent, 'origin', {
+        configurable: true,
+        get: () => origin,
+        set: (next: Entity['origin']) => { origin = next; goalOrigins.push({ ...next }); },
+      });
+      return ent;
+    });
+    ai_run(self, 0, entities);
+
+    // 1998 g_ai.c:986,1046: G_Spawn zeroes absmin/absmax, and the pursuit path
+    // writes only s.origin. Do not turn the temporary point goal into a solid box.
+    expect(goalSpawns).toHaveLength(1);
+    expect(goalOrigins.length).toBeGreaterThan(0);
+    expect(goalOrigins.some((p) => p.x !== 0 || p.y !== 0 || p.z !== 0)).toBe(true);
+    expect(goalBounds).toEqual(expect.arrayContaining([]));
+    expect(goalBounds.every((p) => p.x === 0 && p.y === 0 && p.z === 0)).toBe(true);
+  });
+
+  it('restarts hunting on friendly-fire provocation even when both monsters already share an enemy', () => {
+    const { entities, spawned, run, player } = floorWorld(soldier(0, 0) + '\n' + soldier(100, 0), { ruleset: 'v321' });
+    run(0.1);
+    const [targ, attacker] = spawned;
+    const p = player({ x: 300, y: 0, z: 24 });
+    targ!.enemy = p;
+    attacker!.enemy = p;
+    const hunt = vi.fn();
+    targ!.monsterinfo.run = hunt;
+    M_ReactToDamage(targ!, attacker!, null, entities);
+    expect(targ!.enemy).toBe(attacker!.enemy);
+    expect(hunt).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls classic gunner fidgets with an enemy and retains the rerelease guard', () => {
+    for (const classic of [true, false]) {
+      const { entities, spawned, run, player } = floorWorld(
+        `{ "classname" "monster_gunner" "origin" "0 0 40" "angle" "0" }`,
+        { ruleset: classic ? 'v321' : 'rerelease' },
+      );
+      run(0.1);
+      const gunner = spawned[0]!;
+      gunner.enemy = player({ x: 32, y: 0, z: 24 });
+      gunner.monsterinfo.aiflags = 0;
+      gunner.monsterinfo.stand?.(gunner, entities);
+      const before = gunner.monsterinfo.current_move;
+      const fidget = vi.spyOn(entities.rng, 'frandom').mockReturnValue(0);
+      gunner.monsterinfo.current_move!.frames[9]!.think!(gunner, entities);
+      expect(fidget).toHaveBeenCalledTimes(classic ? 1 : 0);
+      if (classic) expect(gunner.monsterinfo.current_move).not.toBe(before);
+      else expect(gunner.monsterinfo.current_move).toBe(before);
+    }
+  });
+
   it('quantizes angles via anglemod321, scales M_CheckAttack by skill, and runs check_dodge321 on client blaster shots', () => {
     // 3.21 q_shared.c anglemod quantizes to 16 bits: 295 -> 294.9993896484375, +20 -> 314.9945068359375 (< 315).
     expect(anglemod321(anglemod321(295) + 20)).toBeCloseTo(314.9945068359375, 6);
-    expect(anglemod321(anglemod321(295) + 20)).toBeLessThan(315);
+        expect(anglemod321(anglemod321(295) + 20)).toBeLessThan(315);
 
     const { entities, spawned, run, player } = floorWorld(soldier(200, 0), { ruleset: 'v321' });
     run(0.1);
@@ -440,5 +576,32 @@ describe('v3.21 RNG & AI parity', () => {
     ai_charge(b, 0, entities);
     // floorWorld ticks at 40 Hz (tickScale = 4), so one M_ChangeYaw turns +5 deg (not +10 deg).
     expect(Math.round(b.angles.y)).toBe(5);
+  });
+
+  it('uses the classic flipper hull and no rerelease AlternateFly flag', () => {
+    const entities = floorWorld('', { ruleset: 'v321' }).entities;
+    const self = entities.spawn();
+    SP_monster_flipper(self, { entities, health_multiplier: 1 });
+    expect(entities.ruleset).toBe('v321');
+    expect(self.mins).toEqual({ x: -16, y: -16, z: 0 });
+    expect(self.maxs).toEqual({ x: 16, y: 16, z: 32 });
+    expect(self.monsterinfo.aiflags & AIFlags.AlternateFly).toBe(0);
+  });
+
+  it('preserves the float32 deadline for classic SS machinegun pauses', () => {
+    const pause = soldierMachinegunPauseTime(14.2, 4);
+    // Measured in original C: level.time=14.1999998, pause=14.899999618530273.
+    // Decimal rounding releases AI_HOLD_FRAME at 14.9, one frame too early.
+    expect(pause).toBe(14.899999618530273);
+    expect(Math.round(soldierMachinegunPauseTime(14.2, 4) * 1000) / 1000).toBe(14.9);
+    expect(pause).toBeLessThan(14.9);
+    expect(Math.fround(15.0) >= pause).toBe(true);
+
+    const bunkerPause = soldierMachinegunPauseTime(2.2, 7);
+    expect(bunkerPause).toBe(3.200000047683716);
+    expect(soldierMachinegunHolds(3.1, bunkerPause)).toBe(true);
+    // Original C fires at 3.20000005 and clears AI_HOLD_FRAME at its equality edge.
+    expect(3.2 < bunkerPause).toBe(true);
+    expect(soldierMachinegunHolds(3.2, bunkerPause)).toBe(false);
   });
 });

@@ -28,7 +28,7 @@ export function writeUserCommand(writer: BinaryWriter, cmd: UserCommand): void {
   writer.writeByte(cmd.impulse);
 
   // lightlevel (byte)
-  writer.writeByte(0); // TODO: Lightlevel
+  writer.writeByte(cmd.lightlevel);
 }
 
 /** The command a client has not got: nothing pressed and no time, as id's zeroed `nullcmd`. */

@@ -53,6 +53,9 @@ export function M_MoveFrame(self: Entity, context: EntitySystem): void {
       mi.nextframe = 0;
     } else {
       if (self.frame === move.lastframe && move.endfunc) {
+        if (process.env.Q2TS_TRACE_RNG_CALLER && self.index === 461 && self.frame === 175) {
+          console.error('TS_MOVE_END', JSON.stringify({ time: now, frame: self.frame, nextMove: mi.next_move_time, first: move.firstframe, hasEnd: !!move.endfunc, nextFrame: mi.nextframe }));
+        }
         move.endfunc(self, context);
 
         if (mi.next_move) {

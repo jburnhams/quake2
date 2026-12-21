@@ -136,7 +136,7 @@ function chick_rocket(self: Entity, context: EntitySystem): void {
   if (!self.enemy || !self.enemy.inUse) return;
 
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], forward, right, context);
   const rocketSpeed = (self.skin > 1) ? 500 : 650;
 
   const blindfire = Boolean(self.monsterinfo.aiflags & AIFlags.ManualSteering);

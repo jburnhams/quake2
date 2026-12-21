@@ -73,7 +73,7 @@ export function PlayerTrail_Init321(sys: EntitySystem): void {
   trails321.set(sys, { nodes, head: 0 });
 }
 
-/** ClientBeginServerFrame's PlayerTrail_Add in 3.21: when the last spot is out of sight, write the old origin over the oldest node. */
+/** ClientBeginServerFrame's PlayerTrail_Add in 3.21: when the caller can no longer see the last spot, advance the ring from old_origin. */
 function PlayerTrail_Add321(player: Entity, sys: EntitySystem): void {
   const trail = trails321.get(sys);
   if (!trail) return;

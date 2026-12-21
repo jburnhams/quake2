@@ -301,6 +301,7 @@ export function T_Damage(
   sysArg?: EntitySystem
 ): DamageApplicationResult | null {
   const sys = sysArg ?? options?.sys;
+  if (sys?.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String((targ as Entity).index)) console.error(`TS_DAMAGE source=${damage} droppoint=${JSON.stringify(point)} hp=${(targ as Entity).health} dead=${(targ as Entity).deadflag} takedamage=${targ.takedamage} mod=${mod}`);
   // Trigger hook if present
   // the game's script hooks, when a caller passes none (the C has no options: every hit is seen)
   const hookRegistry = options?.hooks ?? sys?.scriptHooks;
@@ -479,7 +480,7 @@ export function T_Damage(
       targ.pain?.(targ, attacker, knockback, actualTake, currentMod);
       if (sys && sys.skill === 3) ent.pain_debounce_time = sys.timeSeconds + 5;
     }
-    ent.monsterinfo.setskin?.(ent);
+    // Classic updates low-health skins in the monster's pain function, including its duck/debounce rules.
   } else if (isMonster) {
     // the rerelease queues a monster's pain for its next think (M_ProcessPain)
     if (damage > 0) {
@@ -545,9 +546,11 @@ export function T_RadiusDamage(
       continue;
     }
 
-    const entCenter = ent.mins && ent.maxs
-      ? closestPointToBox(inflictorCenter, addVec3(ent.origin, ent.mins), addVec3(ent.origin, ent.maxs))
-      : targetCenter(ent);
+    const entCenter = options.sys?.ruleset === 'v321'
+      ? targetCenter(ent)
+      : ent.mins && ent.maxs
+        ? closestPointToBox(inflictorCenter, addVec3(ent.origin, ent.mins), addVec3(ent.origin, ent.maxs))
+        : targetCenter(ent);
     const toTarget = subtractVec3(inflictorCenter, entCenter);
     const distance = lengthVec3(toTarget);
     if (radius > 0 && distance > radius) {
@@ -579,7 +582,9 @@ export function T_RadiusDamage(
         hooks: options.hooks
     };
 
-    const result = T_Damage(ent, inflictor as Damageable | null, attacker, dir, entCenter, dir, adjustedDamage, adjustedKnockback, dflags | DamageFlags.RADIUS, mod, time, multicast, damageOptions);
+    const result = T_Damage(ent, inflictor as Damageable | null, attacker, dir,
+      options.sys?.ruleset === 'v321' ? inflictor.origin : entCenter,
+      dir, adjustedDamage, adjustedKnockback, dflags | DamageFlags.RADIUS, mod, time, multicast, damageOptions);
     hits.push({ target: ent, result, appliedDamage: adjustedDamage });
   }
 

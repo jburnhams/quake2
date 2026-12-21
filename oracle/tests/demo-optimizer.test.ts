@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeDm2Base64 } from '@quake2ts/shared';
 import { demoPointsFromBuffer, followDemo, type DemoPoint } from './demoroute';
 import { optimizeDemoUsercmds } from './demo-optimizer';
+import { replayInitialStateCommands } from './c-demo-optimizer';
 import { resolveMapForDemo } from '../../scripts/demo-to-route';
 
 const BUTTON_JUMP = 8;
@@ -61,6 +62,60 @@ describe('followDemo jump/swim/ladder gating', () => {
     ]);
     const desc = followDemo(descPts, 0, { x: 0, y: 0, z: 20 }, false, { x: 0, y: 0, z: -100 }, false, 8, 0);
     expect(desc.up).toBe(-200);
+  });
+});
+
+describe('grenade priming', () => {
+  it('holds attack through the recorded grenade prime instead of requiring a muzzle flash', () => {
+    const held = followDemo(makePoints([{ handGrenadePriming: true }]), 0, { x: 0, y: 0, z: 0 }, false, { x: 300, y: 0, z: 0 }, false, 8, 0);
+    expect(held.buttons & 1).toBe(1);
+    const released = followDemo(makePoints([{ handGrenadePriming: false }]), 0, { x: 0, y: 0, z: 0 }, false, { x: 300, y: 0, z: 0 }, false, 8, 0);
+    expect(released.buttons & 1).toBe(0);
+  });
+});
+
+describe('replayInitialStateCommands', () => {
+  it('restores carried gear before exact ammo and revisit world state', () => {
+    expect(replayInitialStateCommands({
+      armor: 25,
+      armorType: 'combat',
+      giveItems: ['grenades'],
+      weaponCmd: 'use machinegun',
+      ammo: { bullets: 41, grenades: 5 },
+      movedBrushes: [{ model: '*27', origin: { x: 0, y: 0, z: 10 } }],
+      removedMonsters: [{ x: 12, y: -8, z: 24 }],
+    })).toEqual([
+      'give combat armor',
+      '@armor combat 25',
+      'give grenades',
+      'give machinegun',
+      '@weapon machinegun',
+      '@ammo bullets 41',
+      '@ammo grenades 5',
+      '@brush *27 0 0 10',
+      '@remove 12 -8 24',
+    ]);
+  });
+
+  it('restores orientation before resuming linear and angular brush motion', () => {
+    expect(replayInitialStateCommands({
+      movedBrushes: [
+        {
+          model: '*27', origin: { x: 0, y: 0, z: 10 }, angles: { x: 0, y: 0, z: 90 },
+          velocity: { x: 0, y: 0, z: 100 },
+        },
+        {
+          model: '*40', origin: { x: 450, y: -958, z: -18 },
+          angularVelocity: { x: 50, y: 0, z: 0 },
+        },
+      ],
+    })).toEqual([
+      '@brush *27 0 0 10',
+      '@angles *27 0 0 90',
+      '@velocity *27 0 0 100',
+      '@brush *40 450 -958 -18',
+      '@avelocity *40 50 0 0',
+    ]);
   });
 });
 

@@ -179,7 +179,7 @@ function widow_blaster(self: Entity, context: EntitySystem): void {
 
     const { forward, right, up } = fAngleVectors(self.angles);
     const offset = { x: 20, y: 0, z: 30 };
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
 
     const dir = subtractVec3(self.enemy.origin, start);
     monster_fire_blaster(self, start, dir, 20, 1000, 0, 0, context, DamageMod.BLASTER);
@@ -192,7 +192,7 @@ function widow_rail(self: Entity, context: EntitySystem): void {
 
     const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 20, y: 0, z: 30 };
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
 
     const dir = subtractVec3(self.enemy.origin, start);
     // Added 0 for flashtype
@@ -250,7 +250,7 @@ function WidowSpawn(self: Entity, context: EntitySystem): void {
     // Determine spawn point (simple version)
     const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 50, y: 0, z: 0 };
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
 
     // Pick reinforcement if not already picked (or pick again)
     if (!self.monsterinfo.chosen_reinforcements) {

@@ -38,11 +38,43 @@ describe('demo-to-route CLI helpers', () => {
     expect(opts.verify).toBe(true);
     expect(opts.dryRun).toBe(true);
 
+    const cOpts = parseCliArgs([
+      'q2dq2.pak', '--match', 'demos/run/base2ii.dm2', '--c-oracle',
+      '--ruleset', 'v321', '--format', 'q2rep', '--skill', '2', '--fps', '125', '--opt-iters', '96', '--horizon-frames', '14',
+      '--resume', 'prefix.q2rep.json', '--resume-frame', '30',
+    ]);
+    expect(cOpts).toMatchObject({ cOracle: true, ruleset: 'v321', format: 'q2rep', skill: 2, clFps: 125, optIters: 96, horizonFrames: 14, match: 'demos/run/base2ii.dm2', resume: resolve('prefix.q2rep.json') });
+
+    expect(cOpts.resumeFrame).toBe(30);
+    expect(cOpts.optimizer).toBe('receding');
+    const annealOpts = parseCliArgs(['x.dm2', '--c-oracle', '--ruleset', 'v321', '--format', 'q2rep', '--optimizer', 'anneal']);
+    expect(annealOpts.optimizer).toBe('anneal');
+
+    expect(() => parseCliArgs(['x.dm2', '--resume-frame', '30'])).toThrow(/--resume-frame requires --resume/);
+    expect(() => parseCliArgs(['x.dm2', '--resume', 'x.q2rep', '--resume-frame', '0.5'])).toThrow(/Invalid --resume-frame/);
+
+    expect(() => parseCliArgs(['x.dm2', '--resume', 'prefix.q2rep.json', '--format', 'q2rep'])).toThrow(/--resume requires/);
+
+    expect(() => parseCliArgs(['x.dm2', '--horizon-frames', '0'])).toThrow(/Invalid --horizon-frames/);
+    expect(() => parseCliArgs(['x.dm2', '--c-oracle'])).toThrow(/--c-oracle requires/);
+    expect(() => parseCliArgs(['x.dm2', '--c-oracle', '--ruleset', 'v321', '--format', 'q2rep', '--verify'])).toThrow(/cannot be combined/);
+
+    expect(() => parseCliArgs(['x.dm2', '--optimizer', 'invalid'])).toThrow(/Invalid --optimizer/);
+    expect(() => parseCliArgs(['x.dm2', '--optimizer', 'anneal'])).toThrow(/--optimizer anneal requires/);
+
     expect(parseCliArgs(['x.dm2', '--all']).maxTicks).toBe(0);
     expect(() => parseCliArgs(['--ticks', '-5'])).toThrow();
     expect(() => parseCliArgs(['--unknown'])).toThrow();
     expect(() => parseCliArgs(['--out'])).toThrow(/Missing value for --out/);
     expect(() => parseCliArgs(['--gamedir', '--verify'])).toThrow(/Missing value for --gamedir/);
+  });
+
+  it('validates the checkpoint optimizer window duration', () => {
+    const opts = parseCliArgs(['x.dm2', '--c-oracle', '--ruleset', 'v321', '--format', 'q2rep', '--optimizer', 'anneal', '--window-seconds', '0.5']);
+    expect(opts.optimizer).toBe('anneal');
+    expect(opts.windowSec).toBe(0.5);
+    expect(() => parseCliArgs(['x.dm2', '--window-seconds', '0.5'])).toThrow(/--window-seconds requires --optimizer anneal/);
+    expect(() => parseCliArgs(['x.dm2', '--optimizer', 'anneal', '--window-seconds', '0'])).toThrow(/Invalid --window-seconds/);
   });
 
   it('resolves maps with precedence and infers game from archive location', () => {

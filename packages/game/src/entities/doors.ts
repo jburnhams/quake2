@@ -115,7 +115,19 @@ export function doorUseAreaportals(self: Entity, open: boolean, sys: EntitySyste
   }
 }
 
-function doorHitTop(self: Entity, sys: EntitySystem): void {
+/** Movement callback isolated by the v3.21 replay oracle. Read-only therefore affects no game state. */
+function traceDoorOperation(name: string, self: Entity, sys: EntitySystem): void {
+  const trace = process.env.Q2DQ2_MOVER_TRACE;
+  if (!trace || trace !== self.model) return;
+  const mi = moveinfo(self);
+  console.error(JSON.stringify({ operation: name, time: sys.timeSeconds, model: self.model,
+    origin: self.origin, state: mi.state, wait: mi.wait, nextThink: self.nextthink,
+    start: mi.start_origin, end: mi.end_origin, currentEntity: sys.currentEntity?.index,
+    teamMaster: self.teammaster?.index }));
+}
+
+export function doorHitTop(self: Entity, sys: EntitySystem): void {
+  traceDoorOperation('hit-top', self, sys);
   const mi = moveinfo(self);
   if (!(self.flags & EntityFlags.TeamSlave)) {
     const end = sounds(self).end;
@@ -131,7 +143,7 @@ function doorHitTop(self: Entity, sys: EntitySystem): void {
   if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, false, sys);
 }
 
-function doorHitBottom(self: Entity, sys: EntitySystem): void {
+export function doorHitBottom(self: Entity, sys: EntitySystem): void {
   if (!(self.flags & EntityFlags.TeamSlave)) {
     const end = sounds(self).end;
     if (end) doorPlaySound(self, end, sys);
@@ -142,6 +154,7 @@ function doorHitBottom(self: Entity, sys: EntitySystem): void {
 }
 
 export function doorGoDown(self: Entity, sys: EntitySystem): void {
+  traceDoorOperation('go-down', self, sys);
   const mi = moveinfo(self);
   if (!(self.flags & EntityFlags.TeamSlave)) {
     const start = sounds(self).start;
@@ -162,6 +175,7 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
 }
 
 export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySystem): void {
+  traceDoorOperation('go-up', self, sys);
   const mi = moveinfo(self);
   if (mi.state === STATE_UP) return; // already going up
   if (mi.state === STATE_TOP) {

@@ -419,7 +419,7 @@ function stalker_shoot_attack(self: Entity, context: EntitySystem): void {
 
     const { forward, right } = fAngleVectors(self.angles);
     const offset = { x: 24, y: 0, z: 6 };
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
 
     if (self.enemy) {
         // Adopt shared PredictAim

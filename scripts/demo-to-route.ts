@@ -35,6 +35,8 @@ import {
 } from '@quake2ts/shared';
 import { demoPointsFromBuffer, recordDemoUsercmds, type RecordedDemoRoute } from '../oracle/tests/demoroute';
 import { optimizeDemoUsercmds } from '../oracle/tests/demo-optimizer';
+import { recedingHorizonOptimizeAgainstCOracle, optimizeDemoAgainstCOracle } from '../oracle/tests/c-demo-optimizer';
+import { loadReplayResume, resolveResumeInitialState } from '../oracle/tests/c-demo-resume';
 import { BUILD_DIR, RETAIL_GAMEDIR } from '../oracle/tests/oracle';
 
 export type OutputFormat = 'txt' | 'q2rep';
@@ -52,8 +54,16 @@ export interface CliOptions {
   embedDm2: boolean;
   clFps?: number;
   ruleset?: 'rerelease' | 'v321';
+  skill?: number;
   optimize: boolean;
   optIters?: number;
+  horizonFrames?: number;
+  resume?: string;
+  resumeFrame?: number;
+  cOracle: boolean;
+  optimizer?: 'receding' | 'anneal';
+  windowSec?: number;
+  match?: string;
   verify: boolean;
   dryRun: boolean;
   help: boolean;
@@ -85,6 +95,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     format: 'txt',
     embedDm2: true,
     optimize: false,
+    cOracle: false,
+    optimizer: 'receding',
     verify: false,
     dryRun: false,
     help: false,
@@ -137,10 +149,38 @@ export function parseCliArgs(argv: string[]): CliOptions {
         throw new Error(`Invalid --ruleset value: ${raw} (expected rerelease or v321)`);
       }
       opts.ruleset = raw;
+    } else if (arg === '--skill') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 3) throw new Error(`Invalid --skill value: ${raw}`);
+      opts.skill = n;
     } else if (arg === '--optimize') {
       opts.optimize = true;
     } else if (arg === '--opt-iters') {
       opts.optIters = Number(requireVal(arg, argv[++i]));
+    } else if (arg === '--horizon-frames') {
+      const raw = requireVal(arg, argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error(`Invalid --horizon-frames value: ${raw}`);
+      opts.horizonFrames = n;
+    } else if (arg === '--window-seconds') {
+      const raw = Number(requireVal(arg, argv[++i]));
+      if (!Number.isFinite(raw) || raw < 0.1 || raw > 10) throw new Error(`Invalid --window-seconds value: ${raw}`);
+      opts.windowSec = raw;
+    } else if (arg === '--c-oracle') {
+      opts.cOracle = true;
+    } else if (arg === '--resume') {
+      opts.resume = resolve(requireVal(arg, argv[++i]));
+    } else if (arg === '--resume-frame') {
+      const raw = Number(requireVal(arg, argv[++i]));
+      if (!Number.isInteger(raw) || raw < 0) throw new Error(`Invalid --resume-frame value: ${raw}`);
+      opts.resumeFrame = raw;
+    } else if (arg === '--optimizer') {
+      const raw = requireVal(arg, argv[++i]).toLowerCase();
+      if (raw !== 'receding' && raw !== 'anneal') throw new Error(`Invalid --optimizer value: ${raw} (expected receding or anneal)`);
+      opts.optimizer = raw;
+    } else if (arg === '--match') {
+      opts.match = requireVal(arg, argv[++i]);
     } else if (arg === '--verify') {
       opts.verify = true;
     } else if (arg === '--dry-run') {
@@ -160,6 +200,27 @@ export function parseCliArgs(argv: string[]): CliOptions {
   }
   if (opts.ruleset === 'v321' && opts.verify) {
     throw new Error('--verify uses the rerelease C++ oracle and cannot be combined with --ruleset v321');
+  }
+
+  if (opts.cOracle && (opts.ruleset !== 'v321' || opts.format !== 'q2rep')) {
+    throw new Error('--c-oracle requires --ruleset v321 --format q2rep');
+  }
+  if (opts.cOracle && opts.verify) {
+    throw new Error('--c-oracle performs v3.21 C reconstruction and cannot be combined with rerelease --verify');
+  }
+
+  if (opts.windowSec !== undefined && opts.optimizer !== 'anneal') {
+    throw new Error('--window-seconds requires --optimizer anneal');
+  }
+  if (opts.resumeFrame !== undefined && !opts.resume) {
+    throw new Error('--resume-frame requires --resume');
+  }
+  if (opts.resume && !opts.cOracle) {
+    throw new Error('--resume requires --c-oracle --ruleset v321 --format q2rep');
+  }
+
+  if (opts.optimizer !== 'receding' && !opts.cOracle) {
+    throw new Error('--optimizer anneal requires --c-oracle --ruleset v321 --format q2rep');
   }
 
   return opts;
@@ -420,6 +481,13 @@ Options:
   --no-god              Disable godmode in the generated route header
   -f, --format <fmt>    Output format: txt (default) or q2rep (.q2rep.json with embedded .dm2)
   --no-embed-dm2        When --format q2rep, omit the embedded raw .dm2 bytes
+  --ruleset <name>      Gameplay ruleset for q2rep: rerelease (default) or v321
+  --skill <N>           Single-player skill 0-3 for original-C reconstruction (q2dq2 uses 2)
+  --match <text>        Only convert demos whose source label contains this text
+  --opt-iters <N>       Optimization iterations per window/frame (default depends on optimizer)
+  --horizon-frames <N>  Original-C lookahead in 100 ms server frames (default: 5)
+  --optimizer <name> Original-C search: receding (default) or anneal\n  --window-seconds <N> Checkpoint-optimizer window size (with --optimizer anneal)\n  --resume <path>       Resume original-C reconstruction from a .q2rep server-frame boundary\n  --resume-frame <N>   Earlier 100 ms server frame to retain (requires --resume)
+  --c-oracle            Reconstruct against original v3.21 C; requires --ruleset v321 -f q2rep
   --verify              Run C++ rerelease lockstep on each route (requires oracle/build/q2rgame)
   --dry-run             Convert and print stats without writing files
   -h, --help            Show this help
@@ -430,14 +498,14 @@ Examples:
   ORACLE_DEMO_FUZZ=1 ROUTES_DIR=/tmp/routes pnpm run test:oracle oracle/tests/retail-demos.oracle.test.ts -t "fuzz "`);
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.help || opts.inputs.length === 0) {
     printHelp();
     process.exit(opts.help ? 0 : 1);
   }
 
-  const demos = collectDemoInputs(opts.inputs);
+  const demos = collectDemoInputs(opts.inputs).filter((demo) => !opts.match || demo.source.includes(opts.match));
   if (demos.length === 0) {
     console.error('No .dm2 files found in the given inputs.');
     process.exit(1);
@@ -507,6 +575,7 @@ function main(): void {
       usedIds.add(id);
 
       let route: RecordedDemoRoute;
+      let oracleSummary = '';
       try {
         const recordOpts = {
           id,
@@ -519,13 +588,64 @@ function main(): void {
           god: opts.god,
           clFps: opts.clFps,
           ruleset: opts.ruleset,
+          skill: opts.skill,
           initialState: opts.format === 'q2rep' ? parsed.initialState : undefined,
           demo: opts.format === 'q2rep' ? parsed.demo : undefined,
         };
-        route = opts.optimize
-          ? optimizeDemoUsercmds({ ...recordOpts, iterations: opts.optIters })
-          : recordDemoUsercmds(recordOpts);
+        if (opts.cOracle) {
+          // Preserve the existing mid-demo monster detection and give the replay its full initial metadata.
+          const seed = recordDemoUsercmds({ ...recordOpts, maxTicks: recordOpts.maxTicks ?? 10_000 });
+          const oracleDir = mkdtempSync(join(tmpdir(), 'q2-c-oracle-'));
+          try {
+            const bspPath = join(oracleDir, `${parsed.map}.bsp`);
+            writeFileSync(bspPath, resolved.mapBytes);
+            const cmdMsec = opts.clFps ? Math.max(1, Math.min(255, Math.round(1000 / opts.clFps))) : 8;
+            const resume = opts.resume ? loadReplayResume(opts.resume, parsed.map, opts.resumeFrame) : undefined;
+            const coreOptions = {
+              id,
+              game: resolved.game,
+              map: parsed.map,
+              protocol: parsed.protocol,
+              bspPath,
+              points: parsed.points,
+              clFps: opts.clFps,
+              skill: opts.skill ?? 0,
+              god: opts.god,
+              initialState: resolveResumeInitialState(seed.initialState, resume),
+              resume,
+              verbose: true,
+            };
+            const optimized = opts.optimizer === 'anneal'
+              ? await optimizeDemoAgainstCOracle({ ...coreOptions, maxTicks: recordOpts.maxTicks, windowSec: opts.windowSec, iterations: opts.optIters })
+              : await recedingHorizonOptimizeAgainstCOracle({
+                ...coreOptions,
+                maxFrames: recordOpts.maxTicks !== undefined ? Math.ceil((recordOpts.maxTicks * cmdMsec) / 100) : undefined,
+                demo: parsed.demo,
+                itersPerFrame: opts.optIters,
+                horizonFrames: opts.horizonFrames,
+              });
+            route = {
+              ...seed,
+              start: `${optimized.route.start.origin.x},${optimized.route.start.origin.y},${optimized.route.start.origin.z},${optimized.route.start.yaw}`,
+              lines: optimized.route.lines,
+              medianError: optimized.medianErr3d,
+              maxError: optimized.maxErr3d,
+              tickMs: optimized.route.tickMs,
+              ruleset: 'v321',
+              skill: optimized.route.skill,
+              initialState: optimized.route.initialState,
+            };
+            oracleSummary = `, endErr=${optimized.endErr3d.toFixed(2)}, HP=${optimized.endHealth}, exited=${optimized.exited}`;
+          } finally {
+            rmSync(oracleDir, { recursive: true, force: true });
+          }
+        } else {
+          route = opts.optimize
+            ? optimizeDemoUsercmds({ ...recordOpts, iterations: opts.optIters })
+            : recordDemoUsercmds(recordOpts);
+        }
       } catch (err) {
+        if (process.env.Q2DEMO_DEBUG) console.error(err);
         console.error(`SKIP  ${demo.source}: failed to record usercmds (${err instanceof Error ? err.message : String(err)})`);
         skipped++;
         continue;
@@ -555,7 +675,7 @@ function main(): void {
       }
 
       console.log(
-        `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
+        `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)}${oracleSummary})`,
       );
       converted++;
     }
@@ -594,5 +714,8 @@ function main(): void {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.stack : err);
+    process.exitCode = 1;
+  });
 }

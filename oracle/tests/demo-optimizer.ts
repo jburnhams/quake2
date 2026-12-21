@@ -120,6 +120,7 @@ export function followDemoParameterized(
   const ahead = demoAt(points, time + g.lookaheadSec);
   const jumpSample = demoAt(points, Math.max(0, time + g.jumpShiftSec));
   const fireSample = demoAt(points, Math.max(0, time + g.fireShiftSec));
+  const grenadePriming = fireSample.handGrenadePriming === true;
 
   const dx = ahead.origin.x - pos.x;
   const dy = ahead.origin.y - pos.y;
@@ -165,10 +166,9 @@ export function followDemoParameterized(
   const wantSwimUp = (waterlevel > 0 || onLadder) && !onGround && now.velocity.z > 80 && pos.z < now.origin.z - 8;
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
-  const wantFire =
-    g.fireTick >= 0
+  const wantFire = grenadePriming || (g.fireTick >= 0
       ? localTick >= g.fireTick && localTick <= g.fireTick + 2
-      : fireSample.firing;
+      : fireSample.firing);
 
   let buttons = 0;
   if (wantFire) buttons |= BUTTON_ATTACK;
@@ -401,6 +401,7 @@ export interface OptimizeDemoOptions {
   initialState?: ReplayInitialState;
   demo?: DemoTimeline;
   clFps?: number;
+  skill?: number;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
   /** Simulated annealing iterations per divergence window (default: 60). */
@@ -439,6 +440,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     const h = new LocalHost({
       readFile: (p) => (p === mapPath ? mapBytes : undefined),
       seed: 5489,
+      skill: opts.skill,
       ruleset: opts.ruleset,
     });
     h.loadMap(map);
@@ -457,6 +459,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
   let host = new LocalHost({
     readFile: (p) => (p === mapPath ? mapBytes : undefined),
     seed: 5489,
+    skill: opts.skill,
     ruleset: opts.ruleset,
   });
   host.loadMap(map);
@@ -837,6 +840,7 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     maxError: sorted[sorted.length - 1] ?? 0,
     ...(cmdMsec !== 25 ? { tickMs: cmdMsec } : {}),
     ...(opts.ruleset && opts.ruleset !== 'rerelease' ? { ruleset: opts.ruleset } : {}),
+    ...(opts.skill !== undefined ? { skill: opts.skill } : {}),
     ...(initialState ? { initialState } : {}),
     windowsOptimized,
   };
