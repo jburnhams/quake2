@@ -107,4 +107,19 @@ describe('q2rep replay format', () => {
     expect(viaAuto.frames[1]!.commands).toEqual(['use blaster', 'wave 1']);
     expect(viaDirect.frames).toHaveLength(2);
   });
+
+  it('preserves explicit lightlevel and replay-start metadata through the route encoder', () => {
+    const route = [
+      '# fuzz {"map":"bunk1","game":"baseq2","ruleset":"v321","tickMs":8,"initialState":{"hand":2,"initialActors":[{"id":453,"origin":{"x":196.125,"y":-1163.75,"z":-103.875},"frame":217}]}}',
+      '8 0 0 180 0 100 -100 0 6',
+      '8 0 0 180 0 100 -100 0',
+    ].join('\n');
+    const replay = parseRouteTextToReplay(route);
+    expect(replay.frames.map((frame) => frame.cmd.lightlevel)).toEqual([6, 0]);
+    expect(replay.metadata.ruleset).toBe('v321');
+    expect(replay.metadata.tickMs).toBe(8);
+    expect(replay.metadata.initialState?.hand).toBe(2);
+    expect(replay.metadata.initialState?.initialActors?.[0]).toMatchObject({ id: 453, frame: 217 });
+    expect(replay.frames[0]!.cmd.forwardmove).toBe(100);
+  });
 });

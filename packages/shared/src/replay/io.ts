@@ -89,8 +89,8 @@ export function parseRouteTextToReplay(text: string): ReplaySession {
         const [cmdPart, ...extraParts] = line.split('|');
         const nums = cmdPart!.trim().split(/\s+/).map(Number);
         if (nums.length < 8 || nums.some((n) => !Number.isFinite(n))) continue;
-        const [msec, buttons, pitch, yaw, roll, forwardmove, sidemove, upmove] = nums as [
-            number, number, number, number, number, number, number, number,
+        const [msec, buttons, pitch, yaw, roll, forwardmove, sidemove, upmove, lightlevel = 0] = nums as [
+            number, number, number, number, number, number, number, number, number?,
         ];
         const commands = extraParts
             .map((s) => s.trim())
@@ -103,7 +103,7 @@ export function parseRouteTextToReplay(text: string): ReplaySession {
             sidemove,
             upmove,
             impulse: 0,
-            lightlevel: 0,
+            lightlevel,
             sequence: serverFrame,
         };
         frames.push({
@@ -146,6 +146,9 @@ export function parseRouteTextToReplay(text: string): ReplaySession {
             tickMs: 25,
             ...(start ? { start } : {}),
             ...(meta.god ? { god: true } : {}),
+            ...(meta.initialState ? { initialState: meta.initialState } : {}),
+            ...(meta.ruleset ? { ruleset: meta.ruleset } : {}),
+            ...(meta.tickMs !== undefined ? { tickMs: meta.tickMs } : {}),
             ...(meta.source ? { source: meta.source } : {}),
             ...(meta.mapHash ? { mapHash: meta.mapHash } : {}),
         },

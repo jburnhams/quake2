@@ -8,6 +8,8 @@ import {
   addViewAngles,
   mouseDeltaToViewDelta,
 } from '../../src/protocol/usercmd.js';
+import { BinaryWriter } from '../../src/io/binaryWriter.js';
+import { NULL_USER_COMMAND, writeUserCommand } from '../../src/protocol/writeUserCmd.js';
 
 describe('usercmd defaults mirror rerelease movement tuning', () => {
   it('matches the canonical speed constants from the C++ client', () => {
@@ -16,6 +18,18 @@ describe('usercmd defaults mirror rerelease movement tuning', () => {
     expect(DEFAULT_UP_SPEED).toBe(200);
     expect(DEFAULT_YAW_SPEED).toBe(140);
     expect(DEFAULT_PITCH_SPEED).toBe(150);
+  });
+});
+
+describe('usercmd.lightlevel encoding', () => {
+  it('writes the original client lighting byte instead of discarding it', () => {
+    const writer = new BinaryWriter();
+    writeUserCommand(writer, { ...NULL_USER_COMMAND, lightlevel: 128 });
+    expect(writer.getData()[writer.getData().length - 1]).toBe(128);
+
+    const zero = new BinaryWriter();
+    writeUserCommand(zero, NULL_USER_COMMAND);
+    expect(zero.getData()[zero.getData().length - 1]).toBe(0);
   });
 });
 
