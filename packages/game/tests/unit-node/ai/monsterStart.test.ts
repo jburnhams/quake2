@@ -6,9 +6,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { MASK_MONSTERSOLID, type Vec3 } from '@quake2ts/shared';
 import { createDefaultSpawnRegistry, spawnEntitiesFromText } from '../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../src/entities/system.js';
-import { EntityFlags, MoveType, ServerFlags, Solid, type Entity } from '../../../src/entities/entity.js';
+import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
 import { M_CheckGround, M_WorldEffects } from '../../../src/ai/monsterStart.js';
 import { physicsStep } from '../../../src/physics/step.js';
+import { getClipMask } from '../../../src/physics/pusher.js';
+import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
 
 const FRAME = 0.025;
 
@@ -52,6 +54,14 @@ function floorWorld(lump: string) {
 }
 
 describe('monster_start', () => {
+  it('uses the existing classic monster mask without rerelease player contents in v3.21', () => {
+    const monster = new Entity(499);
+    monster.svflags = ServerFlags.Monster;
+    monster.solid = Solid.BoundingBox;
+    monster.clipmask = MASK_MONSTERSOLID_321;
+    expect(getClipMask(monster)).toBe(0x02020003);
+  });
+
   it('marks a monster as one, with the monster clip mask, and drops it to the floor a frame later', () => {
     const { spawned, run } = floorWorld('{ "classname" "monster_soldier" "origin" "0 0 100" }');
     const m = spawned[0];

@@ -17,6 +17,8 @@ export * from './entities/templates.js';
 export * from './plugins/index.js';
 export { ItemFlag, spawnItem, findItemByClassname } from './entities/items/spawnItem.js';
 export { setMovedir } from './entities/utils.js';
+export { doorHitTop, doorHitBottom } from './entities/doors.js';
+export { moveCalc, angleMoveCalc } from './entities/movers.js';
 export { funcTrainFind, trainUse } from './entities/train.js';
 export { walkmonster_start, flymonster_start, swimmonster_start } from './ai/monsterStart.js';
 export { monster_fire_blaster, monster_fire_bullet, monster_fire_rocket, monster_fire_railgun, monster_fire_hit } from './entities/monsters/attack.js';

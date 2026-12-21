@@ -244,6 +244,9 @@ export function monster_use(self: Entity, _other: Entity | null, activator: Enti
 
 /** monster_start: what every monster's spawn function ends with. */
 export function monster_start(self: Entity, sys: EntitySystem): boolean {
+  // AlternateFly is g_monster.cpp behavior; v3.21 has no corresponding AI flag.
+  if (sys.ruleset === 'v321') self.monsterinfo.aiflags &= ~AIFlags.AlternateFly;
+
   // M_AllowSpawn: no monsters in deathmatch (the ai_allow_dm_spawn cvar is not ported)
   if (sys.deathmatch) {
     sys.free(self);
@@ -269,7 +272,7 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
   self.air_finished = Math.round((sys.timeSeconds + 12) * 1000) / 1000;
   self.use = (s, other, activator) => monster_use(s, other, activator ?? null, sys);
   self.max_health = self.health;
-  self.clipmask = MASK_MONSTERSOLID;
+  self.clipmask = sys.ruleset === 'v321' ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
   self.deadflag = 0;
   self.svflags &= ~ServerFlags.DeadMonster;
   self.flags &= ~EntityFlags.AliveKnockbackOnly;

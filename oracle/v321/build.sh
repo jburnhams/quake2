@@ -11,7 +11,7 @@ obj="$out/v321"
 mkdir -p "$obj"
 
 CFLAGS="-std=gnu99 -O2 -w -fno-strict-aliasing -ffp-contract=off -DGAME_HARD_LINKED -D__declspec(x)= -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=implicit-int"
-export CFLAGS game obj
+export CFLAGS game obj here
 
 stamp="$obj/.flags"
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$CFLAGS" ]; then
@@ -21,8 +21,11 @@ fi
 
 # Compile all 3.21 game/*.c except q_shared.c (already in oracle/build/q_shared.o)
 # and g_items.c (which has a 1998 static-after-extern declaration for *_armor_index).
+# The original game headers are not include-guarded. Generate translation-unit
+# wrappers that add the declarations after g_local.h, without editing that code.
+mkdir -p "$obj/compat"
 (cd "$game" && ls *.c | grep -v '^q_shared\.c$' | grep -v '^g_items\.c$') | \
-  xargs -P "$(nproc)" -I{} sh -c 'o="$obj/{}.o"; [ "$o" -nt "$game/{}" ] || cc $CFLAGS -I"$game" -c "$game/{}" -o "$o"'
+  xargs -P "$(nproc)" -I{} sh -c 'o="$obj/{}.o"; wrapper="$obj/compat/{}"; { [ "$o" -nt "$game/{}" ] && [ "$o" -nt "$here/compat321.h" ]; } || { sed "/^#include \"g_local.h\"$/a #include \"$here/compat321.h\"" "$game/{}" > "$wrapper" && cc $CFLAGS -I"$obj/compat" -I"$game" -c "$wrapper" -o "$o"; }'
 
 if [ ! -f "$obj/g_items.c.o" ] || [ "$game/g_items.c" -nt "$obj/g_items.c.o" ]; then
   sed 's/^static int\([[:space:]]\+\)\(jacket\|combat\|body\)_armor_index;/int\1\2_armor_index;/' "$game/g_items.c" > "$obj/g_items.c"

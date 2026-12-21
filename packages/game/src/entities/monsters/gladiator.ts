@@ -125,7 +125,7 @@ function gladiator_fire_railgun(self: Entity, context: EntitySystem): void {
    if (!self.enemy) return;
 
    const { forward, right } = fAngleVectors(self.angles);
-   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.GLADIATOR_RAILGUN_1], forward, right);
+   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.GLADIATOR_RAILGUN_1], forward, right, context);
    const target = self.pos1 ?? { x: self.enemy.origin.x, y: self.enemy.origin.y, z: self.enemy.origin.z + (self.enemy.viewheight || 0) };
    const dir = normalizeVec3(subtractVec3(target, start));
 
@@ -137,7 +137,7 @@ function gladb_fire_plasma(self: Entity, context: EntitySystem): void {
    if (!self.enemy) return;
 
    const { forward, right } = fAngleVectors(self.angles);
-   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.GLADIATOR_RAILGUN_1], forward, right);
+   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.GLADIATOR_RAILGUN_1], forward, right, context);
    const target = self.pos1 ?? { x: self.enemy.origin.x, y: self.enemy.origin.y, z: self.enemy.origin.z + (self.enemy.viewheight || 0) };
    const dir = normalizeVec3(subtractVec3(target, start));
 

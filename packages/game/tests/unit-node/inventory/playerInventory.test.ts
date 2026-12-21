@@ -85,6 +85,24 @@ describe('weapons and selection', () => {
     giveWeapon(inventory, WeaponId.BFG10K, true);
     expect(inventory.currentWeapon).toBe(WeaponId.BFG10K);
   });
+
+  it('makes hand grenades selectable from grenade ammo but not when exhausted', () => {
+    const inventory = createPlayerInventory({ ammo: { [AmmoType.Grenades]: 5 } });
+    inventory.currentWeapon = WeaponId.SuperShotgun;
+
+    expect(inventory.ownedWeapons.has(WeaponId.HandGrenade)).toBe(false);
+    expect(hasWeapon(inventory, WeaponId.HandGrenade)).toBe(true);
+    expect(selectWeapon(inventory, WeaponId.HandGrenade)).toBe(true);
+    expect(inventory.currentWeapon).toBe(WeaponId.HandGrenade);
+
+    inventory.ownedWeapons.add(WeaponId.SuperShotgun);
+    inventory.currentWeapon = WeaponId.SuperShotgun;
+    inventory.ammo.counts[AmmoType.Grenades] = 0;
+    expect(hasWeapon(inventory, WeaponId.HandGrenade)).toBe(false);
+    expect(selectWeapon(inventory, WeaponId.HandGrenade)).toBe(false);
+    expect(inventory.currentWeapon).toBe(WeaponId.SuperShotgun);
+  });
+
 });
 
 describe('armor state', () => {

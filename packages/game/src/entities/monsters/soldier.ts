@@ -32,6 +32,8 @@ import {
   M_SetAnimation,
   M_ShouldReactToPain,
   ThrowGibs,
+  ThrowGib321,
+  ThrowHead321,
   monster_dead,
   monster_done_dodge,
   monster_duck_down,
@@ -45,7 +47,7 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
-import { fAngleVectors, fvectoangles, vectoangles321, fsub, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
+import { fAngleVectors, fvectoangles, vectoangles321, fsub, flength, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -196,9 +198,9 @@ function soldier_walk(self: Entity, sys: EntitySystem): void {
 
 // RUN
 
-const soldier_move_start_run = move(FRAME.run01, FRAME.run02, [fr(ai_run, 7), fr(ai_run, 5)], (s, sys) => soldier_run(s, sys));
+export const soldier_move_start_run = move(FRAME.run01, FRAME.run02, [fr(ai_run, 7), fr(ai_run, 5)], (s, sys) => soldier_run(s, sys));
 
-const soldier_move_run = move(
+export const soldier_move_run = move(
   FRAME.run03,
   FRAME.run08,
   [
@@ -215,7 +217,7 @@ const soldier_move_run = move(
   null,
 );
 
-function soldier_run(self: Entity, sys: EntitySystem): void {
+export function soldier_run(self: Entity, sys: EntitySystem): void {
   monster_done_dodge(self);
   soldierh_hyper_laser_sound_end(self, sys);
 
@@ -225,7 +227,7 @@ function soldier_run(self: Entity, sys: EntitySystem): void {
   }
 
   const m = self.monsterinfo.current_move;
-  if (m === soldier_move_walk1 || m === soldier_move_walk2 || m === soldier_move_start_run || m === soldier_move_run)
+  if (m === soldier_move_walk1 || m === soldier_move_walk2 || m === soldier_move_start_run || (sys.ruleset !== 'v321' && m === soldier_move_run))
     M_SetAnimation(self, soldier_move_run, sys);
   else M_SetAnimation(self, soldier_move_start_run, sys);
 }
@@ -310,7 +312,7 @@ function soldier_aim(self: Entity, flashIndex: number, flashNumber: number, angl
   | { start: Vec3; aim: Vec3 }
   | null {
   let { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flashIndex]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flashIndex]!, forward, right, sys);
 
   if (flashNumber === 5 || flashNumber === 6) {
     // he's dead
@@ -356,15 +358,26 @@ function holdUntilFireWait(self: Entity, sys: EntitySystem): void {
   else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
 }
 
+/** Original v3.21 compares its float32 level clock against this same float32 deadline. */
+export function soldierMachinegunHolds(timeSeconds: number, pausetime: number): boolean {
+  return Math.fround(timeSeconds) < pausetime;
+}
+
+/** v3.21 stores `level.time + (3 + rand() % 8) * FRAMETIME` in a float, not a decimal-rounded clock. */
+export function soldierMachinegunPauseTime(timeSeconds: number, frames: number): number {
+  return Math.fround(Math.fround(timeSeconds) + (3 + frames) * 0.1);
+}
+
 function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: boolean, sys: EntitySystem): void {
-  const flashIndex = self.count < 2 ? blaster_flash[flashNumber]! : self.count < 4 ? shotgun_flash[flashNumber]! : machinegun_flash[flashNumber]!;
+  const weaponClass = sys.ruleset === 'v321' ? self.skin : self.count;
+  const flashIndex = weaponClass < 2 ? blaster_flash[flashNumber]! : weaponClass < 4 ? shotgun_flash[flashNumber]! : machinegun_flash[flashNumber]!;
   const shot = soldier_aim(self, flashIndex, flashNumber, angleLimited, [1000, 500], sys);
   if (!shot) return;
   const { start, aim } = shot;
 
-  if (self.count <= 1) {
+  if (weaponClass <= 1) {
     monster_fire_blaster(self, start, aim, 5, 600, flashIndex, EntityEffects.Blaster, sys);
-  } else if (self.count <= 3) {
+  } else if (weaponClass <= 3) {
     if (sys.ruleset === 'v321') {
       // 3.21 m_soldier.c:510: DEFAULT_SHOTGUN_HSPREAD (1000), DEFAULT_SHOTGUN_VSPREAD (500), DEFAULT_SHOTGUN_COUNT (12)
       monster_fire_shotgun(self, start, aim, 2, 1, 1000, 500, 12, flashIndex, sys);
@@ -376,10 +389,10 @@ function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: b
   } else if (sys.ruleset === 'v321') {
     // 3.21 m_soldier.c:514-522: pausetime = level.time + (3 + rand() % 8) * FRAMETIME
     if (!(self.monsterinfo.aiflags & AIFlags.HoldFrame)) {
-      self.monsterinfo.pausetime = Math.round((sys.timeSeconds + (3 + sys.rng.irandom(8)) * 0.1) * 1000) / 1000;
+      self.monsterinfo.pausetime = soldierMachinegunPauseTime(sys.timeSeconds, sys.rng.irandom(8));
     }
     monster_fire_bullet(self, start, aim, 2, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flashIndex, sys);
-    if (sys.timeSeconds >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+    if (!soldierMachinegunHolds(sys.timeSeconds, self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
     else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
   } else {
     // PMM - changed to wait from pausetime to not interfere with dodge code
@@ -449,7 +462,7 @@ function v321IsMeleeRange(self: Entity, enemy: Entity): boolean {
 function soldier_attack1_refire1(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset === 'v321') {
     // 3.21 m_soldier.c:533: only refire on skill 3 (50%) or RANGE_MELEE (< 80u).
-    if (self.count > 1) return;
+    if (self.skin > 1) return;
     if (!self.enemy || self.enemy.health <= 0) return;
     if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, self.enemy)) {
       self.monsterinfo.nextframe = FRAME.attak102;
@@ -479,7 +492,7 @@ function soldier_attack1_refire1(self: Entity, sys: EntitySystem): void {
 function soldier_attack1_refire2(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy) return;
-  if (self.count < 2) return;
+  if (sys.ruleset === 'v321' ? self.skin < 2 : self.count < 2) return;
   if (enemy.health <= 0) return;
 
   if (sys.ruleset === 'v321') {
@@ -548,7 +561,7 @@ function soldier_fire2(self: Entity, sys: EntitySystem): void {
 function soldier_attack2_refire1(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset === 'v321') {
     // 3.21 m_soldier.c:583
-    if (self.count > 1) return;
+    if (self.skin > 1) return;
     if (!self.enemy || self.enemy.health <= 0) return;
     if ((sys.skill === 3 && sys.rng.frandom() < 0.5) || v321IsMeleeRange(self, self.enemy)) {
       self.monsterinfo.nextframe = FRAME.attak204;
@@ -570,7 +583,7 @@ function soldier_attack2_refire1(self: Entity, sys: EntitySystem): void {
 function soldier_attack2_refire2(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy) return;
-  if (self.count < 2) return;
+  if (sys.ruleset === 'v321' ? self.skin < 2 : self.count < 2) return;
   if (enemy.health <= 0) return;
 
   if (sys.ruleset === 'v321') {
@@ -608,7 +621,7 @@ const soldier_move_attack2 = move(
 
 function soldierh_hyper_refire2(self: Entity, sys: EntitySystem): void {
   if (!self.enemy) return;
-  if (self.count < 2) return;
+  if (sys.ruleset === 'v321' ? self.skin < 2 : self.count < 2) return;
   if (self.count < 4 && sys.rng.frandom() < Math.fround(0.7) && visible(self, self.enemy, sys)) self.frame = FRAME.attak205;
 }
 
@@ -752,8 +765,8 @@ const soldier_move_attack6 = move(
 
 function soldier_attack(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset === 'v321') {
-    // 3.21 m_soldier.c:772: no ROGUE run-shoot (attack6), blindfire, or M_CheckClearShot.
-    if (self.count < 4) {
+    // m_soldier.c chooses by skin: attack1/2 below skin 4; machinegun at skin >= 4.
+    if (self.skin < 4) {
       M_SetAnimation(self, sys.rng.frandom() < 0.5 ? soldier_move_attack1 : soldier_move_attack2, sys);
     } else {
       M_SetAnimation(self, soldier_move_attack4, sys);
@@ -819,6 +832,14 @@ function soldier_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_VOICE, sys.rng.frandom() < 0.5 ? sound.sight1 : sound.sight2, 1, ATTN_NORM, 0);
 
   const enemy = self.enemy;
+  if (sys.ruleset === 'v321') {
+    // Original m_soldier.c: only skill > 0 and range(self, enemy) >= RANGE_MID (500 units) enables
+    // the independent 50% attack-6 roll. Visibility is not part of this choice.
+    if (sys.skill > 0 && enemy && flength(fsub(enemy.origin, self.origin)) >= 500 && sys.rng.frandom() > 0.5) {
+      M_SetAnimation(self, soldier_move_attack6, sys);
+    }
+    return;
+  }
   // Paril: don't run-shoot if we can't see them
   if (enemy && range_to(self, enemy) >= RANGE_NEAR && visible(self, enemy, sys)) {
     // RAFAEL
@@ -921,6 +942,10 @@ function soldier_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function soldier_death_shrink(self: Entity, sys: EntitySystem): void {
+  // The early shrink is a rerelease behavior. In 3.21 soldier_dead performs the
+  // flag/bounds change only after the death sequence, leaving the corpse's
+  // original collision box available during frames used by speedrun movement.
+  if (sys.ruleset === 'v321') return;
   self.svflags |= ServerFlags.DeadMonster;
   self.maxs = { ...self.maxs, z: 0 };
   sys.linkentity(self);
@@ -958,6 +983,16 @@ function soldier_die(self: Entity, inflictor: Entity | null, _attacker: Entity |
   // check for gib
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_soldier.c: exactly three meat gibs, a chest, and ThrowHead's
+      // retained entity. Do not use the remaster's extra soldier-part gibs here:
+      // their different RNG count also advances unrelated later weapon fire.
+      for (let n = 0; n < 3; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', damage, 0, sys);
+      ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     self.skin = Math.trunc(self.skin / 2);
     if (self.beam) {
       sys.free(self.beam);
