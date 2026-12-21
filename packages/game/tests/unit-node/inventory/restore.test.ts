@@ -25,8 +25,20 @@ describe('restoreActiveWeapon', () => {
     expect(player.client?.inventory.currentWeapon).toBe(WeaponId.HandGrenade);
     expect(player.client?.newWeapon).toBeUndefined();
     expect(player.client?.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
-    expect(player.client?.gun_frame).toBe(0);
+    expect(player.client?.gun_frame).toBe(16);
     expect(player.client?.gunindex).toBe(182);
+  });
+
+  it('initializes machinegun at its idle frame when restored ready', () => {
+    const player = new Entity(1);
+    const inventory = createPlayerInventory();
+    inventory.ownedWeapons.add(WeaponId.Machinegun);
+    player.client = { inventory } as Entity['client'];
+
+    expect(restoreActiveWeapon(player, 'machinegun', sys)).toBe(true);
+    expect(player.client?.inventory.currentWeapon).toBe(WeaponId.Machinegun);
+    expect(player.client?.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
+    expect(player.client?.gun_frame).toBe(6);
   });
 
   it('does not change the selected weapon when the item is unavailable', () => {

@@ -473,19 +473,21 @@ export function T_Damage(
       ent.monsterinfo?.setskin?.(ent);
     }
   } else if (isMonster) {
-    // The rerelease updates low-health skins before handling a surviving monster's pain;
-    // classic leaves that to the monster's own pain implementation.
-    if (!v321) ent.monsterinfo.setskin?.(ent);
     if (v321) {
       // 3.21 g_combat.c T_Damage: react and call pain() immediately (no M_ProcessPain deferral).
       if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
       if (!(ent.monsterinfo.aiflags & AIFlags.Ducked) && actualTake > 0) {
-        targ.pain?.(targ, attacker, knockback, actualTake, currentMod);
+        if (targ.pain) {
+          // Classic monsters update their low-health skin at the top of pain(), so ducked
+          // or zero-damage hits skip it while non-ducked hits apply it even under pain debounce.
+          ent.monsterinfo.setskin?.(ent);
+          targ.pain(targ, attacker, knockback, actualTake, currentMod);
+        }
         if (sys && sys.skill === 3) ent.pain_debounce_time = sys.timeSeconds + 5;
       }
-      // Classic updates low-health skins in the monster's pain function, including its duck/debounce rules.
     } else {
-      // the rerelease queues a monster's pain for its next think (M_ProcessPain)
+      // The rerelease updates low-health skins before queuing a surviving monster's pain.
+      ent.monsterinfo.setskin?.(ent);
       if (damage > 0) {
         if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
         queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);

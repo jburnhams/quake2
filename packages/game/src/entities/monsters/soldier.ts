@@ -365,7 +365,7 @@ export function soldierMachinegunHolds(timeSeconds: number, pausetime: number): 
 
 /** v3.21 stores `level.time + (3 + rand() % 8) * FRAMETIME` in a float, not a decimal-rounded clock. */
 export function soldierMachinegunPauseTime(timeSeconds: number, frames: number): number {
-  return Math.fround(Math.fround(timeSeconds) + Math.fround((3 + frames) * 0.1));
+  return Math.fround(Math.fround(timeSeconds) + (3 + frames) * 0.1);
 }
 
 function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: boolean, sys: EntitySystem): void {
@@ -833,9 +833,9 @@ function soldier_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
 
   const enemy = self.enemy;
   if (sys.ruleset === 'v321') {
-    // Original m_soldier.c:792-804: only skill > 0 and RANGE_MID (1000) enables
+    // Original m_soldier.c: only skill > 0 and range(self, enemy) >= RANGE_MID (500 units) enables
     // the independent 50% attack-6 roll. Visibility is not part of this choice.
-    if (sys.skill > 0 && enemy && flength(fsub(enemy.origin, self.origin)) >= 1000 && sys.rng.frandom() > 0.5) {
+    if (sys.skill > 0 && enemy && flength(fsub(enemy.origin, self.origin)) >= 500 && sys.rng.frandom() > 0.5) {
       M_SetAnimation(self, soldier_move_attack6, sys);
     }
     return;

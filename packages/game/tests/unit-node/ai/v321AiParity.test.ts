@@ -174,9 +174,9 @@ describe('v3.21 RNG & AI parity', () => {
     const forward = { x: 1, y: 0, z: 0 };
     const right = { x: 0, y: 1, z: 0 };
     const offset = monster_flash_offset[40]!;
-    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).x).toBeCloseTo(125.3200016, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).x).toBeCloseTo(125.3199997, 5);
     expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).y).toBeCloseTo(204.32, 4);
-    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).z).toBeCloseTo(30.8000011, 4);
+    expect(M_ProjectFlashSource(self, offset, forward, right, { ruleset: 'v321' }).z).toBeCloseTo(30.7999992, 5);
     expect(M_ProjectFlashSource(self, offset, forward, right).x).toBeCloseTo(130.1200008, 4);
     expect(M_ProjectFlashSource(self, offset, forward, right).y).toBeCloseTo(204.32, 4);
     expect(M_ProjectFlashSource(self, offset, forward, right).z).toBeCloseTo(30.8000011, 4);
@@ -205,6 +205,20 @@ describe('v3.21 RNG & AI parity', () => {
     m.monsterinfo.aiflags |= AIFlags.Ducked;
     T_Damage(m, p, p, { x: 1, y: 0, z: 0 }, m.origin, { x: -1, y: 0, z: 0 }, 8, 0, 0, DamageMod.UNKNOWN, entities.timeSeconds, undefined, { sys: entities });
     expect(setskin).not.toHaveBeenCalled();
+  });
+
+  it('updates classic soldier low-health skin inside pain when not ducked', () => {
+    const { entities, spawned, run, player } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
+    run(0.1);
+    const m = spawned[0]!;
+    m.max_health = 30;
+    m.health = 30;
+    m.skin = 2;
+    const p = player({ x: 100, y: 0, z: 24 });
+    m.enemy = p;
+    T_Damage(m, p, p, { x: 1, y: 0, z: 0 }, m.origin, { x: -1, y: 0, z: 0 }, 20, 0, 0, DamageMod.UNKNOWN, entities.timeSeconds, undefined, { sys: entities });
+    expect(m.health).toBe(10);
+    expect(m.skin).toBe(3);
   });
 
   it('retains rerelease same-target aggression state while classic still assists', () => {
@@ -668,5 +682,10 @@ ${soldier(200, 0)}`, { ruleset: 'rerelease' });
     // Original C fires at 3.20000005 and clears AI_HOLD_FRAME at its equality edge.
     expect(3.2 < bunkerPause).toBe(true);
     expect(soldierMachinegunHolds(3.2, bunkerPause)).toBe(false);
+
+    // FRAMETIME is double 0.1 in C; round only after summing level.time + duration.
+    const exactEdge = soldierMachinegunPauseTime(0.4, 0);
+    expect(exactEdge).toBe(0.699999988079071);
+    expect(soldierMachinegunHolds(0.7, exactEdge)).toBe(false);
   });
 });

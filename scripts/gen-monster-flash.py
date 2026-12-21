@@ -1,36 +1,54 @@
 #!/usr/bin/env python3
 """Writes packages/game/src/entities/monsters/flash.ts from id's rerelease headers (game.h's
 monster_muzzleflash_id_t and m_flash.h's monster_flash_offset), working each constant expression out
-in float32 as the compiler does. Run from the repo root after scripts/fetch-id-source.sh rerelease:
+as the compiler does. Run from the repo root after scripts/fetch-id-source.sh rerelease:
 
     python3 scripts/gen-monster-flash.py [.id-source/rerelease] [out.ts]
 """
 import os,re,struct,sys
 F=lambda x: struct.unpack('f',struct.pack('f',x))[0]
-def ev(s):
-    toks=re.findall(r'\d+\.\d*f?|\d*\.\d+f?|\d+f?|[-+*/()]',s)
+def ev(s, preserve_types=False):
+    toks=re.findall(r'\d+\.\d*[fF]?|\d*\.\d+[fF]?|\d+[fF]?|[-+*/()]',s)
     assert ''.join(toks)==re.sub(r'\s','',s),(s,toks)
     pos=[0]
     def peek(): return toks[pos[0]] if pos[0]<len(toks) else None
     def nxt():
         t=toks[pos[0]]; pos[0]+=1; return t
+    def coerce(v, is_float):
+        return F(v) if is_float else float(v)
+    def combine(op, a, b):
+        va, fa = a
+        vb, fb = b
+        is_float = (not preserve_types) or (fa and fb)
+        if not is_float:
+            va, vb = float(va), float(vb)
+        if op == '+': res = va + vb
+        elif op == '-': res = va - vb
+        elif op == '*': res = va * vb
+        else: res = va / vb
+        return (coerce(res, is_float), is_float)
     def atom():
         t=nxt()
-        if t=='-': return F(-atom())
+        if t=='-':
+            v, is_float = atom()
+            return (coerce(-v, is_float), is_float)
         if t=='(':
             v=expr(); assert nxt()==')'; return v
-        return F(float(t.rstrip('f')))
+        if preserve_types:
+            is_float = t.endswith(('f', 'F'))
+            return (coerce(float(t.rstrip('fF')), is_float), is_float)
+        return (F(float(t.rstrip('fF'))), True)
     def term():
         v=atom()
         while peek() in ('*','/'):
-            o=nxt(); b=atom(); v=F(v*b) if o=='*' else F(v/b)
+            o=nxt(); b=atom(); v=combine(o, v, b)
         return v
     def expr():
         v=term()
         while peek() in ('+','-'):
-            o=nxt(); b=term(); v=F(v+b) if o=='+' else F(v-b)
+            o=nxt(); b=term(); v=combine(o, v, b)
         return v
-    v=expr(); assert pos[0]==len(toks); return v
+    val, _=expr(); assert pos[0]==len(toks); return F(val)
 rr=sys.argv[1] if len(sys.argv)>1 else '.id-source/rerelease'
 out_path=sys.argv[2] if len(sys.argv)>2 else 'packages/game/src/entities/monsters/flash.ts'
 classic=os.path.exists(os.path.join(rr,'game','m_flash.c'))
@@ -52,11 +70,12 @@ else:
         else: val=names[-1][1]+1 if names else 0
         names.append((m.group(1),val))
 last=names[-1][1]+1
-f=open(os.path.join(rr,'game','m_flash.c' if classic else 'm_flash.h')).read()
+flash_src=os.path.join(rr,'game','m_flash.c') if classic else os.path.join(rr,'m_flash.h')
+f=open(flash_src).read()
 f=f[f.index('{',f.index('monster_flash_offset'))+1:]
 f=re.sub(r'//.*','',f); f=f[:f.index('};')]
 if classic:
-    values=[ev(x) for x in f.rstrip().rstrip(',').split(',') if x.strip()]
+    values=[ev(x, preserve_types=True) for x in f.rstrip().rstrip(',').split(',') if x.strip()]
     assert len(values)%3==0,len(values)
     rows=[values[i:i+3] for i in range(0,len(values),3)]
 else:
@@ -68,9 +87,10 @@ def js(x):
     r=repr(x)
     return r[:-2] if r.endswith('.0') else r
 out=['/**',
-" * Monster muzzle flashes and their origins, generated from id's headers.",' * Each constant expression is evaluated in float32, like the original compiler. Regenerate with',
-' * scripts/gen-monster-flash.py. Run with .id-source/full to produce the v3.21 classic table or',
-' * .id-source/rerelease for the rerelease table.',
+" * Monster muzzle flashes and their origins, generated from id's headers.",
+' * Classic expressions preserve C literal types (double until stored in float); rerelease expressions',
+' * are evaluated in float32. Regenerate with scripts/gen-monster-flash.py. Run with .id-source/full to',
+' * produce the v3.21 classic table or .id-source/rerelease for the rerelease table.',
 ' */',
 '',
 '/** monster_muzzleflash_id_t */',

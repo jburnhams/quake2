@@ -173,13 +173,19 @@ describe('classic soldier sight attack selection', () => {
     return { m, before, rng };
   }
 
-  it('does not draw or select attack-6 before RANGE_MID', () => {
-    const { m, before, rng } = sightAt(900, 0.9);
+  it('does not draw or select attack-6 before RANGE_MID (500 units)', () => {
+    const { m, before, rng } = sightAt(499, 0.9);
     expect(m.monsterinfo.current_move).toBe(before);
     expect(rng).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the classic 50% roll at RANGE_MID without a visibility gate', () => {
+  it('uses the classic 50% roll at RANGE_MID (500 units) without a visibility gate', () => {
+    const { m, rng } = sightAt(500, 0.6, [250]);
+    expect(m.monsterinfo.current_move?.firstframe).toBe(109); // soldier_move_attack6
+    expect(rng).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues rolling attack-6 beyond 1000 units without a visibility gate', () => {
     const { m, rng } = sightAt(1200, 0.6, [600]);
     expect(m.monsterinfo.current_move?.firstframe).toBe(109); // soldier_move_attack6
     expect(rng).toHaveBeenCalledTimes(2);

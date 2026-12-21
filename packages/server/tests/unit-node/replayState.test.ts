@@ -278,4 +278,119 @@ describe('applyReplayInitialState', () => {
       host.map?.game.shutdown();
     }
   });
+
+  it('keeps explicit zero motion on the stationary path and preserves omitted spawn motion', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      let door: Entity | undefined;
+      let rotor: Entity | undefined;
+      host.map.game.entities.forEachEntity((entity) => {
+        if (!door && entity.classname === 'func_door' && entity.model && entity.moveinfo?.end_origin && entity.moveinfo.start_origin) {
+          door = entity;
+        } else if (!rotor && entity.model?.startsWith('*') && entity !== door) {
+          rotor = entity;
+        }
+      });
+      expect(door).toBeDefined();
+      expect(rotor).toBeDefined();
+
+      const d = door!;
+      const originalThink = d.think;
+      d.moveinfo!.state = 1;
+      applyReplayInitialState(host, {
+        movedBrushes: [{ model: d.model!, origin: { ...d.moveinfo!.start_origin! }, velocity: { x: 0, y: 0, z: 0 } }],
+      });
+      expect(d.moveinfo!.state).toBe(1);
+      expect(d.velocity).toEqual({ x: 0, y: 0, z: 0 });
+      expect(d.think).toBe(originalThink);
+
+      const r = rotor!;
+      r.classname = 'func_rotating';
+      r.movedir = { x: 0, y: 1, z: 0 };
+      r.speed = 100;
+      r.avelocity = { x: 0, y: 100, z: 0 };
+      // Origin-only brush record preserves spawn-time angular velocity.
+      applyReplayInitialState(host, {
+        movedBrushes: [{ model: r.model!, origin: { ...r.origin } }],
+      });
+      expect(r.avelocity).toEqual({ x: 0, y: 100, z: 0 });
+      // Explicit zero angular velocity stops the rotor.
+      applyReplayInitialState(host, {
+        movedBrushes: [{ model: r.model!, origin: { ...r.origin }, angularVelocity: { x: 0, y: 0, z: 0 } }],
+      });
+      expect(r.avelocity).toEqual({ x: 0, y: 0, z: 0 });
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('starts team slave doors on the same first server frame as their team master', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      let slave: Entity | undefined;
+      host.map.game.entities.forEachEntity((entity) => {
+        if (!slave && entity.classname === 'func_door' && entity.teammaster && entity.teammaster !== entity && entity.moveinfo?.end_origin && entity.moveinfo.start_origin) {
+          slave = entity;
+        }
+      });
+      expect(slave, 'demo1 needs a teamed func_door').toBeDefined();
+      const s = slave!;
+      const m = s.teammaster!;
+      const mStart = { ...m.origin };
+      const sStart = { ...s.origin };
+      m.moveinfo!.speed = 100;
+      m.moveinfo!.accel = 100;
+      m.moveinfo!.decel = 100;
+      s.moveinfo!.speed = 100;
+      s.moveinfo!.accel = 100;
+      s.moveinfo!.decel = 100;
+      m.moveinfo!.wait = -1;
+      s.moveinfo!.wait = -1;
+      m.moveinfo!.start_origin = { ...mStart };
+      m.moveinfo!.end_origin = { x: mStart.x, y: mStart.y, z: mStart.z + 100 };
+      s.moveinfo!.start_origin = { ...sStart };
+      s.moveinfo!.end_origin = { x: sStart.x, y: sStart.y, z: sStart.z + 100 };
+
+      applyReplayInitialState(host, {
+        movedBrushes: [
+          { model: m.model!, origin: { x: mStart.x, y: mStart.y, z: mStart.z + 10 }, velocity: { x: 0, y: 0, z: 100 } },
+          { model: s.model!, origin: { x: sStart.x, y: sStart.y, z: sStart.z + 10 }, velocity: { x: 0, y: 0, z: 100 } },
+        ],
+      });
+      expect(m.velocity.z).toBe(100);
+      expect(s.velocity.z).toBe(100);
+      for (let i = 0; i < 13; i++) host.stepClientCmd(idle(i));
+      expect(m.origin.z - mStart.z).toBeCloseTo(20, 5);
+      expect(s.origin.z - sStart.z).toBeCloseTo(20, 5);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('resolves removedMonsters against pre-restore spawn positions before moving initialActors', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      const monsters: Entity[] = [];
+      host.map.game.entities.forEachEntity((entity) => {
+        if (entity.inUse && entity.classname?.startsWith('monster_')) monsters.push(entity);
+      });
+      expect(monsters.length).toBeGreaterThanOrEqual(2);
+      const cleared = monsters[0]!;
+      const survivor = monsters[1]!;
+      const clearedSpawn = { ...cleared.origin };
+
+      applyReplayInitialState(host, {
+        initialActors: [{ id: survivor.index, origin: clearedSpawn }],
+        removedMonsters: [clearedSpawn],
+      });
+      expect(cleared.inUse).toBe(false);
+      expect(survivor.inUse).toBe(true);
+      expect(survivor.origin).toEqual(clearedSpawn);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
 });

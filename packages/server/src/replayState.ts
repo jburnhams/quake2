@@ -1,5 +1,5 @@
 import { AmmoType, type ReplayInitialState, type ReplayMovedBrush } from '@quake2ts/shared';
-import { angleMoveCalc, doorHitBottom, doorHitTop, moveCalc, restoreActiveWeapon } from '@quake2ts/game';
+import { angleMoveCalc, doorHitBottom, doorHitTop, moveCalc, restoreActiveWeapon, type Entity } from '@quake2ts/game';
 import type { LocalHost } from './localHost.js';
 
 const AMMO_NAME_TO_TYPE: Record<string, AmmoType> = {
@@ -96,11 +96,23 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
     }
   }
 
+  const preRestoreMonsterOrigins = new Map<Entity, { x: number; y: number; z: number }>();
+  if (state.removedMonsters && state.removedMonsters.length > 0 && host.map) {
+    host.map.game.entities.forEachEntity((ent) => {
+      if (ent.inUse && ent.classname?.startsWith('monster_')) {
+        preRestoreMonsterOrigins.set(ent, { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z });
+      }
+    });
+  }
+
   if (state.movedBrushes && state.movedBrushes.length > 0 && host.map) {
     const byModel = new Map<string, ReplayMovedBrush>();
     for (const b of state.movedBrushes) {
       byModel.set(b.model, b);
     }
+
+    const hasMotion = (v: { x: number; y: number; z: number } | undefined): v is { x: number; y: number; z: number } =>
+      !!v && (v.x !== 0 || v.y !== 0 || v.z !== 0);
 
     const openedTargets = new Set<string>();
     host.map.game.entities.forEachEntity((ent) => {
@@ -111,26 +123,28 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       ent.origin = { x: targetOrigin.x, y: targetOrigin.y, z: targetOrigin.z };
       ent.old_origin = { x: targetOrigin.x, y: targetOrigin.y, z: targetOrigin.z };
       if (targetOriginAndMotion.angles) ent.angles = { ...targetOriginAndMotion.angles };
-      ent.velocity = targetOriginAndMotion.velocity ? { ...targetOriginAndMotion.velocity } : { x: 0, y: 0, z: 0 };
-      ent.avelocity = targetOriginAndMotion.angularVelocity ? { ...targetOriginAndMotion.angularVelocity } : { x: 0, y: 0, z: 0 };
+      if (targetOriginAndMotion.velocity !== undefined) ent.velocity = { ...targetOriginAndMotion.velocity };
+      if (targetOriginAndMotion.angularVelocity !== undefined) ent.avelocity = { ...targetOriginAndMotion.angularVelocity };
       const movingUp = (
         current: { x: number; y: number; z: number },
         dest: { x: number; y: number; z: number } | undefined,
         motion: { x: number; y: number; z: number },
       ): boolean => !dest || (dest.x - current.x) * motion.x + (dest.y - current.y) * motion.y + (dest.z - current.z) * motion.z >= 0;
       const isLinearDoor = ent.classname === 'func_door' || ent.classname === 'func_water' || ent.classname === 'func_door_secret';
-      if (targetOriginAndMotion.velocity && isLinearDoor && ent.moveinfo?.end_origin && ent.moveinfo.start_origin) {
-        const up = movingUp(ent.origin, ent.moveinfo.end_origin, targetOriginAndMotion.velocity);
+      const linearMotion = hasMotion(targetOriginAndMotion.velocity) ? targetOriginAndMotion.velocity : undefined;
+      const angularMotion = hasMotion(targetOriginAndMotion.angularVelocity) ? targetOriginAndMotion.angularVelocity : undefined;
+      if (linearMotion && isLinearDoor && ent.moveinfo?.end_origin && ent.moveinfo.start_origin) {
+        const up = movingUp(ent.origin, ent.moveinfo.end_origin, linearMotion);
         ent.moveinfo.state = up ? 2 : 3;
         const sys = host.map!.game.entities;
         const previous = sys.currentEntity;
         try {
-          sys.currentEntity = ent;
+          sys.currentEntity = ent.teammaster ?? ent;
           moveCalc(ent, up ? ent.moveinfo.end_origin! : ent.moveinfo.start_origin!, (entity) => up ? doorHitTop(entity, sys) : doorHitBottom(entity, sys), sys);
         } finally {
           sys.currentEntity = previous;
         }
-      } else if (targetOriginAndMotion.angularVelocity && ent.classname === 'func_rotating') {
+      } else if (angularMotion && ent.classname === 'func_rotating') {
         // A continuous rotor does not have a door destination. Its native
         // angular speed comes from its configured movedir and speed, not from
         // differentiating successive compressed angle snapshots.
@@ -141,13 +155,13 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
             z: ent.movedir.z * ent.speed,
           };
         }
-      } else if (targetOriginAndMotion.angularVelocity && ent.classname === 'func_door_rotating' && ent.moveinfo) {
-        const up = movingUp(ent.angles, ent.moveinfo.end_angles, targetOriginAndMotion.angularVelocity);
+      } else if (angularMotion && ent.classname === 'func_door_rotating' && ent.moveinfo) {
+        const up = movingUp(ent.angles, ent.moveinfo.end_angles, angularMotion);
         ent.moveinfo.state = up ? 2 : 3;
         const sys = host.map!.game.entities;
         const previous = sys.currentEntity;
         try {
-          sys.currentEntity = ent;
+          sys.currentEntity = ent.teammaster ?? ent;
           angleMoveCalc(ent, (entity) => up ? doorHitTop(entity, sys) : doorHitBottom(entity, sys), sys);
         } finally {
           sys.currentEntity = previous;
@@ -194,10 +208,36 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
     }
   }
 
+  // Remove monsters matched against their pre-restore spawn positions before
+  // applying initialActors, so a living actor relocated near a cleared monster's
+  // spawn spot is never removed in its place.
+  const removedMonsterIds = new Set<number>();
+  if (state.removedMonsters && state.removedMonsters.length > 0 && host.map) {
+    for (const pos of state.removedMonsters) {
+      let best: { ent: Entity; dist: number } | null = null;
+      for (const [ent, origin] of preRestoreMonsterOrigins) {
+        if (!ent.inUse) continue;
+        const d = Math.hypot(origin.x - pos.x, origin.y - pos.y, origin.z - pos.z);
+        if (d <= 64 && (!best || d < best.dist)) {
+          best = { ent, dist: d };
+        }
+      }
+      if (best) {
+        removedMonsterIds.add(best.ent.index);
+        host.map.world.unlink(best.ent as never);
+        best.ent.solid = 0;
+        best.ent.inUse = false;
+      }
+    }
+  }
+
   if (state.initialActors?.length && host.map) {
     for (const actor of state.initialActors) {
       if (!Number.isInteger(actor.id) || actor.id <= 0 || !Number.isFinite(actor.origin.x) || !Number.isFinite(actor.origin.y) || !Number.isFinite(actor.origin.z)) {
         throw new Error(`Invalid actor restore for entity ${actor.id}`);
+      }
+      if (removedMonsterIds.has(actor.id)) {
+        throw new Error(`Actor ${actor.id} conflicts with removedMonsters while restoring the replay anchor`);
       }
       let restored = false;
       host.map.game.entities.forEachEntity((ent) => {
@@ -221,25 +261,6 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         restored = true;
       });
       if (!restored) throw new Error(`Actor ${actor.id} was not found while restoring the replay anchor`);
-    }
-  }
-
-  if (state.removedMonsters && state.removedMonsters.length > 0 && host.map) {
-    for (const pos of state.removedMonsters) {
-      let best: { ent: Parameters<Parameters<typeof host.map.game.entities.forEachEntity>[0]>[0]; dist: number } | null = null;
-      host.map.game.entities.forEachEntity((ent) => {
-        if (!ent.inUse || !ent.classname?.startsWith('monster_')) return;
-        const d = Math.hypot(ent.origin.x - pos.x, ent.origin.y - pos.y, ent.origin.z - pos.z);
-        if (d <= 64 && (!best || d < best.dist)) {
-          best = { ent, dist: d };
-        }
-      });
-      if (best) {
-        const target = (best as { ent: { inUse: boolean; solid: number } }).ent;
-        host.map.world.unlink(target as never);
-        target.solid = 0;
-        target.inUse = false;
-      }
     }
   }
 }
