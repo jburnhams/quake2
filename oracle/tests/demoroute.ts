@@ -228,13 +228,18 @@ function detectInitialStitchEnd(frames: readonly DemoTimeline['frames'][number][
 }
 
 /** Trims trailing `PM_FREEZE` intermission frames (or a trailing `>800u` single-frame teleport on the last 1–2 frames). */
-function trimIntermissionFrames(frames: readonly DemoTimeline['frames'][number][]): {
+function trimIntermissionFrames(
+  frames: readonly DemoTimeline['frames'][number][],
+  protocol = 34,
+): {
   activeFrames: readonly DemoTimeline['frames'][number][];
   exitsLevel: boolean;
 } {
+  // Rerelease protocol 2023 uses PmType.Freeze = 6 (4 is Dead); legacy Q2 protocols use PM_FREEZE = 4.
+  const freezeType = protocol === 2023 ? 6 : PM_FREEZE;
   let trimmedLen = frames.length;
   let exitsLevel = false;
-  while (trimmedLen > 1 && frames[trimmedLen - 1]!.player.pm_type === PM_FREEZE) {
+  while (trimmedLen > 1 && frames[trimmedLen - 1]!.player.pm_type === freezeType) {
     trimmedLen--;
     exitsLevel = true;
   }
@@ -330,6 +335,27 @@ function parseBspEntities(mapBytes: Uint8Array): BspEntityDict[] {
   return ents;
 }
 
+function parseBspModelBounds(
+  mapBytes: Uint8Array,
+): Array<{ mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }> {
+  // IBSP header stores lump 13 (LUMP_MODELS) at offset 8 + 13 * 8 = 112; each dmodel_t is 48 bytes.
+  if (mapBytes.byteLength < 120) return [];
+  const view = new DataView(mapBytes.buffer, mapBytes.byteOffset, mapBytes.byteLength);
+  const offset = view.getInt32(112, true);
+  const len = view.getInt32(116, true);
+  if (offset < 0 || len <= 0 || offset + len > mapBytes.byteLength) return [];
+  const count = Math.floor(len / 48);
+  const out: Array<{ mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }> = [];
+  for (let i = 0; i < count; i++) {
+    const base = offset + i * 48;
+    out.push({
+      mins: { x: view.getFloat32(base, true), y: view.getFloat32(base + 4, true), z: view.getFloat32(base + 8, true) },
+      maxs: { x: view.getFloat32(base + 12, true), y: view.getFloat32(base + 16, true), z: view.getFloat32(base + 20, true) },
+    });
+  }
+  return out;
+}
+
 function parseBspVec(s: string | undefined): { x: number; y: number; z: number } {
   if (!s) return { x: 0, y: 0, z: 0 };
   const p = s.trim().split(/\s+/).map(Number);
@@ -368,23 +394,24 @@ function computePowerupTimerSec(
   return Math.round((base + 0.5) * 10) / 10;
 }
 
-/** Collects mid-demo timed item commands (`extraCmds`) indexed by 10 Hz snapshot frame. */
+/** Collects mid-demo timed item commands (`extraCmds`) indexed by 10 Hz timestamp bucket. */
 function collectMidDemoExtraCmds(
   demo: DemoTimeline,
   frames: readonly DemoTimeline['frames'][number][],
   powerArmorOnFrame0: boolean,
 ): Map<number, string[]> {
-  const extraCmdsByFrame = new Map<number, string[]>();
-  const pushCmd = (frameIdx: number, cmd: string) => {
-    if (frameIdx <= 0 || frameIdx >= frames.length) return;
-    let list = extraCmdsByFrame.get(frameIdx);
+  const extraCmdsByBucket = new Map<number, string[]>();
+  const pushCmd = (bucket: number, cmd: string) => {
+    if (bucket <= 0) return;
+    let list = extraCmdsByBucket.get(bucket);
     if (!list) {
       list = [];
-      extraCmdsByFrame.set(frameIdx, list);
+      extraCmdsByBucket.set(bucket, list);
     }
     if (!list.includes(cmd)) list.push(cmd);
   };
 
+  const maxBucket = frames.length > 0 ? Math.round(frames[frames.length - 1]!.time * 10) : 0;
   const sounds = demo.sounds ?? [];
   const quadSoundFrames = new Set<number>();
   const pentSoundFrames = new Set<number>();
@@ -392,54 +419,53 @@ function collectMidDemoExtraCmds(
   for (const s of sounds) {
     if (s.entity !== demo.viewer) continue;
     const fi = Math.round(s.time * 10);
-    if (fi <= 0 || fi >= frames.length) continue;
+    if (fi <= 0 || fi > maxBucket) continue;
     if (s.name === 'items/damage.wav') quadSoundFrames.add(fi);
     else if (s.name === 'items/protect.wav') pentSoundFrames.add(fi);
     else if (s.name === 'misc/power1.wav') power1SoundFrames.add(fi);
   }
 
   let prevEff = frames[0]?.entities?.get?.(demo.viewer)?.effects ?? 0;
-  let lastQuadOn = (prevEff & EF_QUAD) !== 0 ? 0 : -100;
-  let lastPentOn = (prevEff & EF_PENT) !== 0 ? 0 : -100;
+  let lastQuadOn = (prevEff & EF_QUAD) !== 0 ? Math.round(frames[0]!.time * 10) : -100;
+  let lastPentOn = (prevEff & EF_PENT) !== 0 ? Math.round(frames[0]!.time * 10) : -100;
   let prevTi = frames[0]?.player.stats[9] ? demo.imageName?.(frames[0].player.stats[9]) : undefined;
   let prevTimer = frames[0]?.player.stats[10] ?? 0;
 
   for (let i = 1; i < frames.length; i++) {
     const fr = frames[i]!;
+    const bucket = Math.round(fr.time * 10);
     const eff = fr.entities?.get?.(demo.viewer)?.effects ?? 0;
     const ti = fr.player.stats[9] ? demo.imageName?.(fr.player.stats[9]) : undefined;
     const timer = fr.player.stats[10] ?? 0;
 
-    // Guard EF_QUAD/EF_PENT 0 -> 1 transitions against 4-frame expiration blink in the final 3 seconds.
-    if ((prevEff & EF_QUAD) === 0 && (eff & EF_QUAD) !== 0) {
-      const freshTimer = ti === 'p_quad' && (prevTi !== 'p_quad' || timer > prevTimer + 1);
-      if (quadSoundFrames.has(i) || freshTimer || i - lastQuadOn > 10) {
-        pushCmd(i, 'use quad damage');
-      }
+    // Detect sound/fresh-timer activations independently of 0->1 effect transitions so extensions are preserved.
+    const freshQuadTimer = ti === 'p_quad' && (prevTi !== 'p_quad' || timer > prevTimer + 1);
+    const quadEdge = (prevEff & EF_QUAD) === 0 && (eff & EF_QUAD) !== 0;
+    if (quadSoundFrames.has(bucket) || freshQuadTimer || (quadEdge && bucket - lastQuadOn > 10)) {
+      pushCmd(bucket, 'use quad damage');
     }
-    if ((prevEff & EF_PENT) === 0 && (eff & EF_PENT) !== 0) {
-      const freshTimer = ti === 'p_invulnerability' && (prevTi !== 'p_invulnerability' || timer > prevTimer + 1);
-      if (pentSoundFrames.has(i) || freshTimer || i - lastPentOn > 10) {
-        pushCmd(i, 'use invulnerability');
-      }
+    const freshPentTimer = ti === 'p_invulnerability' && (prevTi !== 'p_invulnerability' || timer > prevTimer + 1);
+    const pentEdge = (prevEff & EF_PENT) === 0 && (eff & EF_PENT) !== 0;
+    if (pentSoundFrames.has(bucket) || freshPentTimer || (pentEdge && bucket - lastPentOn > 10)) {
+      pushCmd(bucket, 'use invulnerability');
     }
-    if (!powerArmorOnFrame0 && power1SoundFrames.has(i)) {
-      pushCmd(i, 'use power shield');
+    if (!powerArmorOnFrame0 && power1SoundFrames.has(bucket)) {
+      pushCmd(bucket, 'use power shield');
     }
 
-    if ((eff & EF_QUAD) !== 0) lastQuadOn = i;
-    if ((eff & EF_PENT) !== 0) lastPentOn = i;
+    if ((eff & EF_QUAD) !== 0) lastQuadOn = bucket;
+    if ((eff & EF_PENT) !== 0) lastPentOn = bucket;
     prevEff = eff;
     prevTi = ti;
     prevTimer = timer;
   }
 
-  return extraCmdsByFrame;
+  return extraCmdsByBucket;
 }
 
 /** Derives known mid-level world and player state from a `.dm2` recording. */
 export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8Array): ReplayInitialState | undefined {
-  const { activeFrames } = trimIntermissionFrames(demo.frames);
+  const { activeFrames } = trimIntermissionFrames(demo.frames, demo.protocol);
   const f0 = activeFrames[0];
   if (!f0) return undefined;
   const p = f0.player;
@@ -484,7 +510,15 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
     }
   }
 
-  // Dual armor / Power Shield blink scan over frames[0..15] (stops on armor/cell/power pickup or health drop).
+  // Dual armor / Power Shield blink scan over frames[0..15] (stops on armor/cell/power pickup,
+  // power-armor activation sound, or health drop).
+  const initialPower1SoundBuckets = new Set<number>();
+  for (const s of demo.sounds ?? []) {
+    if (s.entity === demo.viewer && s.name === 'misc/power1.wav') {
+      const b = Math.round(s.time * 10);
+      if (b > 0) initialPower1SoundBuckets.add(b);
+    }
+  }
   let regularArmor: number | undefined;
   let armorType: 'jacket' | 'combat' | 'body' | undefined;
   let powerArmor: 'screen' | 'shield' | undefined;
@@ -495,6 +529,7 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
   for (let k = 0; k <= armorScanEnd; k++) {
     const pk = activeFrames[k]!.player;
     if (k > 0) {
+      if (initialPower1SoundBuckets.has(Math.round(activeFrames[k]!.time * 10))) break;
       const hk = pk.stats[1];
       if (typeof hk === 'number' && typeof prevScanHealth === 'number' && hk < prevScanHealth) break;
       const s8 = pk.stats[8] ?? 0;
@@ -721,12 +756,17 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
   }
 
   const bspEnts = mapBytes ? parseBspEntities(mapBytes) : undefined;
+  const bspModelBounds = mapBytes ? parseBspModelBounds(mapBytes) : [];
   const bspByModel = new Map<string, BspEntityDict>();
+  const bspPathCornerByName = new Map<string, BspEntityDict>();
   const bspStarts: Array<{ x: number; y: number; z: number }> = [];
   if (bspEnts) {
     for (const e of bspEnts) {
       if (e.model && e.model.startsWith('*')) bspByModel.set(e.model, e);
       if (e.classname === 'info_player_start') bspStarts.push(parseBspVec(e.origin));
+      if (e.classname === 'path_corner' && e.targetname && !bspPathCornerByName.has(e.targetname)) {
+        bspPathCornerByName.set(e.targetname, e);
+      }
     }
 
     // Detect cross-level keys from `misc/keyuse.wav` when the key was not picked up earlier in the demo.
@@ -808,8 +848,24 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
       if (!hasVel && !hasAvel) {
         // Skip stationary brushes matching BSP spawn (2 deg covers 8-bit demo angle quantization: 360/256 = 1.41 deg).
         if (dist <= 1 && maxAng <= 2) continue;
-        // `func_plat`, `func_train`, and `DOOR_START_OPEN` doors spawn displaced from (0,0,0) in fresh maps.
-        if (cls === 'func_plat' || cls === 'func_train') continue;
+        // Compare func_plat and func_train against their class-specific spawn poses rather than skipping all stationary ones.
+        const modelIdx = Number(model.slice(1));
+        const bounds = Number.isInteger(modelIdx) && modelIdx > 0 ? bspModelBounds[modelIdx] : undefined;
+        if (cls === 'func_plat' && bounds) {
+          const lip = be?.lip !== undefined ? Number(be.lip) : 8;
+          const height = be?.height !== undefined ? Number(be.height) : bounds.maxs.z - bounds.mins.z - lip;
+          const spawnZ = bspOrigin.z - height;
+          if (Math.hypot(ent.origin.x - bspOrigin.x, ent.origin.y - bspOrigin.y, ent.origin.z - spawnZ) <= 1) continue;
+        } else if (cls === 'func_train' && bounds && be?.target) {
+          const corner = bspPathCornerByName.get(be.target);
+          if (corner) {
+            const co = parseBspVec(corner.origin);
+            const sx = co.x - bounds.mins.x;
+            const sy = co.y - bounds.mins.y;
+            const sz = co.z - bounds.mins.z;
+            if (Math.hypot(ent.origin.x - sx, ent.origin.y - sy, ent.origin.z - sz) <= 1) continue;
+          }
+        }
         if ((cls === 'func_door' || cls === 'func_door_rotating') && (sf & 1) !== 0) continue;
         if ((cls === 'func_door' || cls === 'func_door_rotating') && (dist > 8 || maxAng > 15)) {
           f0HasStaticDisplacedDoor = true;
@@ -956,17 +1012,18 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
 } {
   const demo: DemoTimeline = readDemo(buffer);
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
-  const { activeFrames, exitsLevel } = trimIntermissionFrames(demo.frames);
+  const { activeFrames, exitsLevel } = trimIntermissionFrames(demo.frames, demo.protocol);
   const { vwepModel, stitchEnd } = detectInitialStitchEnd(activeFrames, demo);
+  const maxBucket = activeFrames.length > 0 ? Math.round(activeFrames[activeFrames.length - 1]!.time * 10) : 0;
 
-  // Index player muzzle flash codes by 10 Hz frame bucket, filtering out non-firing flashes.
+  // Index player muzzle flash codes by 10 Hz timestamp bucket, filtering out non-firing flashes.
   const flashCodesByFrame = new Map<number, number[]>();
   for (const ev of demo.events ?? []) {
     if (ev.kind !== 'flash' || ev.monster || ev.entity !== demo.viewer) continue;
     const mz = ev.weapon & ~MZ_SILENCED;
     if (NON_FIRING_MZ.has(mz)) continue;
     const fi = Math.round(ev.time * 10);
-    if (fi < 0 || fi >= activeFrames.length) continue;
+    if (fi < 0 || fi > maxBucket) continue;
     let list = flashCodesByFrame.get(fi);
     if (!list) {
       list = [];
@@ -975,12 +1032,12 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
     list.push(mz);
   }
 
-  // Index weapon pickup sounds (`misc/w_pkup.wav`) by frame bucket for auto-switch suppression.
+  // Index weapon pickup sounds (`misc/w_pkup.wav`) by 10 Hz timestamp bucket for auto-switch suppression.
   const weaponPickupFrames = new Set<number>();
   for (const s of demo.sounds ?? []) {
     if (s.entity === demo.viewer && s.name === 'misc/w_pkup.wav') {
       const fi = Math.round(s.time * 10);
-      if (fi >= 0 && fi < activeFrames.length) weaponPickupFrames.add(fi);
+      if (fi >= 0 && fi <= maxBucket) weaponPickupFrames.add(fi);
     }
   }
 
@@ -1010,7 +1067,8 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
     const gunModel = gunModels[idx];
     const canonModel = canonicalViewmodel(gunModel);
     const gf = fr.player.gun_frame;
-    const flashes = flashCodesByFrame.get(idx);
+    const bucket = Math.round(fr.time * 10);
+    const flashes = flashCodesByFrame.get(bucket);
 
     let firing = false;
     let fireHold = false;
@@ -1030,7 +1088,7 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
       }
     }
 
-    const extraCmds = extraCmdsByFrame.get(idx);
+    const extraCmds = extraCmdsByFrame.get(bucket);
     return {
       time: fr.time,
       origin: { ...fr.player.origin },
@@ -1103,8 +1161,9 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
     // Suppress manual `weaponCmd` when the switch was an auto-switch from picking up `newModel`.
     const newWeaponName = newCmd.replace(/^use\s+/i, '').trim().toLowerCase();
     let isPickupAutoSwitch = false;
-    for (let j = Math.max(0, switchIdx - 1); j <= switchIdx; j++) {
-      if (weaponPickupFrames.has(j) || pickupChangedAt[j] === newWeaponName) {
+    for (let j = Math.max(0, switchIdx - 1); j <= Math.min(activeFrames.length - 1, switchIdx); j++) {
+      const jBucket = Math.round(activeFrames[j]!.time * 10);
+      if (weaponPickupFrames.has(jBucket) || pickupChangedAt[j] === newWeaponName) {
         isPickupAutoSwitch = true;
         break;
       }

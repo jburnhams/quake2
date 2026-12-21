@@ -144,12 +144,16 @@ async function runOneDemo(
     const { bspPath, bytes: mapBytes } = cached;
     const parsed = demoPointsFromBuffer(dm2Buf, mapBytes);
     const points = parsed.points;
+    const pointByDecisec = new Map<number, (typeof points)[number]>();
+    for (const pt of points) {
+      pointByDecisec.set(Math.round(pt.time * 10), pt);
+    }
     const start = { origin: { ...points[0]!.origin }, yaw: points[0]!.yaw };
     const init = parsed.initialState;
     const cmdMsec = 8;
     const stepSec = cmdMsec / 1000;
-    const dm2Frames = Math.max(1, points.length - 1);
     const dm2EndTime = points.at(-1)!.time;
+    const dm2Frames = Math.max(1, Math.round(dm2EndTime * 10));
     const durTicks = Math.max(1, Math.floor(dm2EndTime / stepSec));
     const exitExtraTicks = parsed.exitsLevel ? Math.ceil(300 / cmdMsec) : 0;
     const maxTicks = maxTicksLimit > 0 ? Math.min(durTicks + exitExtraTicks, maxTicksLimit) : durTicks + exitExtraTicks;
@@ -181,7 +185,7 @@ async function runOneDemo(
         let extraTail = '';
         if (serverFrameIdx !== lastCmdFrameIdx) {
           lastCmdFrameIdx = serverFrameIdx;
-          const nextPt = serverFrameIdx + 1 < points.length ? points[serverFrameIdx + 1] : undefined;
+          const nextPt = pointByDecisec.get(serverFrameIdx + 1);
           const cmds = [nextPt?.weaponCmd, ...(nextPt?.extraCmds ?? [])].filter((s): s is string => Boolean(s));
           if (cmds.length > 0) extraTail = cmds.join(' | ');
         }
@@ -364,9 +368,11 @@ async function runOneDemo(
     }
 
     const err3d: number[] = [];
-    for (let i = 0; i < cFrames.length && i + 1 < points.length; i++) {
+    for (let i = 0; i < cFrames.length; i++) {
+      const targetPt = pointByDecisec.get(i + 1);
+      if (!targetPt) continue;
       const cf = cFrames[i]!;
-      const target = points[i + 1]!.origin;
+      const target = targetPt.origin;
       err3d.push(
         Math.hypot(
           cf.player.origin[0] - target.x,

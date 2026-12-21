@@ -162,12 +162,13 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
 
   if (state.removedBrushes && state.removedBrushes.length > 0 && host.map) {
     const removedSet = new Set(state.removedBrushes);
+    const toRemove: Entity[] = [];
     host.map.game.entities.forEachEntity((ent) => {
-      if (!ent.inUse || !ent.model || !removedSet.has(ent.model)) return;
-      host.map!.world.unlink(ent as never);
-      ent.solid = 0;
-      ent.inUse = false;
+      if (ent.inUse && ent.model && removedSet.has(ent.model)) toRemove.push(ent);
     });
+    for (const ent of toRemove) {
+      host.map.game.entities.freeImmediate(ent);
+    }
   }
 
   const preRestoreMonsterOrigins = new Map<Entity, { x: number; y: number; z: number }>();
@@ -221,21 +222,11 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       } else if (linearMotion && ent.classname === 'func_train' && ent.moveinfo) {
         const sys = host.map!.game.entities;
         const start = ent.target_ent ?? (ent.target ? pickTarget(ent.target, sys) : null);
-        const visited = new Set<Entity>();
         const vlen = Math.hypot(linearMotion.x, linearMotion.y, linearMotion.z);
         let bestB: Entity | null = null;
         let bestDist = 1e30;
         let bestAlign = -1;
-        let cornerA: Entity | null = start;
-        while (cornerA && visited.size < 64 && !visited.has(cornerA)) {
-          visited.add(cornerA);
-          if (!cornerA.target) break;
-          const cornerB = pickTarget(cornerA.target, sys);
-          if (!cornerB) break;
-          if (cornerB.spawnflags & PATH_CORNER_TELEPORT) {
-            cornerA = cornerB;
-            continue;
-          }
+        const considerEdge = (cornerA: Entity, cornerB: Entity): boolean => {
           const destA = cornerDest(ent, cornerA);
           const destB = cornerDest(ent, cornerB);
           const segX = destB.x - destA.x;
@@ -256,8 +247,36 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
             if (dist < bestDist - 1e-4 || (Math.abs(dist - bestDist) <= 1e-4 && align > bestAlign)) {
               bestDist = dist;
               bestAlign = align;
-              bestB = cornerB;
+              return true;
             }
+          }
+          return false;
+        };
+        // Include the active segment ending at target_ent (handles open A -> B -> C paths where target_ent = B).
+        if (ent.target_ent?.targetname && !(ent.target_ent.spawnflags & PATH_CORNER_TELEPORT)) {
+          let prevCorner: Entity | null = null;
+          sys.forEachEntity((cand) => {
+            if (!prevCorner && cand.inUse && cand.classname === 'path_corner' && cand.target === ent.target_ent!.targetname) {
+              prevCorner = cand;
+            }
+          });
+          if (prevCorner && considerEdge(prevCorner, ent.target_ent)) {
+            bestB = ent.target_ent;
+          }
+        }
+        const visited = new Set<Entity>();
+        let cornerA: Entity | null = start;
+        while (cornerA && visited.size < 64 && !visited.has(cornerA)) {
+          visited.add(cornerA);
+          if (!cornerA.target) break;
+          const cornerB = pickTarget(cornerA.target, sys);
+          if (!cornerB) break;
+          if (cornerB.spawnflags & PATH_CORNER_TELEPORT) {
+            cornerA = cornerB;
+            continue;
+          }
+          if (considerEdge(cornerA, cornerB)) {
+            bestB = cornerB;
           }
           cornerA = cornerB;
         }

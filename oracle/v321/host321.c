@@ -836,6 +836,37 @@ static int exec_replay_state_cmd(edict_t *player, const char *cmd) {
 				edict_t *bestB = NULL;
 				float best_dist = 1e30f;
 				float best_align = -1.0f;
+				/* Include the active segment ending at target_ent (open A -> B -> C paths where target_ent = B). */
+				if (e->target_ent && e->target_ent->targetname && !(e->target_ent->spawnflags & 1)) {
+					edict_t *prev = NULL;
+					for (int j = 1; j < ge->num_edicts; j++) {
+						edict_t *cand = EDICT(j);
+						if (cand->inuse && cand->classname && !strcmp(cand->classname, "path_corner") &&
+							cand->target && !strcmp(cand->target, e->target_ent->targetname)) {
+							prev = cand;
+							break;
+						}
+					}
+					if (prev) {
+						vec3_t destA, destB, seg, rel, cp, diff;
+						VectorSubtract(prev->s.origin, e->mins, destA);
+						VectorSubtract(e->target_ent->s.origin, e->mins, destB);
+						VectorSubtract(destB, destA, seg);
+						float segLen2 = seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2];
+						float dot = seg[0] * x + seg[1] * y + seg[2] * z;
+						if (segLen2 > 1e-4f && dot > 0.0f) {
+							VectorSubtract(e->s.origin, destA, rel);
+							float t = (rel[0] * seg[0] + rel[1] * seg[1] + rel[2] * seg[2]) / segLen2;
+							if (t < 0.0f) t = 0.0f;
+							if (t > 1.0f) t = 1.0f;
+							VectorMA(destA, t, seg, cp);
+							VectorSubtract(e->s.origin, cp, diff);
+							best_dist = VectorLength(diff);
+							best_align = dot / (sqrtf(segLen2) * vlen);
+							bestB = e->target_ent;
+						}
+					}
+				}
 				edict_t *cornerA = start;
 				while (cornerA && nvisited < 64) {
 					qboolean seen = false;

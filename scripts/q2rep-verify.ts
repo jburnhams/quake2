@@ -214,7 +214,7 @@ export function verifyQ2RepAgainstDm2(
 
   const defaultTickMs = replay.metadata.tickMs ?? 25;
   const dm2Frames = demo.frames;
-  const DM2_PM_FREEZE = 4;
+  const DM2_PM_FREEZE = demo.protocol === 2023 ? 6 : 4;
   // LocalHost/shared uses PmType.Freeze === 6 (packages/shared/src/pmove/constants.ts:77), distinct from wire v3.21 PM_FREEZE === 4.
   const TS_PM_FREEZE = 6;
   let intermissionStartIdx = dm2Frames.length;

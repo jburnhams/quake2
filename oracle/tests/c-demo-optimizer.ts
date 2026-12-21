@@ -707,14 +707,15 @@ function seedGeneFromDemo(
   frameIdx: number,
   nTicks: number,
   curOrigin: { x: number; y: number; z: number },
+  destSnap?: DemoPoint,
 ): FrameGene {
-  const hasNextSnap = frameIdx + 1 < points.length;
-  const snap = hasNextSnap ? points[frameIdx + 1] : undefined;
+  const snap = destSnap;
+  const hasNextSnap = snap !== undefined || frameIdx + 1 < points.length;
   const t0 = frameIdx * 0.1;
   const p0 = demoAt(points, t0);
   const p1 = demoAt(points, t0 + 0.1);
-  let dx = p1.origin.x - curOrigin.x;
-  let dy = p1.origin.y - curOrigin.y;
+  let dx = (snap ? snap.origin.x : p1.origin.x) - curOrigin.x;
+  let dy = (snap ? snap.origin.y : p1.origin.y) - curOrigin.y;
   if (!hasNextSnap && Math.hypot(dx, dy) <= 0.5) {
     dx = p1.velocity.x * 0.1;
     dy = p1.velocity.y * 0.1;
@@ -734,8 +735,9 @@ function seedGeneFromDemo(
     fwd = Math.round(clamp((wishFwd / mag) * scale, -400, 400));
     side = Math.round(clamp((wishSide / mag) * scale, -400, 400));
   }
-  const wantCrouch = Boolean(p1.ducked);
-  const wantJump = !wantCrouch && Boolean(p1.jumping || p1.velocity.z > 160);
+  // Read discrete crouch/jump flags from the destination snapshot (demoAt shifts them at exact snapshot times).
+  const wantCrouch = Boolean(snap?.ducked ?? p1.ducked);
+  const wantJump = !wantCrouch && Boolean((snap?.jumping ?? p1.jumping) || (snap?.velocity.z ?? p1.velocity.z) > 160);
   const hasFire = Boolean(snap?.firing);
   const holdFire = Boolean(snap?.fireHold);
   return {
@@ -919,6 +921,15 @@ export async function recedingHorizonOptimizeAgainstCOracle(
     const committedLines: string[] = [];
     let prevHorizon: FrameGene[] = [];
 
+    // Map 10 Hz bucket (Math.round(time * 10)) -> DemoPoint for time-aligned command, firing,
+    // and stat lookups even if readDemo dropped an invalid frame.
+    const pointByDecisec = new Map<number, DemoPoint>();
+    for (const pt of points) {
+      pointByDecisec.set(Math.round(pt.time * 10), pt);
+    }
+
+    const snapAt = (frameIdx: number): DemoPoint | undefined => pointByDecisec.get(frameIdx + 1);
+
     const renderFrame = (
       frameIdx: number,
       gene: FrameGene,
@@ -928,7 +939,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       const n = frameTickCounts[frameIdx]!;
       const startTick = frameStartTicks[frameIdx]!;
       const half = n >> 1;
-      const nextPt = frameIdx + 1 < points.length ? points[frameIdx + 1] : undefined;
+      const nextPt = snapAt(frameIdx);
       const cmds = [nextPt?.weaponCmd, ...(nextPt?.extraCmds ?? [])].filter((c): c is string => Boolean(c));
       const cmdSuffix = cmds.length > 0 ? ` | ${cmds.join(' | ')}` : '';
       const out: string[] = [];
@@ -953,18 +964,6 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         out.push(j === 0 && cmdSuffix ? `${base}${cmdSuffix}` : base);
       }
       return out;
-    };
-
-    // Map 10 Hz bucket (Math.round(time * 10)) -> DemoPoint for time-aligned stat lookups
-    // even if readDemo dropped an invalid frame.
-    const pointByDecisec = new Map<number, DemoPoint>();
-    for (const pt of points) {
-      pointByDecisec.set(Math.round(pt.time * 10), pt);
-    }
-
-    const snapAt = (frameIdx: number): DemoPoint | undefined => {
-      const idx = frameIdx + 1;
-      return idx >= 0 && idx < points.length ? points[idx] : undefined;
     };
 
     const buildHorizonLines = (startFrame: number, genes: readonly FrameGene[]): string[] => {
@@ -1006,8 +1005,10 @@ export async function recedingHorizonOptimizeAgainstCOracle(
           if (expectExit) {
             if (h === 0) err0 = 0;
             cost -= 500;
+            break;
           }
-          break;
+          // Penalize unexpected exits instead of returning a zero-cost shortcut.
+          cost += 1e6;
         }
         const isTailFrame = startFrame + h >= demoTail;
         if (!isTailFrame) {
@@ -1119,6 +1120,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
                 f + h,
                 frameTickCounts[f + h]!,
                 h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin,
+                snapAt(f + h),
               );
         if (!allowFirePitchForPoint(snapAt(f + h))) g.firePitchBias = 0;
         warmGenes.push(g);
@@ -1128,7 +1130,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       const freshGenes: FrameGene[] = [];
       for (let h = 0; h < H; h++) {
         const refOrigin = h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin;
-        freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin));
+        freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin, snapAt(f + h)));
       }
 
       // Evaluate warm seed, fresh seed, and (if firing on step f -> snapshot f+1) the fire grid in one parallel batch.

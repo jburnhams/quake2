@@ -515,6 +515,15 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     return trialHost;
   };
 
+  const pointByDecisec = new Map<number, DemoPoint>();
+  for (const pt of points) {
+    pointByDecisec.set(Math.round(pt.time * 10), pt);
+  }
+  const cmdsForStep = (frameIdx: number): string[] => {
+    const nextPt = pointByDecisec.get(frameIdx + 1);
+    return [nextPt?.weaponCmd, ...(nextPt?.extraCmds ?? [])].filter((c): c is string => Boolean(c));
+  };
+
   const checkpointTicks: number[] = [0];
   const pushCheckpointTick = (tick: number) => {
     checkpointTicks.push(tick);
@@ -553,15 +562,15 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
         player.waterlevel ?? 0,
       );
       const look = targetHost.look(c.pitch, c.yaw);
-      const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
-      const wpnCmd = frameIdx !== lastWpnIdx ? points[frameIdx]?.weaponCmd : undefined;
+      const frameIdx = Math.floor(time / 0.1 + 1e-9);
+      const stepCmds = frameIdx !== lastWpnIdx ? cmdsForStep(frameIdx) : [];
       lastWpnIdx = frameIdx;
       const baseLine = [cmdMsec, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
-      const line = wpnCmd ? `${baseLine} | ${wpnCmd}` : baseLine;
+      const line = stepCmds.length > 0 ? `${baseLine} | ${stepCmds.join(' | ')}` : baseLine;
       if (recordLines) recordLines.push(line);
-      if (wpnCmd) {
+      for (const cmd of stepCmds) {
         try {
-          targetHost.command(wpnCmd);
+          targetHost.command(cmd);
         } catch {
           // ignore
         }
@@ -600,15 +609,15 @@ export function optimizeDemoUsercmds(opts: OptimizeDemoOptions): RecordedDemoRou
     const jumpHeld = ((player.client?.pm_flags ?? 0) & PMF_JUMP_HELD) !== 0;
     const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld, cmdMsec, player.waterlevel ?? 0);
     const look = host.look(c.pitch, c.yaw);
-    const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
-    const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
+    const frameIdx = Math.floor(time / 0.1 + 1e-9);
+    const stepCmds = frameIdx !== lastWeaponFrameIdx ? cmdsForStep(frameIdx) : [];
     lastWeaponFrameIdx = frameIdx;
     const baseLine = [cmdMsec, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
-    const line = wpnCmd ? `${baseLine} | ${wpnCmd}` : baseLine;
+    const line = stepCmds.length > 0 ? `${baseLine} | ${stepCmds.join(' | ')}` : baseLine;
     lines.push(line);
-    if (wpnCmd) {
+    for (const cmd of stepCmds) {
       try {
-        host.command(wpnCmd);
+        host.command(cmd);
       } catch {
         // ignore
       }

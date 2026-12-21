@@ -583,6 +583,11 @@ describe('applyReplayInitialState', () => {
       expect(host.map.game.entities.crossLevelFlags).toBe(0x15);
       expect(brush!.inUse).toBe(false);
       expect(brush!.solid).toBe(0);
+      // Verify freeImmediate reset the slot so a newly spawned entity doesn't inherit the brush's bounds.
+      const reused = host.map.game.entities.spawn();
+      expect(reused.model).toBeUndefined();
+      expect(reused.mins).toEqual({ x: 0, y: 0, z: 0 });
+      expect(reused.maxs).toEqual({ x: 0, y: 0, z: 0 });
     } finally {
       host.map?.game.shutdown();
     }
@@ -652,6 +657,64 @@ describe('applyReplayInitialState', () => {
 
       for (let i = 0; i < 13; i++) host.stepClientCmd(idle(i));
       expect(train.origin.x).toBeCloseTo(76, 4);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('preserves target_ent B on an open A -> B -> C func_train restored between A and B', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      const sys = host.map.game.entities;
+      let brush: Entity | undefined;
+      sys.forEachEntity((entity) => {
+        if (!brush && entity.inUse && entity.model?.startsWith('*') && entity.moveinfo) brush = entity;
+      });
+      expect(brush).toBeDefined();
+      const train = brush!;
+      train.classname = 'func_train';
+      train.mins = { x: 0, y: 0, z: 0 };
+      train.maxs = { x: 32, y: 32, z: 32 };
+      train.speed = 100;
+      train.spawnflags = 0;
+      train.moveinfo!.speed = 100;
+      train.moveinfo!.accel = 100;
+      train.moveinfo!.decel = 100;
+
+      const cA = sys.spawn();
+      cA.classname = 'path_corner';
+      cA.targetname = 'open_a';
+      cA.target = 'open_b';
+      cA.origin = { x: 0, y: 0, z: 0 };
+
+      const cB = sys.spawn();
+      cB.classname = 'path_corner';
+      cB.targetname = 'open_b';
+      cB.target = 'open_c';
+      cB.wait = 2;
+      cB.origin = { x: 100, y: 0, z: 0 };
+
+      const cC = sys.spawn();
+      cC.classname = 'path_corner';
+      cC.targetname = 'open_c';
+      cC.origin = { x: 200, y: 0, z: 0 };
+
+      train.target_ent = cB;
+      train.target = cB.target;
+
+      applyReplayInitialState(host, {
+        movedBrushes: [{
+          model: train.model!,
+          origin: { x: 40, y: 0, z: 0 },
+          velocity: { x: 100, y: 0, z: 0 },
+        }],
+      });
+
+      expect(train.target_ent).toBe(cB);
+      expect(train.target).toBe('open_c');
+      expect(train.moveinfo!.wait).toBe(2);
+      expect(train.moveinfo!.end_origin).toEqual({ x: 100, y: 0, z: 0 });
     } finally {
       host.map?.game.shutdown();
     }
