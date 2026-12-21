@@ -342,8 +342,8 @@ export function T_Damage(
   // ai_damage_scale and g_damage_scale (whole numbers, as the C reads them with ->integer)
   if (sys) currentDamage *= ((targ as Entity).svflags ?? 0) & ServerFlags.Monster ? Math.trunc(sys.aiDamageScale ?? 1) : Math.trunc(sys.damageScale ?? 1);
 
-  // bonus damage for surprising a monster: a player's non-radius hit on one with no enemy (or
-  // in rerelease, one already surprised this frame) does double
+  // bonus damage for surprising a monster: a player's non-radius hit on one with no enemy does
+  // double; rerelease also doubles hits on one already surprised this frame (v3.21 checks only !enemy)
   {
     const t = targ as Entity;
     const isV321 = sys?.ruleset === 'v321';

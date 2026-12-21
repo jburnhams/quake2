@@ -177,10 +177,8 @@ function Boss2_CheckAttack(self: Entity, sys: EntitySystem): boolean {
   let chance: number;
   if (mi.aiflags & AIFlags.StandGround) {
     chance = 0.4;
-  } else if (isMelee || isNear || isMid) {
-    chance = 0.8;
   } else {
-    return false;
+    chance = 0.8;
   }
 
   if (sys.rng.frandom() < chance) {

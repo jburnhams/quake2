@@ -110,7 +110,6 @@ describe('v3.21 wave-2 core parity', () => {
         dir, dir, dir, 10, 0, 0, DamageMod.SHOTGUN, 1.5, imports.multicast, undefined, sys,
       );
       expect(second?.take).toBe(20);
-      expect(DamageFlags.RADIUS).toBeTruthy();
       game.shutdown();
     });
   });
@@ -256,7 +255,6 @@ describe('v3.21 wave-2 core parity', () => {
         enemy.size = { x: 32, y: 32, z: 56 };
         enemy.absmin = { x: 83, y: -17, z: -25 };
         enemy.absmax = { x: 117, y: 17, z: 33 };
-        laser.enemy = enemy;
 
         const spawnFn = registry.get('target_laser');
         expect(spawnFn).toBeDefined();
@@ -267,9 +265,8 @@ describe('v3.21 wave-2 core parity', () => {
           warn: vi.fn(),
           free: (e: Entity) => sys.free(e),
         });
-        // Run target_laser_start think to install target_laser_think, then run it directly.
+        // Run target_laser_start think to install target_laser_think, then assign enemy and run it.
         laser.think!(laser);
-        // Set enemy after start think so target_laser_start doesn't overwrite it via target lookup.
         laser.enemy = enemy;
         laser.think!(laser);
         const movedir = { ...laser.movedir };

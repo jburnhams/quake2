@@ -553,6 +553,7 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   self.monsterinfo.idle = mutant_stand;
 
   if (context.entities.ruleset === 'v321') {
+    context.entities.soundIndex('mutant/mutidle1.wav');
     self.monsterinfo.idle = (ent) => mutant_idle_v321(ent, context.entities);
     self.monsterinfo.walk = mutant_walk;
     self.monsterinfo.search = (ent) => mutant_search(ent, context.entities);
