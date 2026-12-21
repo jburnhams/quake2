@@ -1246,8 +1246,12 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   }
 
   tempgoal.origin = copy(mi.last_sighting);
-  tempgoal.absmin = copy(mi.last_sighting);
-  tempgoal.absmax = copy(mi.last_sighting);
+  // 3.21's G_Spawn-created temp goal writes only s.origin. Its zero abs bounds
+  // deliberately prevent SV_CloseEnough from treating the point monster as a box.
+  if (sys.ruleset !== 'v321') {
+    tempgoal.absmin = copy(mi.last_sighting);
+    tempgoal.absmax = copy(mi.last_sighting);
+  }
 
   if (newEnemy) {
     let tr = sys.trace(self.origin, self.mins, self.maxs, mi.last_sighting, self, MASK_PLAYERSOLID);
@@ -1289,8 +1293,10 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
         self.ideal_yaw = vectoyaw(v, sys.ruleset === 'v321');
         if (sys.ruleset === 'v321') self.angles = { ...self.angles, y: self.ideal_yaw };
       }
-      tempgoal.absmin = copy(tempgoal.origin);
-      tempgoal.absmax = copy(tempgoal.origin);
+      if (sys.ruleset !== 'v321') {
+        tempgoal.absmin = copy(tempgoal.origin);
+        tempgoal.absmax = copy(tempgoal.origin);
+      }
       // 3.21 g_ai.c:1059 leaves self->s.angles[YAW] at ideal_yaw (no backupYaw restore).
       if (sys.ruleset !== 'v321') self.angles = { ...self.angles, y: backupYaw };
     }

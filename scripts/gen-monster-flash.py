@@ -33,35 +33,44 @@ def ev(s):
     v=expr(); assert pos[0]==len(toks); return v
 rr=sys.argv[1] if len(sys.argv)>1 else '.id-source/rerelease'
 out_path=sys.argv[2] if len(sys.argv)>2 else 'packages/game/src/entities/monsters/flash.ts'
-g=open(os.path.join(rr,'game.h')).read()
-body=g[g.index('enum monster_muzzleflash_id_t'):]
-body=body[body.index('{')+1:body.index('MZ2_LAST')]
-body=re.sub(r'//.*','',body)
-names=[]
-for tok in body.split(','):
-    tok=tok.strip()
-    if not tok: continue
-    m=re.match(r'(MZ2_\w+)(\s*=\s*(\w+))?$',tok); assert m, tok
-    if m.group(3):
-        v=m.group(3); val=int(v,0) if v[0].isdigit() else dict(names)[v]
-    else: val=names[-1][1]+1 if names else 0
-    names.append((m.group(1),val))
+classic=os.path.exists(os.path.join(rr,'game','m_flash.c'))
+if classic:
+    g=open(os.path.join(rr,'game','q_shared.h')).read()
+    names=[(n,int(v,0)) for n,v in re.findall(r'^\s*#define\s+(MZ2_\w+)\s+(0x[0-9a-fA-F]+|\d+)\s*$',g,re.M)]
+else:
+    g=open(os.path.join(rr,'game.h')).read()
+    body=g[g.index('enum monster_muzzleflash_id_t'):]
+    body=body[body.index('{')+1:body.index('MZ2_LAST')]
+    body=re.sub(r'//.*','',body)
+    names=[]
+    for tok in body.split(','):
+        tok=tok.strip()
+        if not tok: continue
+        m=re.match(r'(MZ2_\w+)(\s*=\s*(\w+))?$',tok); assert m, tok
+        if m.group(3):
+            v=m.group(3); val=int(v,0) if v[0].isdigit() else dict(names)[v]
+        else: val=names[-1][1]+1 if names else 0
+        names.append((m.group(1),val))
 last=names[-1][1]+1
-f=open(os.path.join(rr,'m_flash.h')).read()
+f=open(os.path.join(rr,'game','m_flash.c' if classic else 'm_flash.h')).read()
 f=f[f.index('{',f.index('monster_flash_offset'))+1:]
 f=re.sub(r'//.*','',f); f=f[:f.index('};')]
-vecs=re.findall(r'\{([^{}]*)\}',f)
-rows=[[ev(x) for x in v.split(',')] for v in vecs]
+if classic:
+    values=[ev(x) for x in f.rstrip().rstrip(',').split(',') if x.strip()]
+    assert len(values)%3==0,len(values)
+    rows=[values[i:i+3] for i in range(0,len(values),3)]
+else:
+    vecs=re.findall(r'\{([^{}]*)\}',f)
+    rows=[[ev(x) for x in v.split(',')] for v in vecs]
 assert all(len(r)==3 for r in rows)
 assert len(rows)==last+1,(len(rows),last)
 def js(x):
     r=repr(x)
     return r[:-2] if r.endswith('.0') else r
 out=['/**',
-" * The rerelease's monster muzzle flashes (game.h monster_muzzleflash_id_t) and where each one leaves",
-" * the monster (m_flash.h monster_flash_offset: forward, right and up), generated from id's headers",
-' * with each constant expression worked out in float32 as the compiler does. The game sources shots',
-' * from these offsets; the client draws the flash at them. Regenerate with scripts/gen-monster-flash.py.',
+" * Monster muzzle flashes and their origins, generated from id's headers.",' * Each constant expression is evaluated in float32, like the original compiler. Regenerate with',
+' * scripts/gen-monster-flash.py. Run with .id-source/full to produce the v3.21 classic table or',
+' * .id-source/rerelease for the rerelease table.',
 ' */',
 '',
 '/** monster_muzzleflash_id_t */',

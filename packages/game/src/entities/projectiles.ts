@@ -265,7 +265,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     bolt.svflags = ServerFlags.Projectile;
     bolt.origin = { ...start };
     bolt.old_origin = { ...start };
-    bolt.angles = fvectoangles(dir);
+    bolt.angles = sys.ruleset === 'v321' ? vectoangles321(dir) : fvectoangles(dir);
     bolt.velocity = fscale(dir, speed);
     bolt.movetype = MoveType.FlyMissile;
     bolt.clipmask = MASK_PROJECTILE;
@@ -858,7 +858,7 @@ export function fire_grenade2(
   grenade.svflags |= ServerFlags.Projectile;
   grenade.flags |= EntityFlags.Dodge; // FL_TRAP is bit 32, past the port's 32-bit flags
   grenade.effects |= EntityEffects.Grenade;
-  grenade.modelindex = sys.modelIndex('models/objects/grenade3/tris.md2');
+  grenade.modelindex = sys.modelIndex(classic ? 'models/objects/grenade2/tris.md2' : 'models/objects/grenade3/tris.md2');
   grenade.owner = self;
   grenade.touch = Grenade_Touch;
   grenade.think = (e: Entity) => Grenade_Explode(e, sys);

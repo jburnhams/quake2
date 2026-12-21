@@ -229,7 +229,7 @@ function TankBlaster(self: Entity, sys: EntitySystem): void {
   else flash_number = MZ2.TANK_BLASTER_3;
 
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
 
   let dir: Vec3;
   if (blindfire) {
@@ -262,7 +262,7 @@ function TankRocket(self: Entity, sys: EntitySystem): void {
 
   const { forward, right } = fAngleVectors(self.angles);
   // [Paril-KEX] scale
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
 
   let rocketSpeed: number;
   if (self.speed) rocketSpeed = Math.trunc(self.speed);
@@ -320,7 +320,7 @@ function TankMachineGun(self: Entity, sys: EntitySystem): void {
   const flash_number = MZ2.TANK_MACHINEGUN_1 + (self.frame - FRAME.attak406);
 
   const { forward: fwd, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, fwd, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, fwd, right, sys);
 
   const vec = fvectoangles(fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start));
   const dir = {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createGrenade } from '../../../src/entities/projectiles.js';
+import { createGrenade, fire_grenade2 } from '../../../src/entities/projectiles.js';
 import { MoveType } from '../../../src/entities/entity.js';
 import { ZERO_VEC3 } from '@quake2ts/shared';
 import { createTestContext, createPlayerEntityFactory, TestContext } from '@quake2ts/test-utils';
@@ -53,5 +53,19 @@ describe('createGrenade', () => {
       grenade.touch?.(grenade, null, null, null);
 
       expect(ctx.entities.sound).toHaveBeenCalledWith(grenade, 0, 'weapons/grenlb1b.wav', 1, 1, 0);
+  });
+});
+
+describe('retail hand-grenade identity', () => {
+  it.each([
+    { ruleset: 'v321', model: 'models/objects/grenade2/tris.md2' },
+    { ruleset: undefined, model: 'models/objects/grenade3/tris.md2' },
+  ])('uses $model for $ruleset', ({ ruleset, model }) => {
+    const ctx = createTestContext();
+    Object.assign(ctx.entities, { ruleset });
+    const owner = createPlayerEntityFactory({ origin: { x: 0, y: 0, z: 0 } });
+    const grenade = fire_grenade2(owner, owner.origin, { x: 1, y: 0, z: 0 }, 125, 600, 1.5, 165, false, ctx.entities);
+    expect(ctx.entities.modelIndex).toHaveBeenCalledWith(model);
+    expect(grenade).toBeDefined();
   });
 });

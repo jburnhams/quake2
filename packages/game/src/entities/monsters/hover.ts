@@ -122,7 +122,7 @@ function hover_fire_blaster(self: Entity, context: EntitySystem): void {
 
   const { forward, right } = fAngleVectors(self.angles);
   const flashIdx = (self.frame & 1) ? MZ2.HOVER_BLASTER_2 : MZ2.HOVER_BLASTER_1;
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flashIdx], forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flashIdx], forward, right, context);
 
   const end: Vec3 = {
     x: self.enemy.origin.x,

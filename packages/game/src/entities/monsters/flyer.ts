@@ -144,7 +144,7 @@ function flyer_fire(self: Entity, flash_number: number, sys: EntitySystem): void
   const enemy = self.enemy;
   if (!enemy || !enemy.inUse) return; // PGM
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
   const end = { ...enemy.origin, z: Math.fround(enemy.origin.z + enemy.viewheight) };
   const dir = fnormalized(fsub(end, start));
   monster_fire_blaster(self, start, dir, 1, 1000, flash_number, self.frame % 4 ? 0 : EntityEffects.HyperBlaster, sys);

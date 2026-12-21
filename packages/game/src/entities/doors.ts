@@ -115,7 +115,7 @@ export function doorUseAreaportals(self: Entity, open: boolean, sys: EntitySyste
   }
 }
 
-function doorHitTop(self: Entity, sys: EntitySystem): void {
+export function doorHitTop(self: Entity, sys: EntitySystem): void {
   const mi = moveinfo(self);
   if (!(self.flags & EntityFlags.TeamSlave)) {
     const end = sounds(self).end;
@@ -131,7 +131,7 @@ function doorHitTop(self: Entity, sys: EntitySystem): void {
   if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, false, sys);
 }
 
-function doorHitBottom(self: Entity, sys: EntitySystem): void {
+export function doorHitBottom(self: Entity, sys: EntitySystem): void {
   if (!(self.flags & EntityFlags.TeamSlave)) {
     const end = sounds(self).end;
     if (end) doorPlaySound(self, end, sys);

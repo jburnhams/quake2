@@ -183,7 +183,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
     (sameBase && targ.classname !== attacker.classname && !(attacker.monsterinfo.aiflags & AIFlags.IgnoreShots) && !(mi.aiflags & AIFlags.IgnoreShots))
   ) {
     if (targ.enemy !== attacker) getMad(attacker);
-  } else if (attacker.enemy && attacker.enemy !== targ && targ.enemy !== attacker.enemy) {
+  } else if (attacker.enemy && attacker.enemy !== targ && (sys.ruleset === 'v321' || targ.enemy !== attacker.enemy)) {
     // otherwise get mad at whoever they are mad at (help our buddy) unless it is us!
     getMad(attacker.enemy);
   }

@@ -3,7 +3,7 @@
  * world: each variant's spawn, its sight of a player and the shots it fires, its pain and its
  * death. Its exact behaviour tick by tick is the rerelease lockstep's (oracle/tests/rgame.oracle.test.ts).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ServerCommand } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../../../src/combat/damage.js';
 import { DamageMod } from '../../../../src/combat/damageMods.js';
@@ -15,9 +15,9 @@ const at = (classname: string, x = 0, angle = 0, extra = '') =>
   `{ "classname" "${classname}" "origin" "${x} 0 40" "angle" "${angle}" ${extra} }`;
 
 /** Hurts `targ` from the world, as a shot would. */
-function hurt(targ: Entity, damage: number, entities: ReturnType<typeof floorWorld>['entities'], mod = DamageMod.UNKNOWN) {
+function hurt(targ: Entity, damage: number, entities: ReturnType<typeof floorWorld>['entities'], mod = DamageMod.UNKNOWN, point = targ.origin) {
   const world = entities.world as unknown as Damageable;
-  T_Damage(targ as unknown as Damageable, world, world, { x: 1, y: 0, z: 0 }, targ.origin, { x: 0, y: 0, z: 0 }, damage, 0, 0, mod,
+  T_Damage(targ as unknown as Damageable, world, world, { x: 1, y: 0, z: 0 }, point, { x: 0, y: 0, z: 0 }, damage, 0, 0, mod,
     entities.timeSeconds, entities.multicast.bind(entities), undefined, entities);
 }
 
@@ -133,6 +133,22 @@ describe('monster_soldier and its variants', () => {
     expect(m.maxs.z).toBeLessThan(32);
   });
 
+  it('keeps classic death-5 collision until its end, without the rerelease early shrink', () => {
+    const ruleset = 'v321' as const;
+    const { entities, spawned, run } = floorWorld(at('monster_soldier_ss'), { ruleset });
+    const m = spawned[0]!;
+    run(0.1);
+    vi.spyOn(entities.rng, 'irandom').mockImplementation((n) => n === 5 ? 3 : n);
+    hurt(m, 45, entities, DamageMod.UNKNOWN, { ...m.origin, z: m.origin.z + 100 });
+    expect(m.monsterinfo.current_move?.firstframe).toBe(441);
+    do { run(0.1); } while (m.frame < 449);
+    expect(m.svflags & ServerFlags.DeadMonster).toBeFalsy();
+    expect(m.maxs.z).toBe(32);
+    m.monsterinfo.current_move?.endfunc?.(m, entities);
+    expect(m.svflags & ServerFlags.DeadMonster).toBeTruthy();
+    expect(m.maxs.z).toBe(-8);
+  });
+
   it('is gibbed below its gib health: gibs fly and the soldier becomes its head', () => {
     const { entities, spawned, run } = floorWorld(at('monster_soldier'));
     const m = spawned[0]!;
@@ -142,5 +158,30 @@ describe('monster_soldier and its variants', () => {
     expect(entities.findByClassname('gib').length).toBeGreaterThan(0);
     expect(m.deadflag).toBe(DeadFlag.Dead);
     expect(entities.engine.sound).toHaveBeenCalledWith(m, expect.anything(), 'misc/udeath.wav', 1, expect.anything(), 0);
+  });
+});
+
+describe('classic soldier sight attack selection', () => {
+  function sightAt(distance: number, roll: number, walls?: number[]) {
+    const { entities, spawned, player } = floorWorld(at('monster_soldier'), { ruleset: 'v321', walls });
+    const m = spawned[0]!;
+    const target = player({ x: distance, y: 0, z: 0 });
+    m.enemy = target;
+    const rng = vi.spyOn(entities.rng, 'frandom').mockReturnValue(roll);
+    const before = m.monsterinfo.current_move;
+    m.monsterinfo.sight?.(m, target, entities);
+    return { m, before, rng };
+  }
+
+  it('does not draw or select attack-6 before RANGE_MID', () => {
+    const { m, before, rng } = sightAt(900, 0.9);
+    expect(m.monsterinfo.current_move).toBe(before);
+    expect(rng).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the classic 50% roll at RANGE_MID without a visibility gate', () => {
+    const { m, rng } = sightAt(1200, 0.6, [600]);
+    expect(m.monsterinfo.current_move?.firstframe).toBe(109); // soldier_move_attack6
+    expect(rng).toHaveBeenCalledTimes(2);
   });
 });

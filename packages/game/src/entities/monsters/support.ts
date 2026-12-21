@@ -18,6 +18,17 @@ import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
+import { monster_flash_offset } from './flash.js';
+import { monster_flash_offset as monster_flash_offset321 } from './flash321.js';
+
+const flashOffset321ByRerelease = new WeakMap<Vec3, Vec3>();
+// Exclude the trailing {0,0,0} sentinel at the end of flash321 (index 211),
+// which maps to a real rerelease flash offset in flash.ts.
+for (let i = 0; i < monster_flash_offset321.length - 1; i++) {
+  const rr = monster_flash_offset[i];
+  const classic = monster_flash_offset321[i];
+  if (rr && classic) flashOffset321ByRerelease.set(rr, classic);
+}
 
 /** EV_OTHER_FOOTSTEP, EV_OTHER_TELEPORT */
 const EV_OTHER_FOOTSTEP = 8;
@@ -119,10 +130,11 @@ export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage
 }
 
 /** M_ProjectFlashSource: G_ProjectSource with the offset scaled by the model's scale. */
-export function M_ProjectFlashSource(self: Entity, offset: Vec3, forward: Vec3, right: Vec3): Vec3 {
-  // G_ProjectSource in float: ((point + forward * d[0]) + right * d[1]) + {0, 0, d[2]}
+export function M_ProjectFlashSource(self: Entity, offset: Vec3, forward: Vec3, right: Vec3, sys?: Pick<EntitySystem, 'ruleset'>): Vec3 {
+  // G_ProjectSource in float. v3.21 and the rerelease differ on some flash offsets.
+  const projected = sys?.ruleset === 'v321' ? (flashOffset321ByRerelease.get(offset) ?? offset) : offset;
   const f = Math.fround;
-  const o = self.scale ? { x: f(offset.x * self.scale), y: f(offset.y * self.scale), z: f(offset.z * self.scale) } : offset;
+  const o = self.scale ? { x: f(projected.x * self.scale), y: f(projected.y * self.scale), z: f(projected.z * self.scale) } : projected;
   return {
     x: f(f(self.origin.x + f(forward.x * o.x)) + f(right.x * o.y)),
     y: f(f(self.origin.y + f(forward.y * o.x)) + f(right.y * o.y)),
@@ -136,7 +148,7 @@ export function M_CheckClearShot(self: Entity, offset: Vec3, sys: EntitySystem, 
   if (!enemy) return false;
 
   const { forward: f, right: r } = fAngleVectors({ x: self.angles.x, y: self.ideal_yaw, z: 0 });
-  const start = M_ProjectFlashSource(self, offset, f, r);
+  const start = M_ProjectFlashSource(self, offset, f, r, sys);
   if (out) out.start = start;
   const mi = self.monsterinfo;
   const isBlind = mi.attack_state === AttackState.Blind || !!(mi.aiflags & (AIFlags.ManualSteering | AIFlags.LostSight));

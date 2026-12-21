@@ -102,7 +102,7 @@ const gunner_move_fidget = move(FRAME.stand31, FRAME.stand70, ofDists(ai_stand, 
 
 function gunner_fidget(self: Entity, sys: EntitySystem): void {
   if (self.monsterinfo.aiflags & AIFlags.StandGround) return;
-  else if (self.enemy) return;
+  if (sys.ruleset !== 'v321' && self.enemy) return;
   if (sys.rng.frandom() <= Math.fround(0.05)) M_SetAnimation(self, gunner_move_fidget, sys);
 }
 
@@ -233,7 +233,7 @@ function GunnerFire(self: Entity, sys: EntitySystem): void {
 
   const flash_number = MZ2.GUNNER_MACHINEGUN_1 + (self.frame - FRAME.attak216);
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
   let aim: Vec3;
   if (sys.ruleset === 'v321') {
     // 3.21 m_gunner.c:440-445: project enemy back -0.2s and add viewheight (no PredictAim RNG/offset).
@@ -285,7 +285,7 @@ function GunnerGrenade(self: Entity, sys: EntitySystem): void {
       : self.frame === FRAME.attak111 ? MZ2.GUNNER_GRENADE_3
       : MZ2.GUNNER_GRENADE_4;
     const { forward, right } = fAngleVectors(self.angles);
-    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
     monster_fire_grenade(self, start, forward, 50, 600, flash_number, 0, 0, sys);
     return;
   }
@@ -328,7 +328,7 @@ function GunnerGrenade(self: Entity, sys: EntitySystem): void {
   }
 
   const { forward, right, up } = fAngleVectors(self.angles); // PGM
-  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[flash_number]!, forward, right, sys);
 
   // PGM
   let pitch = 0;

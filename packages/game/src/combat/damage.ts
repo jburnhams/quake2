@@ -472,21 +472,25 @@ export function T_Damage(
       targ.die?.(targ, inflictor, attacker, actualTake, point, currentMod);
       ent.monsterinfo?.setskin?.(ent);
     }
-  } else if (isMonster && v321) {
-    // 3.21 g_combat.c T_Damage: react and call pain() immediately (no M_ProcessPain deferral).
-    if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
-    if (!(ent.monsterinfo.aiflags & AIFlags.Ducked) && actualTake > 0) {
-      targ.pain?.(targ, attacker, knockback, actualTake, currentMod);
-      if (sys && sys.skill === 3) ent.pain_debounce_time = sys.timeSeconds + 5;
-    }
-    ent.monsterinfo.setskin?.(ent);
   } else if (isMonster) {
-    // the rerelease queues a monster's pain for its next think (M_ProcessPain)
-    if (damage > 0) {
+    // The rerelease updates low-health skins before handling a surviving monster's pain;
+    // classic leaves that to the monster's own pain implementation.
+    if (!v321) ent.monsterinfo.setskin?.(ent);
+    if (v321) {
+      // 3.21 g_combat.c T_Damage: react and call pain() immediately (no M_ProcessPain deferral).
       if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
-      queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
+      if (!(ent.monsterinfo.aiflags & AIFlags.Ducked) && actualTake > 0) {
+        targ.pain?.(targ, attacker, knockback, actualTake, currentMod);
+        if (sys && sys.skill === 3) ent.pain_debounce_time = sys.timeSeconds + 5;
+      }
+      // Classic updates low-health skins in the monster's pain function, including its duck/debounce rules.
+    } else {
+      // the rerelease queues a monster's pain for its next think (M_ProcessPain)
+      if (damage > 0) {
+        if (attacker && sys) M_ReactToDamage(ent, attacker as Entity, inflictor as Entity | null, sys);
+        queueMonsterDamage(ent, inflictor as Entity | null, attacker as Entity | null, actualTake, knockback, point, currentMod);
+      }
     }
-    ent.monsterinfo.setskin?.(ent);
   } else if (actualTake > 0 && targ.pain) {
     targ.pain(targ, attacker, knockback, actualTake, currentMod);
   }
@@ -545,9 +549,11 @@ export function T_RadiusDamage(
       continue;
     }
 
-    const entCenter = ent.mins && ent.maxs
-      ? closestPointToBox(inflictorCenter, addVec3(ent.origin, ent.mins), addVec3(ent.origin, ent.maxs))
-      : targetCenter(ent);
+    const entCenter = options.sys?.ruleset === 'v321'
+      ? targetCenter(ent)
+      : ent.mins && ent.maxs
+        ? closestPointToBox(inflictorCenter, addVec3(ent.origin, ent.mins), addVec3(ent.origin, ent.maxs))
+        : targetCenter(ent);
     const toTarget = subtractVec3(inflictorCenter, entCenter);
     const distance = lengthVec3(toTarget);
     if (radius > 0 && distance > radius) {
@@ -579,7 +585,9 @@ export function T_RadiusDamage(
         hooks: options.hooks
     };
 
-    const result = T_Damage(ent, inflictor as Damageable | null, attacker, dir, entCenter, dir, adjustedDamage, adjustedKnockback, dflags | DamageFlags.RADIUS, mod, time, multicast, damageOptions);
+    const result = T_Damage(ent, inflictor as Damageable | null, attacker, dir,
+      options.sys?.ruleset === 'v321' ? inflictor.origin : entCenter,
+      dir, adjustedDamage, adjustedKnockback, dflags | DamageFlags.RADIUS, mod, time, multicast, damageOptions);
     hits.push({ target: ent, result, appliedDamage: adjustedDamage });
   }
 
