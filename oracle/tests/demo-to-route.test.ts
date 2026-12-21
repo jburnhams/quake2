@@ -10,7 +10,8 @@ import {
   parseCliArgs,
   resolveMapForDemo,
 } from '../../scripts/demo-to-route';
-import { demoPointsFromBuffer } from './demoroute';
+import { demoPointsFromBuffer, extractInitialStateFromDemo } from './demoroute';
+import type { DemoTimeline } from '@quake2ts/shared';
 import { FULL_PAK_PATH } from './oracle';
 
 const PAK_PATH = resolve(__dirname, '../../pak.pak');
@@ -140,4 +141,42 @@ describe('demo-to-route CLI helpers', () => {
       expect(route.lines.every((l) => l.startsWith('25 ') && l.split(' ').length === 8)).toBe(true);
     },
   );
+
+  it('extracts delta_angles and brush angles, velocity, and wrapped angularVelocity', () => {
+    const brush = (x: number, y: number, z: number, yaw: number) => ({
+      number: 20,
+      modelindex: 2,
+      origin: { x, y, z },
+      angles: { x: 0, y: yaw, z: 0 },
+    });
+    const demo = {
+      protocol: 34,
+      frames: [
+        {
+          serverFrame: 1,
+          time: 0,
+          player: { origin: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, viewangles: { x: 0, y: 0, z: 0 }, delta_angles: { x: 0, y: 90, z: 0 }, gun_index: 0, stats: [] },
+          entities: new Map([[20, brush(0, 0, 10, 175)]]),
+        },
+        {
+          serverFrame: 2,
+          time: 0.1,
+          player: { origin: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, viewangles: { x: 0, y: 0, z: 0 }, delta_angles: { x: 0, y: 90, z: 0 }, gun_index: 0, stats: [] },
+          entities: new Map([[20, brush(0, 0, 20, -175)]]),
+        },
+      ],
+      modelName: (idx: number) => (idx === 2 ? '*1' : undefined),
+      itemName: () => undefined,
+    } as unknown as DemoTimeline;
+
+    const init = extractInitialStateFromDemo(demo)!;
+    expect(init.delta_angles).toEqual({ x: 0, y: 90, z: 0 });
+    expect(init.movedBrushes).toHaveLength(1);
+    const b = init.movedBrushes![0]!;
+    expect(b.model).toBe('*1');
+    expect(b.origin).toEqual({ x: 0, y: 0, z: 10 });
+    expect(b.angles).toEqual({ x: 0, y: 175, z: 0 });
+    expect(b.velocity!.z).toBeCloseTo(100, 5);
+    expect(b.angularVelocity!.y).toBeCloseTo(100, 5);
+  });
 });

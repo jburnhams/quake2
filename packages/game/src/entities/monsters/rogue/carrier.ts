@@ -240,7 +240,7 @@ function CarrierGrenade(self: Entity, context: EntitySystem): void {
 
   const { forward, right, up } = AngleVectors(self.angles);
 
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_GRENADE, forward, right);
+  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_GRENADE, forward, right, context);
 
   const aim = subtractVec3(self.enemy.origin, start);
   const dist = lengthVec3(aim);
@@ -269,7 +269,7 @@ function CarrierPredictiveRocket(self: Entity, context: EntitySystem): void {
   ];
 
   for (const item of offsets) {
-    const start = M_ProjectFlashSource(self, item.offset, forward, right);
+    const start = M_ProjectFlashSource(self, item.offset, forward, right, context);
     // Destructure result from rogue.ts PredictAim
     const { aimdir } = PredictAim(context, self, self.enemy!, start, CARRIER_ROCKET_SPEED, false, item.scale);
     monster_fire_rocket(self, start, aimdir, 50, CARRIER_ROCKET_SPEED, item.flash, context);
@@ -289,7 +289,7 @@ function CarrierRocket(self: Entity, context: EntitySystem): void {
   const { forward, right } = AngleVectors(self.angles);
 
   const fire = (offset: Vec3, zAdjust: number, rightScale: number, flash: number) => {
-    const start = M_ProjectFlashSource(self, offset, forward, right);
+    const start = M_ProjectFlashSource(self, offset, forward, right, context);
     const vec = copyVec3(self.enemy!.origin) as MutableVec3;
     vec.z -= zAdjust;
     const dir = subtractVec3(vec, start);
@@ -315,7 +315,7 @@ function carrier_firebullet_right(self: Entity, context: EntitySystem): void {
   }
 
   const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_R1, forward, right);
+  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_R1, forward, right, context);
 
   const { aimdir } = PredictAim(context, self, self.enemy!, start, 0, true, -0.3);
   monster_fire_bullet(self, start, aimdir, 6, 4, 0, 0, flashnum, context);
@@ -331,7 +331,7 @@ function carrier_firebullet_left(self: Entity, context: EntitySystem): void {
   }
 
   const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_L1, forward, right);
+  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_L1, forward, right, context);
   const { aimdir } = PredictAim(context, self, self.enemy!, start, 0, true, -0.3);
   monster_fire_bullet(self, start, aimdir, 6, 4, 0, 0, flashnum, context);
 }
@@ -348,7 +348,7 @@ function CarrierSpawn(self: Entity, context: EntitySystem): void {
   const { forward: f, right: r } = AngleVectors(self.angles);
   const offset = { x: 105, y: 0, z: -58 };
 
-  const startpoint = M_ProjectFlashSource(self, offset, f, r);
+  const startpoint = M_ProjectFlashSource(self, offset, f, r, context);
 
   if (!self.monsterinfo.chosen_reinforcements) return;
   if (self.monsterinfo.chosen_reinforcements[0] === 255) return;
@@ -440,7 +440,7 @@ function carrier_ready_spawn(self: Entity, context: EntitySystem): void {
 
   const offset = { x: 105, y: 0, z: -58 };
   const { forward: f, right: r } = AngleVectors(self.angles);
-  const startpoint = M_ProjectFlashSource(self, offset, f, r);
+  const startpoint = M_ProjectFlashSource(self, offset, f, r, context);
   const spawnpoint = { x: 0, y: 0, z: 0 };
 
   if (_findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, context)) {
@@ -543,7 +543,7 @@ function carrier_reattack_gren(self: Entity, context: EntitySystem): void {
 function CarrierRail(self: Entity, context: EntitySystem): void {
   CarrierCoopCheck(self, context);
   const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_RAILGUN, forward, right);
+  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_RAILGUN, forward, right, context);
 
   const dir = subtractVec3(self.pos1, start);
   const normalizedDir = normalizeVec3(dir);

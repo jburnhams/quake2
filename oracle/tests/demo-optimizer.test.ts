@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeDm2Base64 } from '@quake2ts/shared';
 import { demoPointsFromBuffer, followDemo, type DemoPoint } from './demoroute';
 import { optimizeDemoUsercmds } from './demo-optimizer';
+import { replayInitialStateCommands } from './c-demo-optimizer';
 import { resolveMapForDemo } from '../../scripts/demo-to-route';
 
 const BUTTON_JUMP = 8;
@@ -94,5 +95,48 @@ describe.skipIf(!existsSync(DEMO1_REPLAY) || !existsSync(TRIAL_PAK))('optimizeDe
     expect(route.lines.length).toBe(150);
     expect(route.ruleset).toBe('v321');
     expect(route.tickMs).toBe(8);
+  });
+});
+
+describe('replayInitialStateCommands', () => {
+  it('emits @remove before @actor, multi-word @weapon, and @ammo after weapon grants', () => {
+    const cmds = replayInitialStateCommands({
+      armor: 50,
+      armorType: 'combat',
+      giveItems: ['shotgun'],
+      weaponCmd: 'use super shotgun',
+      ammo: { shells: 18 },
+      movedBrushes: [{
+        model: '*1',
+        origin: { x: 0, y: 0, z: 32 },
+        angles: { x: 0, y: 90, z: 0 },
+        velocity: { x: 0, y: 0, z: 100 },
+        angularVelocity: { x: 0, y: 45, z: 0 },
+      }],
+      removedMonsters: [{ x: 10, y: 20, z: 30 }],
+      initialActors: [{
+        id: 12,
+        origin: { x: 11, y: 21, z: 31 },
+        angles: { x: 0, y: 180, z: 0 },
+        frame: 7,
+        velocity: { x: 1, y: 2, z: 3 },
+      }],
+      delta_angles: { x: 1, y: 2, z: 0 },
+      hand: 2,
+      machinegun_shots: 4,
+    });
+    expect(cmds.indexOf('give super shotgun')).toBeLessThan(cmds.indexOf('@weapon super shotgun'));
+    expect(cmds.indexOf('@weapon super shotgun')).toBeLessThan(cmds.indexOf('@ammo shells 18'));
+    expect(cmds.indexOf('@remove 10 20 30')).toBeLessThan(cmds.indexOf('@actor 12 11 21 31 0 180 0'));
+    expect(cmds).toContain('@armor combat 50');
+    expect(cmds).toContain('@brush *1 0 0 32');
+    expect(cmds).toContain('@angles *1 0 90 0');
+    expect(cmds).toContain('@velocity *1 0 0 100');
+    expect(cmds).toContain('@avelocity *1 0 45 0');
+    expect(cmds).toContain('@actorframe 12 7');
+    expect(cmds).toContain('@actorvelocity 12 1 2 3');
+    expect(cmds).toContain('@delta_angles 1 2 0');
+    expect(cmds).toContain('@hand 2');
+    expect(cmds).toContain('@mgshots 4');
   });
 });

@@ -153,6 +153,9 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   if (weaponCmd && weaponCmd !== 'use blaster') {
     state.weaponCmd = weaponCmd;
   }
+  if (p.delta_angles) {
+    state.delta_angles = { ...p.delta_angles };
+  }
 
   // Collect any non-blaster weapons/grenades and first-seen ammo counts across the demo
   // so mid-campaign carry-overs are available in LocalHost from tick 0.
@@ -201,15 +204,34 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   }
 
   const movedBrushes: ReplayMovedBrush[] = [];
+  const nextFrame = demo.frames.find((fr) => fr.serverFrame > f0.serverFrame);
+  const angleDelta = (a: number, b: number): number => {
+    const d = (b - a) % 360;
+    return d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+  };
   for (const ent of f0.entities.values()) {
     const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
     if (!model || !model.startsWith('*')) continue;
-    if (Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1) {
-      movedBrushes.push({
-        model,
-        origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
-      });
-    }
+    const next = nextFrame?.entities.get(ent.number);
+    const dt = nextFrame && next ? nextFrame.time - f0.time : 0;
+    const velocity = next && dt > 0
+      ? { x: (next.origin.x - ent.origin.x) / dt, y: (next.origin.y - ent.origin.y) / dt, z: (next.origin.z - ent.origin.z) / dt }
+      : undefined;
+    const angularVelocity = next && dt > 0
+      ? { x: angleDelta(ent.angles.x, next.angles.x) / dt, y: angleDelta(ent.angles.y, next.angles.y) / dt, z: angleDelta(ent.angles.z, next.angles.z) / dt }
+      : undefined;
+    const moved = Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1;
+    const turned = Math.hypot(ent.angles.x, ent.angles.y, ent.angles.z) > 0.01;
+    const hasVel = !!velocity && Math.hypot(velocity.x, velocity.y, velocity.z) > 0.01;
+    const hasAvel = !!angularVelocity && Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z) > 0.01;
+    if (!moved && !turned && !hasVel && !hasAvel) continue;
+    movedBrushes.push({
+      model,
+      origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+      ...(turned || hasAvel ? { angles: { ...ent.angles } } : {}),
+      ...(hasVel ? { velocity } : {}),
+      ...(hasAvel ? { angularVelocity } : {}),
+    });
   }
   if (movedBrushes.length > 0) {
     movedBrushes.sort((a, b) => a.model.localeCompare(b.model));

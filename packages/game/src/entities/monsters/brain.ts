@@ -286,7 +286,7 @@ function brain_tounge_attack(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy!;
   const { forward: fwd, right } = fAngleVectors(self.angles);
   const offset = { x: 24, y: 0, z: 16 };
-  const start = M_ProjectFlashSource(self, offset, fwd, right);
+  const start = M_ProjectFlashSource(self, offset, fwd, right, sys);
 
   let end: Vec3 = { ...enemy.origin };
   if (!brain_tounge_attack_ok(start, end)) {

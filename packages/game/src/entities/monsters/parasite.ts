@@ -305,13 +305,13 @@ const parasite_drain_offsets: Vec3[] = [
   [5.0, 0, 10.5], [4.5, 0, 9.7], [1.5, 0, 12.0], [2.9, 0, 11.0], [2.1, 0, 7.6],
 ].map(([x, y, z]) => ({ x: f(x!), y: f(y!), z: f(z!) }));
 
-function parasite_get_proboscis_start(self: Entity): Vec3 {
+function parasite_get_proboscis_start(self: Entity, sys?: EntitySystem): Vec3 {
   const { forward, right } = fAngleVectors(self.angles);
   let offset: Vec3;
   if (self.frame >= FRAME.break01 && self.frame < FRAME.break01 + parasite_break_offsets.length) offset = parasite_break_offsets[self.frame - FRAME.break01]!;
   else if (self.frame >= FRAME.drain01 && self.frame < FRAME.drain01 + parasite_drain_offsets.length) offset = parasite_drain_offsets[self.frame - FRAME.drain01]!;
   else offset = { x: 8, y: 0, z: 6 };
-  return M_ProjectFlashSource(self, offset, forward, right);
+  return M_ProjectFlashSource(self, offset, forward, right, sys);
 }
 
 function proboscis_think(self: Entity, sys: EntitySystem): void {
@@ -321,7 +321,7 @@ function proboscis_think(self: Entity, sys: EntitySystem): void {
 
   if (self.style === 2) {
     // retracting; keep pulling until we hit the parasite
-    const start = parasite_get_proboscis_start(owner);
+    const start = parasite_get_proboscis_start(owner, sys);
     const delta = fsub(self.origin, start);
     const dist = flength(delta);
     const dir = dist ? fscale(delta, f(1 / dist)) : delta;
@@ -349,7 +349,7 @@ function proboscis_think(self: Entity, sys: EntitySystem): void {
     } else {
       // update our position
       self.origin = fadd(enemy.origin, self.move_origin);
-      const start = parasite_get_proboscis_start(owner);
+      const start = parasite_get_proboscis_start(owner, sys);
       self.angles = fvectoangles(fnormalized(fsub(self.origin, start)));
 
       // see if we got cut by the world
@@ -395,7 +395,7 @@ function proboscis_think(self: Entity, sys: EntitySystem): void {
 /** proboscis_segment_draw: the segment runs from the parasite's mouth to 8 units short of the tip. */
 function proboscis_segment_draw(self: Entity, sys: EntitySystem): void {
   const tip = self.owner!;
-  const start = parasite_get_proboscis_start(tip.owner!);
+  const start = parasite_get_proboscis_start(tip.owner!, sys);
   self.origin = start;
   self.old_origin = fsub(tip.origin, fscale(fnormalized(fsub(tip.origin, start)), 8));
   sys.linkentity(self);
@@ -450,7 +450,7 @@ function fire_proboscis(self: Entity, start: Vec3, dir: Vec3, speed: number, sys
 
 function parasite_fire_proboscis(self: Entity, sys: EntitySystem): void {
   if (self.proboscus && self.proboscus.style !== 2) proboscis_reset(self.proboscus, sys);
-  const start = parasite_get_proboscis_start(self);
+  const start = parasite_get_proboscis_start(self, sys);
   const { aimdir } = PredictAim(sys, self, self.enemy!, start, g_athena_parasite_proboscis_speed, false, f(sys.rng.crandomOpen() * g_athena_parasite_miss_chance));
   fire_proboscis(self, start, aimdir, g_athena_parasite_proboscis_speed, sys);
 }
@@ -503,7 +503,7 @@ function parasite_drain_attack321(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy) return;
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, { x: 24, y: 0, z: 6 }, forward, right);
+  const start = M_ProjectFlashSource(self, { x: 24, y: 0, z: 6 }, forward, right, sys);
   const end = { ...enemy.origin };
   if (!parasite_drain_attack_ok321(start, end)) {
     end.z = enemy.origin.z + enemy.maxs.z - 8;
