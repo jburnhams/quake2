@@ -147,6 +147,12 @@ function berserk_run(self: Entity, sys: EntitySystem): void {
 //
 
 function berserk_attack_spike(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_berserk.c:170-174 (g_local.h:80 MELEE_DISTANCE = 80).
+    const aim = { x: 80, y: 0, z: -24 };
+    fire_hit(self, aim, sys.rng.irandomRange(15, 21), 400, sys);
+    return;
+  }
   const aim = { x: MELEE_DISTANCE, y: 0, z: -24 };
   // Faster attack -- upwards and backwards
   if (!fire_hit(self, aim, sys.rng.irandomRange(5, 11), 80, sys)) self.monsterinfo.melee_debounce_time = sys.timeSeconds + 1.2;
@@ -159,6 +165,12 @@ function berserk_swing(self: Entity, sys: EntitySystem): void {
 const berserk_move_attack_spike = move(FRAME.att_c1, FRAME.att_c8, ofDists(ai_charge, zeros(8), { 2: berserk_swing, 3: berserk_attack_spike }), runEnd);
 
 function berserk_attack_club(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_berserk.c:196-202 (g_local.h:80 MELEE_DISTANCE = 80).
+    const aim = { x: 80, y: self.mins.x, z: -4 };
+    fire_hit(self, aim, sys.rng.irandomRange(5, 11), 400, sys);
+    return;
+  }
   const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: -4 };
   // Slower attack
   if (!fire_hit(self, aim, sys.rng.irandomRange(15, 21), 400, sys)) self.monsterinfo.melee_debounce_time = sys.timeSeconds + 2.5;
@@ -168,6 +180,14 @@ const berserk_move_attack_club = move(
   FRAME.att_c9,
   FRAME.att_c20,
   ofDists(ai_charge, zeros(12), { 2: monster_footstep, 4: berserk_swing, 6: berserk_attack_club }),
+  runEnd,
+);
+
+/** 3.21 m_berserk.c:204-218: club impact at frame index 8 and no footstep at index 2. */
+const berserk_move_attack_club_v321 = move(
+  FRAME.att_c9,
+  FRAME.att_c20,
+  ofDists(ai_charge, zeros(12), { 4: berserk_swing, 8: berserk_attack_club }),
   runEnd,
 );
 
@@ -305,7 +325,7 @@ function berserk_melee(self: Entity, sys: EntitySystem): void {
   monster_done_dodge(self);
 
   if (brandom(sys)) M_SetAnimation(self, berserk_move_attack_spike, sys);
-  else M_SetAnimation(self, berserk_move_attack_club, sys);
+  else M_SetAnimation(self, sys.ruleset === 'v321' ? berserk_move_attack_club_v321 : berserk_move_attack_club, sys);
 }
 
 function berserk_run_attack_speed(self: Entity): void {

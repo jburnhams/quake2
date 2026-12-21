@@ -90,7 +90,7 @@ function chick_run(self: Entity): void {
   // Clear blindfire flag
   monster_done_dodge(self);
 
-  if (self.monsterinfo.aiflags & 4) { // AI_STAND_GROUND
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) {
     self.monsterinfo.current_move = stand_move;
     return;
   }
@@ -108,8 +108,8 @@ function chick_sight(self: Entity, other: Entity): void {
 
 // Fidget
 function chick_fidget(self: Entity, context: EntitySystem): void {
-  if (self.monsterinfo.aiflags & 4) return; // AI_STAND_GROUND
-  if (self.enemy) return;
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) return;
+  if (context.ruleset !== 'v321' && self.enemy) return;
 
   if (context.rng.frandom() <= 0.3) {
     self.monsterinfo.current_move = fidget_move;

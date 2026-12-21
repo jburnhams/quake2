@@ -204,7 +204,7 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
 
     if (self.enemy && self.enemy.classname !== 'player_noise') {
       self.ideal_yaw = vectoyaw(sub(self.enemy.origin, self.origin), false);
-      if (!FacingIdeal(self) && mi.aiflags & AIFlags.TempStandGround) {
+      if (!FacingIdeal(self, sys) && mi.aiflags & AIFlags.TempStandGround) {
         mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
         mi.run?.(self, sys);
       }
@@ -611,7 +611,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     // can look like the "same" enemy.
     if (heardit && mi.aiflags & AIFlags.SoundTarget) {
       self.ideal_yaw = vectoyaw(sub(client.origin, self.origin));
-      if (!FacingIdeal(self)) skipFound = false;
+      if (!FacingIdeal(self, sys)) skipFound = false;
       else if (!SV_CloseEnough(self, client, 8)) skipFound = false;
       if (!skipFound && mi.aiflags & AIFlags.TempStandGround) {
         mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
@@ -859,7 +859,7 @@ export function M_CheckAttack(self: Entity, sys: EntitySystem): boolean {
 export function ai_run_melee(self: Entity, sys: EntitySystem): void {
   self.ideal_yaw = enemy_yaw;
   if (!(self.monsterinfo.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);
-  if (FacingIdeal(self)) {
+  if (FacingIdeal(self, sys)) {
     self.monsterinfo.melee?.(self, sys);
     self.monsterinfo.attack_state = AttackState.Straight;
   }
@@ -870,7 +870,7 @@ export function ai_run_missile(self: Entity, sys: EntitySystem): void {
   const mi = self.monsterinfo;
   self.ideal_yaw = enemy_yaw;
   if (!(mi.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);
-  if (FacingIdeal(self)) {
+  if (FacingIdeal(self, sys)) {
     if (mi.attack) {
       mi.attack(self, sys);
       if (sys.ruleset !== 'v321') {
@@ -1121,7 +1121,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
     } else {
       const touchingNoise = !!self.enemy && SV_CloseEnough(self, self.enemy, dist * (1 / ((sys.frameTimeSeconds || 0.025) * 10)));
 
-      if (!self.enemy || (touchingNoise && FacingIdeal(self))) {
+      if (!self.enemy || (touchingNoise && FacingIdeal(self, sys))) {
         mi.aiflags |= AIFlags.StandGround | AIFlags.TempStandGround;
         self.angles = { ...self.angles, y: self.ideal_yaw };
         mi.stand?.(self, sys);

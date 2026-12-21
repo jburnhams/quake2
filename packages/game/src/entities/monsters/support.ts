@@ -6,7 +6,7 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, closestPointToBox, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -17,7 +17,7 @@ import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
 import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
-import { distanceBetweenBoxes, fAngleVectors, fadd, fnormalized, fscale, fsub } from '../../fvec.js';
+import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
 import { monster_flash_offset } from './flash.js';
 import { monster_flash_offset as monster_flash_offset321 } from './flash321.js';
 
@@ -38,6 +38,7 @@ const EV_OTHER_TELEPORT = 7;
 const DUCK_INTERVAL = 5;
 
 export const MELEE_DISTANCE = 50;
+export const MELEE_DISTANCE_321 = 80;
 export const DEFAULT_BULLET_HSPREAD = 300;
 export const DEFAULT_BULLET_VSPREAD = 500;
 
@@ -299,6 +300,29 @@ export function M_MonsterDodge(
   }
 }
 
+/** M_FliesOff (3.21 g_monster.c:107-111). */
+function M_FliesOff(self: Entity): void {
+  self.effects &= ~EntityEffects.Flies;
+  self.sound = 0;
+}
+
+/** M_FliesOn (3.21 g_monster.c:113-121). */
+function M_FliesOn(self: Entity, sys: EntitySystem): void {
+  if (self.waterlevel) return;
+  self.effects |= EntityEffects.Flies;
+  self.sound = sys.soundIndex('infantry/inflies1.wav');
+  self.think = (e) => M_FliesOff(e);
+  self.nextthink = Math.round((sys.timeSeconds + 60) * 1000) / 1000;
+}
+
+/** M_FlyCheck (3.21 g_monster.c:123-133). */
+export function M_FlyCheck(self: Entity, sys: EntitySystem): void {
+  if (self.waterlevel) return;
+  if (sys.rng.frandom() > 0.5) return;
+  self.think = (e, s) => M_FliesOn(e, s ?? sys);
+  self.nextthink = Math.round((sys.timeSeconds + Math.fround(5 + Math.fround(10 * sys.rng.frandom()))) * 1000) / 1000;
+}
+
 /** monster_dead_think: flies on a stinky corpse, and the death move played out to its last frame. */
 export function monster_dead_think(self: Entity, sys: EntitySystem): void {
   const mi = self.monsterinfo;
@@ -493,8 +517,58 @@ export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: Ent
   }
 }
 
-/** fire_hit (g_weapon.cpp): a melee blow at the enemy, if it is in reach. */
+/** fire_hit (g_weapon.cpp / 3.21 g_weapon.c): a melee blow at the enemy, if it is in reach. */
 export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') {
+    if (!self.enemy) return false;
+    const f = Math.fround;
+    const dir = fsub(self.enemy.origin, self.origin);
+    let range = flength(dir);
+    if (range > aimIn.x) return false;
+
+    let aimY = aimIn.y;
+    if (aimY > self.mins.x && aimY < self.maxs.x) {
+      // the hit is straight on so back the range up to the edge of their bbox
+      range = f(range - self.enemy.maxs.x);
+    } else {
+      // this is a side hit so adjust the "right" value out to the edge of their bbox
+      aimY = aimY < 0 ? self.enemy.mins.x : self.enemy.maxs.x;
+    }
+
+    // 3.21 g_weapon.c:92 uses unnormalized `dir` in VectorMA(self->s.origin, range, dir, point)
+    let point = fma3(self.origin, dir, range);
+
+    const tr = sys.trace(self.origin, null, null, point, self, MASK_SHOT);
+    let target = tr.ent ?? sys.world;
+    if (tr.fraction < 1) {
+      if (!target || !target.takedamage) return false;
+      // if it will hit any client/monster then hit the one we wanted to hit
+      if ((target.svflags & ServerFlags.Monster) || target.client) target = self.enemy;
+    }
+
+    const { forward, right, up } = fAngleVectors(self.angles);
+    point = fma3(self.origin, forward, range);
+    point = fma3(point, right, aimY);
+    point = fma3(point, up, aimIn.z);
+    const hitDir = fsub(point, self.enemy.origin);
+
+    // do the damage
+    T_Damage(
+      target as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable,
+      hitDir, point, ZERO_VEC3, damage, Math.trunc(kick / 2), DamageFlags.NO_KNOCKBACK, DamageMod.HIT,
+      sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+    );
+
+    if (!(target.svflags & ServerFlags.Monster) && !target.client) return false;
+
+    // do our special form of knockback here
+    const center = fadd(self.enemy.absmin, fscale(self.enemy.size, 0.5));
+    const v = fnormalized(fsub(center, point));
+    self.enemy.velocity = fma3(self.enemy.velocity, v, kick);
+    if (self.enemy.velocity.z > 0) self.enemy.groundentity = null;
+    return true;
+  }
+
   const enemy = self.enemy!;
   const aim = { ...aimIn };
   // see if enemy is in range

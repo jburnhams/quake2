@@ -24,6 +24,7 @@ import {
   GIB_SKINNED,
   GIB_UPRIGHT,
   MELEE_DISTANCE,
+  MELEE_DISTANCE_321,
   M_AllowSpawn,
   M_CheckGib,
   M_MonsterDodge,
@@ -163,6 +164,7 @@ const brain_move_duck = move(
 );
 
 function brain_shrink(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: 0 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);
@@ -201,7 +203,7 @@ function brain_swing_right(self: Entity, sys: EntitySystem): void {
 }
 
 function brain_hit_right(self: Entity, sys: EntitySystem): void {
-  const aim = { x: MELEE_DISTANCE, y: self.maxs.x, z: 8 };
+  const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: self.maxs.x, z: 8 };
   if (fire_hit(self, aim, sys.rng.irandomRange(15, 20), 40, sys)) sys.sound(self, CHAN_WEAPON, sound.melee3, 1, ATTN_NORM, 0);
   else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
 }
@@ -211,7 +213,7 @@ function brain_swing_left(self: Entity, sys: EntitySystem): void {
 }
 
 function brain_hit_left(self: Entity, sys: EntitySystem): void {
-  const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: 8 };
+  const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: self.mins.x, z: 8 };
   if (fire_hit(self, aim, sys.rng.irandomRange(15, 20), 40, sys)) sys.sound(self, CHAN_WEAPON, sound.melee3, 1, ATTN_NORM, 0);
   else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
 }
@@ -237,7 +239,7 @@ function brain_chest_open(self: Entity, sys: EntitySystem): void {
 }
 
 function brain_tentacle_attack(self: Entity, sys: EntitySystem): void {
-  const aim = { x: MELEE_DISTANCE, y: 0, z: 8 };
+  const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: 0, z: 8 };
   if (fire_hit(self, aim, sys.rng.irandomRange(10, 15), -600, sys)) self.count = 1;
   else self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
   sys.sound(self, CHAN_WEAPON, sound.tentacles_retract, 1, ATTN_NORM, 0);
@@ -568,7 +570,9 @@ export function SP_monster_brain(self: Entity, context: SpawnContext): void {
   mi.unduck = (s) => monster_duck_up(s, sys);
   // pmm
   // RAFAEL
-  mi.attack = (s) => brain_attack(s, sys);
+  if (sys.ruleset !== 'v321') {
+    mi.attack = (s) => brain_attack(s, sys);
+  }
   // RAFAEL
   mi.melee = (s) => brain_melee(s, sys);
   mi.sight = (s, other) => brain_sight(s, other, sys);
