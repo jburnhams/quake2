@@ -155,8 +155,13 @@ export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys
   }
 
   // play an appropriate pain sound
-  if (nowMs > toMs(player.pain_debounce_time) && !godmode && !invincible) {
-    player.pain_debounce_time = fromMs(nowMs + 700);
+  const canPlayPain = sys.ruleset === 'v321'
+    ? f(sys.timeSeconds) > f(player.pain_debounce_time)
+    : nowMs > toMs(player.pain_debounce_time);
+  if (canPlayPain && !godmode && !invincible) {
+    player.pain_debounce_time = sys.ruleset === 'v321'
+      ? f(f(sys.timeSeconds) + f(0.7))
+      : fromMs(nowMs + 700);
     let l = player.health < 25 ? 0 : player.health < 50 ? 2 : player.health < 75 ? 4 : 6;
     if (sys.rng.irandom(2) === 0) l |= 1;
     sys.sound(player, SoundChannel.Voice, PAIN_SOUNDS[l]!, 1, ATTN_NORM, 0);

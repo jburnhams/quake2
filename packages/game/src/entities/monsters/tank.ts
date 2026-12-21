@@ -658,8 +658,10 @@ export function SP_monster_tank(self: Entity, context: SpawnContext): void {
   walkmonster_start(self, sys);
 
   // PMM
-  mi.aiflags |= AIFlags.IgnoreShots;
-  mi.blindfire = true;
+  if (sys.ruleset !== 'v321') {
+    mi.aiflags |= AIFlags.IgnoreShots;
+    mi.blindfire = true;
+  }
   // pmm
   if (self.classname === 'monster_tank_commander') self.skin = 2;
 }

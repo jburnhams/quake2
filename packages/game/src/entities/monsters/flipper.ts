@@ -19,7 +19,8 @@ import {
   EntityFlags,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
+import { GIB_ORGANIC, throwGibs } from '../gibs.js';
+import { ThrowGib321, ThrowHead321 } from './support.js';
 import { Vec3, normalizeVec3, subtractVec3, addVec3, scaleVec3, ZERO_VEC3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { EntitySystem } from '../system.js';
@@ -196,7 +197,7 @@ function flipper_pain(self: Entity, other: Entity | null, kick: number, damage: 
     context.engine.sound?.(self, 0, 'flipper/flppain2.wav', 1, 1, 0);
   }
 
-  if (!M_ShouldReactToPain(self, context.entities)) {
+  if (!M_ShouldReactToPain(self, context)) {
     return;
   }
 
@@ -256,11 +257,24 @@ death_move = {
   endfunc: flipper_dead
 };
 
-function flipper_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: any): void {
+function flipper_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: EntitySystem): void {
   if (self.health <= -30) { // gib_health
+    if (context.ruleset === 'v321') {
+      // m_flipper.c:337-347
+      context.sound(self, 2, 'misc/udeath.wav', 1, 1, 0);
+      for (let n = 0; n < 2; n++) {
+        ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_ORGANIC, context);
+      }
+      for (let n = 0; n < 2; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_ORGANIC, context);
+      }
+      ThrowHead321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_ORGANIC, context);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     context.engine.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-    throwGibs(context.entities, self.origin, damage);
-    context.entities.free(self);
+    throwGibs(context, self.origin, damage);
+    context.free(self);
     return;
   }
 

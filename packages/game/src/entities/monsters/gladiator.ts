@@ -11,7 +11,7 @@ import {
   RANGE_MELEE,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, timeAfter } from './support.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { fAngleVectors } from '../../fvec.js';
 import { EntitySystem } from '../system.js';
@@ -60,6 +60,8 @@ let attack_melee_move: MonsterMove;
 let attack_gun_move: MonsterMove;
 let attack_gun_b_move: MonsterMove;
 let pain_move: MonsterMove;
+let pain_move_v321: MonsterMove;
+let pain_air_move_v321: MonsterMove;
 let death_move: MonsterMove;
 
 function gladiator_stand(self: Entity): void {
@@ -316,6 +318,31 @@ pain_move = {
   endfunc: gladiator_run,
 };
 
+// 3.21 m_gladiator.c:218-239, m_gladiator.h: FRAME_pain1..6 = 55..60, FRAME_painup1..7 = 83..89
+const pain_frames_v321: MonsterFrame[] = Array.from({ length: 6 }, () => ({
+  ai: monster_ai_move,
+  dist: 0,
+}));
+
+pain_move_v321 = {
+  firstframe: 55,
+  lastframe: 60,
+  frames: pain_frames_v321,
+  endfunc: gladiator_run,
+};
+
+const pain_air_frames_v321: MonsterFrame[] = Array.from({ length: 7 }, () => ({
+  ai: monster_ai_move,
+  dist: 0,
+}));
+
+pain_air_move_v321 = {
+  firstframe: 83,
+  lastframe: 89,
+  frames: pain_air_frames_v321,
+  endfunc: gladiator_run,
+};
+
 const death_frames: MonsterFrame[] = Array.from({ length: 12 }, () => ({
   ai: monster_ai_move,
   dist: 0,
@@ -354,7 +381,7 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   sys.modelIndex('models/monsters/gladiatr/gibs/thigh.md2');
 
   self.mins = { x: -32, y: -32, z: -24 };
-  self.maxs = { x: 32, y: 32, z: 42 };
+  self.maxs = { x: 32, y: 32, z: sys.ruleset === 'v321' ? 64 : 42 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
 
@@ -382,6 +409,35 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.takedamage = true;
 
   self.pain = (self, other, kick, damage) => {
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_gladiator.c:241-269
+      if (self.health < Math.trunc(self.max_health / 2)) {
+        self.skin = 1;
+      }
+
+      if (sys.timeSeconds < self.pain_debounce_time) {
+        if (self.velocity.z > 100 && self.monsterinfo.current_move === pain_move_v321) {
+          self.monsterinfo.current_move = pain_air_move_v321;
+        }
+        return;
+      }
+
+      self.pain_debounce_time = timeAfter(sys, 3000);
+
+      if (sys.rng.frandom() < 0.5) {
+        sys.sound?.(self, 2, 'gladiator/pain.wav', 1, 1, 0);
+      } else {
+        sys.sound?.(self, 2, 'gladiator/gldpain2.wav', 1, 1, 0);
+      }
+
+      if (sys.skill === 3) {
+        return;
+      }
+
+      self.monsterinfo.current_move = self.velocity.z > 100 ? pain_air_move_v321 : pain_move_v321;
+      return;
+    }
+
     if (context.entities.rng.frandom() < 0.5) {
         context.entities.sound?.(self, 0, 'gladiator/pain.wav', 1, 1, 0);
     } else {

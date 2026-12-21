@@ -57,6 +57,7 @@ function monster_ai_face(self: Entity, dist: number, context: any): void {
 
 // Forward declarations
 let stand_move: MonsterMove;
+let idle_move_v321: MonsterMove;
 let start_walk_move: MonsterMove;
 let walk_move: MonsterMove;
 let walk_move_v321: MonsterMove;
@@ -68,6 +69,17 @@ let pain3_move: MonsterMove;
 let death_move: MonsterMove;
 let jump_move: MonsterMove;
 
+
+function mutant_idle_loop(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.75) {
+    self.monsterinfo.nextframe = 116;
+  }
+}
+
+function mutant_idle_v321(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.current_move = idle_move_v321;
+  sys.sound(self, 2, 'mutant/mutidle1.wav', 1, 2, 0);
+}
 
 function mutant_search(self: Entity, context: EntitySystem): void {
   context.engine.sound?.(self, 2, 'mutant/mutsrch1.wav', 1, 1, 0);
@@ -307,6 +319,19 @@ stand_move = {
     endfunc: mutant_stand
 };
 
+const idle_frames_v321: MonsterFrame[] = Array.from({ length: 13 }, (_, i) => ({
+    ai: monster_ai_stand,
+    dist: 0,
+    think: i === 6 ? mutant_idle_loop : undefined,
+}));
+
+idle_move_v321 = {
+    firstframe: 113,
+    lastframe: 125,
+    frames: idle_frames_v321,
+    endfunc: mutant_stand,
+};
+
 const walk_frames: MonsterFrame[] = [
     { ai: monster_ai_walk, dist: 3 },
     { ai: monster_ai_walk, dist: 1 },
@@ -528,6 +553,8 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   self.monsterinfo.idle = mutant_stand;
 
   if (context.entities.ruleset === 'v321') {
+    context.entities.soundIndex('mutant/mutidle1.wav');
+    self.monsterinfo.idle = (ent) => mutant_idle_v321(ent, context.entities);
     self.monsterinfo.walk = mutant_walk;
     self.monsterinfo.search = (ent) => mutant_search(ent, context.entities);
     mutant_stand(self);

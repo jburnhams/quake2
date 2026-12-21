@@ -82,7 +82,9 @@ function target_laser_think(self: Entity, sys: EntitySystem): void {
 
   if (self.enemy) {
     const last = self.movedir;
-    const point = fscale(fadd(self.enemy.absmin, self.enemy.absmax), 0.5);
+    const point = sys.ruleset === 'v321'
+      ? fadd(self.enemy.absmin, fscale(self.enemy.size, 0.5))
+      : fscale(fadd(self.enemy.absmin, self.enemy.absmax), 0.5);
     self.movedir = fnormalized(fsub(point, self.origin));
     if (self.movedir.x !== last.x || self.movedir.y !== last.y || self.movedir.z !== last.z) self.spawnflags |= SPAWNFLAG_LASER_ZAP;
   }

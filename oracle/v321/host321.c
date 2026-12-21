@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <ctype.h>
+#include <stddef.h>
 
 #include "g_local.h"
 #include "cm_shim.h"
@@ -139,8 +140,87 @@ typedef struct {
 static inline_model_t inline_models[MAX_INLINE_MODELS];
 static int num_inline_models = 0;
 
-static qboolean linked_flag[MAX_EDICTS];
-static int linked_areatype[MAX_EDICTS];
+/* Exact 3.21 sv_world.c depth-4 areanode FIFO link tree. */
+#define EDICT_FROM_AREA(l) ((edict_t *)((byte *)(l) - offsetof(edict_t, area)))
+
+typedef struct areanode_s {
+	int axis; /* -1 = leaf node */
+	float dist;
+	struct areanode_s *children[2];
+	link_t trigger_edicts;
+	link_t solid_edicts;
+} areanode_t;
+
+#define AREA_DEPTH 4
+#define AREA_NODES 32
+
+static areanode_t sv_areanodes[AREA_NODES];
+static int sv_numareanodes;
+
+static float *area_mins, *area_maxs;
+static edict_t **area_list;
+static int area_count, area_maxcount;
+static int area_type;
+
+static void ClearLink(link_t *l) {
+	l->prev = l->next = l;
+}
+
+static void RemoveLink(link_t *l) {
+	l->next->prev = l->prev;
+	l->prev->next = l->next;
+}
+
+static void InsertLinkBefore(link_t *l, link_t *before) {
+	l->next = before;
+	l->prev = before->prev;
+	l->prev->next = l;
+	l->next->prev = l;
+}
+
+static areanode_t *sv_create_areanode(int depth, vec3_t mins, vec3_t maxs) {
+	areanode_t *anode = &sv_areanodes[sv_numareanodes];
+	sv_numareanodes++;
+
+	ClearLink(&anode->trigger_edicts);
+	ClearLink(&anode->solid_edicts);
+
+	if (depth == AREA_DEPTH) {
+		anode->axis = -1;
+		anode->children[0] = anode->children[1] = NULL;
+		return anode;
+	}
+
+	vec3_t size;
+	VectorSubtract(maxs, mins, size);
+	if (size[0] > size[1])
+		anode->axis = 0;
+	else
+		anode->axis = 1;
+
+	anode->dist = 0.5 * (maxs[anode->axis] + mins[anode->axis]);
+	vec3_t mins1, maxs1, mins2, maxs2;
+	VectorCopy(mins, mins1);
+	VectorCopy(mins, mins2);
+	VectorCopy(maxs, maxs1);
+	VectorCopy(maxs, maxs2);
+
+	maxs1[anode->axis] = mins2[anode->axis] = anode->dist;
+
+	anode->children[0] = sv_create_areanode(depth + 1, mins2, maxs2);
+	anode->children[1] = sv_create_areanode(depth + 1, mins1, maxs1);
+
+	return anode;
+}
+
+static void sv_clear_world(void) {
+	vec3_t wmins, wmaxs;
+	int whn;
+	memset(sv_areanodes, 0, sizeof(sv_areanodes));
+	sv_numareanodes = 0;
+	ws_inline_model(0, wmins, wmaxs, &whn);
+	sv_create_areanode(0, wmins, wmaxs);
+}
 
 static void PF_linkentity(edict_t *ent);
 
@@ -158,18 +238,21 @@ static void PF_setmodel(edict_t *ent, char *name) {
 }
 
 static void PF_unlinkentity(edict_t *ent) {
-	int n = EDICT_NUM(ent);
-	if (n >= 0 && n < MAX_EDICTS) {
-		linked_flag[n] = false;
-		linked_areatype[n] = 0;
-	}
+	if (!ent->area.prev)
+		return; /* not linked in anywhere */
+	RemoveLink(&ent->area);
 	ent->area.prev = ent->area.next = NULL;
 }
 
 static void PF_linkentity(edict_t *ent) {
-	int n = EDICT_NUM(ent);
-	if (n < 0 || n >= MAX_EDICTS) return;
-	if (ent == EDICT(0)) return;
+	if (ent->area.prev)
+		PF_unlinkentity(ent); /* unlink from old position */
+
+	if (ent == EDICT(0))
+		return; /* don't add the world */
+
+	if (!ent->inuse)
+		return;
 
 	VectorSubtract(ent->maxs, ent->mins, ent->size);
 
@@ -234,28 +317,75 @@ static void PF_linkentity(edict_t *ent) {
 	}
 	ent->linkcount++;
 
-	if (ent->solid == SOLID_NOT) {
-		linked_flag[n] = false;
-		linked_areatype[n] = 0;
+	if (ent->solid == SOLID_NOT)
 		return;
+
+	/* find the first node that the ent's box crosses */
+	areanode_t *node = sv_areanodes;
+	while (1) {
+		if (node->axis == -1)
+			break;
+		if (ent->absmin[node->axis] > node->dist)
+			node = node->children[0];
+		else if (ent->absmax[node->axis] < node->dist)
+			node = node->children[1];
+		else
+			break; /* crosses the node */
 	}
-	linked_flag[n] = true;
-	linked_areatype[n] = (ent->solid == SOLID_TRIGGER) ? AREA_TRIGGERS : AREA_SOLID;
-	ent->area.prev = (link_t *)1; /* non-NULL sentinel for linked check */
+
+	/* link it in */
+	if (ent->solid == SOLID_TRIGGER)
+		InsertLinkBefore(&ent->area, &node->trigger_edicts);
+	else
+		InsertLinkBefore(&ent->area, &node->solid_edicts);
+}
+
+static void sv_area_edicts_r(areanode_t *node) {
+	link_t *start = (area_type == AREA_SOLID) ? &node->solid_edicts : &node->trigger_edicts;
+	link_t *next;
+
+	for (link_t *l = start->next; l != start; l = next) {
+		next = l->next;
+		edict_t *check = EDICT_FROM_AREA(l);
+
+		if (check->solid == SOLID_NOT)
+			continue; /* deactivated */
+		if (check->absmin[0] > area_maxs[0] ||
+		    check->absmin[1] > area_maxs[1] ||
+		    check->absmin[2] > area_maxs[2] ||
+		    check->absmax[0] < area_mins[0] ||
+		    check->absmax[1] < area_mins[1] ||
+		    check->absmax[2] < area_mins[2])
+			continue; /* not touching */
+
+		if (area_count == area_maxcount)
+			return;
+
+		area_list[area_count] = check;
+		area_count++;
+	}
+
+	if (node->axis == -1)
+		return; /* terminal node */
+
+	/* recurse down both sides */
+	if (area_maxs[node->axis] > node->dist)
+		sv_area_edicts_r(node->children[0]);
+	if (area_mins[node->axis] < node->dist)
+		sv_area_edicts_r(node->children[1]);
 }
 
 static int PF_BoxEdicts(vec3_t mins, vec3_t maxs, edict_t **list, int maxcount, int areatype) {
-	int count = 0;
-	for (int i = 1; i < ge->num_edicts && count < maxcount; i++) {
-		if (!linked_flag[i] || linked_areatype[i] != areatype) continue;
-		edict_t *e = EDICT(i);
-		if (!e->inuse || e->solid == SOLID_NOT) continue; /* SV_AreaEdicts_r: deactivated */
-		if (e->absmin[0] > maxs[0] || e->absmin[1] > maxs[1] || e->absmin[2] > maxs[2] ||
-		    e->absmax[0] < mins[0] || e->absmax[1] < mins[1] || e->absmax[2] < mins[2])
-			continue;
-		list[count++] = e;
-	}
-	return count;
+	area_mins = mins;
+	area_maxs = maxs;
+	area_list = list;
+	area_count = 0;
+	area_maxcount = maxcount;
+	area_type = areatype;
+
+	sv_area_edicts_r(sv_areanodes);
+
+	return area_count;
 }
 
 static int headnode_for_entity(edict_t *ent) {
@@ -623,8 +753,9 @@ static int exec_replay_state_cmd(edict_t *player, const char *cmd) {
 			if (!e->moveinfo.state || e->moveinfo.state == 1) {
 				qboolean rotating = e->classname && !strcmp(e->classname, "func_door_rotating");
 				if (!rotating) {
-					if (!memcmp(e->s.origin, e->moveinfo.end_origin, sizeof(vec3_t))) e->moveinfo.state = 0;
-					else if (!memcmp(e->s.origin, e->moveinfo.start_origin, sizeof(vec3_t))) e->moveinfo.state = 1;
+					qboolean is_plat = e->classname && !strcmp(e->classname, "func_plat");
+					if (!memcmp(e->s.origin, e->moveinfo.end_origin, sizeof(vec3_t))) e->moveinfo.state = is_plat ? 1 : 0;
+					else if (!memcmp(e->s.origin, e->moveinfo.start_origin, sizeof(vec3_t))) e->moveinfo.state = is_plat ? 0 : 1;
 				}
 			}
 			PF_linkentity(e);
@@ -1057,6 +1188,7 @@ int main(int argc, char **argv) {
 		*dst = '\0';
 		entstr = filtered_ents;
 	}
+	sv_clear_world();
 	ge->SpawnEntities((char *)mapname, (char *)entstr, "");
 	free(filtered_ents);
 	ge->RunFrame();

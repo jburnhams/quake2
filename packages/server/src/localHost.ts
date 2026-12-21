@@ -281,6 +281,7 @@ export class LocalHost {
     if (this.options.seed !== undefined) {
       game.random.seed(this.options.seed);
     }
+    game.entities.level.mapname = name;
     this.options.beforeSpawn?.(game);
 
     const raw = this.options.entityString ? this.options.entityString(bsp.entities.raw) : bsp.entities.raw;

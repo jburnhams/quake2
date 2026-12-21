@@ -185,8 +185,9 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
           const atEnd = at(ent.moveinfo.end_origin, ent.origin);
           const atStart = at(ent.moveinfo.start_origin, ent.origin);
           const canInfer = ent.moveinfo.state === undefined || ent.moveinfo.state === 0 || ent.moveinfo.state === 1;
-          if (canInfer && atEnd && !atStart) ent.moveinfo.state = 0;
-          else if (canInfer && atStart && !atEnd) ent.moveinfo.state = 1;
+          const isPlat = ent.classname === 'func_plat';
+          if (canInfer && atEnd && !atStart) ent.moveinfo.state = isPlat ? 1 : 0;
+          else if (canInfer && atStart && !atEnd) ent.moveinfo.state = isPlat ? 0 : 1;
         }
       }
       if (ent.target) {

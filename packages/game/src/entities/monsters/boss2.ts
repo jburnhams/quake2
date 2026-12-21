@@ -1,5 +1,7 @@
 import { flymonster_start } from '../../ai/monsterStart.js';
 import {
+  AIFlags,
+  AttackState,
   ai_charge,
   ai_move,
   ai_run,
@@ -7,6 +9,7 @@ import {
   ai_walk,
   monster_think,
 } from '../../ai/index.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import {
   DeadFlag,
   Entity,
@@ -22,7 +25,20 @@ import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_fire_rocket, monster_fire_bullet, monster_fire_blaster } from './attack.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support } from './support.js';
-import { normalizeVec3, subtractVec3, Vec3, scaleVec3, addVec3, ZERO_VEC3, lengthVec3 } from '@quake2ts/shared';
+import {
+  CONTENTS_LAVA,
+  CONTENTS_MONSTER,
+  CONTENTS_PLAYER,
+  CONTENTS_SLIME,
+  CONTENTS_SOLID,
+  normalizeVec3,
+  subtractVec3,
+  Vec3,
+  scaleVec3,
+  addVec3,
+  ZERO_VEC3,
+  lengthVec3,
+} from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { rangeTo, infront, visible } from '../../ai/perception.js';
 import { EntitySystem } from '../system.js';
@@ -44,6 +60,9 @@ const BOSS2_MACHINEGUN_DAMAGE = 6;
 const BOSS2_MACHINEGUN_KICK = 4;
 const BOSS2_MACHINEGUN_HSPREAD = 0.1;
 const BOSS2_MACHINEGUN_VSPREAD = 0.05;
+const V321_RANGE_MELEE = 80;
+const V321_RANGE_NEAR = 500;
+const V321_RANGE_MID = 1000;
 
 // Offsets
 const BOSS2_ROCKET_OFFSET_1: Vec3 = { x: 0, y: 30, z: -15 };
@@ -93,6 +112,12 @@ let pain_heavy_move: MonsterMove;
 let pain_light_move: MonsterMove;
 let death_move: MonsterMove;
 
+function boss2_search_v321(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) {
+    sys.sound(self, 2, 'bosshovr/bhvunqv1.wav', 1, 0, 0);
+  }
+}
+
 function boss2_stand(self: Entity): void {
   self.monsterinfo.current_move = stand_move;
 }
@@ -102,11 +127,71 @@ function boss2_walk(self: Entity, sys?: EntitySystem): void {
 }
 
 function boss2_run(self: Entity, sys?: EntitySystem): void {
+  if (sys?.ruleset === 'v321') {
+    self.monsterinfo.current_move = (self.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move : run_move_v321;
+    return;
+  }
   if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = sys?.ruleset === 'v321' ? run_move_v321 : run_move;
+    self.monsterinfo.current_move = run_move;
   } else {
     self.monsterinfo.current_move = stand_move;
   }
+}
+
+function Boss2_CheckAttack(self: Entity, sys: EntitySystem): boolean {
+  const enemy = self.enemy;
+  if (!enemy) return false;
+  const mi = self.monsterinfo;
+
+  if (enemy.health > 0) {
+    const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
+    const spot2: Vec3 = { x: enemy.origin.x, y: enemy.origin.y, z: enemy.origin.z + enemy.viewheight };
+    const tr = sys.trace(
+      spot1,
+      null,
+      null,
+      spot2,
+      self,
+      CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA,
+    );
+    if (tr.ent !== enemy) return false;
+  }
+
+  const diff = fsub(enemy.origin, self.origin);
+  const dist = lengthVec3(diff);
+  const isMelee = dist < V321_RANGE_MELEE;
+  const isNear = !isMelee && dist < V321_RANGE_NEAR;
+  const isMid = !isMelee && !isNear && dist < V321_RANGE_MID;
+
+  self.ideal_yaw = vectoyaw(diff, true);
+
+  if (isMelee) {
+    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
+    return true;
+  }
+
+  if (!mi.attack) return false;
+  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
+  if (!isNear && !isMid) return false;
+
+  let chance: number;
+  if (mi.aiflags & AIFlags.StandGround) {
+    chance = 0.4;
+  } else {
+    chance = 0.8;
+  }
+
+  if (sys.rng.frandom() < chance) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = sys.timeSeconds + 2 * sys.rng.frandom();
+    return true;
+  }
+
+  if (self.flags & EntityFlags.Fly) {
+    mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
+  }
+
+  return false;
 }
 
 function boss2_attack(self: Entity, context: EntitySystem): void {
@@ -363,6 +448,9 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   };
 
   if (context.entities.ruleset === 'v321') {
+    context.entities.soundIndex('bosshovr/bhvunqv1.wav');
+    self.monsterinfo.search = (ent) => boss2_search_v321(ent, context.entities);
+    self.monsterinfo.checkattack = Boss2_CheckAttack;
     boss2_stand(self);
     flymonster_start(self, context.entities);
   } else {
