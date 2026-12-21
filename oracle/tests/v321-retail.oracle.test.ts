@@ -93,7 +93,7 @@ function diff(a: readonly number[], b: { x: number; y: number; z: number }): num
   return Math.hypot(a[0]! - b.x, a[1]! - b.y, a[2]! - b.z);
 }
 
-describe.skipIf(!existsSync(Q2GAME321_BIN))('q2dq2 full retail campaign v3.21 replay parity', () => {
+describe.skipIf(!existsSync(Q2GAME321_BIN))('q2dq2 retail fixture replay parity (v3.21)', () => {
   const q2dqPak = retailPakPath('q2dq2', 'pak0.pak');
   let workDir: string;
   beforeAll(() => { workDir = mkdtempSync(join(tmpdir(), 'q2dq2-retail-')); });

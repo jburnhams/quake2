@@ -16,7 +16,12 @@ function command(msec: number, commands?: string[]) {
 }
 
 describe('original C reconstruction resume', () => {
-  it('preserves lightlevel and observed actor metadata in the actual CLI replay writer', () => {
+  // These cases use the author's optional retail installation. A downloaded shareware PAK
+  // does not provide the byte-for-byte retail base2/bunk1 map data these tests require.
+  const retailBasePak = retailPakPath('baseq2', 'pak0.pak');
+  const itWithRetailMaps = it.skipIf(!existsSync(retailBasePak));
+
+  it('serializes lightlevel and observed actor metadata through the actual replay writer', async () => {
     const initialState = {
       hand: 2,
       machinegun_shots: 0,
@@ -38,16 +43,8 @@ describe('original C reconstruction resume', () => {
         '8 0 1 2 0 235 9 0', // Legacy eight-field command format remains valid.
       ],
     };
-    const program = `
-      const { formatQ2RepFile } = await import(${JSON.stringify(pathToFileURL(resolve('scripts/demo-to-route.ts')).href)});
-      const { deserializeReplay } = await import('@quake2ts/shared');
-      const output = formatQ2RepFile(${JSON.stringify(route)}, 'cli-serialization', false, new Uint8Array([1, 2, 3]));
-      console.log(JSON.stringify(deserializeReplay(output)));
-    `;
-    const actual = JSON.parse(execFileSync('bash',
-      [resolve('node_modules/.bin/tsx'), '--input-type=module', '--eval', program],
-      { encoding: 'utf8', timeout: 60_000 },
-    ));
+    const { formatQ2RepFile } = await import(pathToFileURL(resolve('scripts/demo-to-route.ts')).href);
+    const actual = deserializeReplay(formatQ2RepFile(route, 'cli-serialization', false, new Uint8Array([1, 2, 3])));
     expect(actual.frames.map((frame: { cmd: { lightlevel?: number } }) => frame.cmd.lightlevel)).toEqual([6, 0]);
     expect(actual.metadata.tickMs).toBe(8);
     expect(actual.metadata.ruleset).toBe('v321');
@@ -140,7 +137,15 @@ describe('original C reconstruction resume', () => {
     expect(replayResumeFromText(JSON.stringify(mixed), 'base2', 2).lines).toEqual(replayResumeFrames(mixed.frames));
   });
 
-  it('drains every requested trial and carries partial usercmd time across commits', { timeout: 30_000 }, async () => {
+  it('requires the committed optimizer-window replay fixture independently of retail maps', () => {
+    const path = new URL('./demo-routes/bunk1-resume-8s.q2rep.json', import.meta.url);
+    expect(existsSync(path), 'Required optimizer-window replay fixture is missing').toBe(true);
+    const fixture = deserializeReplay(readFileSync(path, 'utf8'));
+    expect(fixture.metadata.map).toBe('bunk1');
+    expect(fixture.dm2?.data).toBeTruthy();
+  });
+
+  itWithRetailMaps('drains every requested trial and carries partial usercmd time across commits', { timeout: 30_000 }, async () => {
     const rep = deserializeReplay(readFileSync(new URL('./demo-routes/trial-q2dq2-base2ii.q2rep.json', import.meta.url), 'utf8'));
     const session = new COracleSession({
       bspPath: extractMap('maps/base2.bsp', retailPakPath('baseq2', 'pak0.pak')).file,
@@ -201,7 +206,7 @@ describe('original C reconstruction resume', () => {
     }
   });
 
-  it('retains a real prefix through optimization and final original-C verification', async () => {
+  itWithRetailMaps('retains a real prefix through optimization and final original-C verification', async () => {
     const rep = deserializeReplay(readFileSync(new URL('./demo-routes/trial-q2dq2-base2ii.q2rep.json', import.meta.url), 'utf8'));
     const resumeLines = replayResumeFrames(rep.frames.slice(0, 25));
     let points: ReturnType<typeof demoPointsFromBuffer>['points'] | undefined;
@@ -222,7 +227,7 @@ describe('original C reconstruction resume', () => {
     expect(result.route.tickMs).toBe(8);
   });
 
-  it('resumes the checkpointed optimizer through the same C session without altering its prefix', async () => {
+  itWithRetailMaps('resumes the checkpointed optimizer through the same C session without altering its prefix', async () => {
     const rep = deserializeReplay(readFileSync(new URL('./demo-routes/trial-q2dq2-base2ii.q2rep.json', import.meta.url), 'utf8'));
     const resumeLines = replayResumeFrames(rep.frames.slice(0, 25));
     if (!rep.dm2?.data) throw new Error('base2ii fixture is missing its embedded demo');
@@ -245,7 +250,7 @@ describe('original C reconstruction resume', () => {
     })).rejects.toThrow(/Resume prefix/);
   });
 
-  it('does not repeat an optimized window after accepting it', { timeout: 30_000 }, async () => {
+  itWithRetailMaps('does not repeat an optimized window after accepting it', { timeout: 30_000 }, async () => {
     const path = new URL('./demo-routes/bunk1-resume-8s.q2rep.json', import.meta.url);
     if (!existsSync(path)) throw new Error('Required optimizer-window replay fixture is missing');
     const rep = deserializeReplay(readFileSync(path, 'utf8'));
