@@ -155,23 +155,30 @@ async function runOneDemo(
       initialState: init,
     });
     const lines: string[] = [];
+    let rolloutExited = false;
     try {
       let st = await session.ready();
-      let lastWpnIdx = -1;
+      let nextWpnPt = 0;
       for (let t = 0; t < maxTicks; t++) {
         const time = t * stepSec;
         const jumpHeld = (st.pmFlags & 2) !== 0;
         const c = followDemo(points, time, st.origin, st.onGround, st.velocity, jumpHeld, cmdMsec, st.waterlevel);
         const lookPitch = Math.fround(c.pitch - st.deltaPitch);
         const lookYaw = Math.fround(c.yaw - st.deltaYaw);
-        const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
-        const wpnCmd = frameIdx !== lastWpnIdx ? points[frameIdx]?.weaponCmd : undefined;
-        lastWpnIdx = frameIdx;
+        let wpnCmd: string | undefined;
+        while (nextWpnPt < points.length && points[nextWpnPt]!.time <= time + 1e-9) {
+          wpnCmd = points[nextWpnPt]!.weaponCmd ?? wpnCmd;
+          nextWpnPt++;
+        }
         const base = `${cmdMsec} ${c.buttons} ${lookPitch} ${lookYaw} 0 ${c.forward} ${c.side} ${c.up}`;
         const line = wpnCmd ? `${base} | ${wpnCmd}` : base;
         lines.push(line);
         st = await session.step(line);
-        if (st.health <= 0 || st.exited) break;
+        if (st.exited) {
+          rolloutExited = true;
+          break;
+        }
+        if (st.health <= 0) break;
       }
     } finally {
       session.close();
@@ -203,6 +210,12 @@ async function runOneDemo(
     await execFileAsync(Q2GAME321_BIN, cArgs, { maxBuffer: 64 * 1024 * 1024 });
     const rawJsonl = readFileSync(outPath, 'utf8').trim();
     const cFrames: CFrameDump[] = rawJsonl ? rawJsonl.split('\n').map((l) => JSON.parse(l) as CFrameDump) : [];
+    const expectedFrames = Math.floor((lines.length * cmdMsec) / 100);
+    if (cFrames.length === 0 || (!rolloutExited && cFrames.length < expectedFrames)) {
+      throw new Error(
+        `Incomplete C dump for ${name}: got ${cFrames.length} server frame(s) for ${lines.length} cmd(s) (expected ${expectedFrames})`,
+      );
+    }
 
     // 3. Run LocalHost({ ruleset: 'v321', skill: 2 }) lockstep comparison
     const host = new LocalHost({
@@ -273,7 +286,9 @@ async function runOneDemo(
             host.map.game.entities.forEachEntity((e) => {
               if (e.inUse && e.model?.startsWith('*')) tsMovers.set(e.model, e.origin);
             });
+            const cMoverModels = new Set<string>();
             for (const cm of cf.movers ?? []) {
+              cMoverModels.add(cm.model);
               const tm = tsMovers.get(cm.model);
               const md = tm
                 ? Math.hypot(tm.x - cm.origin[0], tm.y - cm.origin[1], tm.z - cm.origin[2])
@@ -282,6 +297,17 @@ async function runOneDemo(
                 firstMoverDiff = fi + 1;
                 firstMoverMsg = `${cm.model} d=${md.toFixed(2)}`;
                 break;
+              }
+            }
+            if (firstMoverDiff < 0) {
+              // Match host321.c's near-zero origin filter so TS-only displaced movers are flagged.
+              for (const [model, tm] of tsMovers) {
+                if (cMoverModels.has(model)) continue;
+                if (Math.abs(tm.x) >= 0.01 || Math.abs(tm.y) >= 0.01 || Math.abs(tm.z) >= 0.01) {
+                  firstMoverDiff = fi + 1;
+                  firstMoverMsg = `${model} ts-only d=${Math.hypot(tm.x, tm.y, tm.z).toFixed(2)}`;
+                  break;
+                }
               }
             }
           }

@@ -1445,14 +1445,23 @@ int main(int argc, char **argv) {
 							}
 						}
 						for (int s = 0; s < workers; s++) {
-							if (slots[s].fd >= 0) {
-								close(slots[s].fd);
-								slots[s].fd = -1;
-							}
-							if (slots[s].pid > 0) {
-								int tstatus = 0;
-								while (waitpid(slots[s].pid, &tstatus, 0) < 0 && errno == EINTR) {}
-								slots[s].pid = -1;
+							if (slots[s].fd >= 0 || slots[s].pid > 0) {
+								int idx = slots[s].trial_idx;
+								if (slots[s].fd >= 0) {
+									close(slots[s].fd);
+									slots[s].fd = -1;
+								}
+								if (slots[s].pid > 0) {
+									int tstatus = 0;
+									while (waitpid(slots[s].pid, &tstatus, 0) < 0 && errno == EINTR) {}
+									slots[s].pid = -1;
+								}
+								if (idx >= 0 && idx < num_trials) {
+									free(outputs[idx]);
+									outputs[idx] = strdup(SENTINEL_LINE);
+									out_lens[idx] = outputs[idx] ? sentinel_len : 0;
+									out_caps[idx] = outputs[idx] ? sentinel_len + 1 : 0;
+								}
 							}
 						}
 

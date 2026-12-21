@@ -560,12 +560,13 @@ async function main(): Promise<void> {
     const demoConcurrency = opts.threads > 1 ? Math.min(demoJobs.length, opts.threads) : 1;
     const cOracleWorkers = opts.cOracle ? Math.max(1, Math.floor(opts.threads / Math.max(1, demoConcurrency))) : 1;
     const bspCache = new Map<string, string>();
-    const getBspPath = (mapName: string, mapBytes: Uint8Array): string => {
-      let p = bspCache.get(mapName);
+    const getBspPath = (mapBytes: Uint8Array): string => {
+      const contentKey = hashBytesHex(mapBytes);
+      let p = bspCache.get(contentKey);
       if (!p) {
-        p = join(tempVerifyDir!, `${mapName}.bsp`);
+        p = join(tempVerifyDir!, `map-${bspCache.size}.bsp`);
         writeFileSync(p, mapBytes);
-        bspCache.set(mapName, p);
+        bspCache.set(contentKey, p);
       }
       return p;
     };
@@ -579,9 +580,7 @@ async function main(): Promise<void> {
         let route: RecordedDemoRoute;
         try {
           if (opts.cOracle) {
-            const bspPath = getBspPath(parsed.map, resolved.mapBytes);
-            const maxFrames =
-              opts.maxTicks > 0 ? Math.max(1, Math.ceil((opts.maxTicks * Math.round(1000 / (opts.clFps ?? 125))) / 100)) : undefined;
+            const bspPath = getBspPath(resolved.mapBytes);
             const res = await recedingHorizonOptimizeAgainstCOracle({
               id,
               game: resolved.game,
@@ -589,7 +588,7 @@ async function main(): Promise<void> {
               protocol: parsed.protocol,
               bspPath,
               points: parsed.points,
-              maxFrames,
+              maxTicks: opts.maxTicks > 0 ? opts.maxTicks : undefined,
               clFps: opts.clFps ?? 125,
               skill: opts.skill ?? 0,
               god: opts.god,

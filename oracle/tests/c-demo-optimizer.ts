@@ -270,7 +270,10 @@ export class COracleSession {
       this.proc.stdin.write(`LINES ${c.length}\n`);
       if (c.length > 0) this.proc.stdin.write(`${c.join('\n')}\n`);
     }
-    const results: Array<{ frames: COracleState[]; endState: COracleState } | undefined> = new Array(candidates.length);
+    const results: Array<{ frames: COracleState[]; endState: COracleState } | undefined> = Array.from(
+      { length: candidates.length },
+      () => undefined,
+    );
     let curIdx = -1;
     let curFrames: COracleState[] = [];
     for (;;) {
@@ -293,10 +296,13 @@ export class COracleSession {
         curIdx = -1;
       }
     }
-    return results.map((r, i) => {
+    const out: Array<{ frames: COracleState[]; endState: COracleState }> = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const r = results[i];
       if (!r) throw new Error(`q2game321 TRIALS missing result for candidate ${i}`);
-      return r;
-    });
+      out.push(r);
+    }
+    return out;
   }
 
   close(): void {
@@ -637,6 +643,7 @@ export interface RecedingHorizonOptions {
   readonly bspPath: string;
   readonly points: DemoPoint[];
   readonly maxFrames?: number;
+  readonly maxTicks?: number;
   readonly clFps?: number;
   readonly skill?: number;
   readonly god?: boolean;
@@ -790,7 +797,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const stepSec = cmdMsec / 1000;
   const baseHorizon = opts.horizonFrames ?? 5;
   const itersPerFrame = opts.itersPerFrame ?? 180;
-  const workers = Math.max(1, Math.floor(opts.workers ?? Math.min(cpus().length, 16)));
+  const workers = Math.max(1, Math.min(64, Math.floor(opts.workers ?? Math.min(cpus().length, 16))));
 
   // Trim trailing intermission camera teleports (>800u single-frame jump at end of level)
   let effectiveEndTime = points.at(-1)!.time || 0;
@@ -806,18 +813,21 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const maxServerFrames =
     opts.maxFrames !== undefined ? Math.max(1, Math.min(opts.maxFrames, demoTail)) : demoTail;
 
-  // Precompute exact tick counts per 100 ms server frame at `cmdMsec`
+  // Precompute exact tick counts per 100 ms server frame at `cmdMsec`, honoring an optional `maxTicks` cap.
   const frameTickCounts: number[] = [];
   const frameStartTicks: number[] = [];
   let accum = 0;
   let totalTicks = 0;
-  for (let f = 0; f < maxServerFrames; f++) {
+  const maxTickCap = opts.maxTicks !== undefined && opts.maxTicks > 0 ? Math.floor(opts.maxTicks) : Infinity;
+  for (let f = 0; f < maxServerFrames && totalTicks < maxTickCap; f++) {
     frameStartTicks.push(totalTicks);
-    const n = Math.ceil((100 - accum) / cmdMsec);
+    const fullN = Math.ceil((100 - accum) / cmdMsec);
+    const n = Math.min(fullN, maxTickCap - totalTicks);
     frameTickCounts.push(n);
     totalTicks += n;
     accum = (accum + n * cmdMsec) % 100;
   }
+  const effectiveServerFrames = frameTickCounts.length;
 
   const session = new COracleSession({
     bspPath: opts.bspPath,
@@ -967,18 +977,18 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       return resSets.map((res, i) => scoreTrialResult(startFrame, geneSets[i]!, res, lineSets[i]!));
     };
 
-    for (let f = 0; f < maxServerFrames; f++) {
+    for (let f = 0; f < effectiveServerFrames; f++) {
       // Expand lookahead near firing frames (barrel boosts) and the final 1.2s approaching level exit
       let nearFire = false;
-      for (let k = Math.max(0, f - 1); k < Math.min(maxServerFrames, f + 6); k++) {
+      for (let k = Math.max(0, f - 1); k < Math.min(effectiveServerFrames, f + 6); k++) {
         if (points[k]?.firing) {
           nearFire = true;
           break;
         }
       }
-      const nearTrigger = f >= maxServerFrames - 12;
+      const nearTrigger = f >= effectiveServerFrames - 12;
       const wantH = nearFire ? Math.max(baseHorizon, 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
-      const H = Math.min(wantH, maxServerFrames - f);
+      const H = Math.min(wantH, effectiveServerFrames - f);
 
       // Build warm-start horizon from previous step's tail
       const warmGenes: FrameGene[] = [];
@@ -1058,7 +1068,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       curState = await session.commit(frame0Lines);
       prevHorizon = bestGenes.slice(1);
 
-      if (opts.verbose && (f % 20 === 0 || f === maxServerFrames - 1 || bestEval.err0 > 12)) {
+      if (opts.verbose && (f % 20 === 0 || f === effectiveServerFrames - 1 || bestEval.err0 > 12)) {
         const target0 = demoAt(points, (f + 1) * 0.1);
         const actualErr = Math.hypot(
           curState.origin.x - target0.origin.x,
@@ -1066,7 +1076,7 @@ export async function recedingHorizonOptimizeAgainstCOracle(
           curState.origin.z - target0.origin.z,
         );
         console.log(
-          `  [RH ${opts.id}] f=${f + 1}/${maxServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}`,
+          `  [RH ${opts.id}] f=${f + 1}/${effectiveServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}`,
         );
       }
       if (curState.exited) break;
