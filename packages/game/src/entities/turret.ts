@@ -1,0 +1,442 @@
+/**
+ * Brush turret entities (`turret_breach`, `turret_base`, `turret_driver`), ported from
+ * `.id-source/full/game/g_turret.c`.
+ */
+import {
+  ATTN_NORM,
+  MASK_MONSTERSOLID,
+  RenderFx,
+  SoundChannel,
+  type Vec3,
+} from '@quake2ts/shared';
+import { AIFlags } from '../ai/constants.js';
+import { FindTarget, visible } from '../ai/g_ai.js';
+import { MASK_MONSTERSOLID_321 } from '../ai/m_move321.js';
+import { monster_use } from '../ai/monsterStart.js';
+import { T_Damage, type Damageable } from '../combat/damage.js';
+import { DamageMod } from '../combat/damageMods.js';
+import { fAngleVectors, fma3, fsub, fvectoangles, vectoangles321 } from '../fvec.js';
+import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from './entity.js';
+import { findItemByClassname } from './items/spawnItem.js';
+import { infantry_die, infantry_stand } from './monsters/infantry.js';
+import { fire_rocket } from './projectiles.js';
+import type { SpawnContext, SpawnRegistry } from './spawn.js';
+import type { EntitySystem } from './system.js';
+import { G_PickTarget } from './utils.js';
+
+const TURRET_FIRE_FLAG = 65536;
+const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
+
+type MutableVec3 = { x: number; y: number; z: number };
+
+const moveAnglesMap = new WeakMap<Entity, MutableVec3>();
+
+/** Returns the entity's mutable `move_angles` vector without adding fields to `Entity`. */
+export function getMoveAngles(ent: Entity): MutableVec3 {
+  let angles = moveAnglesMap.get(ent);
+  if (!angles) {
+    angles = { x: 0, y: 0, z: 0 };
+    moveAnglesMap.set(ent, angles);
+  }
+  return angles;
+}
+
+function frameTime(sys: EntitySystem): number {
+  return sys.ruleset === 'v321' ? 0.1 : sys.frameTimeSeconds || 0.1;
+}
+
+function roundTime(time: number): number {
+  return Math.round(time * 1000) / 1000;
+}
+
+function toAngles(vec: Vec3, sys: EntitySystem): Vec3 {
+  return sys.ruleset === 'v321' ? vectoangles321(vec) : fvectoangles(vec);
+}
+
+function parseSpawnFloat(kv: Record<string, string> | undefined, key: string): number {
+  if (!kv) return 0;
+  const raw = kv[key] ?? kv[key.toLowerCase()];
+  if (raw === undefined) return 0;
+  const parsed = Number.parseFloat(raw);
+  return Number.isNaN(parsed) ? 0 : Math.fround(parsed);
+}
+
+export function AnglesNormalize(vec: MutableVec3): void {
+  while (vec.x > 360) vec.x -= 360;
+  while (vec.x < 0) vec.x += 360;
+  while (vec.y > 360) vec.y -= 360;
+  while (vec.y < 0) vec.y += 360;
+}
+
+export function SnapToEights(x: number): number {
+  let v = x * 8.0;
+  if (v > 0.0) v += 0.5;
+  else v -= 0.5;
+  const snapped = 0.125 * Math.trunc(v);
+  return snapped === 0 ? 0 : snapped;
+}
+
+export function turret_blocked(self: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other || !other.takedamage) return;
+  const master = self.teammaster ?? self;
+  const attacker = master.owner ?? master;
+  T_Damage(
+    other as Damageable,
+    self as Damageable,
+    attacker as Damageable,
+    ZERO_VEC,
+    other.origin,
+    ZERO_VEC,
+    master.dmg,
+    10,
+    0,
+    DamageMod.CRUSH,
+    sys.timeSeconds,
+    sys.multicast.bind(sys),
+    undefined,
+    sys,
+  );
+}
+
+export function turret_breach_fire(self: Entity, sys: EntitySystem): void {
+  const { forward: f, right: r, up: u } = fAngleVectors(self.angles);
+  let start = fma3(self.origin, f, self.move_origin.x);
+  start = fma3(start, r, self.move_origin.y);
+  start = fma3(start, u, self.move_origin.z);
+
+  const damage = Math.trunc(100 + sys.rng.frandom() * 50);
+  const speed = Math.trunc(550 + 50 * sys.skill);
+  const owner = (self.teammaster ?? self).owner ?? self;
+  fire_rocket(owner, start, f, damage, speed, 150, damage, sys);
+  sys.positionedSound(start, self, SoundChannel.Weapon, 'weapons/rocklf1a.wav', 1, ATTN_NORM, 0);
+}
+
+export function turret_breach_think(self: Entity, sys: EntitySystem): void {
+  const dt = frameTime(sys);
+  const currentAngles: MutableVec3 = { x: self.angles.x, y: self.angles.y, z: self.angles.z };
+  AnglesNormalize(currentAngles);
+
+  const moveAngles = getMoveAngles(self);
+  AnglesNormalize(moveAngles);
+  if (moveAngles.x > 180) {
+    moveAngles.x -= 360;
+  }
+
+  // clamp angles to mins & maxs
+  if (moveAngles.x > self.pos1.x) {
+    moveAngles.x = self.pos1.x;
+  } else if (moveAngles.x < self.pos2.x) {
+    moveAngles.x = self.pos2.x;
+  }
+
+  if (moveAngles.y < self.pos1.y || moveAngles.y > self.pos2.y) {
+    let dmin = Math.abs(self.pos1.y - moveAngles.y);
+    if (dmin < -180) dmin += 360;
+    else if (dmin > 180) dmin -= 360;
+
+    let dmax = Math.abs(self.pos2.y - moveAngles.y);
+    if (dmax < -180) dmax += 360;
+    else if (dmax > 180) dmax -= 360;
+
+    if (Math.abs(dmin) < Math.abs(dmax)) {
+      moveAngles.y = self.pos1.y;
+    } else {
+      moveAngles.y = self.pos2.y;
+    }
+  }
+
+  const delta: MutableVec3 = {
+    x: moveAngles.x - currentAngles.x,
+    y: moveAngles.y - currentAngles.y,
+    z: 0,
+  };
+  if (delta.x < -180) delta.x += 360;
+  else if (delta.x > 180) delta.x -= 360;
+  if (delta.y < -180) delta.y += 360;
+  else if (delta.y > 180) delta.y -= 360;
+
+  const maxStep = self.speed * dt;
+  if (delta.x > maxStep) delta.x = maxStep;
+  if (delta.x < -maxStep) delta.x = -maxStep;
+  if (delta.y > maxStep) delta.y = maxStep;
+  if (delta.y < -maxStep) delta.y = -maxStep;
+
+  self.avelocity = {
+    x: delta.x / dt,
+    y: delta.y / dt,
+    z: 0,
+  };
+
+  self.nextthink = roundTime(sys.timeSeconds + dt);
+
+  for (let ent: Entity | null = self.teammaster ?? self; ent; ent = ent.teamchain) {
+    ent.avelocity = { ...ent.avelocity, y: self.avelocity.y };
+  }
+
+  // if we have a driver, adjust his velocities
+  if (self.owner) {
+    const driver = self.owner;
+
+    // angular is easy, just copy ours
+    driver.avelocity = {
+      x: self.avelocity.x,
+      y: self.avelocity.y,
+      z: driver.avelocity.z,
+    };
+
+    // x & y
+    const yawRad = (self.angles.y + driver.move_origin.y) * ((Math.PI * 2) / 360);
+    const targetX = SnapToEights(self.origin.x + Math.cos(yawRad) * driver.move_origin.x);
+    const targetY = SnapToEights(self.origin.y + Math.sin(yawRad) * driver.move_origin.x);
+
+    // z
+    const pitchRad = self.angles.x * ((Math.PI * 2) / 360);
+    const targetZ = SnapToEights(
+      self.origin.z + driver.move_origin.x * Math.tan(pitchRad) + driver.move_origin.z,
+    );
+
+    driver.velocity = {
+      x: (targetX - driver.origin.x) / dt,
+      y: (targetY - driver.origin.y) / dt,
+      z: (targetZ - driver.origin.z) / dt,
+    };
+
+    if (self.spawnflags & TURRET_FIRE_FLAG) {
+      turret_breach_fire(self, sys);
+      self.spawnflags &= ~TURRET_FIRE_FLAG;
+    }
+  }
+}
+
+export function turret_breach_finish_init(self: Entity, sys: EntitySystem): void {
+  // get and save info for muzzle location
+  if (self.target) {
+    self.target_ent = G_PickTarget(self.target, sys);
+    if (self.target_ent) {
+      self.move_origin = fsub(self.target_ent.origin, self.origin);
+      sys.free(self.target_ent);
+    }
+  }
+
+  (self.teammaster ?? self).dmg = self.dmg;
+  self.think = (e, s) => turret_breach_think(e, s ?? sys);
+  self.think(self, sys);
+}
+
+export function SP_turret_breach(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  self.solid = Solid.Bsp;
+  self.movetype = MoveType.Push;
+  if (self.model) sys.setModel(self, self.model);
+
+  if (!self.speed) self.speed = 50;
+  if (!self.dmg) self.dmg = 10;
+
+  let minpitch = parseSpawnFloat(context.keyValues, 'minpitch');
+  let maxpitch = parseSpawnFloat(context.keyValues, 'maxpitch');
+  const minyaw = parseSpawnFloat(context.keyValues, 'minyaw');
+  let maxyaw = parseSpawnFloat(context.keyValues, 'maxyaw');
+
+  if (!minpitch) minpitch = -30;
+  if (!maxpitch) maxpitch = 30;
+  if (!maxyaw) maxyaw = 360;
+
+  self.pos1 = { x: -1 * minpitch, y: minyaw, z: 0 };
+  self.pos2 = { x: -1 * maxpitch, y: maxyaw, z: 0 };
+
+  self.ideal_yaw = self.angles.y;
+  moveAnglesMap.set(self, { x: 0, y: self.ideal_yaw, z: 0 });
+
+  self.blocked = (s, other) => turret_blocked(s, other, sys);
+
+  self.think = (e, s) => turret_breach_finish_init(e, s ?? sys);
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+  sys.linkentity(self);
+}
+
+export function SP_turret_base(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  self.solid = Solid.Bsp;
+  self.movetype = MoveType.Push;
+  if (self.model) sys.setModel(self, self.model);
+  self.blocked = (s, other) => turret_blocked(s, other, sys);
+  sys.linkentity(self);
+}
+
+export function turret_driver_die(
+  self: Entity,
+  inflictor: Entity | null,
+  attacker: Entity | null,
+  damage: number,
+  point: Vec3,
+  _mod: DamageMod,
+  sys: EntitySystem,
+): void {
+  const targetEnt = self.target_ent;
+  if (targetEnt) {
+    // level the gun
+    getMoveAngles(targetEnt).x = 0;
+
+    // remove the driver from the end of the team chain
+    const master = targetEnt.teammaster;
+    if (master) {
+      let ent: Entity | null = master;
+      while (ent && ent.teamchain !== self) {
+        ent = ent.teamchain;
+      }
+      if (ent) ent.teamchain = null;
+      master.owner = null;
+    } else if (targetEnt.teamchain === self) {
+      targetEnt.teamchain = null;
+    }
+
+    targetEnt.owner = null;
+  }
+
+  self.teammaster = null;
+  self.flags &= ~EntityFlags.TeamSlave;
+
+  infantry_die(self, inflictor, attacker, damage, point, DamageMod.UNKNOWN, sys);
+}
+
+export function turret_driver_think(self: Entity, sys: EntitySystem): void {
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+
+  if (self.enemy && (!self.enemy.inUse || self.enemy.health <= 0)) {
+    self.enemy = null;
+  }
+
+  if (!self.enemy) {
+    if (!FindTarget(self, sys)) return;
+    self.monsterinfo.trail_time = sys.timeSeconds;
+    self.monsterinfo.aiflags &= ~AIFlags.LostSight;
+  } else if (visible(self, self.enemy, sys)) {
+    if (self.monsterinfo.aiflags & AIFlags.LostSight) {
+      self.monsterinfo.trail_time = sys.timeSeconds;
+      self.monsterinfo.aiflags &= ~AIFlags.LostSight;
+    }
+  } else {
+    self.monsterinfo.aiflags |= AIFlags.LostSight;
+    return;
+  }
+
+  const targetEnt = self.target_ent;
+  if (!targetEnt || !self.enemy) return;
+
+  // let the turret know where we want it to aim
+  const target: Vec3 = {
+    x: self.enemy.origin.x,
+    y: self.enemy.origin.y,
+    z: self.enemy.origin.z + self.enemy.viewheight,
+  };
+  const dir = fsub(target, targetEnt.origin);
+  const angles = toAngles(dir, sys);
+  const moveAngles = getMoveAngles(targetEnt);
+  moveAngles.x = angles.x;
+  moveAngles.y = angles.y;
+  moveAngles.z = angles.z;
+
+  // decide if we should shoot
+  if (sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) return;
+
+  const reactionTime = (3 - sys.skill) * 1.0;
+  if (sys.timeSeconds - self.monsterinfo.trail_time < reactionTime) return;
+
+  self.monsterinfo.attack_finished = roundTime(sys.timeSeconds + reactionTime + 1.0);
+  targetEnt.spawnflags |= TURRET_FIRE_FLAG;
+}
+
+export function turret_driver_link(self: Entity, sys: EntitySystem): void {
+  self.think = (e, s) => turret_driver_think(e, s ?? sys);
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+
+  const targetEnt = G_PickTarget(self.target, sys);
+  self.target_ent = targetEnt;
+  if (!targetEnt) return;
+
+  const master = targetEnt.teammaster ?? targetEnt;
+  targetEnt.owner = self;
+  master.owner = self;
+  self.angles = { ...targetEnt.angles };
+
+  const dx = Math.fround(targetEnt.origin.x - self.origin.x);
+  const dy = Math.fround(targetEnt.origin.y - self.origin.y);
+  const distXY = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
+
+  const rel = fsub(self.origin, targetEnt.origin);
+  const relAngles: MutableVec3 = { ...toAngles(rel, sys) };
+  AnglesNormalize(relAngles);
+
+  self.move_origin = {
+    x: distXY,
+    y: relAngles.y,
+    z: Math.fround(self.origin.z - targetEnt.origin.z),
+  };
+
+  // add the driver to the end of the team chain
+  let ent = master;
+  while (ent.teamchain) {
+    ent = ent.teamchain;
+  }
+  ent.teamchain = self;
+  self.teammaster = master;
+  self.flags |= EntityFlags.TeamSlave;
+}
+
+export function SP_turret_driver(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  if (sys.deathmatch) {
+    sys.free(self);
+    return;
+  }
+
+  self.movetype = MoveType.Push;
+  self.solid = Solid.BoundingBox;
+  self.modelindex = sys.modelIndex('models/monsters/infantry/tris.md2');
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: 32 };
+
+  self.health = 100;
+  self.gib_health = 0;
+  self.mass = 200;
+  self.viewheight = 24;
+
+  self.die = (s, inflictor, attacker, damage, point, mod) =>
+    turret_driver_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.monsterinfo.stand = (s, sSys) => infantry_stand(s, sSys ?? sys);
+
+  self.flags |= EntityFlags.NoKnockback;
+
+  const level = sys.level as { total_monsters?: number } | undefined;
+  if (level) level.total_monsters = (level.total_monsters ?? 0) + 1;
+
+  self.svflags |= ServerFlags.Monster;
+  self.renderfx |= RenderFx.FrameLerp;
+  self.takedamage = true;
+  self.use = (s, other, activator) => monster_use(s, other, activator ?? null, sys);
+  self.clipmask = sys.ruleset === 'v321' ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
+  self.old_origin = { ...self.origin };
+  self.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.Ducked;
+
+  if (self.item) {
+    const itemDef = findItemByClassname(self.item, sys);
+    if (itemDef) {
+      self.gitem = itemDef;
+    } else {
+      context.warn?.(
+        `${self.classname} at (${self.origin.x} ${self.origin.y} ${self.origin.z}) has bad item: ${self.item}`,
+      );
+    }
+  }
+
+  self.think = (e, s) => turret_driver_link(e, s ?? sys);
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+
+  sys.linkentity(self);
+}
+
+export function registerTurretBrushSpawns(registry: SpawnRegistry): void {
+  registry.register('turret_breach', SP_turret_breach);
+  registry.register('turret_base', SP_turret_base);
+  registry.register('turret_driver', SP_turret_driver);
+}

@@ -7,7 +7,7 @@ import { MASK_MONSTERSOLID, type Vec3 } from '@quake2ts/shared';
 import { createDefaultSpawnRegistry, spawnEntitiesFromText } from '../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
-import { M_CheckGround, M_WorldEffects } from '../../../src/ai/monsterStart.js';
+import { M_CheckGround, M_WorldEffects, M_droptofloor, flymonster_start, swimmonster_start, walkmonster_start } from '../../../src/ai/monsterStart.js';
 import { physicsStep } from '../../../src/physics/step.js';
 import { getClipMask } from '../../../src/physics/pusher.js';
 import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
@@ -193,5 +193,162 @@ describe('SV_Physics_Step', () => {
     entities.beginFrame(FRAME);
     physicsStep(e, entities, 800);
     expect(think).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('monster_start v3.21', () => {
+  function v321World(
+    traceImpl?: (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, ignore: Entity | null, mask: number) => any,
+  ) {
+    const trace = vi.fn(traceImpl ?? ((start: Vec3, _mins: Vec3 | null, _maxs: Vec3 | null, end: Vec3) => ({
+      allsolid: false,
+      startsolid: false,
+      fraction: 1,
+      endpos: { ...end },
+      plane: null,
+      surfaceFlags: 0,
+      contents: 0,
+      ent: null,
+    })));
+    const engine = { sound: vi.fn(), centerprintf: vi.fn(), modelIndex: () => 1 } as any;
+    const entities = new EntitySystem(
+      engine,
+      { trace, pointcontents: () => 0 } as any,
+      { x: 0, y: 0, z: -800 },
+      1024,
+      undefined,
+      false,
+      1,
+      undefined,
+      false,
+      false,
+      'v321',
+    );
+    return { entities, trace };
+  }
+
+  function makeMonster(entities: EntitySystem, origin: Vec3): Entity {
+    const m = entities.spawn();
+    m.classname = 'monster_test';
+    m.health = 100;
+    m.mins = { x: -16, y: -16, z: -24 };
+    m.maxs = { x: 16, y: 16, z: 32 };
+    m.origin = { ...origin };
+    m.solid = Solid.BoundingBox;
+    m.movetype = MoveType.Step;
+    m.monsterinfo.stand = vi.fn();
+    m.monsterinfo.walk = vi.fn();
+    return m;
+  }
+
+  it('M_droptofloor unconditionally offsets origin.z + 1 and traces down 256 with MASK_MONSTERSOLID_321', () => {
+    const floorZ = -27;
+    const { entities, trace } = v321World((start, _mins, _maxs, end) => {
+      if (end.z > floorZ) {
+        return {
+          allsolid: false,
+          startsolid: false,
+          fraction: 1,
+          endpos: { ...end },
+          plane: null,
+          surfaceFlags: 0,
+          contents: 0,
+          ent: null,
+        };
+      }
+      const fraction = start.z === floorZ ? 0 : (start.z - floorZ) / (start.z - end.z);
+      return {
+        allsolid: false,
+        startsolid: false,
+        fraction,
+        endpos: { x: start.x, y: start.y, z: floorZ },
+        plane: { normal: { x: 0, y: 0, z: 1 }, dist: 0, type: 2, signbits: 0 },
+        surfaceFlags: 0,
+        contents: 1,
+        ent: entities.world,
+      };
+    });
+    const m = makeMonster(entities, { x: 10, y: 20, z: 100 });
+    expect(M_droptofloor(m, entities)).toBe(true);
+    // First trace must already start at z + 1 (no startsolid pre-check).
+    expect(trace.mock.calls[0][0]).toEqual({ x: 10, y: 20, z: 101 });
+    expect(trace.mock.calls[0][3]).toEqual({ x: 10, y: 20, z: -155 });
+    expect(trace.mock.calls[0][5]).toBe(MASK_MONSTERSOLID_321);
+    expect(m.origin).toEqual({ x: 10, y: 20, z: -27 });
+
+    // When the trace misses (fraction === 1), g_monster.c still leaves origin.z incremented by 1.
+    const miss = v321World();
+    const floating = makeMonster(miss.entities, { x: 0, y: 0, z: 50 });
+    expect(M_droptofloor(floating, miss.entities)).toBe(false);
+    expect(floating.origin.z).toBe(51);
+  });
+
+  it('walkmonster_start_go skips G_FixStuckObject and the brute-force adjust loop in v3.21', () => {
+    const { entities, trace } = v321World((start) => ({
+      allsolid: true,
+      startsolid: true,
+      fraction: 0,
+      endpos: { ...start },
+      plane: null,
+      surfaceFlags: 0,
+      contents: 1,
+      ent: entities.world,
+    }));
+    const m = makeMonster(entities, { x: 10, y: 20, z: 30 });
+    entities.beginFrame(0.1);
+    walkmonster_start(m, entities);
+    m.think!(m, entities);
+
+    // Only the single M_droptofloor trace ran — no G_FixStuckObject sweeps or adjust offsets.
+    expect(trace).toHaveBeenCalledTimes(1);
+    expect(trace.mock.calls[0][0]).toEqual({ x: 10, y: 20, z: 31 });
+    expect(m.origin).toEqual({ x: 10, y: 20, z: 31 });
+    expect(m.yaw_speed).toBe(20);
+    expect(m.viewheight).toBe(25);
+    expect(m.monsterinfo.stand).toHaveBeenCalledTimes(1);
+  });
+
+  it('flymonster_start_go calls M_walkmove(0, 0) which invokes touchTriggers in v3.21', () => {
+    const { entities, trace } = v321World();
+    const touchTriggers = vi.spyOn(entities, 'touchTriggers');
+    const m = makeMonster(entities, { x: 0, y: 0, z: 200 });
+    entities.beginFrame(0.1);
+    flymonster_start(m, entities);
+    m.think!(m, entities);
+
+    expect(m.flags & EntityFlags.Fly).toBeTruthy();
+    expect(m.yaw_speed).toBe(10);
+    expect(m.viewheight).toBe(25);
+    expect(trace).toHaveBeenCalledTimes(1);
+    expect(trace.mock.calls[0][0]).toEqual({ x: 0, y: 0, z: 200 });
+    expect(trace.mock.calls[0][3]).toEqual({ x: 0, y: 0, z: 200 });
+    expect(touchTriggers).toHaveBeenCalledWith(m);
+  });
+
+  it('walkmonster_start_go skips M_droptofloor at level.time >= 1 in v3.21', () => {
+    const { entities, trace } = v321World();
+    const m = makeMonster(entities, { x: 0, y: 0, z: 50 });
+    entities.beginFrame(1.0);
+    walkmonster_start(m, entities);
+    m.think!(m, entities);
+
+    expect(trace).not.toHaveBeenCalled();
+    expect(m.origin.z).toBe(50);
+    expect(m.yaw_speed).toBe(20);
+    expect(m.viewheight).toBe(25);
+  });
+
+  it('swimmonster_start_go skips drop and walkmove and sets v3.21 yaw_speed/viewheight', () => {
+    const { entities, trace } = v321World();
+    const m = makeMonster(entities, { x: 0, y: 0, z: 50 });
+    entities.beginFrame(0.1);
+    swimmonster_start(m, entities);
+    m.think!(m, entities);
+
+    expect(m.flags & EntityFlags.Swim).toBeTruthy();
+    expect(m.yaw_speed).toBe(10);
+    expect(m.viewheight).toBe(10);
+    expect(trace).not.toHaveBeenCalled();
+    expect(m.monsterinfo.stand).toHaveBeenCalledTimes(1);
   });
 });

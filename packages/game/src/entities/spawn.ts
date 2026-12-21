@@ -24,6 +24,7 @@ import { registerExplosiveSpawns } from './explosive.js';
 import { registerPathSpawns } from './paths.js';
 import { registerLightSpawns } from './lights.js';
 import { registerMonsterSpawns } from './monsters/index.js';
+import { registerTurretBrushSpawns } from './turret.js';
 import { registerWorldSpawn } from './worldspawn.js';
 import { registerTargetCamera } from './camera.js';
 import type { EntitySystem } from './system.js';
@@ -568,6 +569,7 @@ export function registerDefaultSpawns(registry: SpawnRegistry, game?: any): void
   registerExplosiveSpawns(registry);
   registerPathSpawns(registry);
   registerLightSpawns(registry);
+  registerTurretBrushSpawns(registry);
   registerMonsterSpawns(registry);
   registerTargetCamera(registry);
 }

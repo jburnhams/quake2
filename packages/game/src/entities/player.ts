@@ -1,5 +1,5 @@
 import { Entity, MoveType, Solid, DeadFlag } from './entity.js';
-import { createPlayerInventory, WeaponId, clearExpiredPowerups, PowerupId } from '../inventory/playerInventory.js';
+import { createPlayerInventory, WeaponId, clearExpiredPowerups, PowerupId, resetInventory } from '../inventory/playerInventory.js';
 import { createPlayerWeaponStates } from '../combat/weapons/state.js';
 import { WEAPON_ITEMS } from '../inventory/items.js';
 import { throwGibs } from './gibs.js';
@@ -154,6 +154,19 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
         ClientObituary(self, inflictor, attacker, mod, sys);
         // ZOID
         checkPlayerFlagDrop(self, sys);
+        if (sys.ruleset === 'v321') {
+            // 3.21 p_client.c:533-540: clear inventory on death (preserving keys in coop)
+            // so same-frame damage after death does not get absorbed by armor.
+            if (sys.coop) {
+                const keys = new Set(client.inventory.keys);
+                resetInventory(client.inventory);
+                for (const key of keys) {
+                    client.inventory.keys.add(key);
+                }
+            } else {
+                resetInventory(client.inventory);
+            }
+        }
     }
     sys.scriptHooks?.onPlayerDeath?.(self, inflictor, attacker, damage);
 

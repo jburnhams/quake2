@@ -57,7 +57,9 @@ function monster_ai_face(self: Entity, dist: number, context: any): void {
 
 // Forward declarations
 let stand_move: MonsterMove;
+let start_walk_move: MonsterMove;
 let walk_move: MonsterMove;
+let walk_move_v321: MonsterMove;
 let run_move: MonsterMove;
 let attack_move: MonsterMove;
 let pain1_move: MonsterMove;
@@ -67,8 +69,20 @@ let death_move: MonsterMove;
 let jump_move: MonsterMove;
 
 
+function mutant_search(self: Entity, context: EntitySystem): void {
+  context.engine.sound?.(self, 2, 'mutant/mutsrch1.wav', 1, 1, 0);
+}
+
 function mutant_step(self: Entity): void {
   self.monsterinfo.current_move = walk_move;
+}
+
+function mutant_walk_loop(self: Entity): void {
+  self.monsterinfo.current_move = walk_move_v321;
+}
+
+function mutant_walk(self: Entity): void {
+  self.monsterinfo.current_move = start_walk_move;
 }
 
 function mutant_stand(self: Entity): void {
@@ -316,6 +330,31 @@ walk_move = {
     endfunc: mutant_step
 };
 
+// v3.21 walk tables matching m_mutant.c:190-224 and m_mutant.h (FRAME_walk01=126..FRAME_walk16=141)
+const walk_frames_v321: MonsterFrame[] = [3, 1, 5, 10, 13, 10, 0, 5, 6, 16, 15, 6].map((dist) => ({
+    ai: monster_ai_walk,
+    dist,
+}));
+
+walk_move_v321 = {
+    firstframe: 130,
+    lastframe: 141,
+    frames: walk_frames_v321,
+    endfunc: null,
+};
+
+const start_walk_frames: MonsterFrame[] = [5, 5, -2, 1].map((dist) => ({
+    ai: monster_ai_walk,
+    dist,
+}));
+
+start_walk_move = {
+    firstframe: 126,
+    lastframe: 129,
+    frames: start_walk_frames,
+    endfunc: mutant_walk_loop,
+};
+
 const run_frames: MonsterFrame[] = [
     { ai: monster_ai_run, dist: 20 },
     { ai: monster_ai_run, dist: 15 },
@@ -478,7 +517,6 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   };
 
   self.monsterinfo.stand = mutant_stand;
-  self.monsterinfo.walk = mutant_step;
   self.monsterinfo.run = mutant_run;
   self.monsterinfo.checkattack = mutant_check_attack;
   self.monsterinfo.attack = (ent) => {
@@ -489,9 +527,16 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   };
   self.monsterinfo.idle = mutant_stand;
 
-  walkmonster_start(self, context.entities);
-
-  mutant_stand(self);
+  if (context.entities.ruleset === 'v321') {
+    self.monsterinfo.walk = mutant_walk;
+    self.monsterinfo.search = (ent) => mutant_search(ent, context.entities);
+    mutant_stand(self);
+    walkmonster_start(self, context.entities);
+  } else {
+    self.monsterinfo.walk = mutant_step;
+    walkmonster_start(self, context.entities);
+    mutant_stand(self);
+  }
 }
 
 export function registerMutantSpawns(registry: SpawnRegistry): void {

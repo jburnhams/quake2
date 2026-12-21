@@ -1,4 +1,4 @@
-import { walkmonster_start } from '../../ai/monsterStart.js';
+import { flymonster_start, walkmonster_start } from '../../ai/monsterStart.js';
 import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
 import { monster_think, ai_stand, ai_walk, ai_run, ai_move, AIFlags } from '../../ai/index.js';
 import { throwGibs } from '../gibs.js';
@@ -96,6 +96,11 @@ function insane_shake(self: Entity, context: any) {
 }
 
 function insane_moan(self: Entity, context: any) {
+    if (context.ruleset === 'v321') {
+        // 3.21 m_insane.c:47-50: play moan directly with no attack_finished gate or RNG draw.
+        context.sound(self, 2, sound_moan, 1, 2, 0);
+        return;
+    }
     if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
 
     if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
@@ -105,6 +110,12 @@ function insane_moan(self: Entity, context: any) {
 }
 
 function insane_scream(self: Entity, context: any) {
+    if (context.ruleset === 'v321') {
+        // 3.21 m_insane.c:52-55: sound_scream[rand()%8] with no attack_finished gate.
+        const sound = sound_screams[context.rng.irandom(sound_screams.length)];
+        context.sound(self, 2, sound, 1, 2, 0);
+        return;
+    }
     if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
 
     if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
@@ -547,14 +558,27 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
     self.monsterinfo.current_move = insane_move_stand_normal;
     self.monsterinfo.scale = 1.0;
 
-    walkmonster_start(self, context.entities);
+    if (sys.ruleset === 'v321') {
+        // 3.21 m_insane.c:681-692
+        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
+            self.mins = { x: -16, y: 0, z: 0 };
+            self.maxs = { x: 16, y: 8, z: 32 };
+            self.flags |= EntityFlags.NoKnockback;
+            flymonster_start(self, sys);
+        } else {
+            walkmonster_start(self, sys);
+            self.skin = sys.rng.irandom(3);
+        }
+    } else {
+        walkmonster_start(self, context.entities);
 
-    if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
-        self.mass = 100000;
+        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
+            self.mass = 100000;
+        }
+
+        // Random skin
+        self.skin = Math.floor(context.entities.rng.frandom() * 3);
     }
-
-    // Random skin
-    self.skin = Math.floor(context.entities.rng.frandom() * 3);
 }
 
 export function registerInsaneSpawns(registry: SpawnRegistry): void {

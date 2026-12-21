@@ -215,6 +215,19 @@ export function droptofloorGeneric(
 
 /** M_droptofloor */
 export function M_droptofloor(ent: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') {
+    // g_monster.c 3.21: unconditionally lift origin.z by 1, trace down 256 with MASK_MONSTERSOLID
+    ent.origin = { ...ent.origin, z: Math.fround(ent.origin.z + 1) };
+    const end = { x: ent.origin.x, y: ent.origin.y, z: Math.fround(ent.origin.z - 256) };
+    const trace = sys.trace(ent.origin, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID_321);
+    if (trace.fraction === 1 || trace.allsolid) return false;
+    ent.origin = { ...trace.endpos };
+    sys.linkentity(ent);
+    M_CheckGround(ent, MASK_MONSTERSOLID_321, sys);
+    M_CatagorizePosition(ent, ent.origin, sys);
+    return true;
+  }
+
   const mask = getClipMask(ent);
   if (!(ent.spawnflags & SPAWNFLAG_MONSTER_NO_DROP)) {
     const dropped = droptofloorGeneric(ent.origin, ent.mins, ent.maxs, ent.gravityVector.z > 0, ent, mask, true, sys);
@@ -339,7 +352,8 @@ export function G_FixStuckObject(self: Entity, check: Vec3, sys: EntitySystem): 
 /** monster_start_go: drops the monster to the floor, unsticks it and starts it thinking. */
 export function monster_start_go(self: Entity, sys: EntitySystem, initialDrop = true): void {
   // Paril: moved here so this applies to swim/fly monsters too
-  if (initialDrop && !(self.flags & EntityFlags.Stationary)) {
+  // (3.21 g_monster.c has no G_FixStuckObject or brute-force adjust loop; callers handle drop/walkmove.)
+  if (sys.ruleset !== 'v321' && initialDrop && !(self.flags & EntityFlags.Stationary)) {
     const check = { ...self.origin };
     const goodGuyOrFloats = self.monsterinfo.aiflags & AIFlags.GoodGuy || self.flags & (EntityFlags.Fly | EntityFlags.Swim);
     let stuck = goodGuyOrFloats ? stuckTrace(self, sys) : !M_droptofloor(self, sys) || !M_walkmove(self, 0, 0, sys);
@@ -479,27 +493,35 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
   };
 }
 
-function startGo(defaultYawSpeed: number, v321ViewHeight?: number, v321YawSpeed = defaultYawSpeed) {
+function startGo(kind: 'walk' | 'fly' | 'swim' | 'stationary', defaultYawSpeed: number, v321ViewHeight?: number, v321YawSpeed = defaultYawSpeed) {
   return (self: Entity, sys: EntitySystem) => {
-    if (!self.yaw_speed) self.yaw_speed = sys.ruleset === 'v321' ? v321YawSpeed : defaultYawSpeed;
     if (sys.ruleset === 'v321') {
-      // 3.21 g_monster.c: walk/flymonster_start_go set viewheight = 25, swimmonster_start_go sets 10;
-      // always runs monster_start_go before monster_triggered_start, skipping initial floor drop when TRIGGER_SPAWN.
-      if (v321ViewHeight !== undefined) self.viewheight = v321ViewHeight;
+      // 3.21 g_monster.c: walk/fly/swimmonster_start_go each perform their own drop/walkmove,
+      // set yaw_speed and viewheight (walk/fly = 25, swim = 10), then call monster_start_go
+      // before monster_triggered_start.
       const isTriggerSpawn = !!(self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN);
-      monster_start_go(self, sys, !isTriggerSpawn);
+      if (kind === 'walk' && !isTriggerSpawn && sys.timeSeconds < 1) {
+        M_droptofloor(self, sys);
+        if (self.groundentity) M_walkmove(self, 0, 0, sys);
+      } else if (kind === 'fly') {
+        M_walkmove(self, 0, 0, sys);
+      }
+      if (!self.yaw_speed) self.yaw_speed = v321YawSpeed;
+      if (v321ViewHeight !== undefined) self.viewheight = v321ViewHeight;
+      monster_start_go(self, sys, false);
       if (isTriggerSpawn) monster_triggered_start(self, sys);
     } else {
+      if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
       if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
       else monster_start_go(self, sys);
     }
   };
 }
 
-const walkmonster_start_go = startGo(20, 25, 20);
-const flymonster_start_go = startGo(30, 25, 10);
-const swimmonster_start_go = startGo(30, 10, 10);
-const stationarymonster_start_go = startGo(20);
+const walkmonster_start_go = startGo('walk', 20, 25, 20);
+const flymonster_start_go = startGo('fly', 30, 25, 10);
+const swimmonster_start_go = startGo('swim', 30, 10, 10);
+const stationarymonster_start_go = startGo('stationary', 20);
 
 const FL_STATIONARY = 1 << 18;
 

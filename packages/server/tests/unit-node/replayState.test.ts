@@ -139,6 +139,41 @@ describe('applyReplayInitialState', () => {
     }
   });
 
+  it('does not treat func_door_secret with velocity as a regular linear door', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      let brush: Entity | undefined;
+      host.map.game.entities.forEachEntity((entity) => {
+        if (!brush && entity.model?.startsWith('*') && entity.moveinfo?.end_origin && entity.moveinfo.start_origin) brush = entity;
+      });
+      expect(brush, 'demo1 needs a moving brush fixture').toBeDefined();
+      const secret = brush!;
+      const originalThink = secret.think;
+      const originalEndfunc = secret.moveinfo!.endfunc;
+      const start = { ...secret.moveinfo!.start_origin! };
+      const end = { ...secret.moveinfo!.end_origin! };
+      secret.classname = 'func_door_secret';
+      secret.moveinfo!.state = 1;
+      applyReplayInitialState(host, {
+        movedBrushes: [{
+          model: secret.model!,
+          origin: {
+            x: (start.x + end.x) / 2,
+            y: (start.y + end.y) / 2,
+            z: (start.z + end.z) / 2,
+          },
+          velocity: { x: 0, y: 0, z: 100 },
+        }],
+      });
+      expect(secret.moveinfo!.state).toBe(1);
+      expect(secret.think).toBe(originalThink);
+      expect(secret.moveinfo!.endfunc).toBe(originalEndfunc);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
   it('matches native endpoint restoration without rounding a displaced door to top', () => {
     const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
     try {

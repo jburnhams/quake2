@@ -568,7 +568,8 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
       client = activeSound2;
       heardit = true;
     } else {
-      client = AI_GetSightClient(self, sys);
+      const players = activePlayers(sys).filter((p) => !isDead(p) && !(p.flags & EntityFlags.NoTarget));
+      client = players[0] ?? null; // matches SP level.sight_client (no light_level/visible/infront filter)
       if (!client) return false;
     }
   } else {
@@ -917,7 +918,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   const mi = self.monsterinfo;
   const now = sys.timeSeconds;
 
-  if (mi.aiflags & AIFlags.TempStandGround) mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
+  if (sys.ruleset !== 'v321' && mi.aiflags & AIFlags.TempStandGround) mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
 
   // this causes monsters to run blindly to the combat point w/o firing
   if (self.goalentity) {
@@ -929,8 +930,12 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
       if (now - self.enemy.teleport_time > 5) {
         if (self.goalentity === self.enemy) self.goalentity = self.movetarget ?? null;
         mi.aiflags &= ~AIFlags.SoundTarget;
+        if (sys.ruleset === 'v321' && mi.aiflags & AIFlags.TempStandGround) {
+          mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
+        }
       } else {
-        self.enemy.show_hostile = now + 1;
+        if (sys.ruleset === 'v321') self.show_hostile = now + 1;
+        else self.enemy.show_hostile = now + 1;
         return false;
       }
     }

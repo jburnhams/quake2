@@ -5,6 +5,7 @@ import {
   ai_run,
   ai_stand,
   ai_walk,
+  AIFlags,
   monster_think,
 } from '../../ai/index.js';
 import {
@@ -274,6 +275,18 @@ type LocalMonsterAction = (self: Entity, context: EntitySystem) => void;
 const stand_frames: MonsterFrame[] = Array.from({ length: 51 }, () => ({ ai: monster_ai_stand, dist: 0 }));
 stand_move = { firstframe: 0, lastframe: 50, frames: stand_frames, endfunc: jorg_stand };
 
+// v3.21 stand/walk/run dists matching m_boss31.c:83-136, 164-213
+const stand_dists_v321 = [
+  ...new Array<number>(33).fill(0),
+  19, 11, 0, 0, 6, 9, 0, 0, 0, 0, 0, 0, 0, -2, -17, 0, -12, -14,
+];
+const stand_move_v321: MonsterMove = {
+  firstframe: 0,
+  lastframe: 50,
+  frames: stand_dists_v321.map((dist) => ({ ai: monster_ai_stand, dist })),
+  endfunc: null,
+};
+
 // Walk: 14 frames
 const walk_frames: MonsterFrame[] = Array.from({ length: 14 }, () => ({ ai: monster_ai_walk, dist: 10 }));
 walk_move = { firstframe: 51, lastframe: 64, frames: walk_frames, endfunc: jorg_walk };
@@ -281,6 +294,24 @@ walk_move = { firstframe: 51, lastframe: 64, frames: walk_frames, endfunc: jorg_
 // Run: 14 frames (same as walk basically)
 const run_frames: MonsterFrame[] = Array.from({ length: 14 }, () => ({ ai: monster_ai_run, dist: 10 }));
 run_move = { firstframe: 51, lastframe: 64, frames: run_frames, endfunc: jorg_run };
+
+const walk_run_dists_v321 = [17, 0, 0, 0, 12, 8, 10, 33, 0, 0, 0, 9, 9, 9];
+const walk_move_v321: MonsterMove = {
+  firstframe: 51,
+  lastframe: 64,
+  frames: walk_run_dists_v321.map((dist) => ({ ai: monster_ai_walk, dist })),
+  endfunc: null,
+};
+const run_move_v321: MonsterMove = {
+  firstframe: 51,
+  lastframe: 64,
+  frames: walk_run_dists_v321.map((dist) => ({ ai: monster_ai_run, dist })),
+  endfunc: null,
+};
+
+const finishToRun = (self: Entity, context: EntitySystem): void => {
+  (self.monsterinfo.run ?? jorg_run)(self, context);
+};
 
 // Attack 1 Start: 8 frames
 const attack1_start_frames: MonsterFrame[] = Array.from({ length: 8 }, () => ({ ai: monster_ai_charge, dist: 0 }));
@@ -296,7 +327,7 @@ attack1_start_move.endfunc = (self) => { self.monsterinfo.current_move = attack1
 
 // Attack 1 End: 4 frames
 const attack1_end_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-attack1_end_move = { firstframe: 79, lastframe: 82, frames: attack1_end_frames, endfunc: jorg_run };
+attack1_end_move = { firstframe: 79, lastframe: 82, frames: attack1_end_frames, endfunc: finishToRun };
 
 // Attack 2 (BFG): 13 frames
 const attack2_frames: MonsterFrame[] = Array.from({ length: 13 }, (_, i) => ({
@@ -304,19 +335,19 @@ const attack2_frames: MonsterFrame[] = Array.from({ length: 13 }, (_, i) => ({
     dist: 0,
     think: (i === 6) ? jorg_fire_bfg : null
 }));
-attack2_move = { firstframe: 83, lastframe: 95, frames: attack2_frames, endfunc: jorg_run };
+attack2_move = { firstframe: 83, lastframe: 95, frames: attack2_frames, endfunc: finishToRun };
 
 // Pain 1: 3 frames
 const pain1_frames: MonsterFrame[] = Array.from({ length: 3 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain1_move = { firstframe: 96, lastframe: 98, frames: pain1_frames, endfunc: jorg_run };
+pain1_move = { firstframe: 96, lastframe: 98, frames: pain1_frames, endfunc: finishToRun };
 
 // Pain 2: 3 frames
 const pain2_frames: MonsterFrame[] = Array.from({ length: 3 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain2_move = { firstframe: 99, lastframe: 101, frames: pain2_frames, endfunc: jorg_run };
+pain2_move = { firstframe: 99, lastframe: 101, frames: pain2_frames, endfunc: finishToRun };
 
 // Pain 3: 25 frames
 const pain3_frames: MonsterFrame[] = Array.from({ length: 25 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain3_move = { firstframe: 102, lastframe: 126, frames: pain3_frames, endfunc: jorg_run };
+pain3_move = { firstframe: 102, lastframe: 126, frames: pain3_frames, endfunc: finishToRun };
 
 // Death: 50 frames
 const death_frames: MonsterFrame[] = Array.from({ length: 50 }, (_, i) => ({
@@ -366,17 +397,30 @@ export function SP_monster_jorg(self: Entity, context: SpawnContext): void {
     jorg_die(self, context.entities);
   };
 
-  self.monsterinfo.stand = jorg_stand;
-  self.monsterinfo.walk = jorg_walk;
-  self.monsterinfo.run = jorg_run;
   self.monsterinfo.attack = (ent) => jorg_attack(ent, context.entities);
   self.monsterinfo.sight = (self, other) => {
       context.entities.sound?.(self, 0, 'boss3/sight1.wav', 1, 1, 0);
   };
 
-  walkmonster_start(self, context.entities);
-
-  jorg_stand(self);
+  if (context.entities.ruleset === 'v321') {
+    self.monsterinfo.stand = (ent) => {
+      ent.monsterinfo.current_move = stand_move_v321;
+    };
+    self.monsterinfo.walk = (ent) => {
+      ent.monsterinfo.current_move = walk_move_v321;
+    };
+    self.monsterinfo.run = (ent) => {
+      ent.monsterinfo.current_move = (ent.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move_v321 : run_move_v321;
+    };
+    self.monsterinfo.stand(self, context.entities);
+    walkmonster_start(self, context.entities);
+  } else {
+    self.monsterinfo.stand = jorg_stand;
+    self.monsterinfo.walk = jorg_walk;
+    self.monsterinfo.run = jorg_run;
+    walkmonster_start(self, context.entities);
+    jorg_stand(self);
+  }
 }
 
 export function registerJorgSpawns(registry: SpawnRegistry): void {

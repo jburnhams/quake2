@@ -1,6 +1,7 @@
 import { SpawnRegistry } from '../spawn.js';
 import { registerBerserkSpawns } from './berserk.js';
 import { registerBoss2Spawns } from './boss2.js';
+import { registerBoss3PropSpawns } from './boss3Stand.js';
 import { registerBrainSpawns } from './brain.js';
 import { registerChickSpawns } from './chick.js';
 import { registerFlipperSpawns } from './flipper.js';
@@ -53,6 +54,7 @@ export function registerMonsterSpawns(registry: SpawnRegistry): void {
   registerInfantrySpawns(registry);
   registerSupertankSpawns(registry);
   registerBoss2Spawns(registry);
+  registerBoss3PropSpawns(registry);
   registerJorgSpawns(registry);
   registerMakronSpawns(registry);
   registerInsaneSpawns(registry);
