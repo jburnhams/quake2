@@ -281,7 +281,7 @@ export class LocalHost {
     if (this.options.seed !== undefined) {
       game.random.seed(this.options.seed);
     }
-    if (this.options.ruleset === 'v321' && process.env.Q2TS_TRACE_RNG_CALLER) {
+    if (this.options.ruleset === 'v321' && globalThis.process?.env.Q2TS_TRACE_RNG_CALLER) {
       console.error('TS_RNG_ID', JSON.stringify({ sameObject: game.random === game.entities.rng, gameType: game.random.constructor.name, entityType: game.entities.rng.constructor.name }));
       const rawRandom = game.random as unknown as { rand(): number };
       const originalRand = rawRandom.rand.bind(rawRandom);
@@ -511,17 +511,17 @@ export class LocalHost {
       this.frameNumber += 1;
       this.timeMs += this.frameMsec;
       beforeGameFrame?.();
-      if (this.options.ruleset === 'v321' && process.env.Q2TS_TRACE_PMOVE) {
+      if (this.options.ruleset === 'v321' && globalThis.process?.env.Q2TS_TRACE_PMOVE) {
         console.error('TS_SERVER_PRE', JSON.stringify({ sequence: command.sequence, origin: player?.origin, velocity: player?.velocity, grounded: !!player?.groundentity, flags: player?.client?.pm_flags }));
       }
       result = game.frame({ frame: this.frameNumber, deltaMs: this.frameMsec, nowMs: this.timeMs });
-      if (this.options.ruleset === 'v321' && process.env.Q2TS_TRACE_AI) {
+      if (this.options.ruleset === 'v321' && globalThis.process?.env.Q2TS_TRACE_AI) {
         game.entities.forEachEntity((e) => {
           if (e.index !== 453 && e.index !== 499) return;
           console.error('TS_AI', JSON.stringify({ seq: command.sequence, entity: e.index, level: e.monsterinfo.current_move?.firstframe, origin: e.origin, yaw: e.angles.y, ideal: e.ideal_yaw, enemy: e.enemy?.index ?? -1, goal: e.goalentity?.index ?? -1, goalOrigin: e.goalentity?.origin, goalClassname: e.goalentity?.classname, awareness: { sight: game.entities.targetAwareness.sightEntity?.index ?? -1, sound: game.entities.targetAwareness.soundEntity ? { index: game.entities.targetAwareness.soundEntity.index, classname: game.entities.targetAwareness.soundEntity.classname, owner: game.entities.targetAwareness.soundEntity.owner?.index ?? -1, frame: game.entities.targetAwareness.soundEntityFrame, origin: game.entities.targetAwareness.soundEntity.origin } : null, sound2: game.entities.targetAwareness.sound2Entity ? { index: game.entities.targetAwareness.sound2Entity.index, classname: game.entities.targetAwareness.sound2Entity.classname, owner: game.entities.targetAwareness.sound2Entity.owner?.index ?? -1, frame: game.entities.targetAwareness.sound2EntityFrame, origin: game.entities.targetAwareness.sound2Entity.origin } : null }, move: e.monsterinfo.current_move?.firstframe, moveEnd: e.monsterinfo.current_move?.lastframe, frame: e.frame, flags: e.monsterinfo.aiflags, sighting: e.monsterinfo.last_sighting, trail: e.monsterinfo.trail_time, attack: e.monsterinfo.attack_finished, weaponFrame: player?.client?.gun_frame }));
         });
       }
-      if (this.options.ruleset === 'v321' && process.env.Q2TS_TRACE_PMOVE) {
+      if (this.options.ruleset === 'v321' && globalThis.process?.env.Q2TS_TRACE_PMOVE) {
         console.error('TS_SERVER_POST', JSON.stringify({ sequence: command.sequence, origin: player?.origin, velocity: player?.velocity, grounded: !!player?.groundentity, flags: player?.client?.pm_flags }));
       }
       this.sentFrame = !this.settling;

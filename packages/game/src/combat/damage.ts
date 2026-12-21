@@ -301,7 +301,7 @@ export function T_Damage(
   sysArg?: EntitySystem
 ): DamageApplicationResult | null {
   const sys = sysArg ?? options?.sys;
-  if (sys?.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String((targ as Entity).index)) console.error(`TS_DAMAGE source=${damage} droppoint=${JSON.stringify(point)} hp=${(targ as Entity).health} dead=${(targ as Entity).deadflag} takedamage=${targ.takedamage} mod=${mod}`);
+  if (sys?.ruleset === 'v321' && globalThis.process?.env.Q2TS_DEBUG_EDICT === String((targ as Entity).index)) console.error(`TS_DAMAGE source=${damage} droppoint=${JSON.stringify(point)} hp=${(targ as Entity).health} dead=${(targ as Entity).deadflag} takedamage=${targ.takedamage} mod=${mod}`);
   // Trigger hook if present
   // the game's script hooks, when a caller passes none (the C has no options: every hit is seen)
   const hookRegistry = options?.hooks ?? sys?.scriptHooks;

@@ -147,7 +147,7 @@ const soldier_move_stand2 = move(FRAME.stand201, FRAME.stand240, withThinks(fram
 const soldier_move_stand3 = move(FRAME.stand301, FRAME.stand339, withThinks(frames(39, ai_stand), { 21: soldier_cock }), (s, sys) => soldier_stand(s, sys));
 
 function soldier_stand(self: Entity, sys: EntitySystem): void {
-  if (process.env.Q2TS_TRACE_RNG_CALLER && self.index === 461) {
+  if (globalThis.process?.env.Q2TS_TRACE_RNG_CALLER && self.index === 461) {
     console.error('TS_STAND', JSON.stringify({ time: sys.timeSeconds, entity: self.index, frame: self.frame, isStand3: self.monsterinfo.current_move === soldier_move_stand3, current: self.monsterinfo.current_move?.firstframe }));
   }
   if (sys.ruleset === 'v321') {
@@ -155,7 +155,7 @@ function soldier_stand(self: Entity, sys: EntitySystem): void {
     let stand1 = self.monsterinfo.current_move === soldier_move_stand3;
     if (!stand1) {
       const choice = sys.rng.frandom();
-      if (process.env.Q2TS_TRACE_RNG_CALLER && self.index === 461) console.error('TS_STAND_CHOICE', JSON.stringify({ time: sys.timeSeconds, entity: self.index, choice }));
+      if (globalThis.process?.env.Q2TS_TRACE_RNG_CALLER && self.index === 461) console.error('TS_STAND_CHOICE', JSON.stringify({ time: sys.timeSeconds, entity: self.index, choice }));
       stand1 = choice < Math.fround(0.8);
     }
     M_SetAnimation(self, stand1 ? soldier_move_stand1 : soldier_move_stand3, sys);
@@ -376,10 +376,10 @@ export function soldierMachinegunPauseTime(timeSeconds: number, frames: number):
 function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: boolean, sys: EntitySystem): void {
   const weaponClass = sys.ruleset === 'v321' ? self.skin : self.count;
   const flashIndex = weaponClass < 2 ? blaster_flash[flashNumber]! : weaponClass < 4 ? shotgun_flash[flashNumber]! : machinegun_flash[flashNumber]!;
-  if (sys.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_ENTER time=${sys.timeSeconds} flash=${flashNumber} skin=${self.skin} frame=${self.frame} flags=${self.monsterinfo.aiflags} pause=${self.monsterinfo.pausetime} aimState=${self.monsterinfo.attack_state} enemy=${self.enemy?.index ?? 0} inUse=${self.enemy?.inUse ?? false}`);
+  if (sys.ruleset === 'v321' && globalThis.process?.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_ENTER time=${sys.timeSeconds} flash=${flashNumber} skin=${self.skin} frame=${self.frame} flags=${self.monsterinfo.aiflags} pause=${self.monsterinfo.pausetime} aimState=${self.monsterinfo.attack_state} enemy=${self.enemy?.index ?? 0} inUse=${self.enemy?.inUse ?? false}`);
   const shot = soldier_aim(self, flashIndex, flashNumber, angleLimited, [1000, 500], sys);
   if (!shot) {
-    if (sys.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_ABORT time=${sys.timeSeconds}`);
+    if (sys.ruleset === 'v321' && globalThis.process?.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_ABORT time=${sys.timeSeconds}`);
     return;
   }
   const { start, aim } = shot;
@@ -409,7 +409,7 @@ function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: b
     monster_fire_bullet(self, start, aim, 2, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flashIndex, sys);
     holdUntilFireWait(self, sys);
   }
-  if (sys.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_EXIT time=${Math.fround(sys.timeSeconds)} realTime=${sys.timeSeconds} flash=${flashNumber} flags=${self.monsterinfo.aiflags} pause=${self.monsterinfo.pausetime} aimState=${self.monsterinfo.attack_state}`);
+  if (sys.ruleset === 'v321' && globalThis.process?.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_FIRE_EXIT time=${Math.fround(sys.timeSeconds)} realTime=${sys.timeSeconds} flash=${flashNumber} flags=${self.monsterinfo.aiflags} pause=${self.monsterinfo.pausetime} aimState=${self.monsterinfo.attack_state}`);
 }
 
 // RAFAEL
@@ -1054,7 +1054,7 @@ function soldier_die(self: Entity, inflictor: Entity | null, _attacker: Entity |
 
   // 1998 m_soldier.c:1182 always uses rand() % 5; rerelease restricts spin-death (death6) by velocity.
   n = sys.ruleset === 'v321' || self.velocity.z > 65 || lengthVec3(self.velocity) > 150 ? sys.rng.irandom(5) : sys.rng.irandom(4);
-  if (sys.ruleset === 'v321' && process.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_DEATH_SELECT entity=${self.index} draw=${n} skin=${self.skin} count=${self.count} point=${JSON.stringify(point)} origin=${JSON.stringify(self.origin)} vz=${self.velocity.z} viewheight=${self.viewheight}`);
+  if (sys.ruleset === 'v321' && globalThis.process?.env.Q2TS_DEBUG_EDICT === String(self.index)) console.error(`TS_DEATH_SELECT entity=${self.index} draw=${n} skin=${self.skin} count=${self.count} point=${JSON.stringify(point)} origin=${JSON.stringify(self.origin)} vz=${self.velocity.z} viewheight=${self.viewheight}`);
   if (n === 0) M_SetAnimation(self, soldier_move_death1, sys);
   else if (n === 1) M_SetAnimation(self, soldier_move_death2, sys);
   else if (n === 2) M_SetAnimation(self, sys.ruleset === 'v321' ? soldier_move_death4_321 : soldier_move_death4, sys);

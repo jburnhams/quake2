@@ -368,7 +368,7 @@ export function visible(self: Entity, other: Entity, sys: EntitySystem, throughG
   if (!throughGlass) mask |= CONTENTS_WINDOW;
 
   const tr = sys.trace(spot1, null, null, spot2, self, mask);
-  if (process.env.Q2TS_TRACE_VISIBLE && (self.index === 453 || self.index === 499)) {
+  if (globalThis.process?.env.Q2TS_TRACE_VISIBLE && (self.index === 453 || self.index === 499)) {
     console.error('TS_VISIBLE', JSON.stringify({ time: sys.timeSeconds, entity: self.index, other: other.index, origin: self.origin, yaw: self.angles.y, enemy: other.origin, fraction: tr.fraction, hit: tr.ent?.index ?? -1, visible: tr.fraction === 1 || tr.ent === other, move: self.monsterinfo.current_move?.firstframe, goal: self.goalentity?.index ?? -1 }));
   }
   return tr.fraction === 1 || tr.ent === other;

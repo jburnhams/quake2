@@ -581,7 +581,7 @@ export function createGame(
     // 3.21: the exact port of pmove.c, from the pmove_state_t the C would hold (see player/pmove321.ts)
     const classic = entities.ruleset === 'v321';
     const next = classic ? classicPmove(state, pmoveImports, entities.world, !!player.groundentity) : runPmove(state, pmoveImports);
-    if (classic && process.env.Q2TS_TRACE_PMOVE && entities.timeSeconds >= 2.7 && entities.timeSeconds <= 3.3) {
+    if (classic && globalThis.process?.env.Q2TS_TRACE_PMOVE && entities.timeSeconds >= 2.7 && entities.timeSeconds <= 3.3) {
       console.error('PMOVE321', JSON.stringify({
         sequence: command.sequence, time: entities.timeSeconds, msec: command.msec, up: command.upmove,
         before: { origin: player.origin, velocity: player.velocity, grounded: !!player.groundentity, flags: client.pm_flags },

@@ -54,10 +54,10 @@ export class Glibc321Random extends RandomGenerator {
   /** rand(): 31 bits. */
   rand(): number {
     const value = this.advance() >>> 1;
-    if (process.env.Q2TS_TRACE_RNG_CALLER && (value === 382697713 || value === 1070575321)) {
+    if (globalThis.process?.env.Q2TS_TRACE_RNG_CALLER && (value === 382697713 || value === 1070575321)) {
       console.error(`CLASS_RAW_PIVOT ${value}\n${new Error().stack}`);
     }
-    if (process.env.Q2TS_TRACE_RNG) {
+    if (globalThis.process?.env.Q2TS_TRACE_RNG) {
       console.error(`TS_RNG ${this.traceDraws++} ${value} head=${this.head}`);
     }
     return value;

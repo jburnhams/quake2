@@ -117,7 +117,7 @@ export function doorUseAreaportals(self: Entity, open: boolean, sys: EntitySyste
 
 /** Movement callback isolated by the v3.21 replay oracle. Read-only therefore affects no game state. */
 function traceDoorOperation(name: string, self: Entity, sys: EntitySystem): void {
-  const trace = process.env.Q2DQ2_MOVER_TRACE;
+  const trace = globalThis.process?.env.Q2DQ2_MOVER_TRACE;
   if (!trace || trace !== self.model) return;
   const mi = moveinfo(self);
   console.error(JSON.stringify({ operation: name, time: sys.timeSeconds, model: self.model,

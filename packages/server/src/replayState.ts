@@ -107,7 +107,7 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       if (!ent.inUse || !ent.model) return;
       const targetOriginAndMotion = byModel.get(ent.model);
       if (!targetOriginAndMotion) return;
-      if (process.env.Q2DQ2_MOVER_TRACE && process.env.Q2DQ2_MOVER_TRACE === ent.model) {
+      if (globalThis.process?.env.Q2DQ2_MOVER_TRACE && globalThis.process?.env.Q2DQ2_MOVER_TRACE === ent.model) {
         const mi = ent.moveinfo;
         console.error(JSON.stringify({ restore: 'before', model: ent.model, origin: ent.origin, state: mi?.state, start: mi?.start_origin, end: mi?.end_origin, nextThink: ent.nextthink }));
       }
@@ -182,7 +182,7 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         openedTargets.add(ent.target);
       }
       host.map!.world.link(ent);
-      if (process.env.Q2DQ2_MOVER_TRACE && process.env.Q2DQ2_MOVER_TRACE === ent.model) {
+      if (globalThis.process?.env.Q2DQ2_MOVER_TRACE && globalThis.process?.env.Q2DQ2_MOVER_TRACE === ent.model) {
         console.error(JSON.stringify({ restore: 'after', model: ent.model, origin: ent.origin, state: ent.moveinfo?.state, start: ent.moveinfo?.start_origin, end: ent.moveinfo?.end_origin, nextThink: ent.nextthink }));
       }
     });

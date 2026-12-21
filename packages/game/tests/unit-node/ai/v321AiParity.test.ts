@@ -241,6 +241,23 @@ ${soldier(200, 0)}`, { ruleset: 'rerelease' });
     }
   });
 
+  it('does not require a Node process global during soldier stand selection', () => {
+    for (const ruleset of ['v321', 'rerelease'] as const) {
+      const { entities, spawned, run } = floorWorld(soldier(0, 0), { ruleset });
+      run(0.1);
+      const actor = spawned[0]!;
+      const stand = actor.monsterinfo.stand;
+      expect(stand).toBeTypeOf('function');
+      vi.stubGlobal('process', undefined);
+      try {
+        // Keep the same callback and inputs the browser uses, with no Node global.
+        expect(() => stand!(actor, entities)).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
   it('rescinds a completed run when classic HuntTarget fires while already running, but preserves it in rerelease', () => {
     const { entities, spawned, run } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
     run(0.1);

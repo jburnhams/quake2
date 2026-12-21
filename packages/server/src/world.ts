@@ -348,7 +348,7 @@ export class World<E extends WorldEntity> {
     const boxMins = mins ?? vec(0, 0, 0);
     const boxMaxs = maxs ?? vec(0, 0, 0);
 
-    const traceStep = process.env.Q2TS_TRACE_STEP && Boolean((passent as { client?: unknown } | null)?.client)
+    const traceStep = globalThis.process?.env.Q2TS_TRACE_STEP && Boolean((passent as { client?: unknown } | null)?.client)
       && start.x >= 230 && start.x <= 320 && start.y >= -1160 && start.y <= -1090 && start.z >= -110 && start.z <= -10;
     if (traceStep) console.error('TS_TRACE_IN', JSON.stringify({ start, end, mask: contentmask, mins: boxMins, maxs: boxMaxs }));
 
@@ -412,7 +412,7 @@ export class World<E extends WorldEntity> {
         best = { ...best, startsolid: true };
       }
     }
-    if (process.env.Q2TS_TRACE_MONSTERS && passent?.index === 499) {
+    if (globalThis.process?.env.Q2TS_TRACE_MONSTERS && passent?.index === 499) {
       console.error('TS_MONSTEP', JSON.stringify({ start, end, mins: boxMins, maxs: boxMaxs, mask: contentmask, fraction: best.fraction, endpos: best.endpos, normalz: best.plane?.normal.z ?? 0, hit: best.ent?.index ?? -2, allsolid: best.allsolid, startsolid: best.startsolid }));
     }
     if (traceStep) console.error('TS_TRACE_OUT', JSON.stringify({ fraction: best.fraction, endpos: best.endpos,
