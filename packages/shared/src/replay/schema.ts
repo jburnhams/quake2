@@ -54,9 +54,17 @@ export interface ReplayInitialState {
     /** Observed player delta_angles in degrees, converted by native replay adapters to Q2's short-angle encoding. */
     delta_angles?: { x: number; y: number; z: number };
     health?: number;
+    maxHealth?: number;
     armor?: number;
     /** Armor tier derived from `STAT_ARMOR_ICON` (`'jacket'`, `'combat'`, or `'body'`). */
     armorType?: 'jacket' | 'combat' | 'body';
+    powerArmor?: 'screen' | 'shield';
+    quadSec?: number;
+    invulnSec?: number;
+    enviroSec?: number;
+    breatherSec?: number;
+    serverflags?: number;
+    removedBrushes?: string[];
     weaponCmd?: string;
     /** Optional inherited hand preference to fit against observed weapon effects; not inferred from camera angles. */
     hand?: 0 | 1 | 2;

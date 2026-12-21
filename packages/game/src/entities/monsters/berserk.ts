@@ -30,7 +30,9 @@ import {
   M_SetAnimation,
   M_ShouldReactToPain,
   MELEE_DISTANCE,
+  ThrowGib321,
   ThrowGibs,
+  ThrowHead321,
   brandom,
   fire_hit,
   monster_dead,
@@ -410,7 +412,8 @@ function berserk_pain(self: Entity, _other: Entity | null, _kick: number, damage
 
   monster_done_dodge(self);
 
-  if (damage <= 50 || sys.rng.frandom() < 0.5) M_SetAnimation(self, berserk_move_pain1, sys);
+  const lightPain = sys.ruleset === 'v321' ? damage < 20 : damage <= 50;
+  if (lightPain || sys.rng.frandom() < 0.5) M_SetAnimation(self, berserk_move_pain1, sys);
   else M_SetAnimation(self, berserk_move_pain2, sys);
 }
 
@@ -436,6 +439,14 @@ const berserk_move_death2 = move(FRAME.deathc1, FRAME.deathc8, ofDists(ai_move, 
 function berserk_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   if (M_CheckGib(self, mod)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_berserk.c:385-395: 2x bone + 4x sm_meat + head2 (retained).
+      for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+      ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     self.skin = 0;
     ThrowGibs(self, damage, [
       { count: 2, name: 'models/objects/gibs/bone/tris.md2' },

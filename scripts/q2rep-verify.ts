@@ -78,6 +78,8 @@ export interface Q2RepVerifyReport {
   readonly weaponMatchPct: number | null;
   readonly weaponSamples: number;
   readonly movers: MoverCheckSummary;
+  readonly exited: boolean;
+  readonly dm2ExitsLevel: boolean;
   readonly firstSpike32: DivergenceSpike | null;
   readonly peakSpike: DivergenceSpike | null;
 }
@@ -104,19 +106,26 @@ function normalizeWeaponTag(model: string | undefined): string | null {
 const WEAPON_ID_TO_TAG: Record<string, string> = {
   blaster: 'blast',
   shotgun: 'shotg',
+  supershotgun: 'shotg2',
   super_shotgun: 'shotg2',
   machinegun: 'machn',
   chaingun: 'chain',
+  grenadelauncher: 'launch',
   grenade_launcher: 'launch',
+  grenades: 'handgr',
   hand_grenade: 'handgr',
+  rocketlauncher: 'rocket',
   rocket_launcher: 'rocket',
   hyperblaster: 'hyperb',
   railgun: 'rail',
   bfg10k: 'bfg',
   ionripper: 'boomer',
   phalanx: 'shotx',
+  etfrifle: 'etfrifle',
   etf_rifle: 'etfrifle',
+  plasmabeam: 'beamer',
   plasma_beam: 'beamer',
+  proxlauncher: 'plaunch',
   prox_launcher: 'plaunch',
   disruptor: 'dist',
   chainfist: 'chainf',
@@ -193,10 +202,11 @@ export function verifyQ2RepAgainstDm2(
   // brushes shift inline *N submodel indices, so fall back to nearest-mover matching by origin.
   const dm2MapName = demo.modelName(1)?.replace(/^maps\//i, '').replace(/\.bsp$/i, '').toLowerCase();
   const crossVariantBsp = !!dm2MapName && dm2MapName !== mapName.toLowerCase();
-  const liveMovers = new Map<string, { origin: { x: number; y: number; z: number } }>();
-  const allLiveMovers: Array<{ origin: { x: number; y: number; z: number } }> = [];
+  type LiveMoverEnt = { inUse: boolean; model?: string; origin: { x: number; y: number; z: number } };
+  const liveMovers = new Map<string, LiveMoverEnt>();
+  const allLiveMovers: LiveMoverEnt[] = [];
   host.map.game.entities.forEachEntity((ent) => {
-    if (ent.inUse && ent.model && ent.model.startsWith('*')) {
+    if (ent.inUse && ent.model && ent.model.startsWith('*') && !ent.classname?.startsWith('trigger_')) {
       liveMovers.set(ent.model, ent);
       allLiveMovers.push(ent);
     }
@@ -204,6 +214,28 @@ export function verifyQ2RepAgainstDm2(
 
   const defaultTickMs = replay.metadata.tickMs ?? 25;
   const dm2Frames = demo.frames;
+  const DM2_PM_FREEZE = 4;
+  // LocalHost/shared uses PmType.Freeze === 6 (packages/shared/src/pmove/constants.ts:77), distinct from wire v3.21 PM_FREEZE === 4.
+  const TS_PM_FREEZE = 6;
+  let intermissionStartIdx = dm2Frames.length;
+  // Detect trailing PM_FREEZE frames and/or trailing >800u single-frame intermission jumps.
+  while (intermissionStartIdx > 1 && dm2Frames[intermissionStartIdx - 1]!.player.pm_type === DM2_PM_FREEZE) {
+    intermissionStartIdx--;
+  }
+  for (let i = Math.max(1, dm2Frames.length - 2); i < intermissionStartIdx; i++) {
+    const prev = dm2Frames[i - 1]!.player.origin;
+    const cur = dm2Frames[i]!.player.origin;
+    if (Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) > 800) {
+      intermissionStartIdx = i;
+      break;
+    }
+  }
+  const dm2ExitsLevel = intermissionStartIdx < dm2Frames.length;
+  const dm2FrameByDecisec = new Map<number, (typeof dm2Frames)[number]>();
+  for (let i = 0; i < intermissionStartIdx; i++) {
+    const fr = dm2Frames[i]!;
+    dm2FrameByDecisec.set(Math.round(fr.time * 10), fr);
+  }
   let elapsedMs = 0;
   let lastSampledIdx = -1;
 
@@ -225,10 +257,10 @@ export function verifyQ2RepAgainstDm2(
     // Sample at 10 Hz boundaries (every 100 ms of elapsed client time)
     const time = elapsedMs / 1000;
     const dm2Idx = Math.floor(elapsedMs / 100);
-    if (dm2Idx <= lastSampledIdx || dm2Idx < 0 || dm2Idx >= dm2Frames.length) continue;
+    if (dm2Idx <= lastSampledIdx || dm2Idx < 0) continue;
+    const dm2Frame = dm2FrameByDecisec.get(dm2Idx);
+    if (!dm2Frame) continue;
     lastSampledIdx = dm2Idx;
-
-    const dm2Frame = dm2Frames[dm2Idx]!;
     const dm2P = dm2Frame.player;
     const liveP = host.player!;
 
@@ -273,6 +305,7 @@ export function verifyQ2RepAgainstDm2(
         // matching unrelated stationary brushes or polluting moverMaxErr.
         mErr = Infinity;
         for (const candidate of allLiveMovers) {
+          if (!candidate.inUse || !candidate.model?.startsWith('*')) continue;
           if (Math.hypot(candidate.origin.x, candidate.origin.y, candidate.origin.z) <= 1) continue;
           const d = Math.hypot(
             candidate.origin.x - ent.origin.x,
@@ -288,7 +321,7 @@ export function verifyQ2RepAgainstDm2(
       } else {
         // Only score movers that actually moved away from origin in either world
         const liveEnt = liveMovers.get(mname);
-        if (!liveEnt) continue;
+        if (!liveEnt || !liveEnt.inUse || !liveEnt.model?.startsWith('*')) continue;
         const liveMoved = Math.hypot(liveEnt.origin.x, liveEnt.origin.y, liveEnt.origin.z) > 1;
         if (!dm2Moved && !liveMoved) continue;
         mErr = Math.hypot(
@@ -330,6 +363,10 @@ export function verifyQ2RepAgainstDm2(
     }
   }
 
+  const exited =
+    host.serverCommands.some((c) => /\b(gamemap|map)\b/i.test(c)) ||
+    (host.map.game.entities.level?.intermissiontime ?? 0) > 0 ||
+    (host.player?.client?.pm_type === TS_PM_FREEZE && (host.player.health ?? 0) > 0);
   host.map.game.shutdown();
 
   const sortedXy = [...errXy].sort((a, b) => a - b);
@@ -364,6 +401,8 @@ export function verifyQ2RepAgainstDm2(
       matched: moverMatches,
       maxError: moverMaxErr,
     },
+    exited,
+    dm2ExitsLevel,
     firstSpike32,
     peakSpike,
   };
@@ -374,6 +413,9 @@ function formatReportLine(r: Q2RepVerifyReport): string {
     r.movers.samples > 0
       ? `${Math.round((r.movers.matched / r.movers.samples) * 100)}% (${r.movers.matched}/${r.movers.samples})`
       : 'n/a';
+  const exitStr = r.dm2ExitsLevel
+    ? `exit=${r.exited ? 'YES' : 'NO'}/dm2=YES`
+    : `exit=${r.exited ? 'YES' : 'NO'}`;
   const spikeStr = r.firstSpike32
     ? `t=${r.firstSpike32.time.toFixed(1)}s (${r.firstSpike32.note})`
     : 'none';
@@ -389,6 +431,7 @@ function formatReportLine(r: Q2RepVerifyReport): string {
     `duck=${r.duckMatchPct.toFixed(0)}%`.padEnd(10),
     `wpn=${r.weaponMatchPct !== null ? `${r.weaponMatchPct.toFixed(0)}%` : 'n/a'}`.padEnd(9),
     `movers=${moverStr}`.padEnd(18),
+    exitStr.padEnd(18),
     `>32u: ${spikeStr}`,
   ].join(' ');
 }

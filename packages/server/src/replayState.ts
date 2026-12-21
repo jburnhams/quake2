@@ -1,6 +1,34 @@
-import { AmmoType, type ReplayInitialState, type ReplayMovedBrush } from '@quake2ts/shared';
-import { angleMoveCalc, doorHitBottom, doorHitTop, moveCalc, restoreActiveWeapon, type Entity } from '@quake2ts/game';
+import { AmmoType, PowerupId, type ReplayInitialState, type ReplayMovedBrush } from '@quake2ts/shared';
+import { angleMoveCalc, doorHitBottom, doorHitTop, EntityFlags, moveCalc, restoreActiveWeapon, trainWait, type Entity, type EntitySystem } from '@quake2ts/game';
 import type { LocalHost } from './localHost.js';
+
+const TRAIN_START_ON = 1;
+const TRAIN_FIX_OFFSET = 16;
+const TRAIN_USE_ORIGIN = 32;
+const PATH_CORNER_TELEPORT = 1;
+
+function cornerDest(self: Entity, corner: Entity): { x: number; y: number; z: number } {
+  if (self.spawnflags & TRAIN_USE_ORIGIN) return { ...corner.origin };
+  let dest = {
+    x: corner.origin.x - self.mins.x,
+    y: corner.origin.y - self.mins.y,
+    z: corner.origin.z - self.mins.z,
+  };
+  if (self.spawnflags & TRAIN_FIX_OFFSET) {
+    dest = { x: dest.x - 1, y: dest.y - 1, z: dest.z - 1 };
+  }
+  return dest;
+}
+
+function pickTarget(targetName: string | undefined | null, sys: EntitySystem): Entity | null {
+  if (!targetName) return null;
+  const choices: Entity[] = [];
+  sys.forEachEntity((ent) => {
+    if (choices.length < 8 && ent.targetname === targetName) choices.push(ent);
+  });
+  if (choices.length === 0) return null;
+  return choices[sys.rng.irandom(choices.length)]!;
+}
 
 const AMMO_NAME_TO_TYPE: Record<string, AmmoType> = {
   bullets: AmmoType.Bullets,
@@ -37,6 +65,10 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       if (!Number.isInteger(state.hand) || state.hand < 0 || state.hand > 2) throw new Error(`Invalid hand preference: ${state.hand}`);
       if (player.client?.pers) (player.client.pers as { hand?: number }).hand = state.hand;
     }
+    if (typeof state.maxHealth === 'number' && state.maxHealth > 0) {
+      player.max_health = state.maxHealth;
+      if (player.client?.pers) (player.client.pers as { max_health?: number }).max_health = state.maxHealth;
+    }
     if (typeof state.health === 'number' && state.health > 0) {
       player.health = state.health;
     }
@@ -71,7 +103,7 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
       if (weaponName) {
         try {
           if (state.weaponCmd) host.command(`give ${weaponName}`);
-          if (!state.weaponCmd || !restoreActiveWeapon(player, weaponName, host.map!.game.entities)) host.command(targetWeaponCmd);
+          if (!restoreActiveWeapon(player, weaponName, host.map!.game.entities)) host.command(targetWeaponCmd);
         } catch {
           // ignore if weapon name isn't recognized by current mod
         }
@@ -88,12 +120,54 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
         }
       }
     }
+    if (state.powerArmor === 'shield' || state.powerArmor === 'screen') {
+      try {
+        host.command(state.powerArmor === 'shield' ? 'give power shield' : 'give power screen');
+        player.flags |= EntityFlags.PowerArmor;
+      } catch {
+        // ignore if power armor command unavailable
+      }
+    }
+    const applyPowerupTimer = (
+      sec: number | undefined,
+      field: 'quad_time' | 'invincible_time' | 'enviro_time' | 'breather_time',
+      powerupId: PowerupId,
+    ): void => {
+      if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0 || !player.client || !host.map) return;
+      if (sec === 0) {
+        player.client[field] = 0;
+        player.client.inventory.powerups.delete(powerupId);
+        return;
+      }
+      const sys = host.map.game.entities;
+      const until = Math.round((sys.timeSeconds + Math.round(sec * 10) * 0.1) * 10) / 10;
+      player.client[field] = until;
+      player.client.inventory.powerups.set(powerupId, Math.round(until * 1000));
+    };
+    applyPowerupTimer(state.quadSec, 'quad_time', PowerupId.QuadDamage);
+    applyPowerupTimer(state.invulnSec, 'invincible_time', PowerupId.Invulnerability);
+    applyPowerupTimer(state.enviroSec, 'enviro_time', PowerupId.EnviroSuit);
+    applyPowerupTimer(state.breatherSec, 'breather_time', PowerupId.Rebreather);
     if (state.machinegun_shots !== undefined) {
       if (!Number.isInteger(state.machinegun_shots) || state.machinegun_shots < 0 || state.machinegun_shots > 9) {
         throw new Error(`Invalid machinegun_shots: ${state.machinegun_shots}`);
       }
       if (player.client) player.client.machinegun_shots = state.machinegun_shots;
     }
+  }
+
+  if (typeof state.serverflags === 'number' && host.map) {
+    host.map.game.entities.crossLevelFlags = state.serverflags;
+  }
+
+  if (state.removedBrushes && state.removedBrushes.length > 0 && host.map) {
+    const removedSet = new Set(state.removedBrushes);
+    host.map.game.entities.forEachEntity((ent) => {
+      if (!ent.inUse || !ent.model || !removedSet.has(ent.model)) return;
+      host.map!.world.unlink(ent as never);
+      ent.solid = 0;
+      ent.inUse = false;
+    });
   }
 
   const preRestoreMonsterOrigins = new Map<Entity, { x: number; y: number; z: number }>();
@@ -143,6 +217,66 @@ export function applyReplayInitialState(host: LocalHost, state: ReplayInitialSta
           moveCalc(ent, up ? ent.moveinfo.end_origin! : ent.moveinfo.start_origin!, (entity) => up ? doorHitTop(entity, sys) : doorHitBottom(entity, sys), sys);
         } finally {
           sys.currentEntity = previous;
+        }
+      } else if (linearMotion && ent.classname === 'func_train' && ent.moveinfo) {
+        const sys = host.map!.game.entities;
+        const start = ent.target_ent ?? (ent.target ? pickTarget(ent.target, sys) : null);
+        const visited = new Set<Entity>();
+        const vlen = Math.hypot(linearMotion.x, linearMotion.y, linearMotion.z);
+        let bestB: Entity | null = null;
+        let bestDist = 1e30;
+        let bestAlign = -1;
+        let cornerA: Entity | null = start;
+        while (cornerA && visited.size < 64 && !visited.has(cornerA)) {
+          visited.add(cornerA);
+          if (!cornerA.target) break;
+          const cornerB = pickTarget(cornerA.target, sys);
+          if (!cornerB) break;
+          if (cornerB.spawnflags & PATH_CORNER_TELEPORT) {
+            cornerA = cornerB;
+            continue;
+          }
+          const destA = cornerDest(ent, cornerA);
+          const destB = cornerDest(ent, cornerB);
+          const segX = destB.x - destA.x;
+          const segY = destB.y - destA.y;
+          const segZ = destB.z - destA.z;
+          const segLen2 = segX * segX + segY * segY + segZ * segZ;
+          const dot = segX * linearMotion.x + segY * linearMotion.y + segZ * linearMotion.z;
+          if (segLen2 > 1e-4 && dot > 0) {
+            const relX = ent.origin.x - destA.x;
+            const relY = ent.origin.y - destA.y;
+            const relZ = ent.origin.z - destA.z;
+            const t = Math.max(0, Math.min(1, (relX * segX + relY * segY + relZ * segZ) / segLen2));
+            const cpX = destA.x + t * segX;
+            const cpY = destA.y + t * segY;
+            const cpZ = destA.z + t * segZ;
+            const dist = Math.hypot(ent.origin.x - cpX, ent.origin.y - cpY, ent.origin.z - cpZ);
+            const align = dot / (Math.sqrt(segLen2) * vlen);
+            if (dist < bestDist - 1e-4 || (Math.abs(dist - bestDist) <= 1e-4 && align > bestAlign)) {
+              bestDist = dist;
+              bestAlign = align;
+              bestB = cornerB;
+            }
+          }
+          cornerA = cornerB;
+        }
+        if (bestB) {
+          const destB = cornerDest(ent, bestB);
+          ent.target_ent = bestB;
+          ent.target = bestB.target;
+          ent.moveinfo.wait = bestB.wait ?? 0;
+          ent.moveinfo.state = 0;
+          ent.moveinfo.start_origin = { ...ent.origin };
+          ent.moveinfo.end_origin = { ...destB };
+          ent.spawnflags |= TRAIN_START_ON;
+          const previous = sys.currentEntity;
+          try {
+            sys.currentEntity = ent.teammaster ?? ent;
+            moveCalc(ent, destB, (entity) => trainWait(entity, sys), sys);
+          } finally {
+            sys.currentEntity = previous;
+          }
         }
       } else if (angularMotion && ent.classname === 'func_rotating') {
         // A continuous rotor does not have a door destination. Its native

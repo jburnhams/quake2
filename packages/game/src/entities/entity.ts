@@ -803,6 +803,7 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'deathtarget', type: 'string', save: true },
   { name: 'healthtarget', type: 'string', save: true },
   { name: 'itemtarget', type: 'string', save: true },
+  { name: 'combattarget', type: 'string', save: true },
   { name: 'team', type: 'string', save: true },
   { name: 'message', type: 'string', save: true },
   { name: 'pathtarget', type: 'string', save: true },

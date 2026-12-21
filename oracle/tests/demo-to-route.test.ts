@@ -11,7 +11,20 @@ import {
   resolveMapForDemo,
 } from '../../scripts/demo-to-route';
 import { demoPointsFromBuffer, extractInitialStateFromDemo } from './demoroute';
-import type { DemoTimeline } from '@quake2ts/shared';
+import {
+  BinaryWriter,
+  MZ_CHAINGUN1,
+  MZ_CHAINGUN3,
+  MZ_LOGIN,
+  MZ_LOGOUT,
+  MZ_RESPAWN,
+  ServerCommand,
+  U_EFFECTS16,
+  U_EFFECTS8,
+  U_MOREBITS1,
+  U_MOREBITS2,
+  type DemoTimeline,
+} from '@quake2ts/shared';
 import { FULL_PAK_PATH } from './oracle';
 
 const PAK_PATH = resolve(__dirname, '../../pak.pak');
@@ -210,5 +223,371 @@ describe('demo-to-route CLI helpers', () => {
     expect(() => parseCliArgs(['run.dm2', '--skill', '4'])).toThrow(/Invalid --skill/);
     expect(() => parseCliArgs(['run.dm2', '--horizon-frames', '0'])).toThrow(/Invalid --horizon-frames/);
     expect(() => parseCliArgs(['run.dm2', '--iters', '0'])).toThrow(/Invalid --iters/);
+  });
+});
+
+const EF_QUAD = 0x00008000;
+const EF_PENT = 0x00010000;
+const PM_FREEZE = 4;
+
+interface SyntheticFrameSpec {
+  serverFrame?: number;
+  pmType?: number;
+  origin?: { x: number; y: number; z: number };
+  velocity?: { x: number; y: number; z: number };
+  gunIndex?: number;
+  gunFrame?: number;
+  stats?: Record<number, number>;
+  viewerEffects?: number;
+  muzzleFlashes?: number[];
+}
+
+function buildSyntheticDm2(opts: {
+  map?: string;
+  models?: Record<number, string>;
+  images?: Record<number, string>;
+  items?: Record<number, string>;
+  frames: SyntheticFrameSpec[];
+}): ArrayBuffer {
+  const blocks: Uint8Array[] = [];
+  const pushBlock = (payload: Uint8Array) => {
+    const wrapped = new Uint8Array(4 + payload.length);
+    new DataView(wrapped.buffer).setInt32(0, payload.length, true);
+    wrapped.set(payload, 4);
+    blocks.push(wrapped);
+  };
+
+  // Block 0: svc_serverdata + configstrings (protocol 34 layout: models=32, images=544, items=1056)
+  const hdr = new BinaryWriter();
+  hdr.writeByte(ServerCommand.serverdata);
+  hdr.writeLong(34);
+  hdr.writeLong(1);
+  hdr.writeByte(0);
+  hdr.writeString('baseq2');
+  hdr.writeShort(0); // playerNum = 0 -> viewer entity = 1
+  hdr.writeString('Test');
+  const writeCs = (idx: number, val: string) => {
+    hdr.writeByte(ServerCommand.configstring);
+    hdr.writeShort(idx);
+    hdr.writeString(val);
+  };
+  writeCs(32 + 1, `maps/${opts.map ?? 'base1'}.bsp`);
+  for (const [k, v] of Object.entries(opts.models ?? {})) writeCs(32 + Number(k), v);
+  for (const [k, v] of Object.entries(opts.images ?? {})) writeCs(544 + Number(k), v);
+  for (const [k, v] of Object.entries(opts.items ?? {})) writeCs(1056 + Number(k), v);
+  pushBlock(hdr.getData());
+
+  // Subsequent blocks: whole svc_frame snapshots
+  opts.frames.forEach((fr, idx) => {
+    const w = new BinaryWriter();
+    w.writeByte(ServerCommand.frame);
+    w.writeLong(fr.serverFrame ?? idx + 1);
+    w.writeLong(-1); // uncompressed whole frame
+    w.writeByte(0); // surpressCount
+    w.writeByte(0); // areaBytes
+
+    w.writeByte(ServerCommand.playerinfo);
+    let psFlags = 0;
+    if (fr.pmType !== undefined) psFlags |= 1;
+    if (fr.origin !== undefined) psFlags |= 2;
+    if (fr.velocity !== undefined) psFlags |= 4;
+    if (fr.gunIndex !== undefined) psFlags |= 4096;
+    if (fr.gunFrame !== undefined) psFlags |= 8192;
+    w.writeShort(psFlags);
+    if (fr.pmType !== undefined) w.writeByte(fr.pmType);
+    if (fr.origin !== undefined) {
+      w.writeShort(Math.round(fr.origin.x * 8));
+      w.writeShort(Math.round(fr.origin.y * 8));
+      w.writeShort(Math.round(fr.origin.z * 8));
+    }
+    if (fr.velocity !== undefined) {
+      w.writeShort(Math.round(fr.velocity.x * 8));
+      w.writeShort(Math.round(fr.velocity.y * 8));
+      w.writeShort(Math.round(fr.velocity.z * 8));
+    }
+    if (fr.gunIndex !== undefined) w.writeByte(fr.gunIndex);
+    if (fr.gunFrame !== undefined) {
+      w.writeByte(fr.gunFrame);
+      w.writeByte(0); w.writeByte(0); w.writeByte(0); // gun_offset
+      w.writeByte(0); w.writeByte(0); w.writeByte(0); // gun_angles
+    }
+
+    let statbits = 0;
+    const stats = fr.stats ?? {};
+    for (const k of Object.keys(stats)) statbits |= 1 << Number(k);
+    w.writeLong(statbits);
+    for (let i = 0; i < 32; i++) {
+      if (statbits & (1 << i)) w.writeShort(stats[i]!);
+    }
+
+    w.writeByte(ServerCommand.packetentities);
+    if (fr.viewerEffects !== undefined) {
+      const bits = U_EFFECTS8 | U_EFFECTS16 | U_MOREBITS1 | U_MOREBITS2;
+      w.writeByte(bits & 0xff);
+      w.writeByte((bits >> 8) & 0xff);
+      w.writeByte((bits >> 16) & 0xff);
+      w.writeByte(1); // viewer entity number
+      w.writeLong(fr.viewerEffects);
+    }
+    w.writeShort(0); // end of packetentities
+
+    for (const flash of fr.muzzleFlashes ?? []) {
+      w.writeByte(ServerCommand.muzzleflash);
+      w.writeShort(1); // viewer entity
+      w.writeByte(flash);
+    }
+
+    pushBlock(w.getData());
+  });
+
+  const total = blocks.reduce((acc, b) => acc + b.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const b of blocks) {
+    out.set(b, offset);
+    offset += b.length;
+  }
+  return out.buffer;
+}
+
+function makeMockDemo(opts: {
+  frames: Array<{
+    serverFrame: number;
+    time: number;
+    gun_index?: number;
+    gun_frame?: number;
+    stats?: number[];
+    viewerEffects?: number;
+  }>;
+  models?: Record<number, string>;
+  images?: Record<number, string>;
+  items?: Record<number, string>;
+  initialInventory?: { serverFrame: number; counts: number[] };
+}): DemoTimeline {
+  return {
+    protocol: 34,
+    levelName: 'Test',
+    mapName: 'maps/base1.bsp',
+    viewer: 1,
+    duration: (opts.frames.at(-1)?.time ?? 0),
+    models: [],
+    lightStyles: [],
+    sounds: [],
+    events: [],
+    frames: opts.frames.map((fr) => ({
+      serverFrame: fr.serverFrame,
+      time: fr.time,
+      player: {
+        pm_type: 0,
+        origin: { x: 0, y: 0, z: 0 },
+        velocity: { x: 0, y: 0, z: 0 },
+        viewangles: { x: 0, y: 0, z: 0 },
+        viewoffset: { x: 0, y: 0, z: 22 },
+        pm_flags: 0,
+        gun_index: fr.gun_index ?? 0,
+        gun_frame: fr.gun_frame ?? 0,
+        stats: fr.stats ?? [],
+      },
+      entities: new Map(
+        fr.viewerEffects !== undefined
+          ? [[1, { number: 1, modelindex: 255, origin: { x: 0, y: 0, z: 0 }, angles: { x: 0, y: 0, z: 0 }, effects: fr.viewerEffects }]]
+          : [],
+      ),
+    })),
+    modelName: (idx: number) => opts.models?.[idx],
+    imageName: (idx: number) => opts.images?.[idx],
+    itemName: (idx: number) => opts.items?.[idx],
+    soundName: () => undefined,
+    ...(opts.initialInventory ? { initialInventory: opts.initialInventory } : {}),
+  } as unknown as DemoTimeline;
+}
+
+describe('extractInitialStateFromDemo parity fixes', () => {
+  it('detects Power Shield via blink scan without feeding cells into state.armor', () => {
+    const statsFrame = (armorIcon: number, armorVal: number) => {
+      const s = new Array(32).fill(0);
+      s[1] = 100;
+      s[4] = armorIcon;
+      s[5] = armorVal;
+      return s;
+    };
+    const demoA = makeMockDemo({
+      images: { 1: 'i_bodyarmor', 2: 'i_powershield' },
+      frames: [
+        { serverFrame: 1, time: 0, stats: statsFrame(1, 100) },
+        { serverFrame: 11, time: 1.0, stats: statsFrame(2, 50) },
+      ],
+    });
+    const initA = extractInitialStateFromDemo(demoA)!;
+    expect(initA.powerArmor).toBe('shield');
+    expect(initA.armor).toBe(100);
+    expect(initA.armorType).toBe('body');
+
+    const demoB = makeMockDemo({
+      images: { 1: 'i_bodyarmor', 2: 'i_powershield' },
+      frames: [
+        { serverFrame: 1, time: 0, stats: statsFrame(2, 50) },
+        { serverFrame: 11, time: 1.0, stats: statsFrame(1, 100) },
+      ],
+    });
+    const initB = extractInitialStateFromDemo(demoB)!;
+    expect(initB.powerArmor).toBe('shield');
+    expect(initB.armor).toBe(100);
+    expect(initB.armorType).toBe('body');
+  });
+
+  it('infers hand = 2 (center-handed) from STAT_HELPICON matching weapon icon', () => {
+    const stats = new Array(32).fill(0);
+    stats[1] = 100;
+    stats[11] = 3; // STAT_HELPICON -> w_blaster
+    const demo = makeMockDemo({
+      models: { 2: 'models/weapons/v_blast/tris.md2' },
+      images: { 3: 'w_blaster' },
+      frames: [{ serverFrame: 1, time: 0, gun_index: 2, stats }],
+    });
+    const init = extractInitialStateFromDemo(demo)!;
+    expect(init.hand).toBe(2);
+  });
+
+  it('detects EF_QUAD timer and masked EF_PENT invulnerability from viewer entity effects', () => {
+    const stats = new Array(32).fill(0);
+    stats[1] = 100;
+    stats[9] = 4; // STAT_TIMER_ICON -> p_quad
+    stats[10] = 20; // STAT_TIMER -> 20s remaining
+    const demo = makeMockDemo({
+      images: { 4: 'p_quad' },
+      frames: [
+        { serverFrame: 1, time: 0, stats, viewerEffects: EF_QUAD | EF_PENT },
+      ],
+    });
+    const init = extractInitialStateFromDemo(demo)!;
+    expect(init.quadSec).toBeCloseTo(20.5, 5);
+    expect(init.invulnSec).toBeGreaterThan(0);
+  });
+
+  it('does not leak weapons picked up mid-demo via STAT_PICKUP_STRING into initial giveItems', () => {
+    const s0 = new Array(32).fill(0);
+    s0[1] = 100;
+    const s1 = new Array(32).fill(0);
+    s1[1] = 100;
+    s1[7] = 5; // STAT_PICKUP_ICON
+    s1[8] = 1056 + 10; // STAT_PICKUP_STRING -> CS_ITEMS (1056) + 10 = "Shotgun"
+    const s2 = new Array(32).fill(0);
+    s2[1] = 100;
+    s2[3] = 10;
+    const demo = makeMockDemo({
+      models: { 2: 'models/weapons/v_blast/tris.md2', 3: 'models/weapons/v_shotg/tris.md2' },
+      images: { 5: 'w_shotgun' },
+      items: { 10: 'Shotgun' },
+      frames: [
+        { serverFrame: 1, time: 0, gun_index: 2, stats: s0 },
+        { serverFrame: 2, time: 0.1, gun_index: 2, stats: s1 },
+        { serverFrame: 3, time: 0.2, gun_index: 3, stats: s2 },
+      ],
+    });
+    const init = extractInitialStateFromDemo(demo);
+    expect(init?.giveItems ?? []).not.toContain('shotgun');
+  });
+
+  it('detects Bandolier and Ammo Pack capacity upgrades from ammo counts exceeding base caps', () => {
+    const bandoStats = new Array(32).fill(0);
+    bandoStats[1] = 100;
+    bandoStats[3] = 250; // bullets > 200 (base cap), <= 250 (bandolier cap)
+    const bandoDemo = makeMockDemo({
+      models: { 2: 'models/weapons/v_machn/tris.md2' },
+      frames: [{ serverFrame: 1, time: 0, gun_index: 2, stats: bandoStats }],
+    });
+    expect(extractInitialStateFromDemo(bandoDemo)?.giveItems).toContain('bandolier');
+
+    const packStats = new Array(32).fill(0);
+    packStats[1] = 100;
+    packStats[3] = 300; // bullets > 250 (bandolier cap) -> ammo pack
+    const packDemo = makeMockDemo({
+      models: { 2: 'models/weapons/v_machn/tris.md2' },
+      frames: [{ serverFrame: 1, time: 0, gun_index: 2, stats: packStats }],
+    });
+    expect(extractInitialStateFromDemo(packDemo)?.giveItems).toContain('ammo pack');
+  });
+});
+
+describe('demoPointsFromBuffer weapon/fire/exit parity', () => {
+  it('tracks v_handgr prime/hold/throw via fireHold', () => {
+    const buf = buildSyntheticDm2({
+      models: { 2: 'models/weapons/v_handgr/tris.md2' },
+      frames: [
+        { gunIndex: 2, gunFrame: 16, stats: { 1: 100, 3: 5 } }, // idle
+        { gunIndex: 2, gunFrame: 1, stats: { 1: 100, 3: 5 } },  // prime
+        { gunIndex: 2, gunFrame: 11, stats: { 1: 100, 3: 5 } }, // enters hold frame
+        { gunIndex: 2, gunFrame: 11, stats: { 1: 100, 3: 5 } }, // cooking/holding (11 -> 11)
+        { gunIndex: 2, gunFrame: 12, stats: { 1: 100, 3: 4 } }, // throw/release (11 -> 12)
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[0]!.fireHold).toBeFalsy();
+    expect(parsed.points[1]!.firing).toBe(true);
+    expect(parsed.points[1]!.fireHold).toBe(true);
+    expect(parsed.points[2]!.fireHold).toBeFalsy();
+    expect(parsed.points[3]!.firing).toBe(true);
+    expect(parsed.points[3]!.fireHold).toBe(true);
+    expect(parsed.points[4]!.firing).toBe(false);
+    expect(parsed.points[4]!.fireHold).toBeFalsy();
+  });
+
+  it('lead-compensates weapon switches to DEACTIVATE_FIRST under the points[k] contract', () => {
+    const buf = buildSyntheticDm2({
+      models: {
+        2: 'models/weapons/v_blast/tris.md2',
+        3: 'models/weapons/v_shotg/tris.md2',
+      },
+      frames: [
+        { gunIndex: 2, gunFrame: 20, stats: { 1: 100 } }, // blaster idle
+        { gunIndex: 2, gunFrame: 53, stats: { 1: 100 } }, // blaster DEACTIVATE_FIRST
+        { gunIndex: 2, gunFrame: 54, stats: { 1: 100 } }, // blaster deactivating
+        { gunIndex: 3, gunFrame: 1, stats: { 1: 100, 3: 10 } }, // shotgun activating
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[1]!.weaponCmd).toBe('use shotgun');
+    expect(parsed.points[3]!.weaponCmd).toBeUndefined();
+  });
+
+  it('trims trailing PM_FREEZE frames and marks exitsLevel: true', () => {
+    const buf = buildSyntheticDm2({
+      frames: [
+        { pmType: 0, origin: { x: 0, y: 0, z: 0 }, stats: { 1: 100 } },
+        { pmType: 0, origin: { x: 30, y: 0, z: 0 }, stats: { 1: 100 } },
+        { pmType: PM_FREEZE, origin: { x: 1500, y: 1500, z: 500 }, stats: { 1: 100 } },
+        { pmType: PM_FREEZE, origin: { x: 1500, y: 1500, z: 500 }, stats: { 1: 100 } },
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.exitsLevel).toBe(true);
+    expect(parsed.points).toHaveLength(2);
+    expect(parsed.points[1]!.origin.x).toBe(30);
+  });
+
+  it('suppresses chaingun spin-down flashes and excludes MZ_LOGIN/LOGOUT/RESPAWN', () => {
+    const buf = buildSyntheticDm2({
+      models: {
+        2: 'models/weapons/v_chain/tris.md2',
+        3: 'models/weapons/v_blast/tris.md2',
+      },
+      frames: [
+        { gunIndex: 2, gunFrame: 40, stats: { 1: 100, 3: 100 } },
+        { gunIndex: 2, gunFrame: 8, stats: { 1: 100, 3: 99 }, muzzleFlashes: [MZ_CHAINGUN1] },
+        { gunIndex: 2, gunFrame: 12, stats: { 1: 100, 3: 98 }, muzzleFlashes: [MZ_CHAINGUN1] },
+        { gunIndex: 2, gunFrame: 22, stats: { 1: 100, 3: 97 }, muzzleFlashes: [MZ_CHAINGUN1] },
+        { gunIndex: 3, gunFrame: 20, stats: { 1: 100 }, muzzleFlashes: [MZ_LOGIN] },
+        { gunIndex: 3, gunFrame: 20, stats: { 1: 100 }, muzzleFlashes: [MZ_LOGOUT] },
+        { gunIndex: 3, gunFrame: 20, stats: { 1: 100 }, muzzleFlashes: [MZ_RESPAWN] },
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[1]!.firing).toBe(true);
+    expect(parsed.points[2]!.firing).toBe(false);
+    expect(parsed.points[3]!.firing).toBe(false);
+    expect(parsed.points[4]!.firing).toBe(false);
+    expect(parsed.points[5]!.firing).toBe(false);
+    expect(parsed.points[6]!.firing).toBe(false);
   });
 });

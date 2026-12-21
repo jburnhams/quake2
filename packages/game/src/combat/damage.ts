@@ -188,7 +188,8 @@ function CheckPowerArmor(
 
   if (save > damage) save = damage;
 
-  spawnDamage(TempEntity.SCREEN_SPARKS);
+  // 3.21 g_combat.c:227-233 uses SHIELD_SPARKS for power shield; rerelease g_combat.cpp:209,218 uses SCREEN_SPARKS for both.
+  spawnDamage(isV321 && type === ItemId.IT_ITEM_POWER_SHIELD ? TempEntity.SHIELD_SPARKS : TempEntity.SCREEN_SPARKS);
   if (sys) ent.powerarmor_time = Math.round((sys.timeSeconds + 0.2) * 1000) / 1000;
 
   let power_used = !isV321 && hasAnyDamageFlag(dflags, DamageFlags.ENERGY) ? Math.trunc(save / damagePerCell) * 2 : Math.trunc(save / damagePerCell);
@@ -581,7 +582,13 @@ export function T_RadiusDamage(
     }
 
     // Since points was halved, both damage and knockback are halved.
-    const adjustedKnockback = adjustedDamage;
+    let adjustedKnockback = adjustedDamage;
+    // 3.21 g_combat.c:571 truncates (int)points before T_Damage (matches combat/radius.ts:95).
+    // Rerelease callers keep float behavior here so existing unit tests expecting fractional self-damage stay intact.
+    if (options.sys?.ruleset === 'v321') {
+      adjustedDamage = Math.trunc(adjustedDamage);
+      adjustedKnockback = Math.trunc(adjustedKnockback);
+    }
 
     const dir = normalizeVec3(subtractVec3(ent.origin, inflictorCenter));
 

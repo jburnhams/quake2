@@ -17,7 +17,8 @@ import {
 } from '../../ai/index.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { M_ShouldReactToPain, monster_done_dodge } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, monster_fire_rocket as monster_fire_rocket_support, fire_hit, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
+import { visible as visible_g_ai } from '../../ai/g_ai.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import {
@@ -26,6 +27,7 @@ import {
   MonsterFrame,
   MonsterMove,
   MoveType,
+  ServerFlags,
   Solid,
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
@@ -33,7 +35,7 @@ import { throwGibs } from '../gibs.js';
 import { EntitySystem } from '../system.js';
 import { T_Damage, Damageable } from '../../combat/damage.js';
 import { monster_fire_rocket, monster_fire_hit, monster_fire_heat } from './attack.js';
-import { fAngleVectors, fvectoangles } from '../../fvec.js';
+import { fAngleVectors, flength, fnormalized, fsub, fvectoangles } from '../../fvec.js';
 
 const MONSTER_TICK = 0.1;
 const MELEE_DISTANCE = 80;
@@ -128,12 +130,32 @@ function ChickMoan(self: Entity, context: EntitySystem): void {
 
 function chick_slash(self: Entity, context: EntitySystem): void {
   const aim = { x: MELEE_DISTANCE, y: self.mins.x, z: 10 };
+  if (context.ruleset === 'v321') {
+    // m_chick.c:439-446
+    context.sound?.(self, 1, 'chick/chkatck3.wav', 1, 1, 0);
+    fire_hit(self, aim, 10 + (context.rng.irandomUint32() % 6), 100, context);
+    return;
+  }
   context.engine.sound?.(self, 0, 'chick/chkatck3.wav', 1, 1, 0);
   monster_fire_hit(self, aim, 10 + context.rng.irandom(6), 100, context);
 }
 
 function chick_rocket(self: Entity, context: EntitySystem): void {
   if (!self.enemy || !self.enemy.inUse) return;
+
+  if (context.ruleset === 'v321') {
+    // m_chick.c:449-468
+    const { forward, right } = fAngleVectors(self.angles);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], forward, right, context);
+    const vec: Vec3 = {
+      x: self.enemy.origin.x,
+      y: self.enemy.origin.y,
+      z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
+    };
+    const dir = fnormalized(fsub(vec, start));
+    monster_fire_rocket_support(self, start, dir, 50, 500, MZ2.CHICK_ROCKET_1, context);
+    return;
+  }
 
   const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], forward, right, context);
@@ -207,6 +229,22 @@ function chick_attack1(self: Entity): void {
 }
 
 function chick_rerocket(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321') {
+    // m_chick.c:521-534
+    if (self.enemy && self.enemy.health > 0) {
+      if (flength(fsub(self.origin, self.enemy.origin)) >= MELEE_DISTANCE) {
+        if (visible_g_ai(self, self.enemy, context, true)) {
+          if (context.rng.frandom() <= 0.6) {
+            self.monsterinfo.current_move = attack1_move;
+            return;
+          }
+        }
+      }
+    }
+    self.monsterinfo.current_move = end_attack1_move;
+    return;
+  }
+
   if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
     self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
     self.monsterinfo.current_move = end_attack1_move;
@@ -247,6 +285,12 @@ function chick_slash_start(self: Entity): void {
 }
 
 function chick_attack(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321') {
+    // m_chick.c:606-609
+    self.monsterinfo.current_move = start_attack1_move;
+    return;
+  }
+
   if (!M_CheckClearShot(self, monster_flash_offset[MZ2.CHICK_ROCKET_1], context)) {
     return;
   }
@@ -376,7 +420,10 @@ pain1_move = { firstframe: 90, lastframe: 94, frames: pain1_frames, endfunc: chi
 const pain2_frames: MonsterFrame[] = Array.from({ length: 5 }, () => ({ ai: monster_ai_move, dist: 0 }));
 pain2_move = { firstframe: 95, lastframe: 99, frames: pain2_frames, endfunc: chick_run };
 
-const pain3_frames: MonsterFrame[] = Array.from({ length: 21 }, () => ({ ai: monster_ai_move, dist: 0 }));
+// m_chick.c:236-260 (identical dists in rerelease m_chick.cpp)
+const pain3_frames: MonsterFrame[] = [
+  0, 0, -6, 3, 11, 3, 0, 0, 4, 1, 0, -3, -4, 5, 7, -2, 3, -5, -2, -8, 2,
+].map((dist) => ({ ai: monster_ai_move, dist }));
 pain3_move = { firstframe: 100, lastframe: 120, frames: pain3_frames, endfunc: chick_run };
 
 function chick_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
@@ -406,22 +453,42 @@ function chick_pain(self: Entity, other: Entity | null, kick: number, damage: nu
 }
 
 // DEATH
-const death1_frames: MonsterFrame[] = Array.from({ length: 12 }, () => ({ ai: monster_ai_move, dist: 0 }));
+// m_chick.c:330-346 (identical dists in rerelease m_chick.cpp)
+const death1_frames: MonsterFrame[] = [
+  0, 0, -7, 4, 11, 0, 0, 0, 0, 0, 0, 0,
+].map((dist) => ({ ai: monster_ai_move, dist }));
 death1_move = { firstframe: 48, lastframe: 59, frames: death1_frames, endfunc: chick_dead };
 
-const death2_frames: MonsterFrame[] = Array.from({ length: 23 }, () => ({ ai: monster_ai_move, dist: 0 }));
+// m_chick.c:302-328 (identical dists in rerelease m_chick.cpp)
+const death2_frames: MonsterFrame[] = [
+  -6, 0, -1, -5, 0, -1, -2, 1, 10, 2, 3, 1, 2, 0, 3, 3, 1, -3, -5, 4, 15, 14, 1,
+].map((dist) => ({ ai: monster_ai_move, dist }));
 death2_move = { firstframe: 60, lastframe: 82, frames: death2_frames, endfunc: chick_dead };
 
-function chick_dead(self: Entity): void {
+function chick_dead(self: Entity, context?: EntitySystem): void {
   self.mins = { x: -16, y: -16, z: 0 };
   self.maxs = { x: 16, y: 16, z: 16 };
   self.movetype = MoveType.Toss;
-  self.nextthink = -1;
-  // linkentity
+  self.svflags |= ServerFlags.DeadMonster;
+  self.nextthink = 0;
+  context?.linkentity(self);
 }
 
 function chick_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: EntitySystem): void {
-  if (self.health <= -70) { // gib_health
+  if (self.health <= (context.ruleset === 'v321' ? (self.gib_health ?? -70) : -70)) { // gib_health
+    if (context.ruleset === 'v321') {
+      // m_chick.c:360-377
+      context.sound?.(self, 2, 'misc/udeath.wav', 1, 1, 0);
+      for (let n = 0; n < 2; n++) {
+        ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_NONE, context);
+      }
+      for (let n = 0; n < 4; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, context);
+      }
+      ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, GIB_NONE, context);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     context.engine.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
     throwGibs(context, self.origin, damage);
     context.free(self);
@@ -432,6 +499,18 @@ function chick_die(self: Entity, inflictor: Entity | null, attacker: Entity | nu
 
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
+
+  if (context.ruleset === 'v321') {
+    const n = context.rng.irandomUint32() % 2;
+    if (n === 0) {
+      self.monsterinfo.current_move = death1_move;
+      context.sound?.(self, 2, 'chick/chkdeth1.wav', 1, 1, 0);
+    } else {
+      self.monsterinfo.current_move = death2_move;
+      context.sound?.(self, 2, 'chick/chkdeth2.wav', 1, 1, 0);
+    }
+    return;
+  }
 
   if (context.rng.frandom() <= 0.5) {
     self.monsterinfo.current_move = death1_move;
@@ -520,7 +599,14 @@ end_slash_move = { firstframe: 44, lastframe: 47, frames: end_slash_frames, endf
 const duck_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({ ai: monster_ai_move, dist: 0 }));
 duck_move = { firstframe: 83, lastframe: 89, frames: duck_frames, endfunc: chick_run };
 
-function chick_dodge(self: Entity, attacker: Entity, eta: number): void {
+function chick_dodge(self: Entity, attacker: Entity, eta: number, context: EntitySystem): void {
+    if (context.ruleset === 'v321') {
+        // m_chick.c:428-437
+        if (context.rng.frandom() > 0.25) return;
+        if (!self.enemy) self.enemy = attacker;
+        self.monsterinfo.current_move = duck_move;
+        return;
+    }
     if (self.monsterinfo.current_move === start_attack1_move || self.monsterinfo.current_move === attack1_move) {
         return;
     }
@@ -574,7 +660,7 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   self.monsterinfo.stand = chick_stand;
   self.monsterinfo.walk = chick_walk;
   self.monsterinfo.run = chick_run;
-  self.monsterinfo.dodge = chick_dodge;
+  self.monsterinfo.dodge = (s, attacker, eta) => chick_dodge(s, attacker, eta, sys);
   self.monsterinfo.attack = (s) => chick_attack(s, sys);
   self.monsterinfo.melee = chick_melee;
   self.monsterinfo.sight = (s, o) => {
@@ -585,7 +671,9 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   sys.linkentity(self);
 
   chick_stand(self);
-  self.monsterinfo.blindfire = true;
+  if (context.entities.ruleset !== 'v321') {
+    self.monsterinfo.blindfire = true;
+  }
   walkmonster_start(self, sys);
 }
 

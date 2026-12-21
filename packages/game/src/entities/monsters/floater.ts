@@ -22,8 +22,11 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
 import { MZ2, monster_flash_offset } from './flash.js';
-import { M_ProjectFlashSource, monster_fire_blaster as monster_fire_blaster_support } from './support.js';
-import { EntityEffects, normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
+import { fire_hit, M_ProjectFlashSource, MELEE_DISTANCE_321, monster_fire_blaster as monster_fire_blaster_support } from './support.js';
+import { MulticastType } from '../../imports.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
+import { DamageFlags } from '../../combat/damageFlags.js';
+import { EntityEffects, normalizeVec3, ServerCommand, subtractVec3, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
 import type { EntitySystem } from '../system.js';
@@ -259,6 +262,77 @@ const attack1_move_v321: MonsterMove = {
   endfunc: floater_run321,
 };
 
+// v3.21 m_float.c:516-564 (floater_wham, floater_zap, floater_melee)
+function floater_wham_v321(self: Entity, sys: EntitySystem): void {
+  const aim: Vec3 = { x: MELEE_DISTANCE_321, y: 0, z: 0 };
+  sys.sound?.(self, 1, 'floater/fltatck3.wav', 1, 1, 0);
+  fire_hit(self, aim, 5 + (sys.rng.irandomUint32() % 6), -50, sys);
+}
+
+function floater_zap_v321(self: Entity, sys: EntitySystem): void {
+  if (!self.enemy) return;
+
+  const dir = fsub(self.enemy.origin, self.origin);
+  const { forward, right } = fAngleVectors(self.angles);
+  const offset: Vec3 = { x: Math.fround(18.5), y: Math.fround(-0.9), z: 10 };
+  const origin = M_ProjectFlashSource(self, offset, forward, right, sys);
+
+  sys.sound?.(self, 1, 'floater/fltatck2.wav', 1, 1, 0);
+  sys.multicast(origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 32, origin, dir, 1);
+
+  T_Damage(
+    self.enemy as unknown as Damageable,
+    self as unknown as Damageable,
+    self as unknown as Damageable,
+    dir,
+    self.enemy.origin,
+    ZERO_VEC3,
+    5 + (sys.rng.irandomUint32() % 6),
+    -10,
+    DamageFlags.ENERGY,
+    DamageMod.UNKNOWN,
+    sys.timeSeconds,
+    sys.multicast.bind(sys),
+    undefined,
+    sys,
+  );
+}
+
+// v3.21 m_float.c:258-323 (FRAME_attak201..225, FRAME_attak301..334)
+const attack2_frames_v321: MonsterFrame[] = Array.from({ length: 25 }, (_, i) => ({
+  ai: monster_ai_charge,
+  dist: 0,
+  think: i === 11 ? floater_wham_v321 : null,
+}));
+
+const attack2_move_v321: MonsterMove = {
+  firstframe: 45,
+  lastframe: 69,
+  frames: attack2_frames_v321,
+  endfunc: floater_run321,
+};
+
+const attack3_frames_v321: MonsterFrame[] = Array.from({ length: 34 }, (_, i) => ({
+  ai: monster_ai_charge,
+  dist: 0,
+  think: i === 8 ? floater_zap_v321 : null,
+}));
+
+const attack3_move_v321: MonsterMove = {
+  firstframe: 70,
+  lastframe: 103,
+  frames: attack3_frames_v321,
+  endfunc: floater_run321,
+};
+
+function floater_melee_v321(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) {
+    self.monsterinfo.current_move = attack3_move_v321;
+  } else {
+    self.monsterinfo.current_move = attack2_move_v321;
+  }
+}
+
 // Pain
 const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
     ai: monster_ai_move,
@@ -315,12 +389,14 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   sys.soundIndex('floater/fltatck1.wav');
 
   self.monsterinfo.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
-  self.monsterinfo.fly_thrusters = false;
-  self.monsterinfo.fly_acceleration = 10;
-  self.monsterinfo.fly_speed = 100;
-  self.monsterinfo.fly_min_distance = 20;
-  self.monsterinfo.fly_max_distance = 200;
-  self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  if (sys.ruleset !== 'v321') {
+    self.monsterinfo.fly_thrusters = false;
+    self.monsterinfo.fly_acceleration = 10;
+    self.monsterinfo.fly_speed = 100;
+    self.monsterinfo.fly_min_distance = 20;
+    self.monsterinfo.fly_max_distance = 200;
+    self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  }
 
   self.model = 'models/monsters/float/tris.md2';
   sys.setModel(self, self.model);
@@ -385,6 +461,14 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    if (sys.ruleset === 'v321') {
+      // m_float.c:602-606
+      sys.sound?.(self, 2, 'floater/fltdeth1.wav', 1, 1, 0);
+      sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+      sys.free(self);
+      return;
+    }
+
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
@@ -402,6 +486,9 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   self.monsterinfo.walk = (ent) => floater_walk(ent, sys);
   self.monsterinfo.run = (ent) => floater_run321(ent, sys);
   self.monsterinfo.attack = sys.ruleset === 'v321' ? floater_attack_v321 : floater_attack;
+  if (sys.ruleset === 'v321') {
+    self.monsterinfo.melee = (ent) => floater_melee_v321(ent, sys);
+  }
   self.monsterinfo.sight = (ent) => {
     sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);
   };

@@ -118,6 +118,8 @@ const secondsF = (ms: number) => f(f(ms) / 1000);
 const toMs = (seconds: number) => Math.round(seconds * 1000);
 /** PIf * 2 / 360, worked out in floats. */
 const DEG2RAD_F = f(f(f(Math.PI) * 2) / 360);
+/** (M_PI * 2 / 360) in double, as 3.21 q_shared.c:99 computes it before narrowing to float angle. */
+const DEG2RAD_321 = (Math.PI * 2) / 360;
 
 /** The rerelease's AngleVectors (q_vec3.h): every step in floats, with sinf and cosf. */
 export function angleVectorsF(angles: Vec3): { forward: Vec3; right: Vec3; up: Vec3 } {
@@ -128,6 +130,24 @@ export function angleVectorsF(angles: Vec3): { forward: Vec3; right: Vec3; up: V
   const sp = f(Math.sin(angle));
   const cp = f(Math.cos(angle));
   angle = f(angles.z * DEG2RAD_F);
+  const sr = f(Math.sin(angle));
+  const cr = f(Math.cos(angle));
+  return {
+    forward: { x: f(cp * cy), y: f(cp * sy), z: -sp },
+    right: { x: f(f(f(-sr * sp) * cy) + f(-cr * -sy)), y: f(f(f(-sr * sp) * sy) + f(-cr * cy)), z: f(-sr * cp) },
+    up: { x: f(f(f(cr * sp) * cy) + f(-sr * -sy)), y: f(f(f(cr * sp) * sy) + f(-sr * cy)), z: f(cr * cp) },
+  };
+}
+
+/** 3.21's AngleVectors (q_shared.c:93-125): double (M_PI * 2 / 360) narrowed on assignment to float angle. */
+export function angleVectors321(angles: Vec3): { forward: Vec3; right: Vec3; up: Vec3 } {
+  let angle = f(angles.y * DEG2RAD_321);
+  const sy = f(Math.sin(angle));
+  const cy = f(Math.cos(angle));
+  angle = f(angles.x * DEG2RAD_321);
+  const sp = f(Math.sin(angle));
+  const cp = f(Math.cos(angle));
+  angle = f(angles.z * DEG2RAD_321);
   const sr = f(Math.sin(angle));
   const cr = f(Math.cos(angle));
   return {
@@ -597,6 +617,8 @@ export function P_FallingDamage321(ent: Entity, sys: EntitySystem): void {
         DamageMod.FALLING,
         sys.timeSeconds,
         sys.multicast.bind(sys),
+        undefined,
+        sys,
       );
     }
   } else {

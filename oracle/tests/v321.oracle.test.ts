@@ -382,11 +382,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       const mapBytes = new Uint8Array(data);
       const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[2].route, 'utf8'));
       const init = rep.metadata.initialState!;
-      const initCmds: string[] = [];
-      for (const item of init.giveItems ?? []) initCmds.push(`give ${item}`);
-      for (const [k, v] of Object.entries(init.ammo ?? {})) {
-        if (v > 0) initCmds.push(`give ${k} ${v}`);
-      }
+      const initCmds = replayInitialStateCommands(init);
       const maxCmds = rep.frames.length;
       const routeLines = rep.frames.map((f, idx) => {
         const c = f.cmd;
@@ -477,7 +473,7 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
       expect(fi).toBeGreaterThanOrEqual(447);
       expect(maxPlayerDiff).toBe(0);
       expect(endTsHp).toBe(endCHp);
-      expect(endTsHp).toBe(33);
+      expect(endTsHp).toBe(73);
       expect(monstersChecked).toBeGreaterThan(10_000);
       expect(maxMonsterDiff).toBeLessThan(0.001); // host321.c dumps box origins with %.3f JSON precision (max hypot ~0.00087)
     }, 45_000);

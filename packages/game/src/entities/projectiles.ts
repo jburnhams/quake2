@@ -12,7 +12,7 @@ import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlan
 import { infront } from '../ai/g_ai.js';
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
-import { fadd, flength, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
+import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
 
@@ -261,14 +261,16 @@ export function createGrenade(sys: EntitySystem, owner: Entity, start: Vec3, dir
  */
 export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, mod: DamageMod, effect?: number): Entity {
     const f = Math.fround;
+    const isV321 = sys.ruleset === 'v321';
+    if (isV321) dir = fnormalized(dir);
     const bolt = sys.spawn();
-    bolt.svflags = ServerFlags.Projectile;
+    bolt.svflags = isV321 ? ServerFlags.DeadMonster : ServerFlags.Projectile;
     bolt.origin = { ...start };
     bolt.old_origin = { ...start };
-    bolt.angles = sys.ruleset === 'v321' ? vectoangles321(dir) : fvectoangles(dir);
+    bolt.angles = isV321 ? vectoangles321(dir) : fvectoangles(dir);
     bolt.velocity = fscale(dir, speed);
     bolt.movetype = MoveType.FlyMissile;
-    bolt.clipmask = MASK_PROJECTILE;
+    bolt.clipmask = isV321 ? MASK_SHOT : MASK_PROJECTILE;
     bolt.flags |= EntityFlags.Dodge;
     bolt.solid = Solid.BoundingBox;
     bolt.effects |= effect ?? (mod === DamageMod.HYPERBLASTER ? EntityEffects.HyperBlaster : mod === DamageMod.BLUEBLASTER ? 0 : EntityEffects.Blaster);
@@ -766,7 +768,7 @@ export function fire_grenade321(
   grenade.movetype = MoveType.Bounce;
   grenade.clipmask = MASK_PROJECTILE;
   grenade.solid = Solid.BoundingBox;
-  grenade.svflags |= ServerFlags.Projectile;
+  if (sys.ruleset !== 'v321') grenade.svflags |= ServerFlags.Projectile;
   grenade.effects |= EntityEffects.Grenade;
   grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
   grenade.owner = self;
@@ -802,7 +804,7 @@ export function fire_grenade(
   grenade.movetype = MoveType.Bounce;
   grenade.clipmask = MASK_PROJECTILE;
   grenade.solid = Solid.BoundingBox;
-  grenade.svflags |= ServerFlags.Projectile;
+  if (sys.ruleset !== 'v321') grenade.svflags |= ServerFlags.Projectile;
   grenade.flags |= EntityFlags.Dodge; // FL_TRAP is bit 32, past the port's 32-bit flags; nothing in the demo maps reads it
   grenade.effects |= EntityEffects.Grenade;
   grenade.speed = speed;
@@ -855,7 +857,7 @@ export function fire_grenade2(
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
   if (self.client && sys.coop) grenade.clipmask &= ~CONTENTS_PLAYER;
   grenade.solid = Solid.BoundingBox;
-  grenade.svflags |= ServerFlags.Projectile;
+  if (sys.ruleset !== 'v321') grenade.svflags |= ServerFlags.Projectile;
   grenade.flags |= EntityFlags.Dodge; // FL_TRAP is bit 32, past the port's 32-bit flags
   grenade.effects |= EntityEffects.Grenade;
   grenade.modelindex = sys.modelIndex(classic ? 'models/objects/grenade2/tris.md2' : 'models/objects/grenade3/tris.md2');
@@ -918,7 +920,7 @@ export function fire_rocket(
   rocket.angles = fvectoangles(dir);
   rocket.velocity = fscale(dir, speed);
   rocket.movetype = MoveType.FlyMissile;
-  rocket.svflags |= ServerFlags.Projectile;
+  if (sys.ruleset !== 'v321') rocket.svflags |= ServerFlags.Projectile;
   rocket.flags |= EntityFlags.Dodge;
   rocket.clipmask = MASK_PROJECTILE;
   rocket.solid = Solid.BoundingBox;

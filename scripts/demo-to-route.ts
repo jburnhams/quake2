@@ -547,6 +547,19 @@ async function main(): Promise<void> {
         continue;
       }
 
+      // Re-parse with BSP bytes so extractInitialStateFromDemo can filter fresh-map false positives,
+      // detect revisit pre-opened doors, and preserve cross-level keys.
+      try {
+        parsed = demoPointsFromBuffer(
+          demoBytes.buffer.slice(demoBytes.byteOffset, demoBytes.byteOffset + demoBytes.byteLength) as ArrayBuffer,
+          resolved.mapBytes,
+        );
+      } catch (err) {
+        console.error(`SKIP  ${demo.source}: failed to parse demo with map data (${err instanceof Error ? err.message : String(err)})`);
+        skipped++;
+        continue;
+      }
+
       const baseId = opts.game ? `${sanitizeId(opts.game)}-${demo.id}` : `${sanitizeId(resolved.game)}-${demo.id}`;
       let id = baseId;
       let suffix = 2;
@@ -578,6 +591,7 @@ async function main(): Promise<void> {
         const idx = nextJob++;
         const { demo, parsed, demoBytes, resolved, id } = demoJobs[idx]!;
         let route: RecordedDemoRoute;
+        let cOracleMeta: { exited: boolean; endHealth: number } | undefined;
         try {
           if (opts.cOracle) {
             const bspPath = getBspPath(resolved.mapBytes);
@@ -596,7 +610,9 @@ async function main(): Promise<void> {
               horizonFrames: opts.horizonFrames,
               itersPerFrame: opts.optIters,
               workers: cOracleWorkers,
+              exitsLevel: parsed.exitsLevel,
             });
+            cOracleMeta = { exited: res.exited, endHealth: res.endHealth };
             const s = res.route.start;
             route = {
               id: res.route.id,
@@ -663,9 +679,12 @@ async function main(): Promise<void> {
           }
         }
 
+        const cOracleSuffix = cOracleMeta
+          ? `, exit=${cOracleMeta.exited ? 'YES' : 'NO'} hp=${cOracleMeta.endHealth}`
+          : '';
         jobOutputs[idx] = {
           ok: true,
-          log: `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)})`,
+          log: `${opts.dryRun ? 'DRY  ' : 'WROTE'} ${outPath}  (${resolved.game}/${route.map}, proto ${route.protocol}, ${route.lines.length} ticks, medErr=${route.medianError.toFixed(1)}, maxErr=${route.maxError.toFixed(1)}${cOracleSuffix})`,
           verifyEntry,
         };
       }

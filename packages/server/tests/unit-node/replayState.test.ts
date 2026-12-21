@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import type { UserCommand } from '@quake2ts/shared';
-import { AmmoType, WeaponId, WeaponStateEnum, type Entity } from '@quake2ts/game';
+import { AmmoType, EntityFlags, PowerupId, WeaponId, WeaponStateEnum, type Entity } from '@quake2ts/game';
 import { LocalHost } from '../../src/localHost.js';
 import { applyReplayInitialState } from '../../src/replayState.js';
 
@@ -467,6 +467,191 @@ describe('applyReplayInitialState', () => {
       d.moveinfo!.state = 0;
       applyReplayInitialState(host, { movedBrushes: [{ model: d.model!, origin: dStart }] });
       expect(d.moveinfo!.state).toBe(1);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('stays on Blaster with newWeapon cleared when giveItems grants a weapon without weaponCmd', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      applyReplayInitialState(host, {
+        giveItems: ['machinegun'],
+        ammo: { bullets: 25 },
+      });
+      const client = host.player!.client!;
+      expect(client.inventory.ownedWeapons.has(WeaponId.Machinegun)).toBe(true);
+      expect(client.inventory.currentWeapon).toBe(WeaponId.Blaster);
+      expect(client.newWeapon).toBeUndefined();
+      expect(client.weaponstate).toBe(WeaponStateEnum.WEAPON_READY);
+      expect(client.inventory.ammo.counts[AmmoType.Bullets]).toBe(25);
+      host.stepClientCmd(idle(0));
+      expect(client.inventory.currentWeapon).toBe(WeaponId.Blaster);
+      expect(client.newWeapon).toBeUndefined();
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('enables powerArmor shield with cells restored after ammo', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      applyReplayInitialState(host, {
+        powerArmor: 'shield',
+        ammo: { cells: 120 },
+      });
+      const player = host.player!;
+      expect(player.flags & EntityFlags.PowerArmor).toBeTruthy();
+      expect(player.powerArmor?.type).toBe('shield');
+      expect(player.powerArmor?.cellCount).toBe(120);
+      expect(player.client!.inventory.ammo.counts[AmmoType.Cells]).toBe(120);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('preserves over-cap ammo when bandolier or ammo pack is granted', () => {
+    const hostB = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      hostB.loadMap('demo1');
+      applyReplayInitialState(hostB, {
+        giveItems: ['bandolier'],
+        ammo: { bullets: 250 },
+      });
+      expect(hostB.player!.client!.inventory.ammo.counts[AmmoType.Bullets]).toBe(250);
+    } finally {
+      hostB.map?.game.shutdown();
+    }
+
+    const hostP = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      hostP.loadMap('demo1');
+      applyReplayInitialState(hostP, {
+        giveItems: ['ammo pack'],
+        ammo: { bullets: 300, cells: 230 },
+      });
+      const counts = hostP.player!.client!.inventory.ammo.counts;
+      expect(counts[AmmoType.Bullets]).toBe(300);
+      expect(counts[AmmoType.Cells]).toBe(230);
+    } finally {
+      hostP.map?.game.shutdown();
+    }
+  });
+
+  it('restores maxHealth, quadSec, invulnSec, enviroSec, breatherSec, serverflags, and removedBrushes', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      let brush: Entity | undefined;
+      host.map.game.entities.forEachEntity((entity) => {
+        if (!brush && entity.inUse && entity.model?.startsWith('*')) brush = entity;
+      });
+      expect(brush).toBeDefined();
+      const removedModel = brush!.model!;
+      const now = host.map.game.entities.timeSeconds;
+      const expectedQuad = Math.round((now + 12.3) * 10) / 10;
+      const expectedInvuln = Math.round((now + 5.5) * 10) / 10;
+      const expectedEnviro = Math.round((now + 7.2) * 10) / 10;
+      const expectedBreather = Math.round((now + 9.4) * 10) / 10;
+
+      applyReplayInitialState(host, {
+        maxHealth: 105,
+        health: 105,
+        quadSec: 12.3,
+        invulnSec: 5.5,
+        enviroSec: 7.2,
+        breatherSec: 9.4,
+        serverflags: 0x15,
+        removedBrushes: [removedModel],
+      });
+
+      const player = host.player!;
+      const client = player.client!;
+      expect(player.max_health).toBe(105);
+      expect((client.pers as { max_health?: number }).max_health).toBe(105);
+      expect(player.health).toBe(105);
+      expect(client.quad_time).toBe(expectedQuad);
+      expect(client.inventory.powerups.get(PowerupId.QuadDamage)).toBe(Math.round(expectedQuad * 1000));
+      expect(client.invincible_time).toBe(expectedInvuln);
+      expect(client.inventory.powerups.get(PowerupId.Invulnerability)).toBe(Math.round(expectedInvuln * 1000));
+      expect(client.enviro_time).toBe(expectedEnviro);
+      expect(client.inventory.powerups.get(PowerupId.EnviroSuit)).toBe(Math.round(expectedEnviro * 1000));
+      expect(client.breather_time).toBe(expectedBreather);
+      expect(client.inventory.powerups.get(PowerupId.Rebreather)).toBe(Math.round(expectedBreather * 1000));
+      expect(host.map.game.entities.crossLevelFlags).toBe(0x15);
+      expect(brush!.inUse).toBe(false);
+      expect(brush!.solid).toBe(0);
+    } finally {
+      host.map?.game.shutdown();
+    }
+  });
+
+  it('resumes a func_train along its matching path_corner segment and skips teleport edges', () => {
+    const host = new LocalHost({ readFile, seed: 5489, ruleset: 'v321' });
+    try {
+      host.loadMap('demo1');
+      const sys = host.map.game.entities;
+      let brush: Entity | undefined;
+      sys.forEachEntity((entity) => {
+        if (!brush && entity.inUse && entity.model?.startsWith('*') && entity.moveinfo) brush = entity;
+      });
+      expect(brush).toBeDefined();
+      const train = brush!;
+      train.classname = 'func_train';
+      train.mins = { x: -16, y: -16, z: -16 };
+      train.maxs = { x: 16, y: 16, z: 16 };
+      train.speed = 100;
+      train.spawnflags = 0;
+      train.moveinfo!.speed = 100;
+      train.moveinfo!.accel = 100;
+      train.moveinfo!.decel = 100;
+
+      const c1 = sys.spawn();
+      c1.classname = 'path_corner';
+      c1.targetname = 't_c1';
+      c1.target = 't_tp';
+      c1.origin = { x: 100, y: 0, z: 0 };
+
+      const cTp = sys.spawn();
+      cTp.classname = 'path_corner';
+      cTp.targetname = 't_tp';
+      cTp.target = 't_c2';
+      cTp.spawnflags = 1; // SPAWNFLAG_PATH_CORNER_TELEPORT
+      cTp.origin = { x: 0, y: 0, z: 0 };
+
+      const c2 = sys.spawn();
+      c2.classname = 'path_corner';
+      c2.targetname = 't_c2';
+      c2.target = 't_c1';
+      c2.wait = 0.5;
+      c2.origin = { x: 200, y: 0, z: 0 };
+
+      train.target_ent = c1;
+      train.target = c1.target;
+      const previous = sys.currentEntity;
+
+      // With mins = (-16, -16, -16), destTp = (16, 16, 16) and dest2 = (216, 16, 16).
+      applyReplayInitialState(host, {
+        movedBrushes: [{
+          model: train.model!,
+          origin: { x: 66, y: 16, z: 16 },
+          velocity: { x: 100, y: 0, z: 0 },
+        }],
+      });
+
+      expect(train.target_ent).toBe(c2);
+      expect(train.target).toBe('t_c1');
+      expect(train.moveinfo!.wait).toBe(0.5);
+      expect(train.moveinfo!.state).toBe(0);
+      expect(train.moveinfo!.end_origin).toEqual({ x: 216, y: 16, z: 16 });
+      expect(train.spawnflags & 1).toBe(1);
+      expect(train.velocity.x).toBeCloseTo(100, 5);
+      expect(sys.currentEntity).toBe(previous);
+
+      for (let i = 0; i < 13; i++) host.stepClientCmd(idle(i));
+      expect(train.origin.x).toBeCloseTo(76, 4);
     } finally {
       host.map?.game.shutdown();
     }

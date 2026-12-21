@@ -272,6 +272,7 @@ export function SV_Physics_Toss(ent: Entity, sys: EntitySystem, levelGravity: nu
  * after it the game sweeps the player's box from where it was and touches each one it meets.
  */
 export function G_TouchProjectiles(ent: Entity, previousOrigin: Vec3, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') return;
   const skipped: { projectile: Entity; spawnCount: number }[] = [];
   for (;;) {
     const tr = sys.trace(previousOrigin, ent.mins, ent.maxs, ent.origin, ent, (ent.clipmask | CONTENTS_PROJECTILE) | 0);
