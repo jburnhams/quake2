@@ -200,6 +200,47 @@ describe('v3.21 RNG & AI parity', () => {
     expect(setskin).not.toHaveBeenCalled();
   });
 
+  it('retains rerelease same-target aggression state while classic still assists', () => {
+    const { entities, spawned, run, player } = floorWorld(`${soldier(0, 0)}
+${soldier(200, 0)}`, { ruleset: 'rerelease' });
+    run(0.1);
+    const [targ, attacker] = spawned;
+    const enemy = player({ x: 300, y: 0, z: 24 });
+    targ!.enemy = enemy;
+    targ!.oldenemy = attacker;
+    attacker!.enemy = enemy;
+    const pursuit = vi.fn();
+    targ!.monsterinfo.run = pursuit;
+    const health = targ!.health;
+    const enemyHealth = enemy.health;
+    const before = entities.timeSeconds;
+    M_ReactToDamage(targ!, attacker!, null, entities);
+    expect(targ!.enemy).toBe(enemy);
+    expect(targ!.enemy.health).toBe(enemyHealth);
+    expect(targ!.oldenemy).toBe(attacker);
+    expect(targ!.health).toBe(health);
+    expect(pursuit).not.toHaveBeenCalled();
+    expect(targ!.monsterinfo.react_to_damage_time).toBeGreaterThanOrEqual(before + 3);
+    expect(targ!.monsterinfo.react_to_damage_time).toBeLessThanOrEqual(before + 5);
+  });
+
+  it('preserves low-health skin on a surviving rerelease monster, including without a system resolver', () => {
+    for (const withResolver of [true, false]) {
+      const { entities, spawned, run, player } = floorWorld(soldier(0, 0), { ruleset: 'rerelease' });
+      run(0.1);
+      const m = spawned[0]!;
+      const p = player({ x: 100, y: 0, z: 24 });
+      m.enemy = p;
+      const skin = vi.fn();
+      m.monsterinfo.setskin = skin;
+      const health = m.health;
+      T_Damage(m, p, p, { x: 1, y: 0, z: 0 }, m.origin, { x: -1, y: 0, z: 0 }, 8, 0, 0, DamageMod.UNKNOWN, entities.timeSeconds, undefined, withResolver ? { sys: entities } : undefined);
+      expect(m.health).toBe(health - 8);
+      expect(skin).toHaveBeenCalledTimes(1);
+      expect(skin).toHaveBeenCalledWith(m);
+    }
+  });
+
   it('rescinds a completed run when classic HuntTarget fires while already running, but preserves it in rerelease', () => {
     const { entities, spawned, run } = floorWorld(soldier(0, 0), { ruleset: 'v321' });
     run(0.1);

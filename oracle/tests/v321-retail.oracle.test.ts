@@ -230,7 +230,14 @@ describe.skipIf(!existsSync(Q2GAME321_BIN))('q2dq2 full retail campaign v3.21 re
       expect(last.movers.find((m) => m.model === '*40')!.angles[2]).toBeLessThan(90);
     });
 
-    it.skipIf(!existsSync(tc.route) || !existsSync(tc.pak))(
+    it(`requires the committed ${tc.id} replay input`, () => {
+      expect(existsSync(tc.route), `Required replay fixture is missing: ${tc.route}`).toBe(true);
+      const replay = deserializeReplay(readFileSync(tc.route, 'utf8'));
+      expect(replay.metadata.map).toBe(tc.map);
+      expect(replay.frames.length).toBeGreaterThan(0);
+    });
+
+    it.skipIf(!existsSync(tc.pak))(
       `matches original C through ${tc.id} on retail ${tc.map}: player, items, monsters, and movers`,
       () => {
         const { file: bspPath, data } = extractMap(`maps/${tc.map}.bsp`, tc.pak);

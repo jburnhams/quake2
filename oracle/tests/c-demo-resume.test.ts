@@ -246,8 +246,8 @@ describe('original C reconstruction resume', () => {
   });
 
   it('does not repeat an optimized window after accepting it', { timeout: 30_000 }, async () => {
-    const path = new URL('../build/bunk1-resume-8s.q2rep.json', import.meta.url);
-    if (!existsSync(path)) return;
+    const path = new URL('./demo-routes/bunk1-resume-8s.q2rep.json', import.meta.url);
+    if (!existsSync(path)) throw new Error('Required optimizer-window replay fixture is missing');
     const rep = deserializeReplay(readFileSync(path, 'utf8'));
     if (!rep.dm2?.data) throw new Error('bunk1 fixture is missing its embedded demo');
     const bytes = decodeDm2Base64(rep.dm2.data);
