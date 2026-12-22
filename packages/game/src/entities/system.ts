@@ -181,6 +181,37 @@ interface ExtendedTargetAwarenessState extends TargetAwarenessState {
 /** Allowance for float rounding when comparing a nextthink with level time. */
 const THINK_TIME_EPSILON = 1e-4;
 
+// The time fields 3.21 declares float: edict_t's, monsterinfo's and gclient_t's.
+const ENTITY_TIMERS_321 = [
+  'nextthink', 'freetime', 'timestamp', 'touch_debounce_time', 'pain_debounce_time', 'damage_debounce_time',
+  'fly_sound_debounce_time', 'last_move_time', 'powerarmor_time', 'teleport_time', 'air_finished',
+  'attack_finished_time', 'pain_finished_time', 'search_time', 'trail_time',
+] as const;
+const MONSTER_TIMERS_321 = [
+  'pausetime', 'attack_finished', 'search_time', 'trail_time', 'idle_time',
+  // the port's own stand-ins for 3.21's one-think-per-frame
+  'next_move_time',
+] as const;
+const CLIENT_TIMERS_321 = [
+  'next_drown_time', 'respawn_time', 'pickup_msg_time', 'bobtime', 'v_dmg_time', 'fall_time', 'air_finished',
+  'anim_time', 'weapon_think_time', 'grenade_time',
+] as const;
+
+function roundFields(target: object, names: readonly string[]): void {
+  const fields = target as Record<string, unknown>;
+  for (const name of names) {
+    const value = fields[name];
+    if (typeof value === 'number' && value !== 0) fields[name] = Math.fround(value);
+  }
+}
+
+/** Stores the timers set since the last frame as 3.21's float fields would have held them. */
+function roundTimers321(entity: Entity): void {
+  roundFields(entity, ENTITY_TIMERS_321);
+  roundFields(entity.monsterinfo, MONSTER_TIMERS_321);
+  if (entity.client) roundFields(entity.client, CLIENT_TIMERS_321);
+}
+
 export class EntitySystem {
   private readonly pool: EntityPool;
   private readonly targetNameIndex = new Map<string, Set<Entity>>();
@@ -680,7 +711,8 @@ export class EntitySystem {
   runThink(ent: Entity): boolean {
     const thinktime = ent.nextthink;
     if (thinktime <= 0) return true;
-    if (thinktime > this.currentTimeSeconds + THINK_TIME_EPSILON) return true;
+    // SV_RunThink allows 0.001 in 3.21
+    if (thinktime > this.currentTimeSeconds + (this.ruleset === 'v321' ? 0.001 : THINK_TIME_EPSILON)) return true;
     ent.nextthink = 0;
     ent.think?.(ent, this);
     return false;
@@ -709,6 +741,12 @@ export class EntitySystem {
     // id's frame time is a gtime_t: whole milliseconds. The raw difference of two float seconds is
     // 0.02500000000000213 at some times, which made M_MonsterDodge's `eta < FRAME_TIME_MS` true for a 25 ms eta.
     this.currentDeltaSeconds = Math.round((timeSeconds - this.currentTimeSeconds) * 1000) / 1000;
+    // 3.21 keeps level.time and every timer in a float (g_local.h); the port's doubles differ on exact
+    // boundaries (`level.time > x + 0.1`) from the start, and by whole frames after hours in one map.
+    if (this.ruleset === 'v321') {
+      timeSeconds = Math.fround(timeSeconds);
+      this.pool.forEach(roundTimers321);
+    }
     this.currentTimeSeconds = timeSeconds;
     this.pool.now = timeSeconds;
     this.frameNumber++;
