@@ -118,7 +118,7 @@ export { viewBlend } from './player/feedback.js';
 export { itemCount, setItemCount } from './player/hud.js';
 export { ITEMLIST, ItemId } from './items/itemlist.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
-import { resetViewStatics, ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState } from './player/view.js';
+import { resetViewStatics, ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState, EV_LADDER_STEP, LADDER_SOUND_TIME_MS } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 import { M_ProcessPain } from './ai/monsterPain.js';
 
@@ -592,6 +592,18 @@ export function createGame(
     const oldOrigin = { ...player.origin };
     player.origin = next.origin;
     player.velocity = next.velocity;
+
+    // [Paril-KEX] stepping onto or off a ladder restarts the step distance, and getting on sounds at once
+    // (p_client.cpp ClientThink; rerelease only, and before pm_flags takes the new value)
+    const onLadder = !!(next.pmFlags & PmFlag.OnLadder);
+    if (!classic && onLadder !== !!(client.pm_flags & PmFlag.OnLadder)) {
+      client.last_ladder_pos = { ...player.origin };
+      const nowMs = Math.round(entities.timeSeconds * 1000);
+      if (onLadder && !entities.deathmatch && Math.round((client.last_ladder_sound ?? 0) * 1000) < nowMs) {
+        player.event = EV_LADDER_STEP;
+        client.last_ladder_sound = (nowMs + LADDER_SOUND_TIME_MS) / 1000;
+      }
+    }
 
     // save results of pmove
     client.pm_flags = next.pmFlags;
