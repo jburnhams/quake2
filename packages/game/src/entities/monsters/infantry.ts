@@ -276,7 +276,8 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
 }
 
 function infantry_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
-  sys.sound(self, CHAN_VOICE, brandom(sys) ? sound.sight : sound.search, 1, ATTN_NORM, 0);
+  // 3.21's infantry_sight plays one sound and draws nothing
+  sys.sound(self, CHAN_VOICE, sys.ruleset !== 'v321' && !brandom(sys) ? sound.search : sound.sight, 1, ATTN_NORM, 0);
 }
 
 function infantry_dead(self: Entity, sys: EntitySystem): void {

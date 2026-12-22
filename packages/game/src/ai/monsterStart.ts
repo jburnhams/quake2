@@ -265,8 +265,6 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
     sys.free(self);
     return false;
   }
-  // 3.21 has no corpse spawnflag (g_monster.c): such a monster is an ordinary live one
-  if (sys.ruleset === 'v321') self.spawnflags &= ~SPAWNFLAG_MONSTER_DEAD;
   if (self.spawnflags & SPAWNFLAG_MONSTER_SCENIC) self.monsterinfo.aiflags |= AIFlags.GoodGuy;
   // [Paril-KEX] n64: HACKFLAG_END_CUTSCENE | HACKFLAG_ATTACK_PLAYER
   if (self.hackflags & (4 | 1)) self.monsterinfo.aiflags |= AI_DO_NOT_COUNT;

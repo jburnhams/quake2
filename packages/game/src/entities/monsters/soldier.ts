@@ -1240,7 +1240,8 @@ function SP_monster_soldier_x(self: Entity, context: SpawnContext): void {
     mi.sidestep = (s) => soldier_sidestep(s, sys);
   }
 
-  if (self.spawnflags & SPAWNFLAG_SOLDIER_BLIND) mi.stand = (s) => soldier_blind(s, sys);
+  // the blind soldier is the rerelease's; 3.21 has no such spawnflag
+  if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAG_SOLDIER_BLIND) mi.stand = (s) => soldier_blind(s, sys);
 
   sys.linkentity(self);
   mi.stand(self, sys);

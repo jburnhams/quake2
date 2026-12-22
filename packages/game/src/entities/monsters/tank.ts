@@ -368,7 +368,7 @@ function tank_reattack_blaster(self: Entity, sys: EntitySystem): void {
     M_SetAnimation(self, tank_move_attack_post_blast, sys);
     return;
   }
-  if (visible(self, self.enemy!, sys) && self.enemy!.health > 0 && sys.rng.frandom() <= Math.fround(0.6)) {
+  if ((sys.ruleset !== 'v321' || sys.skill >= 2) && visible(self, self.enemy!, sys) && self.enemy!.health > 0 && sys.rng.frandom() <= Math.fround(0.6)) {
     M_SetAnimation(self, tank_move_reattack_blast, sys);
     return;
   }
@@ -426,7 +426,8 @@ function tank_refire_rocket(self: Entity, sys: EntitySystem): void {
     return;
   }
   // pmm
-  if (self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= Math.fround(0.4)) {
+  // 3.21 refires only on hard or nightmare
+  if ((sys.ruleset !== 'v321' || sys.skill >= 2) && self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= Math.fround(0.4)) {
     M_SetAnimation(self, tank_move_attack_fire_rocket, sys);
     return;
   }

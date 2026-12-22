@@ -364,6 +364,8 @@ export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: Spa
       return null;
     }
     entity.spawnflags &= ~SPAWNFLAG_EDITOR_MASK;
+    // 3.21 has no corpse spawnflag (g_monster.c): such a monster is an ordinary live one
+    if (options.entities.ruleset === 'v321' && classname?.startsWith('monster_')) entity.spawnflags &= ~(1 << 16);
   }
 
   // PGM - do this before calling the spawn function so it can be overridden.
