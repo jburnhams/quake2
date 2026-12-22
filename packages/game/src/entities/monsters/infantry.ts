@@ -762,7 +762,7 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
   self.maxs = { x: 16, y: 16, z: 32 };
 
   self.health = 100 * context.health_multiplier;
-  self.gib_health = -65;
+  self.gib_health = context.entities.ruleset === 'v321' ? -40 : -65;
   self.mass = 200;
 
   self.pain = (s, other, kick, damage, mod) => infantry_pain(s, other, kick, damage, mod, sys);
