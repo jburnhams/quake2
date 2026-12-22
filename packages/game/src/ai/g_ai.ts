@@ -942,7 +942,9 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
     }
 
     if (mi.aiflags & AIFlags.SoundTarget && self.enemy) {
-      if (now - self.enemy.teleport_time > 5) {
+      // 3.21 subtracts two floats (g_ai.c): 7.8 - 2.8 is exactly 5 there, a hair over in double
+      const heard = now - self.enemy.teleport_time;
+      if ((sys.ruleset === 'v321' ? Math.fround(heard) : heard) > 5) {
         if (self.goalentity === self.enemy) self.goalentity = self.movetarget ?? null;
         mi.aiflags &= ~AIFlags.SoundTarget;
         if (sys.ruleset === 'v321' && mi.aiflags & AIFlags.TempStandGround) {

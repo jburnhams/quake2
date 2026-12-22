@@ -169,9 +169,11 @@ function tank_pain(self: Entity, _other: Entity | null, _kick: number, damage: n
   if (mod !== DamageMod.CHAINFIST) {
     if (damage <= 30) if (sys.rng.frandom() > Math.fround(0.2)) return;
 
-    // don't go into pain while attacking
-    if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak330) return;
-    if (self.frame >= FRAME.attak101 && self.frame <= FRAME.attak116) return;
+    // don't go into pain while attacking (3.21 only on hard and nightmare)
+    if (sys.ruleset !== 'v321' || sys.skill >= 2) {
+      if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak330) return;
+      if (self.frame >= FRAME.attak101 && self.frame <= FRAME.attak116) return;
+    }
   }
 
   self.pain_debounce_time = timeAfter(sys, 3000);
