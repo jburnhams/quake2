@@ -129,17 +129,22 @@ describe('v3.21 soldier_move_attack6_v321', () => {
     expect(rngSpy).not.toHaveBeenCalled();
   });
 
-  it('uses soldier_move_attack6_v321 from soldier_sidestep and recognizes it in soldier_duck under v321', () => {
-    const { entities, spawned } = floorWorld(soldierAt('monster_soldier_light', 0, 0), { ruleset: 'v321' });
+  it('omits rerelease sidestep/duck callbacks and uses soldier_move_attack6_v321 from soldier_sight under v321', () => {
+    const { entities, spawned, player } = floorWorld(soldierAt('monster_soldier_light', 0, 0), { ruleset: 'v321' });
     const m = spawned[0]!;
-    expect(m.monsterinfo.sidestep?.(m)).toBe(true);
+    expect(m.monsterinfo.sidestep).toBeUndefined();
+    expect(m.monsterinfo.duck).toBeUndefined();
+    expect(m.monsterinfo.unduck).toBeUndefined();
+    expect(m.monsterinfo.blocked).toBeUndefined();
+
+    const target = player({ x: 600, y: 0, z: 0 });
+    m.enemy = target;
+    vi.spyOn(entities.rng, 'frandom').mockReturnValue(0.9);
+    m.monsterinfo.sight?.(m, target, entities);
     const move = m.monsterinfo.current_move!;
     expect(move.firstframe).toBe(109);
     expect(move.sidestep_scale).toBe(0);
     expect(move.frames[0]!.ai).toBe(ai_charge);
-
-    expect(m.monsterinfo.duck?.(m, 0.2)).toBe(true);
-    expect(m.monsterinfo.current_move?.firstframe).toBe(127); // soldier_move_trip
   });
 
   it('preserves rerelease soldier_move_attack6 behavior (ai_run, sidestep_scale, Charging, angleLimited)', () => {

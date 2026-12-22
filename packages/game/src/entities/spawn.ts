@@ -551,8 +551,10 @@ export function registerDefaultSpawns(registry: SpawnRegistry, game?: any): void
     context.free(entity);
   });
 
-  registry.register('info_notnull', () => {
-    // Placeholder positional target
+  registry.register('info_notnull', (entity) => {
+    // SP_info_notnull: positional target with zero-size bounds at origin
+    entity.absmin = { ...entity.origin };
+    entity.absmax = { ...entity.origin };
   });
 
   registry.register('info_teleport_destination', () => {

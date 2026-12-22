@@ -1161,7 +1161,22 @@ static qboolean exec_extra_cmds(edict_t *player, const char *extra_cmd) {
 	return ok;
 }
 
-static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_extra, size_t extra_sz) {
+typedef struct {
+	usercmd_t cmd;
+	qboolean is_world_angle;
+	double world_angles[3];
+} parsed_step_t;
+
+static void resolve_step_angles(const parsed_step_t *step, edict_t *player, usercmd_t *out_cmd) {
+	*out_cmd = step->cmd;
+	if (step->is_world_angle) {
+		for (int i = 0; i < 3; i++) {
+			out_cmd->angles[i] = (short)(ANGLE2SHORT(step->world_angles[i]) - player->client->ps.pmove.delta_angles[i]);
+		}
+	}
+}
+
+static qboolean parse_step_line(const char *line, parsed_step_t *out_step, char *out_extra, size_t extra_sz) {
 	out_extra[0] = '\0';
 	char copy[MAX_EXTRA_CMD];
 	strncpy(copy, line, sizeof(copy) - 1);
@@ -1175,22 +1190,106 @@ static qboolean parse_step_line(const char *line, usercmd_t *out_cmd, char *out_
 		strncpy(out_extra, pipe, extra_sz - 1);
 		out_extra[extra_sz - 1] = '\0';
 	}
+	const char *p = copy;
+	while (*p && isspace((unsigned char)*p)) p++;
+	qboolean is_world_angle = false;
+	if (p[0] == 'A' && (p[1] == ' ' || p[1] == '\t')) {
+		is_world_angle = true;
+		p += 2;
+		while (*p && isspace((unsigned char)*p)) p++;
+	}
 	int msec = 8, buttons = 0, fwd = 0, side = 0, up = 0, lightlevel = 0;
 	double pitch = 0, yaw = 0, roll = 0;
-	if (sscanf(copy, "%d %d %lf %lf %lf %d %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up, &lightlevel) < 8 || lightlevel < 0 || lightlevel > 255) {
+	if (sscanf(p, "%d %d %lf %lf %lf %d %d %d %d", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up, &lightlevel) < 8 || lightlevel < 0 || lightlevel > 255) {
 		return false;
 	}
-	memset(out_cmd, 0, sizeof(*out_cmd));
-	out_cmd->msec = (byte)msec;
-	out_cmd->buttons = (byte)buttons;
-	out_cmd->angles[0] = (short)ANGLE2SHORT(pitch);
-	out_cmd->angles[1] = (short)ANGLE2SHORT(yaw);
-	out_cmd->angles[2] = (short)ANGLE2SHORT(roll);
-	out_cmd->forwardmove = (short)fwd;
-	out_cmd->sidemove = (short)side;
-	out_cmd->upmove = (short)up;
-	out_cmd->lightlevel = (byte)lightlevel;
+	if (is_world_angle && (!isfinite(pitch) || !isfinite(yaw) || !isfinite(roll))) {
+		return false;
+	}
+	memset(out_step, 0, sizeof(*out_step));
+	out_step->is_world_angle = is_world_angle;
+	out_step->world_angles[0] = pitch;
+	out_step->world_angles[1] = yaw;
+	out_step->world_angles[2] = roll;
+	out_step->cmd.msec = (byte)msec;
+	out_step->cmd.buttons = (byte)buttons;
+	if (!is_world_angle) {
+		out_step->cmd.angles[0] = (short)ANGLE2SHORT(pitch);
+		out_step->cmd.angles[1] = (short)ANGLE2SHORT(yaw);
+		out_step->cmd.angles[2] = (short)ANGLE2SHORT(roll);
+	}
+	out_step->cmd.forwardmove = (short)fwd;
+	out_step->cmd.sidemove = (short)side;
+	out_step->cmd.upmove = (short)up;
+	out_step->cmd.lightlevel = (byte)lightlevel;
 	return true;
+}
+
+static float prev_mover_origin[MAX_EDICTS][3];
+static float prev_mover_angles[MAX_EDICTS][3];
+static int prev_mover_modelindex[MAX_EDICTS];
+static qboolean prev_mover_valid[MAX_EDICTS];
+static char last_frame_moving_movers[1024] = "-";
+
+static float angle_delta_abs(float a, float b) {
+	float d = fmodf(b - a, 360.0f);
+	if (d > 180.0f) d -= 360.0f;
+	if (d < -180.0f) d += 360.0f;
+	return fabsf(d);
+}
+
+static void run_frame_with_mover_snapshot(void) {
+	int snap_count = ge->num_edicts;
+	if (snap_count > MAX_EDICTS) snap_count = MAX_EDICTS;
+	for (int i = 1; i < snap_count; i++) {
+		edict_t *e = EDICT(i);
+		if (e->inuse && e->solid != SOLID_TRIGGER && e->s.modelindex > 0 && e->s.modelindex < MAX_MODELS &&
+			configstrings[CS_MODELS + e->s.modelindex][0] == '*') {
+			prev_mover_origin[i][0] = e->s.origin[0];
+			prev_mover_origin[i][1] = e->s.origin[1];
+			prev_mover_origin[i][2] = e->s.origin[2];
+			prev_mover_angles[i][0] = e->s.angles[0];
+			prev_mover_angles[i][1] = e->s.angles[1];
+			prev_mover_angles[i][2] = e->s.angles[2];
+			prev_mover_modelindex[i] = e->s.modelindex;
+			prev_mover_valid[i] = true;
+		} else {
+			prev_mover_valid[i] = false;
+		}
+	}
+
+	ge->RunFrame();
+
+	size_t pos = 0;
+	last_frame_moving_movers[0] = '\0';
+	int after_count = ge->num_edicts;
+	if (after_count > snap_count) after_count = snap_count;
+	for (int i = 1; i < after_count; i++) {
+		if (!prev_mover_valid[i]) continue;
+		edict_t *e = EDICT(i);
+		if (!e->inuse || e->solid == SOLID_TRIGGER || e->s.modelindex <= 0 || e->s.modelindex >= MAX_MODELS) continue;
+		if (e->s.modelindex != prev_mover_modelindex[i]) continue;
+		const char *m = configstrings[CS_MODELS + e->s.modelindex];
+		if (m[0] != '*') continue;
+		qboolean moved =
+			fabsf(e->s.origin[0] - prev_mover_origin[i][0]) > 0.05f ||
+			fabsf(e->s.origin[1] - prev_mover_origin[i][1]) > 0.05f ||
+			fabsf(e->s.origin[2] - prev_mover_origin[i][2]) > 0.05f ||
+			angle_delta_abs(prev_mover_angles[i][0], e->s.angles[0]) > 0.5f ||
+			angle_delta_abs(prev_mover_angles[i][1], e->s.angles[1]) > 0.5f ||
+			angle_delta_abs(prev_mover_angles[i][2], e->s.angles[2]) > 0.5f;
+		if (!moved) continue;
+		size_t mlen = strlen(m);
+		size_t need = (pos > 0 ? 1 : 0) + mlen;
+		if (pos + need >= sizeof(last_frame_moving_movers)) break;
+		if (pos > 0) last_frame_moving_movers[pos++] = ',';
+		memcpy(last_frame_moving_movers + pos, m, mlen);
+		pos += mlen;
+		last_frame_moving_movers[pos] = '\0';
+	}
+	if (pos == 0) {
+		strcpy(last_frame_moving_movers, "-");
+	}
 }
 
 static void print_stdio_state(const char *tag, edict_t *player) {
@@ -1206,7 +1305,7 @@ static void print_stdio_state(const char *tag, edict_t *player) {
 		mover_disp += fabs(e->s.origin[0]) + fabs(e->s.origin[1]) + fabs(e->s.origin[2]);
 	}
 	fprintf(stdout,
-		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f %d %d %.2f %d %d %d\n",
+		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f %d %d %.2f %d %d %d %s\n",
 		tag,
 		player->s.origin[0], player->s.origin[1], player->s.origin[2],
 		player->velocity[0], player->velocity[1], player->velocity[2],
@@ -1219,7 +1318,8 @@ static void print_stdio_state(const char *tag, edict_t *player) {
 		ammo, armor, mover_disp,
 		player->client->ps.gunindex,
 		player->client->ps.gunframe,
-		(int)player->client->weaponstate);
+		(int)player->client->weaponstate,
+		last_frame_moving_movers[0] ? last_frame_moving_movers : "-");
 	fflush(stdout);
 }
 
@@ -1410,6 +1510,7 @@ int main(int argc, char **argv) {
 			}
 			if (pid == 0) {
 				int accum_ms = 0;
+				strcpy(last_frame_moving_movers, "-");
 				print_stdio_state(is_first ? "READY" : "OK", player);
 				char line[MAX_EXTRA_CMD];
 				while (fgets(line, sizeof(line), stdin)) {
@@ -1425,16 +1526,18 @@ int main(int argc, char **argv) {
 						continue;
 					}
 					if (!strncmp(line, "STEP ", 5)) {
-						usercmd_t cmd;
+						parsed_step_t step;
 						char extra[MAX_EXTRA_CMD];
-						if (parse_step_line(line + 5, &cmd, extra, sizeof(extra))) {
+						if (parse_step_line(line + 5, &step, extra, sizeof(extra))) {
 							exec_extra_cmds(player, extra);
+							usercmd_t cmd;
+							resolve_step_angles(&step, player, &cmd);
 							ge->ClientThink(player, &cmd);
 							accum_ms += cmd.msec;
 							while (accum_ms >= 100) {
 								accum_ms -= 100;
 								num_frame_te = 0;
-								ge->RunFrame();
+								run_frame_with_mover_snapshot();
 								check_level_exited(player);
 								if (level_exited) break;
 							}
@@ -1446,16 +1549,18 @@ int main(int argc, char **argv) {
 						int n = atoi(line + (line[0] == 'B' ? 6 : 7));
 						for (int k = 0; k < n; k++) {
 							if (!fgets(line, sizeof(line), stdin)) break;
-							usercmd_t cmd;
+							parsed_step_t step;
 							char extra[MAX_EXTRA_CMD];
-							if (parse_step_line(line, &cmd, extra, sizeof(extra))) {
+							if (parse_step_line(line, &step, extra, sizeof(extra))) {
 								exec_extra_cmds(player, extra);
+								usercmd_t cmd;
+								resolve_step_angles(&step, player, &cmd);
 								ge->ClientThink(player, &cmd);
 								accum_ms += cmd.msec;
 								while (accum_ms >= 100) {
 									accum_ms -= 100;
 									num_frame_te = 0;
-									ge->RunFrame();
+									run_frame_with_mover_snapshot();
 									check_level_exited(player);
 									if (level_exited) break;
 								}
@@ -1490,16 +1595,18 @@ int main(int argc, char **argv) {
 						pid_t tpid = fork();
 						if (tpid == 0) {
 							for (int k = 0; k < got; k++) {
-								usercmd_t cmd;
+								parsed_step_t step;
 								char extra[MAX_EXTRA_CMD];
-								if (parse_step_line(tbuf[k], &cmd, extra, sizeof(extra))) {
+								if (parse_step_line(tbuf[k], &step, extra, sizeof(extra))) {
 									exec_extra_cmds(player, extra);
+									usercmd_t cmd;
+									resolve_step_angles(&step, player, &cmd);
 									ge->ClientThink(player, &cmd);
 									accum_ms += cmd.msec;
 									while (accum_ms >= 100) {
 										accum_ms -= 100;
 										num_frame_te = 0;
-										ge->RunFrame();
+										run_frame_with_mover_snapshot();
 										check_level_exited(player);
 										print_stdio_state("F", player);
 										if (level_exited) break;
@@ -1514,12 +1621,12 @@ int main(int argc, char **argv) {
 							int tstatus = 0;
 							waitpid(tpid, &tstatus, 0);
 							if (!WIFEXITED(tstatus) || WEXITSTATUS(tstatus) != 0) {
-								fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+								fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -\n");
 								fflush(stdout);
 							}
 						} else {
 							perror("fork");
-							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -\n");
 							fflush(stdout);
 						}
 						for (int k = 0; k < got; k++) free(tbuf[k]);
@@ -1614,7 +1721,7 @@ int main(int argc, char **argv) {
 							continue;
 						}
 
-						static const char SENTINEL_LINE[] = "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+						static const char SENTINEL_LINE[] = "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -\n";
 						const size_t sentinel_len = sizeof(SENTINEL_LINE) - 1;
 						typedef struct { pid_t pid; int fd; int trial_idx; qboolean oom; } trial_slot_t;
 						trial_slot_t slots[64];
@@ -1664,16 +1771,18 @@ int main(int argc, char **argv) {
 									char **tb = tbufs[next_idx];
 									int got = tcounts[next_idx];
 									for (int k = 0; k < got; k++) {
-										usercmd_t cmd;
+										parsed_step_t step;
 										char extra[MAX_EXTRA_CMD];
-										if (parse_step_line(tb[k], &cmd, extra, sizeof(extra))) {
+										if (parse_step_line(tb[k], &step, extra, sizeof(extra))) {
 											exec_extra_cmds(player, extra);
+											usercmd_t cmd;
+											resolve_step_angles(&step, player, &cmd);
 											ge->ClientThink(player, &cmd);
 											accum_ms += cmd.msec;
 											while (accum_ms >= 100) {
 												accum_ms -= 100;
 												num_frame_te = 0;
-												ge->RunFrame();
+												run_frame_with_mover_snapshot();
 												check_level_exited(player);
 												print_stdio_state("F", player);
 												if (level_exited) break;

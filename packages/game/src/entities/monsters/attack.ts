@@ -207,7 +207,7 @@ export function monster_fire_railgun(
     context: EntitySystem
 ): void {
     const end = addVec3(start, scaleVec3(aim, 8192));
-    const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, MASK_SHOT);
+    const tr = context.trace(start, ZERO_VEC3, ZERO_VEC3, end, self, MASK_SHOT);
 
     // Create rail trail
     context.multicast(start, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.RAILTRAIL, start, tr.endpos);

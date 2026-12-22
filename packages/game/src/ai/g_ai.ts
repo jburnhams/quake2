@@ -115,7 +115,7 @@ const isDead = (p: Entity) => p.health <= 0 || !!p.deadflag || !p.solid;
 function recordSighting(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy!;
   self.monsterinfo.last_sighting = copy(enemy.origin);
-  self.monsterinfo.saved_goal = copy(enemy.origin);
+  if (sys.ruleset !== 'v321') self.monsterinfo.saved_goal = copy(enemy.origin);
   self.monsterinfo.trail_time = sys.timeSeconds;
   self.monsterinfo.blind_fire_target = fadd(enemy.origin, fscale(enemy.velocity, Math.fround(-0.1)));
   self.monsterinfo.blind_fire_delay = 0;
@@ -421,10 +421,12 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   // [Paril-KEX] the first time we spot something, a grace period on firing (3.21 uses HuntTarget's AttackFinished(self, 1) instead)
   if (sys.ruleset !== 'v321' && !mi.trail_time) mi.attack_finished = Math.round((now + 0.6) * 1000) / 1000;
   // give easy/medium a little more reaction time
-  mi.attack_finished = Math.round(((mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0)) * 1000) / 1000;
+  if (sys.ruleset !== 'v321') {
+    mi.attack_finished = Math.round(((mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0)) * 1000) / 1000;
+  }
 
   mi.last_sighting = copy(enemy.origin);
-  mi.saved_goal = copy(enemy.origin);
+  if (sys.ruleset !== 'v321') mi.saved_goal = copy(enemy.origin);
   mi.trail_time = now;
   mi.blind_fire_target = fadd(mi.last_sighting, fscale(enemy.velocity, Math.fround(-0.1)));
   mi.blind_fire_delay = 0;
@@ -657,8 +659,10 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
       return false;
     }
 
-    if (mi.close_sight_tripped) ignoreSightSound = true;
-    else mi.close_sight_tripped = true;
+    if (sys.ruleset !== 'v321') {
+      if (mi.close_sight_tripped) ignoreSightSound = true;
+      else mi.close_sight_tripped = true;
+    }
   } else {
     if (self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) {
       if (!visible(self, client, sys)) return false;
@@ -682,7 +686,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
   // got one (hint paths are not ported, so always FoundTarget)
   FoundTarget(self, sys);
 
-  if (!(mi.aiflags & AIFlags.SoundTarget) && mi.sight && !ignoreSightSound) mi.sight(self, self.enemy!);
+  if (!(mi.aiflags & AIFlags.SoundTarget) && mi.sight && (sys.ruleset === 'v321' || !ignoreSightSound)) mi.sight(self, self.enemy!);
 
   return true;
 }
@@ -933,6 +937,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   // this causes monsters to run blindly to the combat point w/o firing
   if (self.goalentity) {
     if (mi.aiflags & AIFlags.CombatPoint) {
+      if (sys.ruleset === 'v321') return false;
       if (self.enemy && range_to(self, self.enemy) > 100) return false;
     }
 
@@ -986,14 +991,14 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
       mi.last_player_enemy = null;
       HuntTarget(self, sys);
     } else {
-      if (self.movetarget && !(mi.aiflags & AIFlags.StandGround)) {
+      if (self.movetarget && (sys.ruleset === 'v321' || !(mi.aiflags & AIFlags.StandGround))) {
         self.goalentity = self.movetarget;
         mi.walk?.(self, sys);
       } else {
         // the pausetime stops the stand code reverting to walking with no target
         mi.pausetime = HOLD_FOREVER;
         mi.stand?.(self, sys);
-        if (mi.aiflags & AIFlags.TempStandGround) mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
+        if (sys.ruleset !== 'v321' && mi.aiflags & AIFlags.TempStandGround) mi.aiflags &= ~(AIFlags.StandGround | AIFlags.TempStandGround);
       }
       return true;
     }
@@ -1112,7 +1117,7 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   }
 
   // PMM
-  if (mi.aiflags & AIFlags.Ducked && mi.unduck) mi.unduck(self);
+  if (sys.ruleset !== 'v321' && mi.aiflags & AIFlags.Ducked && mi.unduck) mi.unduck(self);
 
   if (mi.aiflags & AIFlags.SoundTarget) {
     if (sys.ruleset === 'v321') {

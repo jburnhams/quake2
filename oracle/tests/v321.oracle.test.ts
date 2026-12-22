@@ -11,7 +11,12 @@ import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyReplayInitialState, LocalHost } from '@quake2ts/server';
 import { AmmoType, deserializeReplay } from '@quake2ts/shared';
-import { COracleSession, recedingHorizonOptimizeAgainstCOracle, replayInitialStateCommands } from './c-demo-optimizer';
+import {
+  COracleSession,
+  recedingHorizonOptimizeAgainstCOracle,
+  replayInitialStateCommands,
+  worldToRelativeAngle,
+} from './c-demo-optimizer';
 import { demoPointsFromBuffer } from './demoroute';
 import { extractMap, FULL_PAK_PATH } from './oracle';
 
@@ -791,6 +796,146 @@ describe.skipIf(!existsSync(Q2GAME321_BIN) || !existsSync(FULL_PAK_PATH))(
         expect(cState.deltaYaw).toBeCloseTo(15, 2);
       } finally {
         host.map.game.shutdown();
+        session.close();
+      }
+    }, 30_000);
+
+    it('matches world-angle A prefix mode bit-exact against relative mode including after @delta_angles', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const st = rep.metadata.start!;
+      // Exact multiples of 360/65536 prevent ANGLE2SHORT rounding discrepancies across modes.
+      const initDelta = { x: 5.625, y: 22.5, z: 0 };
+      const midDelta = { x: -11.25, y: 112.5, z: 0 };
+      const worldSteps = Array.from({ length: 24 }, (_, i) => ({
+        msec: 8,
+        buttons: i === 12 ? 1 : 0,
+        pitch: i < 12 ? 11.25 : -16.875,
+        yaw: i < 12 ? 45 : -33.75,
+        fwd: i % 2 === 0 ? 400 : 200,
+        side: i < 10 ? 0 : -400,
+        up: i === 0 || i === 2 ? 400 : 0,
+        extra: i === 12 ? `@delta_angles ${midDelta.x} ${midDelta.y} ${midDelta.z}` : '',
+      }));
+
+      const relLines = worldSteps.map((s, i) => {
+        const d = i < 12 ? initDelta : midDelta;
+        const base = `8 ${s.buttons} ${s.pitch - d.x} ${s.yaw - d.y} 0 ${s.fwd} ${s.side} ${s.up}`;
+        return s.extra ? `${base} | ${s.extra}` : base;
+      });
+      const worldLines = worldSteps.map((s) => {
+        const base = `A 8 ${s.buttons} ${s.pitch} ${s.yaw} 0 ${s.fwd} ${s.side} ${s.up}`;
+        return s.extra ? `${base} | ${s.extra}` : base;
+      });
+
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo1',
+        start: st,
+        skill: 0,
+        god: false,
+        initialState: { delta_angles: initDelta },
+      });
+      try {
+        const readyState = await session.ready();
+        expect(readyState.deltaPitch).toBeCloseTo(initDelta.x, 4);
+        expect(readyState.deltaYaw).toBeCloseTo(initDelta.y, 4);
+
+        const relTrial = await session.trial(relLines);
+        const worldTrial = await session.trial(worldLines);
+        expect(worldTrial).toEqual(relTrial);
+        expect(worldTrial.endState.deltaPitch).toBeCloseTo(midDelta.x, 4);
+        expect(worldTrial.endState.deltaYaw).toBeCloseTo(midDelta.y, 4);
+      } finally {
+        session.close();
+      }
+    }, 30_000);
+
+    it('matches world-angle A mode bit-exact against worldToRelativeAngle for non-grid angles and @delta_angles', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const st = rep.metadata.start!;
+      const initDelta = { x: -7.123, y: 137.456, z: 0 };
+      const midDelta = { x: 19.333, y: -112.789, z: 0 };
+      const worldSteps = Array.from({ length: 28 }, (_, i) => ({
+        buttons: i === 14 ? 1 : 0,
+        pitch: i < 14 ? -13.713 + i * 1.117 : 27.319 - (i - 14) * 2.013,
+        yaw: i < 14 ? -179.42 + i * 31.337 : 142.881 - (i - 14) * 29.771,
+        fwd: i % 2 === 0 ? 400 : -200,
+        side: i % 3 === 0 ? 400 : i % 3 === 1 ? -400 : 0,
+        up: i === 0 || i === 4 ? 400 : 0,
+        extra: i === 14 ? `@delta_angles ${midDelta.x} ${midDelta.y} ${midDelta.z}` : '',
+      }));
+
+      const worldLines = worldSteps.map((s) => {
+        const base = `A 8 ${s.buttons} ${Math.fround(s.pitch)} ${Math.fround(s.yaw)} 0 ${s.fwd} ${s.side} ${s.up}`;
+        return s.extra ? `${base} | ${s.extra}` : base;
+      });
+
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo1',
+        start: st,
+        skill: 0,
+        god: false,
+        initialState: { delta_angles: initDelta },
+      });
+      try {
+        const ready = await session.ready();
+        // Run mid-delta step separately to recover the exact %.4f delta printed by q2game321.
+        const midProbe = await session.trial([`8 0 0 0 0 0 0 0 | @delta_angles ${midDelta.x} ${midDelta.y} ${midDelta.z}`]);
+        const relLines = worldSteps.map((s, i) => {
+          const dp = i < 14 ? ready.deltaPitch : midProbe.endState.deltaPitch;
+          const dy = i < 14 ? ready.deltaYaw : midProbe.endState.deltaYaw;
+          const rp = worldToRelativeAngle(s.pitch, dp);
+          const ry = worldToRelativeAngle(s.yaw, dy);
+          const base = `8 ${s.buttons} ${rp} ${ry} 0 ${s.fwd} ${s.side} ${s.up}`;
+          return s.extra ? `${base} | ${s.extra}` : base;
+        });
+
+        const relTrial = await session.trial(relLines);
+        const worldTrial = await session.trial(worldLines);
+        expect(worldTrial).toEqual(relTrial);
+      } finally {
+        session.close();
+      }
+    }, 30_000);
+
+    it('emits column [20] movingMovers for translating and rotating brushes and clears it on READY/RESET', async () => {
+      const { file: bspPath } = extractMap('maps/demo1.bsp', FULL_PAK_PATH);
+      const rep = deserializeReplay(readFileSync(SPEEDRUN_CASES[0].route, 'utf8'));
+      const st = rep.metadata.start!;
+      const session = new COracleSession({
+        bspPath,
+        map: 'demo1',
+        start: st,
+        skill: 0,
+        god: false,
+      });
+      try {
+        const readyState = await session.ready();
+        expect(readyState.movingMovers).toBeDefined();
+        expect(readyState.movingMovers!.size).toBe(0);
+
+        const idleTrial = await session.trial(['100 0 0 0 0 0 0 0']);
+        expect(idleTrial.endState.movingMovers).toBeDefined();
+        // demo1.bsp has ambient rotating brush *29 (and door *19); stationary door *32 must not be listed yet.
+        expect(idleTrial.endState.movingMovers!.has('*29')).toBe(true);
+        expect(idleTrial.endState.movingMovers!.has('*32')).toBe(false);
+
+        // Drive stationary translating func_door *32 alongside rotating func_rotating *29.
+        const moveTrial = await session.trial(['100 0 0 0 0 0 0 0 | @velocity *32 0 0 100']);
+        expect(moveTrial.endState.movingMovers).toBeDefined();
+        expect(moveTrial.endState.movingMovers!.has('*32')).toBe(true);
+        expect(moveTrial.endState.movingMovers!.has('*29')).toBe(true);
+
+        // Mutate live state so column [20] is populated, then confirm RESET clears it back to empty ('-').
+        const liveMove = await session.step('100 0 0 0 0 0 0 0 | @velocity *32 0 0 100');
+        expect(liveMove.movingMovers!.has('*32')).toBe(true);
+        const resetState = await session.reset();
+        expect(resetState.movingMovers).toBeDefined();
+        expect(resetState.movingMovers!.size).toBe(0);
+      } finally {
         session.close();
       }
     }, 30_000);

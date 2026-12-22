@@ -6,17 +6,18 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { FoundTarget } from '../../ai/g_ai.js';
 import { AIFlags, AttackState } from '../../ai/constants.js';
-import { Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
-import { fire_bullet, fire_shotgun } from '../../combat/lead.js';
+import { fire_bfg } from '../bfg.js';
+import { fire_bullet, fire_rail, fire_shotgun } from '../../combat/lead.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
 import { monster_flash_offset } from './flash.js';
 import { monster_flash_offset as monster_flash_offset321 } from './flash321.js';
@@ -127,6 +128,21 @@ export function monster_fire_grenade(
 
 export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, sys: EntitySystem): void {
   fire_rocket(self, start, dir, damage, speed, damage + 20, damage, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+export function monster_fire_railgun(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, flashtype: number, sys: EntitySystem,
+): void {
+  fire_rail(self, start, aimdir, damage, kick, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+export function monster_fire_bfg(
+  self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, _kick: number, damage_radius: number, flashtype: number,
+  sys: EntitySystem,
+): void {
+  fire_bfg(self, start, aimdir, damage, speed, damage_radius, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
 
@@ -745,4 +761,62 @@ export function ThrowDebris321(self: Entity, modelname: string, speed: number, o
   chunk.die = (g) => sys.free(g);
   sys.linkentity(chunk);
   return chunk;
+}
+
+/** BossExplode (3.21 m_supertank.c:594-654): shared by boss2 and jorg death sequences. */
+export function BossExplode321(self: Entity, sys: EntitySystem): void {
+  self.think = (e, s) => BossExplode321(e, s ?? sys);
+  let orgX = self.origin.x;
+  let orgY = self.origin.y;
+  const orgZ = Math.fround(self.origin.z + 24 + (sys.rng.irandomUint32() & 15));
+  switch (self.count++) {
+    case 0:
+      orgX = Math.fround(orgX - 24);
+      orgY = Math.fround(orgY - 24);
+      break;
+    case 1:
+      orgX = Math.fround(orgX + 24);
+      orgY = Math.fround(orgY + 24);
+      break;
+    case 2:
+      orgX = Math.fround(orgX + 24);
+      orgY = Math.fround(orgY - 24);
+      break;
+    case 3:
+      orgX = Math.fround(orgX - 24);
+      orgY = Math.fround(orgY + 24);
+      break;
+    case 4:
+      orgX = Math.fround(orgX - 48);
+      orgY = Math.fround(orgY - 48);
+      break;
+    case 5:
+      orgX = Math.fround(orgX + 48);
+      orgY = Math.fround(orgY + 48);
+      break;
+    case 6:
+      orgX = Math.fround(orgX - 48);
+      orgY = Math.fround(orgY + 48);
+      break;
+    case 7:
+      orgX = Math.fround(orgX + 48);
+      orgY = Math.fround(orgY - 48);
+      break;
+    case 8:
+      self.sound = 0;
+      for (let n = 0; n < 4; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', 500, GIB_NONE, sys);
+      }
+      for (let n = 0; n < 8; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', 500, GIB_METALLIC, sys);
+      }
+      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', 500, GIB_NONE, sys);
+      ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', 500, GIB_METALLIC, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+  }
+
+  const org: Vec3 = { x: orgX, y: orgY, z: orgZ };
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, org);
+  self.nextthink = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
 }

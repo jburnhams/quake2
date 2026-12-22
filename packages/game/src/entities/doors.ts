@@ -356,8 +356,8 @@ function doorBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
     if (other.inUse && !other.freePending) becomeExplosion1(other, sys);
     return;
   }
-  if (self.dmg && !(sys.timeSeconds < self.touch_debounce_time)) {
-    self.touch_debounce_time = sys.timeSeconds + 0.1;
+  if (self.dmg && (sys.ruleset === 'v321' || !(sys.timeSeconds < self.touch_debounce_time))) {
+    if (sys.ruleset !== 'v321') self.touch_debounce_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
     crush(other, self, self.dmg, sys);
   }
   // [Paril-KEX] don't allow wait -1 doors to return
@@ -387,6 +387,8 @@ function crush(targ: Entity, door: Entity, damage: number, sys: EntitySystem, mo
     mod,
     sys.timeSeconds,
     sys.multicast.bind(sys),
+    undefined,
+    sys,
   );
 }
 

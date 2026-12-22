@@ -258,7 +258,7 @@ function soldier_pain(self: Entity, _other: Entity | null, _kick: number, _damag
   if (sys.timeSeconds < self.pain_debounce_time) {
     if (self.velocity.z > 100 && (m() === soldier_move_pain1 || m() === soldier_move_pain2 || m() === soldier_move_pain3)) {
       // PMM - clear duck flag
-      if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+      if (sys.ruleset !== 'v321' && self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
       M_SetAnimation(self, soldier_move_pain4, sys);
       soldierh_hyper_laser_sound_end(self, sys);
     }
@@ -274,7 +274,7 @@ function soldier_pain(self: Entity, _other: Entity | null, _kick: number, _damag
 
   if (self.velocity.z > 100) {
     // PMM - clear duck flag
-    if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+    if (sys.ruleset !== 'v321' && self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
     M_SetAnimation(self, soldier_move_pain4, sys);
     soldierh_hyper_laser_sound_end(self, sys);
     return;
@@ -288,7 +288,7 @@ function soldier_pain(self: Entity, _other: Entity | null, _kick: number, _damag
   else M_SetAnimation(self, soldier_move_pain3, sys);
 
   // PMM - clear duck flag
-  if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+  if (sys.ruleset !== 'v321' && self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
   soldierh_hyper_laser_sound_end(self, sys);
 }
 
@@ -663,6 +663,78 @@ const soldier_move_attack3 = move(
   }),
   runEnd,
 );
+
+// Classic v3.21 duck / dodge / attack3 (m_soldier.c:634-677, 810-867)
+
+function soldier_duck_down_v321(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
+  self.monsterinfo.aiflags |= AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z - 32 };
+  self.takedamage = true;
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + 1);
+  sys.linkentity(self);
+}
+
+function soldier_duck_up_v321(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags &= ~AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z + 32 };
+  self.takedamage = true;
+  sys.linkentity(self);
+}
+
+function soldier_duck_hold_v321(self: Entity, sys: EntitySystem): void {
+  if (Math.fround(sys.timeSeconds) >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+}
+
+function soldier_fire3_v321(self: Entity, sys: EntitySystem): void {
+  soldier_duck_down_v321(self, sys);
+  soldier_fire(self, 2, false, sys);
+}
+
+function soldier_attack3_refire_v321(self: Entity, sys: EntitySystem): void {
+  if (Math.fround(Math.fround(sys.timeSeconds) + Math.fround(0.4)) < (self.monsterinfo.pausetime ?? 0)) {
+    self.monsterinfo.nextframe = FRAME.attak303;
+  }
+}
+
+const soldier_move_attack3_v321 = move(
+  FRAME.attak301,
+  FRAME.attak309,
+  charge(9, {
+    2: soldier_fire3_v321,
+    5: soldier_attack3_refire_v321,
+    6: soldier_duck_up_v321,
+  }),
+  runEnd,
+);
+
+const soldier_move_duck_v321 = move(
+  FRAME.duck01,
+  FRAME.duck05,
+  [fr(ai_move, 5, soldier_duck_down_v321), fr(ai_move, -1, soldier_duck_hold_v321), fr(ai_move, 1), fr(ai_move, 0, soldier_duck_up_v321), fr(ai_move, 5)],
+  runEnd,
+);
+
+function soldier_dodge_v321(self: Entity, attacker: Entity, eta: number, sys: EntitySystem): void {
+  if (sys.rng.frandom() > Math.fround(0.25)) return;
+  if (!self.enemy) self.enemy = attacker;
+  if (sys.skill === 0) {
+    M_SetAnimation(self, soldier_move_duck_v321, sys);
+    return;
+  }
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + Math.fround(eta) + Math.fround(0.3));
+  const r = sys.rng.frandom();
+  if (sys.skill === 1) {
+    M_SetAnimation(self, r > Math.fround(0.33) ? soldier_move_duck_v321 : soldier_move_attack3_v321, sys);
+    return;
+  }
+  if (sys.skill >= 2) {
+    M_SetAnimation(self, r > Math.fround(0.66) ? soldier_move_duck_v321 : soldier_move_attack3_v321, sys);
+    return;
+  }
+  M_SetAnimation(self, soldier_move_attack3_v321, sys);
+}
 
 // ATTACK4 (machinegun)
 
@@ -1152,17 +1224,21 @@ function SP_monster_soldier_x(self: Entity, context: SpawnContext): void {
   mi.stand = (s) => soldier_stand(s, sys);
   mi.walk = (s) => soldier_walk(s, sys);
   mi.run = (s) => soldier_run(s, sys);
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
   mi.attack = (s) => soldier_attack(s, sys);
   mi.melee = undefined;
   mi.sight = (s, other) => soldier_sight(s, other, sys);
   mi.setskin = soldier_setskin;
 
-  // ROGUE
-  mi.blocked = (s, dist) => soldier_blocked(s, dist, sys);
-  mi.duck = (s, eta) => soldier_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => soldier_sidestep(s, sys);
+  if (sys.ruleset === 'v321') {
+    mi.dodge = (s, attacker, eta) => soldier_dodge_v321(s, attacker, eta, sys);
+  } else {
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    // ROGUE
+    mi.blocked = (s, dist) => soldier_blocked(s, dist, sys);
+    mi.duck = (s, eta) => soldier_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.sidestep = (s) => soldier_sidestep(s, sys);
+  }
 
   if (self.spawnflags & SPAWNFLAG_SOLDIER_BLIND) mi.stand = (s) => soldier_blind(s, sys);
 
@@ -1192,7 +1268,7 @@ export function SP_monster_soldier_light(self: Entity, context: SpawnContext): v
   sys.soundIndex('soldier/solatck2.wav');
   soldierStats(self, context, 0, 0, 20);
   // PMM - blindfire
-  self.monsterinfo.blindfire = true;
+  if (sys.ruleset !== 'v321') self.monsterinfo.blindfire = true;
 }
 
 export function SP_monster_soldier(self: Entity, context: SpawnContext): void {

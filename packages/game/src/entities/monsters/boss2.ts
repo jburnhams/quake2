@@ -24,8 +24,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_fire_rocket, monster_fire_bullet, monster_fire_blaster } from './attack.js';
 import { MZ2, monster_flash_offset } from './flash.js';
-import { M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support, ThrowGib321, ThrowHead321, GIB_NONE, GIB_METALLIC as GIB_METALLIC_SUPPORT } from './support.js';
-import { MulticastType } from '../../imports.js';
+import { BossExplode321, M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support } from './support.js';
 import {
   CONTENTS_LAVA,
   CONTENTS_MONSTER,
@@ -33,9 +32,7 @@ import {
   CONTENTS_SLIME,
   CONTENTS_SOLID,
   normalizeVec3,
-  ServerCommand,
   subtractVec3,
-  TempEntity,
   Vec3,
   scaleVec3,
   addVec3,
@@ -308,64 +305,6 @@ function boss2_die(self: Entity, context: any): void {
     context.engine.sound?.(self, 0, 'boss2/bs2deth1.wav', 1, 1, 0);
   }
   self.monsterinfo.current_move = death_move;
-}
-
-// m_supertank.c:594-654 (BossExplode) used by m_boss2.c:410
-function BossExplode321(self: Entity, sys: EntitySystem): void {
-  self.think = (e, s) => BossExplode321(e, s ?? sys);
-  let orgX = self.origin.x;
-  let orgY = self.origin.y;
-  const orgZ = Math.fround(self.origin.z + 24 + (sys.rng.irandomUint32() & 15));
-  switch (self.count++) {
-    case 0:
-      orgX = Math.fround(orgX - 24);
-      orgY = Math.fround(orgY - 24);
-      break;
-    case 1:
-      orgX = Math.fround(orgX + 24);
-      orgY = Math.fround(orgY + 24);
-      break;
-    case 2:
-      orgX = Math.fround(orgX + 24);
-      orgY = Math.fround(orgY - 24);
-      break;
-    case 3:
-      orgX = Math.fround(orgX - 24);
-      orgY = Math.fround(orgY + 24);
-      break;
-    case 4:
-      orgX = Math.fround(orgX - 48);
-      orgY = Math.fround(orgY - 48);
-      break;
-    case 5:
-      orgX = Math.fround(orgX + 48);
-      orgY = Math.fround(orgY + 48);
-      break;
-    case 6:
-      orgX = Math.fround(orgX - 48);
-      orgY = Math.fround(orgY + 48);
-      break;
-    case 7:
-      orgX = Math.fround(orgX + 48);
-      orgY = Math.fround(orgY - 48);
-      break;
-    case 8:
-      self.sound = 0;
-      for (let n = 0; n < 4; n++) {
-        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', 500, GIB_NONE, sys);
-      }
-      for (let n = 0; n < 8; n++) {
-        ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', 500, GIB_METALLIC_SUPPORT, sys);
-      }
-      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', 500, GIB_NONE, sys);
-      ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', 500, GIB_METALLIC_SUPPORT, sys);
-      self.deadflag = DeadFlag.Dead;
-      return;
-  }
-
-  const org: Vec3 = { x: orgX, y: orgY, z: orgZ };
-  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, org);
-  self.nextthink = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
 }
 
 function boss2_dead(self: Entity): void {

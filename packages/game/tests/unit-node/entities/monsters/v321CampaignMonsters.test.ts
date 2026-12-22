@@ -36,7 +36,7 @@ describe('v3.21 campaign monsters', () => {
   it('consumes 1 rng.irandomRange roll during spawn under v321 for supertank, jorg, boss2, mutant, and chick', () => {
     const cases: Array<[string, (ent: any, ctx: any) => void, number, number]> = [
       ['supertank', SP_monster_supertank, 0, 60],
-      ['jorg', SP_monster_jorg, 0, 51],
+      ['jorg', SP_monster_jorg, 112, 163],
       ['boss2', SP_monster_boss2, 29, 50],
       ['mutant', SP_monster_mutant, 0, 51],
       ['chick', SP_monster_chick, 121, 151],

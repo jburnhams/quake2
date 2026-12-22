@@ -135,7 +135,34 @@ const SPAWNFLAG_EARTHQUAKE_SILENT = 1;
 const SPAWNFLAG_EARTHQUAKE_TOGGLE = 2;
 const SPAWNFLAG_EARTHQUAKE_ONE_SHOT = 8;
 
+const roundMs = (t: number) => Math.round(t * 1000) / 1000;
+
 function target_earthquake_think(self: Entity, context: any) {
+    if (context.entities.ruleset === 'v321') {
+        const now = context.entities.timeSeconds;
+        if (self.last_move_time < now) {
+            context.entities.positionedSound(self.origin, self, 0 /* CHAN_AUTO */, 'world/quake.wav', 1.0, ATTN_NONE, 0);
+            self.last_move_time = roundMs(now + 0.5);
+        }
+
+        const rng = context.entities.rng;
+        context.entities.forEachEntity((ent: Entity) => {
+            if (!ent.inUse || !ent.client || !ent.groundentity) return;
+            ent.groundentity = null;
+            const mass = ent.mass || 200;
+            ent.velocity = {
+                x: Math.fround(ent.velocity.x + Math.fround(rng.crandom() * 150)),
+                y: Math.fround(ent.velocity.y + Math.fround(rng.crandom() * 150)),
+                z: Math.fround(self.speed * Math.fround(100 / mass)),
+            };
+        });
+
+        if (now < self.timestamp) {
+            self.nextthink = roundMs(now + 0.1);
+        }
+        return;
+    }
+
     if (!(self.spawnflags & SPAWNFLAG_EARTHQUAKE_SILENT)) {
         if (self.last_move_time < context.entities.timeSeconds) {
             context.entities.positionedSound(self.origin, self, 2, 'world/quake.wav', 1.0, ATTN_NONE, 0);
@@ -155,6 +182,15 @@ function target_earthquake_think(self: Entity, context: any) {
 }
 
 function useTargetEarthquake(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
+    if (context.entities.ruleset === 'v321') {
+        const now = context.entities.timeSeconds;
+        self.timestamp = roundMs(now + (self.count || 5));
+        self.nextthink = roundMs(now + 0.1);
+        self.last_move_time = 0;
+        self.activator = activator;
+        return;
+    }
+
     if (self.spawnflags & SPAWNFLAG_EARTHQUAKE_ONE_SHOT) {
         context.entities.forEachEntity((ent: Entity) => {
             if (!ent.client) return;
