@@ -522,7 +522,7 @@ export function parseSaveFile(serialized: unknown, options: ParseSaveOptions = {
 
 export function applySaveFile(save: GameSaveFile, targets: SaveApplyTargets): void {
   targets.levelClock.restore(save.level);
-  targets.entitySystem.restore(save.entities, targets.callbackRegistry);
+  targets.entitySystem.restore(save.entities, targets.callbackRegistry, save.level.timeSeconds);
   targets.rng.setState(save.rng);
   applyCvars(save.cvars, targets.cvars);
 

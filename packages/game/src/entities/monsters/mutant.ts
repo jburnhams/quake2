@@ -556,7 +556,10 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
       ent.deadflag = DeadFlag.Dead;
       ent.takedamage = true;
       ent.skin = 1;
-      ent.monsterinfo.current_move = sys.rng.frandom() < 0.5 ? mutant_move_death1_321 : mutant_move_death2_321;
+      const death = sys.rng.frandom() < 0.5 ? mutant_move_death1_321 : mutant_move_death2_321;
+      ent.monsterinfo.current_move = death;
+      // the port's live frames overlap the death ranges (id's stand frames do not): start at the first
+      ent.monsterinfo.nextframe = death.firstframe;
       return;
     }
     ent.deadflag = DeadFlag.Dead;

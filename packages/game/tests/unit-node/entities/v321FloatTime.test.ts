@@ -43,4 +43,12 @@ describe('3.21 frame length', () => {
       if (t > 20000.2) expect(system.frameTimeSeconds).toBe(0.1);
     }
   });
+
+  it('keeps the frame length across a restore given the host clock', () => {
+    const system = make();
+    system.beginFrame(16384.3);
+    system.restore(system.createSnapshot(), undefined, 16384.3);
+    system.beginFrame(16384.4);
+    expect(system.frameTimeSeconds).toBe(0.1);
+  });
 });

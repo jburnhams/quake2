@@ -366,8 +366,11 @@ export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: Spa
     entity.spawnflags &= ~SPAWNFLAG_EDITOR_MASK;
     // 3.21 has no corpse spawnflag (g_monster.c): such a monster is an ordinary live one
     if (options.entities.ruleset === 'v321' && classname?.startsWith('monster_')) entity.spawnflags &= ~(1 << 16);
-    // nor the power armor keys: a map that sets them changes nothing there (g_save.c's fields)
+    // nor the power armor keys: a map that sets them changes nothing there (g_save.c's fields).
+    // The keys go too, so spawn functions that test for them still give their defaults.
     if (options.entities.ruleset === 'v321') {
+      delete normalized.power_armor_type;
+      delete normalized.power_armor_power;
       delete entity.monsterinfo.power_armor_type;
       delete entity.monsterinfo.power_armor_power;
     }

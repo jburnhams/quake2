@@ -1107,11 +1107,11 @@ export class EntitySystem {
     };
   }
 
-  restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry): void {
+  restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry, hostTimeSeconds = snapshot.timeSeconds): void {
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
-    this.hostTimeSeconds = snapshot.timeSeconds;
+    this.hostTimeSeconds = hostTimeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
     this.crossUnitFlags = snapshot.crossUnitFlags ?? 0;
     if (snapshot.levelGravity !== undefined && Number.isFinite(snapshot.levelGravity)) {

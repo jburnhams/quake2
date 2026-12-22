@@ -138,7 +138,7 @@ describe('Save Adapter', () => {
     expect(mockLevelClock.restore).toHaveBeenCalledWith(expect.objectContaining({
       timeSeconds: 20
     }));
-    expect(mockEntitySystem.restore).toHaveBeenCalledWith(serialized._internalSnapshot);
+    expect(mockEntitySystem.restore).toHaveBeenCalledWith(serialized._internalSnapshot, undefined, serialized.time);
     expect(mockRandom.setState).toHaveBeenCalled();
   });
 
