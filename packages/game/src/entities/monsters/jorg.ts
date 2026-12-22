@@ -174,10 +174,12 @@ function jorg_reattack1_v321(self: Entity, sys: EntitySystem): void {
       self.monsterinfo.current_move = attack1_move_v321;
     } else {
       self.sound = 0;
+      self.monsterinfo.weapon_sound = 0;
       self.monsterinfo.current_move = attack1_end_move_v321;
     }
   } else {
     self.sound = 0;
+    self.monsterinfo.weapon_sound = 0;
     self.monsterinfo.current_move = attack1_end_move_v321;
   }
 }
@@ -231,7 +233,7 @@ function jorg_attack_v321(self: Entity, sys: EntitySystem): void {
   if (!self.enemy) return;
   if (sys.rng.frandom() <= JORG_ATTACK_CHANCE_1) {
     sys.sound(self, SoundChannel.Voice, 'boss3/bs3atck1.wav', 1, ATTN_NORM, 0);
-    self.sound = sys.soundIndex('boss3/w_loop.wav');
+    self.monsterinfo.weapon_sound = sys.soundIndex('boss3/w_loop.wav');
     self.monsterinfo.current_move = attack1_start_move_v321;
   } else {
     sys.sound(self, SoundChannel.Voice, 'boss3/bs3atck2.wav', 1, ATTN_NORM, 0);
@@ -245,6 +247,7 @@ function jorg_pain_v321(self: Entity, _other: Entity | null, _kick: number, dama
   }
 
   self.sound = 0;
+  self.monsterinfo.weapon_sound = 0;
 
   if (sys.timeSeconds < self.pain_debounce_time) return;
 

@@ -365,6 +365,7 @@ function fire_rail321(self: Entity, start: Vec3, aimdir: Vec3, damage: number, k
     from = tr.endpos;
     endpos = tr.endpos;
   }
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.RAILTRAIL, start, endpos);
   if (self.client) PlayerNoise(self, endpos, PNOISE_IMPACT, sys);
 }
 

@@ -396,6 +396,12 @@ describe('Phase 1 Wave B parity fixes', () => {
       soldier.monsterinfo.nextframe = 0;
       sys.timeSeconds = 3.6;
       attack3Move.frames[5]!.think!(soldier, sys);
+      // level.time is float while 0.4 is double in C: fround(3.6) + 0.4 < 4.0 -> refires!
+      expect(soldier.monsterinfo.nextframe).toBe(32);
+
+      soldier.monsterinfo.nextframe = 0;
+      sys.timeSeconds = 3.61;
+      attack3Move.frames[5]!.think!(soldier, sys);
       expect(soldier.monsterinfo.nextframe).toBe(0);
 
       // Frame 6 ducks up
@@ -504,9 +510,11 @@ describe('Phase 1 Wave B parity fixes', () => {
       expect(v321Victim.health).toBe(85);
       expect(v321Victim.pain).toHaveBeenCalledTimes(3);
 
-      // Rerelease queues monster damage and sets ms-rounded touch_debounce_time
+      // Rerelease omits sys (preserving existing damage behavior without easy-mode halving)
+      // and sets ms-rounded touch_debounce_time.
       const rrCtx = createRulesetContext('rerelease');
       const rrSys = rrCtx.entities;
+      Object.defineProperty(rrSys, 'skill', { value: 0, configurable: true });
       const rrReg = createDefaultSpawnRegistry();
       const rrDoor = rrSys.spawn();
       rrDoor.classname = 'func_door';
@@ -523,13 +531,23 @@ describe('Phase 1 Wave B parity fixes', () => {
       expect(rrVictim.monsterinfo.damage_blood).toBe(5);
       expect(rrDoor.touch_debounce_time).toBe(23.7);
 
-      // Throttled before 23.7, allowed at 23.7
+      // Easy-mode rerelease player hit keeps full dmg=5 (not halved to 2)
+      const rrPlayer = rrSys.spawn();
+      rrPlayer.health = 100;
+      rrPlayer.takedamage = true;
+      rrPlayer.client = { inventory: {} } as Entity['client'];
+      rrSys.timeSeconds = 23.7;
+      rrDoor.moveinfo!.blocked!(rrDoor, rrPlayer);
+      expect(rrPlayer.health).toBe(95);
+      expect(rrDoor.touch_debounce_time).toBe(23.8);
+
+      // Throttled before 23.8, allowed at 23.8
       rrDoor.moveinfo!.blocked!(rrDoor, rrVictim);
       expect(rrVictim.health).toBe(95);
-      rrSys.timeSeconds = 23.7;
+      rrSys.timeSeconds = 23.8;
       rrDoor.moveinfo!.blocked!(rrDoor, rrVictim);
       expect(rrVictim.health).toBe(90);
-      expect(rrDoor.touch_debounce_time).toBe(23.8);
+      expect(rrDoor.touch_debounce_time).toBe(23.9);
     });
 
     it('rotatingBlocked in v321 passes sys to T_Damage and skips touch_debounce_time throttling', () => {

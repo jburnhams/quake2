@@ -693,7 +693,7 @@ function soldier_fire3_v321(self: Entity, sys: EntitySystem): void {
 }
 
 function soldier_attack3_refire_v321(self: Entity, sys: EntitySystem): void {
-  if (Math.fround(Math.fround(sys.timeSeconds) + Math.fround(0.4)) < (self.monsterinfo.pausetime ?? 0)) {
+  if (Math.fround(sys.timeSeconds) + 0.4 < (self.monsterinfo.pausetime ?? 0)) {
     self.monsterinfo.nextframe = FRAME.attak303;
   }
 }

@@ -388,7 +388,7 @@ function crush(targ: Entity, door: Entity, damage: number, sys: EntitySystem, mo
     sys.timeSeconds,
     sys.multicast.bind(sys),
     undefined,
-    sys,
+    sys.ruleset === 'v321' ? sys : undefined,
   );
 }
 

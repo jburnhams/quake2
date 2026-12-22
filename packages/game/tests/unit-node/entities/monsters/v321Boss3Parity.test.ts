@@ -86,6 +86,26 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
 
       expect(fireRailSpy).toHaveBeenCalledWith(self, start, dir, 50, 100, ctx.entities);
       expect(multicastSpy).toHaveBeenCalledWith(start, expect.anything(), ServerCommand.muzzleflash2, self.index, MZ2_321.MAKRON_RAILGUN_1);
+
+      // Without mocking fire_rail, v3.21 fire_rail321 emits TempEntity.RAILTRAIL with resolved endpoint.
+      fireRailSpy.mockRestore();
+      multicastSpy.mockClear();
+      vi.spyOn(ctx.entities, 'trace').mockReturnValue({
+        ent: ctx.entities.world,
+        endpos: { x: 4, y: 120, z: 6 },
+        contents: 0,
+        fraction: 0.5,
+      } as any);
+      support.monster_fire_railgun(self, start, dir, 50, 100, MZ2_321.MAKRON_RAILGUN_1, ctx.entities);
+      expect(multicastSpy).toHaveBeenCalledWith(
+        self.origin,
+        expect.anything(),
+        ServerCommand.temp_entity,
+        TempEntity.RAILTRAIL,
+        start,
+        { x: 4, y: 120, z: 6 },
+      );
+      expect(multicastSpy).toHaveBeenCalledWith(start, expect.anything(), ServerCommand.muzzleflash2, self.index, MZ2_321.MAKRON_RAILGUN_1);
     });
 
     it('BossExplode321 emits 8 explosions then gibs and turns entity into gear head', () => {
@@ -295,7 +315,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       expect(startMove.frames).toHaveLength(8);
       expect(soundSpy).toHaveBeenLastCalledWith(jorg, SoundChannel.Voice, 'boss3/bs3atck1.wav', 1, ATTN_NORM, 0);
       expect(soundIndexSpy).toHaveBeenCalledWith('boss3/w_loop.wav');
-      expect(jorg.sound).toBe(7);
+      expect(jorg.monsterinfo.weapon_sound).toBe(7);
 
       startMove.endfunc!(jorg, sys);
       const loopMove = jorg.monsterinfo.current_move!;
@@ -322,12 +342,13 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       frandomSpy.mockReturnValueOnce(0.89);
       loopMove.endfunc!(jorg, sys);
       expect(jorg.monsterinfo.current_move).toBe(loopMove);
-      expect(jorg.sound).not.toBe(0);
+      expect(jorg.monsterinfo.weapon_sound).not.toBe(0);
 
       frandomSpy.mockReturnValueOnce(0.9);
       loopMove.endfunc!(jorg, sys);
       expect(jorg.monsterinfo.current_move!.firstframe).toBe(14);
       expect(jorg.sound).toBe(0);
+      expect(jorg.monsterinfo.weapon_sound).toBe(0);
 
       // Attack2 (BFG) uses ai_charge for 0..6 and ai_move for 7..12
       const chargeSpy = vi.spyOn(aiModule, 'ai_charge').mockImplementation(() => {});
@@ -362,9 +383,11 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
 
       // Always clears looping sound even if debounced
       jorg.sound = 99;
+      jorg.monsterinfo.weapon_sound = 99;
       jorg.pain_debounce_time = 5;
       jorg.pain!(jorg, sys.world, 0, 10);
       expect(jorg.sound).toBe(0);
+      expect(jorg.monsterinfo.weapon_sound).toBe(0);
 
       // Frame in attack1_start (0..7): <= 0.005 returns; > 0.005 flinches!
       jorg.pain_debounce_time = 0;

@@ -57,7 +57,7 @@ function damage(targ: Entity, train: Entity, amount: number, sys: EntitySystem):
     sys.timeSeconds,
     sys.multicast.bind(sys),
     undefined,
-    sys,
+    sys.ruleset === 'v321' ? sys : undefined,
   );
 }
 

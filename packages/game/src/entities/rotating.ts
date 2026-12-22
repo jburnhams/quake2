@@ -50,7 +50,7 @@ function crush(targ: Entity, self: Entity, sys: EntitySystem): void {
     sys.timeSeconds,
     sys.multicast.bind(sys),
     undefined,
-    sys,
+    sys.ruleset === 'v321' ? sys : undefined,
   );
 }
 
