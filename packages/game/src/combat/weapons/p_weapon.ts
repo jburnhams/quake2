@@ -1118,18 +1118,19 @@ function Weapon_Grenade321(ent: Entity, sys: EntitySystem): void {
     if (client.gun_frame === 5) sys.sound(ent, CHAN_WEAPON, 'weapons/hgrena1b.wav', 1, ATTN_NORM, 0);
     if (client.gun_frame === 11) {
       if (!client.grenade_time) {
-        client.grenade_time = at(now, 3.0 + 0.2);
+        // 3.21 keeps grenade_time and level.time as floats: float(25.6) + 3.2 rounds up, leaving a 399 throw, not 400
+        client.grenade_time = f(f(now) + 3.0 + 0.2);
         client.weapon_sound = sys.soundIndex('weapons/hgrenc1b.wav');
       }
       // they waited too long, detonate it in their hand
-      if (!client.grenade_blew_up && ms(now) >= ms(client.grenade_time)) {
+      if (!client.grenade_blew_up && f(now) >= client.grenade_time) {
         client.weapon_sound = 0;
         weapon_grenade_fire321(ent, true, sys);
         client.grenade_blew_up = true;
       }
       if (client.buttons & BUTTON_ATTACK) return;
       if (client.grenade_blew_up) {
-        if (ms(now) >= ms(client.grenade_time)) {
+        if (f(now) >= (client.grenade_time ?? 0)) {
           client.gun_frame = 15;
           client.grenade_blew_up = false;
         } else {
@@ -1141,7 +1142,7 @@ function Weapon_Grenade321(ent: Entity, sys: EntitySystem): void {
       client.weapon_sound = 0;
       weapon_grenade_fire321(ent, false, sys);
     }
-    if (client.gun_frame === 15 && ms(now) < ms(client.grenade_time)) return;
+    if (client.gun_frame === 15 && f(now) < (client.grenade_time ?? 0)) return;
     client.gun_frame++;
     if (client.gun_frame === 16) {
       client.grenade_time = 0;
@@ -1158,11 +1159,13 @@ function weapon_grenade_fire321(ent: Entity, held: boolean, sys: EntitySystem): 
   if (fireState.is_quad) damage *= fireState.damage_multiplier;
   const v = client.v_angle ?? ent.angles;
   const { start, dir } = projectSource(ent, v, { x: 8, y: 8, z: -8 }, sys);
-  const timer = f((client.grenade_time ?? 0) - sys.timeSeconds);
-  const speed = Math.trunc(f(400 + f(f(3.0 - timer) * f(400 / 3.0))));
+  // both times are floats in 3.21 (6.1f - 5.2f is 0.90000009, not 0.9)
+  const timer = f(f(client.grenade_time ?? 0) - f(sys.timeSeconds));
+  // C does this in double (GRENADE_TIMER is 3.0) and truncates to int: a 0.9 s timer gives 679, not 680
+  const speed = Math.trunc(400 + (3.0 - timer) * (400 / 3.0));
   fire_grenade2(ent, start, dir, damage, speed, timer, radius, held, sys);
   G_RemoveAmmo(ent, sys, 1);
-  client.grenade_time = at(sys.timeSeconds, 1.0);
+  client.grenade_time = f(f(sys.timeSeconds) + 1.0);
   if (ent.deadflag || ent.modelindex !== MODELINDEX_PLAYER || ent.health <= 0) return;
   if (client.pm_flags & PmFlag.Ducked) {
     client.anim_priority = ANIM_ATTACK;

@@ -62,9 +62,9 @@ export const EV_FOOTSTEP = 2;
 export const EV_FALLSHORT = 3;
 export const EV_FALL = 4;
 export const EV_FALLFAR = 5;
-const EV_LADDER_STEP = 9;
+export const EV_LADDER_STEP = 9;
 /** LADDER_SOUND_TIME (g_local.h), in ms */
-const LADDER_SOUND_TIME_MS = 300;
+export const LADDER_SOUND_TIME_MS = 300;
 
 /** effects_t and renderfx_t bits (game.h) G_SetClientEffects uses */
 const EF_COLOR_SHELL = 1 << 8;

@@ -96,6 +96,12 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
       const out = join(OUT, `s${seed}.jsonl`);
       execFileSync(BIN, [bsp, fc.map, String(lines.length), out, `route=${route}`, 'god=1', 'nomonsters=1', `start=${start}`]);
       const cFrames = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as CFrame);
+      // Once the level exit starts the intermission, both games stop running ClientEndServerFrame (which sets the
+      // entity's angles), so the view compared from then on is the client's own (ps.viewangles in the C dump). The C
+      // host stops a frame or so later, when the game asks for the next map; frames past that are not differences.
+      let exiting = false;
+      const view = (p: NonNullable<LocalHost['player']>) =>
+        exiting && p.client?.v_angle ? p.client.v_angle : { x: p.angles.x * 3, y: p.angles.y };
       let accum = 0;
       let fi = 0;
       const first: string[] = [];
@@ -107,11 +113,12 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
         }
         const cmd = routeCommand(lines[t]!, t);
         host.stepClientCmd(cmd);
+        exiting ||= !!(host.map.game.entities.level as { intermissiontime?: number }).intermissiontime;
         accum += cmd.msec;
         while (accum >= 100) {
           accum -= 100;
           const cf = cFrames[fi];
-          if (!cf) { note(fi, 'C has no frame'); fi++; continue; }
+          if (!cf) { if (!exiting) note(fi, 'C has no frame'); fi++; continue; }
           const p = host.player!;
           const d3 = (a: { x: number; y: number; z: number }, b: number[]) => Math.hypot(a.x - b[0]!, a.y - b[1]!, a.z - b[2]!);
           if (d3(p.origin, cf.player.origin) > 0.01) note(fi, `origin TS ${p.origin.x.toFixed(2)},${p.origin.y.toFixed(2)},${p.origin.z.toFixed(2)} C ${cf.player.origin.join(',')}`);
@@ -121,7 +128,7 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
           else if (p.waterlevel !== cf.player.waterlevel) note(fi, `waterlevel TS ${p.waterlevel} C ${cf.player.waterlevel}`);
           else if ((p.groundentity ? 1 : 0) !== cf.player.ground) note(fi, `ground TS ${p.groundentity ? 1 : 0} C ${cf.player.ground}`);
           else if (p.health !== cf.player.health) note(fi, `health TS ${p.health} C ${cf.player.health}`);
-          else if (angleDiff(p.angles.x * 3, cf.player.angles[0]!) > 0.2 || angleDiff(p.angles.y, cf.player.angles[1]!) > 0.05) note(fi, `angles TS ${(p.angles.x * 3).toFixed(2)},${p.angles.y.toFixed(2)} C ${cf.player.angles[0]},${cf.player.angles[1]}`);
+          else if (angleDiff(view(p).x, cf.player.angles[0]!) > 0.2 || angleDiff(view(p).y, cf.player.angles[1]!) > 0.05) note(fi, `angles TS ${view(p).x.toFixed(2)},${view(p).y.toFixed(2)} C ${cf.player.angles[0]},${cf.player.angles[1]}`);
           else if (boxMismatch(host, cf.boxes ?? [])) note(fi, boxMismatch(host, cf.boxes ?? [])!);
           else {
             // every brush model the C game moves (doors, lifts, plats, rotating and conveyor brushes)

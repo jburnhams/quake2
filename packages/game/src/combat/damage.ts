@@ -452,7 +452,9 @@ export function T_Damage(
   const ent = targ as Entity;
   const isMonster = !!(ent.svflags & ServerFlags.Monster) && !!ent.monsterinfo;
   const v321 = sys?.ruleset === 'v321';
-  const killed = targ.health <= 0;
+  // Killed() sits inside id's `if (take)` (both games): damage the armor or god mode takes whole does not
+  // run die() again on a corpse, and a dead player still accumulates it below (kick, blend, pain sound).
+  const killed = actualTake > 0 && targ.health <= 0;
   if (killed && hasImmortalFlag(targ.flags)) {
     targ.health = Math.max(1, targ.health);
   } else if (killed) {
@@ -504,7 +506,7 @@ export function T_Damage(
 
   // add to the damage inflicted on a player this frame; the total is turned into screen blends
   // and view angle kicks at the end of the frame (P_DamageFeedback). A killing blow returns first.
-  if (client && targ.health > 0) {
+  if (client && (targ.health > 0 || !killed)) {
     const knock = ((targ.flags ?? 0) & EntityDamageFlags.NO_KNOCKBACK) !== 0 ? 0 : modifiedKnockback;
     client.damage_parmor = (client.damage_parmor ?? 0) + psave;
     client.damage_armor = (client.damage_armor ?? 0) + asave;
