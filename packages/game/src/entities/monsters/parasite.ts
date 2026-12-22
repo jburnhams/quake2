@@ -650,7 +650,7 @@ function parasite_die(self: Entity, _inflictor: Entity | null, _attacker: Entity
   if (self.proboscus && self.proboscus.style !== 2) proboscis_reset(self.proboscus, sys);
 
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     if (sys.ruleset === 'v321') {
       gibOrganic321(self, damage, sys);
       return;

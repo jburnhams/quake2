@@ -439,7 +439,7 @@ const berserk_move_death1 = move(FRAME.death1, FRAME.death13, ofDists(ai_move, z
 const berserk_move_death2 = move(FRAME.deathc1, FRAME.deathc8, ofDists(ai_move, zeros(8), { 3: berserk_shrink, 4: monster_footstep }), berserk_dead);
 
 function berserk_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     if (sys.ruleset === 'v321') {
       // 3.21 m_berserk.c:385-395: 2x bone + 4x sm_meat + head2 (retained).

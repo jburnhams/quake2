@@ -503,7 +503,7 @@ function brain_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | 
   self.monsterinfo.power_armor_type = ItemId.IT_NULL;
 
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     if (sys.ruleset === 'v321') {
       gibOrganic321(self, damage, sys);
       return;

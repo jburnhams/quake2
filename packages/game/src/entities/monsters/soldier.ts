@@ -1063,7 +1063,7 @@ function soldier_die(self: Entity, inflictor: Entity | null, _attacker: Entity |
   soldierh_hyper_laser_sound_end(self, sys);
 
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     if (sys.ruleset === 'v321') {
       // 3.21 m_soldier.c: exactly three meat gibs, a chest, and ThrowHead's

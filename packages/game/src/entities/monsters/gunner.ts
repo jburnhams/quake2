@@ -198,7 +198,7 @@ const gunner_move_death = move(
 
 function gunner_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     if (sys.ruleset === 'v321') {
       // 3.21 m_gunner.c:340-349: 2 bone gibs, 4 sm_meat gibs, and head2 via ThrowHead.

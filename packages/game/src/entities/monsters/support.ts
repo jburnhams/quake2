@@ -191,8 +191,9 @@ export function M_ShouldReactToPain(self: Entity, mod: DamageMod, sys: EntitySys
 }
 
 /** M_CheckGib */
-export function M_CheckGib(self: Entity, mod: DamageMod): boolean {
-  if (self.deadflag && mod === DamageMod.CRUSH) return true;
+export function M_CheckGib(self: Entity, mod: DamageMod, ruleset?: string): boolean {
+  // (the rerelease's rule; 3.21 gibs on health alone, so a door crushing a corpse only damages it)
+  if (ruleset !== 'v321' && self.deadflag && mod === DamageMod.CRUSH) return true;
   return self.health <= (self.gib_health ?? 0);
 }
 

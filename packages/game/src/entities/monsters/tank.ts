@@ -578,7 +578,7 @@ const tank_move_death = move(
 function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   const f = Math.fround;
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     if (sys.ruleset === 'v321') {
       // 3.21 m_tank.c tank_die
       sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
