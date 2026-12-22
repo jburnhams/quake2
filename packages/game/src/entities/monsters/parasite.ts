@@ -633,6 +633,8 @@ function parasite_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function parasite_shrink(self: Entity, sys: EntitySystem): void {
+  // a rerelease addition: 3.21 corpses keep their box until the death move ends
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: 0 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);

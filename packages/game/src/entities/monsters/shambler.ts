@@ -447,6 +447,8 @@ function shambler_melee(self: Entity, context: EntitySystem): void {
 
 // Death
 function shambler_shrink(self: Entity, context: EntitySystem): void {
+    // a rerelease addition: 3.21 corpses keep their box until the death move ends
+    if (context.ruleset === 'v321') return;
     self.maxs = { ...self.maxs, z: 0 };
     // self.svflags |= SVF_DEADMONSTER;
     context.linkentity(self);
