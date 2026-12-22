@@ -99,11 +99,22 @@ const NO_AMMO_ORDER: readonly [WeaponId, AmmoType | null, number][] = [
     [WeaponId.Blaster, null, 0],
 ];
 
+/** 3.21 p_weapon.c NoAmmoWeaponChange's chain: no launcher is ever picked, so a player with grenades falls to the blaster. */
+const NO_AMMO_ORDER_321: readonly [WeaponId, AmmoType | null, number][] = [
+    [WeaponId.Railgun, AmmoType.Slugs, 1],
+    [WeaponId.HyperBlaster, AmmoType.Cells, 1],
+    [WeaponId.Chaingun, AmmoType.Bullets, 1],
+    [WeaponId.Machinegun, AmmoType.Bullets, 1],
+    [WeaponId.SuperShotgun, AmmoType.Shells, 2],
+    [WeaponId.Shotgun, AmmoType.Shells, 1],
+    [WeaponId.Blaster, null, 0],
+];
+
 /**
  * NoAmmoWeaponChange (rerelease p_weapon.cpp): out of ammo, pick the weapon to change to.
  * It only sets newWeapon; Weapon_Generic puts the old one down and raises it.
  */
-export function NoAmmoWeaponChange(ent: Entity, sys?: { timeSeconds: number; sound(e: Entity, ch: number, s: string, v: number, a: number, t: number): void }) {
+export function NoAmmoWeaponChange(ent: Entity, sys?: { timeSeconds: number; sound(e: Entity, ch: number, s: string, v: number, a: number, t: number): void; ruleset?: string }) {
     if (!ent.client) return;
     const client = ent.client;
     if (sys && sys.timeSeconds >= (client.empty_click_sound ?? 0)) {
@@ -111,7 +122,7 @@ export function NoAmmoWeaponChange(ent: Entity, sys?: { timeSeconds: number; sou
         client.empty_click_sound = sys.timeSeconds + 1;
     }
     const inventory = client.inventory;
-    for (const [weapon, ammo, quantity] of NO_AMMO_ORDER) {
+    for (const [weapon, ammo, quantity] of sys?.ruleset === 'v321' ? NO_AMMO_ORDER_321 : NO_AMMO_ORDER) {
         if (!inventory.ownedWeapons.has(weapon)) continue;
         if (ammo !== null && (inventory.ammo.counts[ammo] ?? 0) < quantity) continue;
         client.newWeapon = weapon;

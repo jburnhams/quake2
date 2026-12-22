@@ -706,7 +706,9 @@ export class EntitySystem {
   }
 
   beginFrame(timeSeconds: number): void {
-    this.currentDeltaSeconds = timeSeconds - this.currentTimeSeconds;
+    // id's frame time is a gtime_t: whole milliseconds. The raw difference of two float seconds is
+    // 0.02500000000000213 at some times, which made M_MonsterDodge's `eta < FRAME_TIME_MS` true for a 25 ms eta.
+    this.currentDeltaSeconds = Math.round((timeSeconds - this.currentTimeSeconds) * 1000) / 1000;
     this.currentTimeSeconds = timeSeconds;
     this.pool.now = timeSeconds;
     this.frameNumber++;
