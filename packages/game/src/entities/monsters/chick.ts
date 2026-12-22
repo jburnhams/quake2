@@ -17,7 +17,7 @@ import {
 } from '../../ai/index.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { M_ShouldReactToPain, monster_done_dodge } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, monster_fire_rocket as monster_fire_rocket_support, fire_hit, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, monster_fire_rocket as monster_fire_rocket_support, fire_hit, ThrowGib321, ThrowHead321, GIB_NONE, duck_down321, duck_hold321, duck_up321 } from './support.js';
 import { visible as visible_g_ai } from '../../ai/g_ai.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -599,12 +599,24 @@ end_slash_move = { firstframe: 44, lastframe: 47, frames: end_slash_frames, endf
 const duck_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({ ai: monster_ai_move, dist: 0 }));
 duck_move = { firstframe: 83, lastframe: 89, frames: duck_frames, endfunc: chick_run };
 
+// 3.21 m_chick.c chick_frames_duck.
+const duck_move_321: MonsterMove = {
+    firstframe: 83,
+    lastframe: 89,
+    frames: [0, 1, 4, -4, -5, 3, 1].map((dist, i) => ({
+        ai: monster_ai_move,
+        dist,
+        think: i === 0 ? duck_down321 : i === 2 ? duck_hold321 : i === 4 ? duck_up321 : null,
+    })),
+    endfunc: chick_run,
+};
+
 function chick_dodge(self: Entity, attacker: Entity, eta: number, context: EntitySystem): void {
     if (context.ruleset === 'v321') {
         // m_chick.c:428-437
         if (context.rng.frandom() > 0.25) return;
         if (!self.enemy) self.enemy = attacker;
-        self.monsterinfo.current_move = duck_move;
+        self.monsterinfo.current_move = duck_move_321;
         return;
     }
     if (self.monsterinfo.current_move === start_attack1_move || self.monsterinfo.current_move === attack1_move) {

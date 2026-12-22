@@ -595,12 +595,13 @@ const infantry_move_attack4: MonsterMove = move(
 function infantry_cock_gun_321(self: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_WEAPON, sound.weapon_cock, 1, ATTN_NORM, 0);
   const n = (sys.rng.irandomUint32() & 15) + 10;
-  self.monsterinfo.pausetime = Math.round((sys.timeSeconds + n * 0.1) * 1000) / 1000;
+  // level.time + n * FRAMETIME, stored in a float
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + n * 0.1);
 }
 
 function infantry_fire_321(self: Entity, sys: EntitySystem): void {
   InfantryMachineGun(self, sys);
-  if (sys.timeSeconds >= self.monsterinfo.pausetime) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  if (Math.fround(sys.timeSeconds) >= self.monsterinfo.pausetime) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
   else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
 }
 

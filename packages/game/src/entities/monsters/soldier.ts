@@ -705,7 +705,7 @@ function soldier_dodge_v321(self: Entity, attacker: Entity, eta: number, sys: En
     M_SetAnimation(self, soldier_move_duck_v321, sys);
     return;
   }
-  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + Math.fround(eta) + Math.fround(0.3));
+  self.monsterinfo.pausetime = Math.fround(Math.fround(Math.fround(sys.timeSeconds) + Math.fround(eta)) + 0.3);
   const r = sys.rng.frandom();
   if (sys.skill === 1) {
     M_SetAnimation(self, r > Math.fround(0.33) ? soldier_move_duck_v321 : soldier_move_attack3_v321, sys);

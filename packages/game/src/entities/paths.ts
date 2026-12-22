@@ -44,7 +44,8 @@ export function path_corner_touch(self: Entity, other: Entity | null, sys: Entit
   other.goalentity = other.movetarget = next;
 
   if (self.wait) {
-    other.monsterinfo.pausetime = sys.timeSeconds + self.wait;
+    // 3.21 stores level.time + wait in a float
+    other.monsterinfo.pausetime = sys.ruleset === 'v321' ? Math.fround(Math.fround(sys.timeSeconds) + self.wait) : sys.timeSeconds + self.wait;
     other.monsterinfo.stand?.(other, sys);
     return;
   }
