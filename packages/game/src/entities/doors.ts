@@ -858,7 +858,8 @@ function platGoUp(ent: Entity, sys: EntitySystem): void {
   const mi = moveinfo(ent);
   mi.state = STATE_UP;
   moveCalc(ent, mi.start_origin!, (e) => platHitTop(e, sys), sys);
-  plat2SpawnDangerArea(ent, sys);
+  // 3.21 g_func.c has no danger area: the extra edict shifts every later G_Spawn
+  if (sys.ruleset !== 'v321') plat2SpawnDangerArea(ent, sys);
 }
 
 function platBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
