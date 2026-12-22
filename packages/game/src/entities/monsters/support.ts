@@ -229,6 +229,31 @@ export function monster_duck_up(self: Entity, sys: EntitySystem): void {
   sys.linkentity(self);
 }
 
+/**
+ * 3.21's per-monster duck_down (m_soldier.c, m_gunner.c and the others): the box drops by 32 and the
+ * duck lasts a second. No DUCK_INTERVAL bookkeeping, which is the rerelease's.
+ */
+export function duck_down321(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
+  self.monsterinfo.aiflags |= AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z - 32 };
+  self.takedamage = true;
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + 1);
+  sys.linkentity(self);
+}
+
+export function duck_up321(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags &= ~AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z + 32 };
+  self.takedamage = true;
+  sys.linkentity(self);
+}
+
+export function duck_hold321(self: Entity, sys: EntitySystem): void {
+  if (Math.fround(sys.timeSeconds) >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+}
+
 /** G_SkillCheck: true if the skill's chance passes (always at 1). */
 function G_SkillCheck(skills: number[], sys: EntitySystem): boolean {
   if (skills.length < sys.skill) return true;

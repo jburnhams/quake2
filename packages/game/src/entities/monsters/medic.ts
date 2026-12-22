@@ -23,7 +23,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { T_Damage } from '../../combat/damage.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { monster_footstep } from './support.js';
+import { duck_down321, duck_hold321, duck_up321, monster_footstep } from './support.js';
 import { FoundTarget, M_CheckAttack } from '../../ai/g_ai.js';
 import { rangeTo, RangeCategory, infront, visible, TraceResult } from '../../ai/perception.js';
 import { checkGroundSpawnPoint, findSpawnPoint } from '../../ai/spawn_utils.js';
@@ -781,6 +781,25 @@ attack_cable_move = {
     endfunc: medic_run
 };
 
+// 3.21 m_medic.c medic_move_duck (FRAME_duck1..duck16 = 131..146)
+const duck_move_v321: MonsterMove = {
+  firstframe: 131,
+  lastframe: 146,
+  frames: Array.from({ length: 16 }, (_, i) => ({
+    ai: monster_ai_move,
+    dist: -1,
+    think: i === 2 ? duck_down321 : i === 3 ? duck_hold321 : i === 6 ? duck_up321 : null,
+  })),
+  endfunc: medic_run,
+};
+
+/** 3.21 m_medic.c medic_dodge. */
+function medic_dodge_v321(self: Entity, attacker: Entity, context: EntitySystem): void {
+  if (context.rng.frandom() > 0.25) return;
+  if (!self.enemy) self.enemy = attacker;
+  self.monsterinfo.current_move = duck_move_v321;
+}
+
 const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
   ai: monster_ai_move,
   dist: 0,
@@ -894,6 +913,7 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
     ? (ent, ctx) => medic_run_v321(ent, ctx ?? sys)
     : medic_run;
   self.monsterinfo.attack = (ent) => medic_attack(ent, sys);
+  if (sys.ruleset === 'v321') self.monsterinfo.dodge = (ent, attacker) => medic_dodge_v321(ent, attacker, sys);
   if (sys.ruleset === 'v321') {
     self.monsterinfo.checkattack = medic_checkattack_v321;
   }

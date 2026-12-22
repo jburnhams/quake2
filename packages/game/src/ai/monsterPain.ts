@@ -125,8 +125,11 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   // if we are a good guy monster and our attacker is a player or another good guy, do not get mad at them
   if (mi.aiflags & AIFlags.GoodGuy && (attacker.client || attacker.monsterinfo.aiflags & AIFlags.GoodGuy)) return;
 
+  // none of target_anger, the medic's patient or IgnoreShots is in 3.21's g_combat.c
+  const v321 = sys.ruleset === 'v321';
+
   // PGM - if we're currently mad at something a target_anger made us mad at, ignore damage
-  if (targ.enemy && mi.aiflags & AIFlags.TargetAnger) {
+  if (!v321 && targ.enemy && mi.aiflags & AIFlags.TargetAnger) {
     // make sure whatever we were pissed at is still around.
     if (targ.enemy.inUse && Math.fround(targ.health / targ.max_health) > Math.fround(0.33)) return;
     // remove the target anger flag
@@ -137,7 +140,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   if (sys.ruleset !== 'v321' && (mi.react_to_damage_time ?? 0) > sys.timeSeconds) return;
 
   // PMM - if we're healing someone, do like above and try to stay with them
-  if (targ.enemy && mi.aiflags & AIFlags.Medic) {
+  if (!v321 && targ.enemy && mi.aiflags & AIFlags.Medic) {
     // ignore it some of the time
     if (targ.enemy.inUse && Math.fround(targ.health / targ.max_health) > 0.25) return;
     mi.aiflags &= ~AIFlags.Medic;
@@ -149,7 +152,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   }
 
   const getMad = (enemy: Entity) => {
-    if (targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
+    if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
     if (targ.enemy?.client) t.oldenemy = targ.enemy;
     targ.enemy = enemy;
     if (!(mi.aiflags & AIFlags.Ducked)) FoundTarget(targ, sys);
@@ -169,7 +172,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
         t.oldenemy = targ.enemy;
       }
       // [Paril-KEX]
-      if (targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
+      if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
       targ.enemy = attacker;
       if (!(mi.aiflags & AIFlags.Ducked)) FoundTarget(targ, sys);
     }
@@ -177,10 +180,14 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   }
 
   const sameBase = (targ.flags & (EntityFlags.Fly | EntityFlags.Swim)) === (attacker.flags & (EntityFlags.Fly | EntityFlags.Swim));
+  // 3.21 names the four who spray too much to be worth turning on
+  const worthAFight = v321
+    ? !['monster_tank', 'monster_supertank', 'monster_makron', 'monster_jorg'].includes(attacker.classname)
+    : !(attacker.monsterinfo.aiflags & AIFlags.IgnoreShots) && !(mi.aiflags & AIFlags.IgnoreShots);
   if (
     attacker.enemy === targ || // if they *meant* to shoot us, then shoot back
     // it's the same base (walk/swim/fly) type and both don't ignore shots, get mad at them
-    (sameBase && targ.classname !== attacker.classname && !(attacker.monsterinfo.aiflags & AIFlags.IgnoreShots) && !(mi.aiflags & AIFlags.IgnoreShots))
+    (sameBase && targ.classname !== attacker.classname && worthAFight)
   ) {
     if (targ.enemy !== attacker) getMad(attacker);
   } else if (attacker.enemy && attacker.enemy !== targ && (sys.ruleset === 'v321' || targ.enemy !== attacker.enemy)) {

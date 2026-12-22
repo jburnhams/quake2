@@ -30,6 +30,9 @@ import {
   M_CheckClearShot,
   M_CheckGib,
   M_MonsterDodge,
+  duck_down321,
+  duck_hold321,
+  duck_up321,
   M_ProjectFlashSource,
   M_SetAnimation,
   M_ShouldReactToPain,
@@ -422,6 +425,20 @@ const infantry_move_duck = move(
   runEnd,
 );
 
+const infantry_move_duck321 = move(
+  FRAME.duck01,
+  FRAME.duck05,
+  [fr(ai_move, -2, duck_down321), fr(ai_move, -5, duck_hold321), fr(ai_move, 3), fr(ai_move, 4, duck_up321), fr(ai_move)],
+  runEnd,
+);
+
+/** 3.21 m_infantry.c infantry_dodge. */
+function infantry_dodge321(self: Entity, attacker: Entity | null, sys: EntitySystem): void {
+  if (sys.rng.frandom() > 0.25) return;
+  if (!self.enemy) self.enemy = attacker;
+  M_SetAnimation(self, infantry_move_duck321, sys);
+}
+
 function infantry_set_firetime(self: Entity, sys: EntitySystem): void {
   self.monsterinfo.fire_wait = sys.timeSeconds + randomTime(sys, 700, 2000);
   if (!(self.monsterinfo.aiflags & AIFlags.StandGround) && self.enemy && range_to(self, self.enemy) >= RANGE_RUN_ATTACK && ai_check_move(self, 8, sys))
@@ -753,13 +770,17 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
   mi.stand = (s) => infantry_stand(s, sys);
   mi.walk = (s) => infantry_walk(s, sys);
   mi.run = (s) => infantry_run(s, sys);
-  // pmm
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s, eta) => infantry_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => infantry_sidestep(s, sys);
-  mi.blocked = (s, dist) => infantry_blocked(s, dist, sys);
-  // pmm
+  if (sys.ruleset === 'v321') {
+    mi.dodge = (s, attacker) => infantry_dodge321(s, attacker, sys);
+  } else {
+    // pmm
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.duck = (s, eta) => infantry_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.sidestep = (s) => infantry_sidestep(s, sys);
+    mi.blocked = (s, dist) => infantry_blocked(s, dist, sys);
+    // pmm
+  }
   mi.attack = (s) => infantry_attack(s, sys);
   mi.melee = undefined;
   mi.sight = (s, other) => infantry_sight(s, other, sys);

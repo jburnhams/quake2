@@ -36,6 +36,9 @@ import {
   ThrowHead321,
   monster_dead,
   monster_done_dodge,
+  duck_down321,
+  duck_hold321,
+  duck_up321,
   monster_duck_down,
   monster_duck_hold,
   monster_duck_up,
@@ -666,29 +669,8 @@ const soldier_move_attack3 = move(
 
 // Classic v3.21 duck / dodge / attack3 (m_soldier.c:634-677, 810-867)
 
-function soldier_duck_down_v321(self: Entity, sys: EntitySystem): void {
-  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
-  self.monsterinfo.aiflags |= AIFlags.Ducked;
-  self.maxs = { ...self.maxs, z: self.maxs.z - 32 };
-  self.takedamage = true;
-  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + 1);
-  sys.linkentity(self);
-}
-
-function soldier_duck_up_v321(self: Entity, sys: EntitySystem): void {
-  self.monsterinfo.aiflags &= ~AIFlags.Ducked;
-  self.maxs = { ...self.maxs, z: self.maxs.z + 32 };
-  self.takedamage = true;
-  sys.linkentity(self);
-}
-
-function soldier_duck_hold_v321(self: Entity, sys: EntitySystem): void {
-  if (Math.fround(sys.timeSeconds) >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
-  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
-}
-
 function soldier_fire3_v321(self: Entity, sys: EntitySystem): void {
-  soldier_duck_down_v321(self, sys);
+  duck_down321(self, sys);
   soldier_fire(self, 2, false, sys);
 }
 
@@ -704,7 +686,7 @@ const soldier_move_attack3_v321 = move(
   charge(9, {
     2: soldier_fire3_v321,
     5: soldier_attack3_refire_v321,
-    6: soldier_duck_up_v321,
+    6: duck_up321,
   }),
   runEnd,
 );
@@ -712,7 +694,7 @@ const soldier_move_attack3_v321 = move(
 const soldier_move_duck_v321 = move(
   FRAME.duck01,
   FRAME.duck05,
-  [fr(ai_move, 5, soldier_duck_down_v321), fr(ai_move, -1, soldier_duck_hold_v321), fr(ai_move, 1), fr(ai_move, 0, soldier_duck_up_v321), fr(ai_move, 5)],
+  [fr(ai_move, 5, duck_down321), fr(ai_move, -1, duck_hold321), fr(ai_move, 1), fr(ai_move, 0, duck_up321), fr(ai_move, 5)],
   runEnd,
 );
 
