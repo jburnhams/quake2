@@ -676,16 +676,17 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   }
   const goal = ent.goalentity;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
-  if (!goal) return;
 
   if (sys.ruleset === 'v321') {
     // 3.21 m_move.c M_MoveToGoal: no Paril-KEX straight-line or pathfinding shortcuts.
     if (ent.enemy && SV_CloseEnough(ent, ent.enemy, dist)) return;
     if ((sys.rng.irandomUint32() & 3) === 1 || !SV_StepDirection(ent, ent.ideal_yaw, dist, true, sys)) {
-      if (ent.inUse) SV_NewChaseDir(ent, goal.origin, dist, sys);
+      if (ent.inUse && goal) SV_NewChaseDir(ent, goal.origin, dist, sys);
     }
     return;
   }
+
+  if (!goal) return;
 
   // [Paril-KEX] try paths if we can't see the enemy
   if (!(ent.monsterinfo.aiflags & AIFlags.CombatPoint) && (ent.monsterinfo.attack_state ?? 0) < AttackState.Missile) {

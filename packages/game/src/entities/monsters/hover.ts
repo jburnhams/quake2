@@ -21,12 +21,14 @@ import {
 } from '../entity.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
-import { M_ProjectFlashSource, monster_fire_blaster } from './support.js';
+import { M_ProjectFlashSource, monster_fire_blaster, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
+import { visible as visible_g_ai } from '../../ai/g_ai.js';
+import { MulticastType } from '../../imports.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { EntityEffects } from '../enums.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
 import { EntitySystem } from '../system.js';
-import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
+import { normalizeVec3, ServerCommand, subtractVec3, TempEntity, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { ItemId } from '../../items/itemlist.js';
 
@@ -85,6 +87,12 @@ function hover_start_attack(self: Entity): void {
 }
 
 function hover_attack(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321') {
+    // m_hover.c:482-485
+    self.monsterinfo.current_move = attack1_move;
+    return;
+  }
+
   let chance = 0.5;
   if (self.mass > 150) chance += 0.1;
 
@@ -101,6 +109,20 @@ function hover_attack(self: Entity, context: EntitySystem): void {
 }
 
 function hover_reattack(self: Entity, context: EntitySystem): void {
+  if (context.ruleset === 'v321') {
+    // m_hover.c:421-432
+    if (self.enemy && self.enemy.health > 0) {
+      if (visible_g_ai(self, self.enemy, context, true)) {
+        if (context.rng.frandom() <= 0.6) {
+          self.monsterinfo.current_move = attack1_move;
+          return;
+        }
+      }
+    }
+    self.monsterinfo.current_move = end_attack_move;
+    return;
+  }
+
   if (self.enemy && self.enemy.health > 0) {
     if (visible(self, self.enemy, context.trace)) {
       if (context.rng.frandom() <= 0.6) {
@@ -119,6 +141,21 @@ function hover_reattack(self: Entity, context: EntitySystem): void {
 
 function hover_fire_blaster(self: Entity, context: EntitySystem): void {
   if (!self.enemy || !self.enemy.inUse) return;
+
+  if (context.ruleset === 'v321') {
+    // m_hover.c:436-455 (FRAME_attak104 = 200)
+    const effect = self.frame === 200 ? EntityEffects.HyperBlaster : 0;
+    const { forward, right } = fAngleVectors(self.angles);
+    const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.HOVER_BLASTER_1], forward, right, context);
+    const end: Vec3 = {
+      x: self.enemy.origin.x,
+      y: self.enemy.origin.y,
+      z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
+    };
+    const dir = fnormalized(fsub(end, start));
+    monster_fire_blaster(self, start, dir, 1, 1000, MZ2.HOVER_BLASTER_1, effect, context);
+    return;
+  }
 
   const { forward, right } = fAngleVectors(self.angles);
   const flashIdx = (self.frame & 1) ? MZ2.HOVER_BLASTER_2 : MZ2.HOVER_BLASTER_1;
@@ -251,6 +288,61 @@ pain_move = {
     endfunc: hover_run
 }
 
+// v3.21 m_hover.c:160-222 (FRAME_pain301..309, FRAME_pain201..212, FRAME_pain101..128)
+const pain3_move_v321: MonsterMove = {
+  firstframe: 153,
+  lastframe: 161,
+  frames: Array.from({ length: 9 }, () => ({ ai: monster_ai_move, dist: 0 })),
+  endfunc: hover_run,
+};
+
+const pain2_move_v321: MonsterMove = {
+  firstframe: 141,
+  lastframe: 152,
+  frames: Array.from({ length: 12 }, () => ({ ai: monster_ai_move, dist: 0 })),
+  endfunc: hover_run,
+};
+
+const pain1_dists_v321 = [
+  0, 0, 2, -8, -4, -6, -4, -3, 1, 0, 0, 0, 3, 1,
+  0, 2, 3, 2, 7, 1, 0, 0, 2, 0, 0, 5, 3, 4,
+];
+const pain1_move_v321: MonsterMove = {
+  firstframe: 113,
+  lastframe: 140,
+  frames: pain1_dists_v321.map((dist) => ({ ai: monster_ai_move, dist })),
+  endfunc: hover_run,
+};
+
+// v3.21 m_hover.c:521-539 (hover_deadthink / hover_dead)
+function hover_deadthink_v321(self: Entity, sys: EntitySystem): void {
+  if (!self.groundentity && sys.timeSeconds < (self.timestamp ?? 0)) {
+    self.nextthink = Math.round((sys.timeSeconds + MONSTER_TICK) * 1000) / 1000;
+    return;
+  }
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+  sys.free(self);
+}
+
+function hover_dead_v321(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  self.movetype = MoveType.Toss;
+  self.think = (e, s) => hover_deadthink_v321(e, s ?? sys);
+  self.nextthink = Math.round((sys.timeSeconds + MONSTER_TICK) * 1000) / 1000;
+  self.timestamp = Math.round((sys.timeSeconds + 15) * 1000) / 1000;
+  sys.linkentity(self);
+}
+
+// v3.21 m_hover.c:352-366 (FRAME_death101..111)
+const death1_dists_v321 = [0, 0, 0, 0, 0, 0, -10, 3, 5, 4, 7];
+const death1_move_v321: MonsterMove = {
+  firstframe: 162,
+  lastframe: 172,
+  frames: death1_dists_v321.map((dist) => ({ ai: monster_ai_move, dist })),
+  endfunc: hover_dead_v321,
+};
+
 // Death
 const death_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
     ai: monster_ai_move,
@@ -320,6 +412,37 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   }
 
   self.pain = (self, other, kick, damage) => {
+    if (sys.ruleset === 'v321') {
+      // m_hover.c:488-519
+      if (self.health < Math.trunc(self.max_health / 2)) {
+        self.skin = 1;
+      }
+
+      if (sys.timeSeconds < (self.pain_debounce_time ?? 0)) {
+        return;
+      }
+
+      self.pain_debounce_time = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
+
+      if (sys.skill === 3) {
+        return;
+      }
+
+      if (damage <= 25) {
+        if (sys.rng.frandom() < 0.5) {
+          sys.sound?.(self, 2, 'hover/hovpain1.wav', 1, 1, 0);
+          self.monsterinfo.current_move = pain3_move_v321;
+        } else {
+          sys.sound?.(self, 2, 'hover/hovpain2.wav', 1, 1, 0);
+          self.monsterinfo.current_move = pain2_move_v321;
+        }
+      } else {
+        sys.sound?.(self, 2, 'hover/hovpain1.wav', 1, 1, 0);
+        self.monsterinfo.current_move = pain1_move_v321;
+      }
+      return;
+    }
+
     if (self.health < (self.max_health / 2)) {
       self.skin |= 1;
       self.monsterinfo.current_move = pain_move;
@@ -329,6 +452,36 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    if (sys.ruleset === 'v321') {
+      // m_hover.c:541-569
+      if (self.health <= (self.gib_health ?? -100)) {
+        sys.sound?.(self, 2, 'misc/udeath.wav', 1, 1, 0);
+        for (let n = 0; n < 2; n++) {
+          ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_NONE, sys);
+        }
+        for (let n = 0; n < 2; n++) {
+          ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+        }
+        ThrowHead321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+        self.deadflag = DeadFlag.Dead;
+        return;
+      }
+
+      if (self.deadflag === DeadFlag.Dead) {
+        return;
+      }
+
+      if (sys.rng.frandom() < 0.5) {
+        sys.sound?.(self, 2, 'hover/hovdeth1.wav', 1, 1, 0);
+      } else {
+        sys.sound?.(self, 2, 'hover/hovdeth2.wav', 1, 1, 0);
+      }
+      self.deadflag = DeadFlag.Dead;
+      self.takedamage = true;
+      self.monsterinfo.current_move = death1_move_v321;
+      return;
+    }
+
     self.effects = 0;
     self.monsterinfo.power_armor_type = ItemId.IT_NULL;
     self.deadflag = DeadFlag.Dead;

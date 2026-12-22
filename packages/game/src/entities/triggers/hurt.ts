@@ -24,7 +24,9 @@ function hurtTouch(self: Entity, other: Entity | null, entities: EntitySystem): 
   if (!other || !other.takedamage) {
     return;
   }
+  const isV321 = entities.ruleset === 'v321';
   if (
+    !isV321 &&
     !(other.svflags & ServerFlags.Monster) &&
     !(other.flags & EntityFlags.Damageable) &&
     !other.client &&
@@ -38,12 +40,20 @@ function hurtTouch(self: Entity, other: Entity | null, entities: EntitySystem): 
   if (self.spawnflags & HURT_SPAWNFLAGS.NoPlayers && other.client) {
     return;
   }
-  if (self.timestamp > entities.timeSeconds) {
-    return;
-  }
-
   const now = entities.timeSeconds;
-  self.timestamp = Math.round((now + (self.spawnflags & HURT_SPAWNFLAGS.Slow ? 1 : HURT_INTERVAL)) * 1000) / 1000;
+  const slow = Boolean(self.spawnflags & HURT_SPAWNFLAGS.Slow);
+  if (isV321) {
+    const nowF = Math.fround(now);
+    if (Math.fround(self.timestamp) > nowF) {
+      return;
+    }
+    self.timestamp = Math.fround(nowF + (slow ? 1 : Math.fround(HURT_INTERVAL)));
+  } else {
+    if (self.timestamp > now) {
+      return;
+    }
+    self.timestamp = Math.round((now + (slow ? 1 : HURT_INTERVAL)) * 1000) / 1000;
+  }
 
   if (!(self.spawnflags & HURT_SPAWNFLAGS.Silent)) {
     if (self.fly_sound_debounce_time < now) {

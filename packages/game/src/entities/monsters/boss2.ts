@@ -24,7 +24,8 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_fire_rocket, monster_fire_bullet, monster_fire_blaster } from './attack.js';
 import { MZ2, monster_flash_offset } from './flash.js';
-import { M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support } from './support.js';
+import { M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support, ThrowGib321, ThrowHead321, GIB_NONE, GIB_METALLIC as GIB_METALLIC_SUPPORT } from './support.js';
+import { MulticastType } from '../../imports.js';
 import {
   CONTENTS_LAVA,
   CONTENTS_MONSTER,
@@ -32,7 +33,9 @@ import {
   CONTENTS_SLIME,
   CONTENTS_SOLID,
   normalizeVec3,
+  ServerCommand,
   subtractVec3,
+  TempEntity,
   Vec3,
   scaleVec3,
   addVec3,
@@ -48,9 +51,11 @@ const MONSTER_TICK = 0.1;
 
 // Constants - Source: rerelease/m_boss2.c
 const BOSS2_HEALTH = 3000;
+const BOSS2_HEALTH_V321 = 2000;
 const BOSS2_MASS = 1000;
 const BOSS2_VIEWHEIGHT = 64;
 const BOSS2_GIB_HEALTH = -80;
+const BOSS2_GIB_HEALTH_V321 = -200;
 const BOSS2_MACHINEGUN_RANGE = 125;
 const BOSS2_MACHINEGUN_CHANCE = 0.6;
 const BOSS2_MACHINEGUN_REFIRE_CHANCE = 0.7;
@@ -297,8 +302,70 @@ function boss2_pain(self: Entity, other: Entity | null, kick: number, damage: nu
 }
 
 function boss2_die(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'boss2/bs2deth1.wav', 1, 1, 0);
+  if (context.ruleset === 'v321') {
+    context.sound?.(self, 2, 'bosshovr/bhvdeth1.wav', 1, 0, 0);
+  } else {
+    context.engine.sound?.(self, 0, 'boss2/bs2deth1.wav', 1, 1, 0);
+  }
   self.monsterinfo.current_move = death_move;
+}
+
+// m_supertank.c:594-654 (BossExplode) used by m_boss2.c:410
+function BossExplode321(self: Entity, sys: EntitySystem): void {
+  self.think = (e, s) => BossExplode321(e, s ?? sys);
+  let orgX = self.origin.x;
+  let orgY = self.origin.y;
+  const orgZ = Math.fround(self.origin.z + 24 + (sys.rng.irandomUint32() & 15));
+  switch (self.count++) {
+    case 0:
+      orgX = Math.fround(orgX - 24);
+      orgY = Math.fround(orgY - 24);
+      break;
+    case 1:
+      orgX = Math.fround(orgX + 24);
+      orgY = Math.fround(orgY + 24);
+      break;
+    case 2:
+      orgX = Math.fround(orgX + 24);
+      orgY = Math.fround(orgY - 24);
+      break;
+    case 3:
+      orgX = Math.fround(orgX - 24);
+      orgY = Math.fround(orgY + 24);
+      break;
+    case 4:
+      orgX = Math.fround(orgX - 48);
+      orgY = Math.fround(orgY - 48);
+      break;
+    case 5:
+      orgX = Math.fround(orgX + 48);
+      orgY = Math.fround(orgY + 48);
+      break;
+    case 6:
+      orgX = Math.fround(orgX - 48);
+      orgY = Math.fround(orgY + 48);
+      break;
+    case 7:
+      orgX = Math.fround(orgX + 48);
+      orgY = Math.fround(orgY - 48);
+      break;
+    case 8:
+      self.sound = 0;
+      for (let n = 0; n < 4; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', 500, GIB_NONE, sys);
+      }
+      for (let n = 0; n < 8; n++) {
+        ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', 500, GIB_METALLIC_SUPPORT, sys);
+      }
+      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', 500, GIB_NONE, sys);
+      ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', 500, GIB_METALLIC_SUPPORT, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+  }
+
+  const org: Vec3 = { x: orgX, y: orgY, z: orgZ };
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, org);
+  self.nextthink = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
 }
 
 function boss2_dead(self: Entity): void {
@@ -388,7 +455,11 @@ const pain_light_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai:
 pain_light_move = { firstframe: 108, lastframe: 111, frames: pain_light_frames, endfunc: boss2_run };
 
 // Death: 49 frames (113-161)
-const death_frames: MonsterFrame[] = Array.from({ length: 49 }, () => ({ ai: monster_ai_move, dist: 0 }));
+const death_frames: MonsterFrame[] = Array.from({ length: 49 }, (_, i) => ({
+  ai: monster_ai_move,
+  dist: 0,
+  think: i === 48 ? (s: Entity, ctx: EntitySystem) => { if (ctx.ruleset === 'v321') BossExplode321(s, ctx); } : null,
+}));
 death_move = { firstframe: 112, lastframe: 160, frames: death_frames, endfunc: boss2_dead };
 
 
@@ -404,12 +475,16 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   self.maxs = { x: 56, y: 56, z: 80 };
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
+  const baseHealth = context.entities.ruleset === 'v321' ? BOSS2_HEALTH_V321 : BOSS2_HEALTH;
   if (context.health_multiplier) {
-    self.health = BOSS2_HEALTH * context.health_multiplier;
+    self.health = baseHealth * context.health_multiplier;
   } else {
-    self.health = BOSS2_HEALTH;
+    self.health = baseHealth;
   }
   self.max_health = self.health;
+  if (context.entities.ruleset === 'v321') {
+    self.gib_health = BOSS2_GIB_HEALTH_V321;
+  }
   self.mass = BOSS2_MASS;
   self.takedamage = true;
   self.flags |= EntityFlags.Fly;
@@ -426,6 +501,14 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    if (context.entities.ruleset === 'v321') {
+      // m_boss2.c:509-515
+      self.deadflag = DeadFlag.Dead;
+      self.takedamage = false;
+      self.count = 0;
+      boss2_die(self, context.entities);
+      return;
+    }
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
@@ -448,6 +531,7 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   };
 
   if (context.entities.ruleset === 'v321') {
+    context.entities.soundIndex('bosshovr/bhvdeth1.wav');
     context.entities.soundIndex('bosshovr/bhvunqv1.wav');
     self.monsterinfo.search = (ent) => boss2_search_v321(ent, context.entities);
     self.monsterinfo.checkattack = Boss2_CheckAttack;

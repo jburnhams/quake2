@@ -89,6 +89,46 @@ function target_laser_think(self: Entity, sys: EntitySystem): void {
     if (self.movedir.x !== last.x || self.movedir.y !== last.y || self.movedir.z !== last.z) self.spawnflags |= SPAWNFLAG_LASER_ZAP;
   }
 
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_target.c:518-555: loop without damage_debounce_time or pierce_trace's fraction===1 bail
+    let ignore: Entity = self;
+    let start: Vec3 = { ...self.origin };
+    const end = fadd(start, fscale(self.movedir, 2048));
+    const mask = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER;
+    let endpos: Vec3 = start;
+    for (let i = 0; i < 64; i++) {
+      const tr = sys.trace(start, null, null, end, ignore, mask);
+      endpos = tr.endpos;
+      if (!tr.ent) break;
+
+      const ent = tr.ent as Entity;
+      // hurt it if we can
+      if (ent.takedamage && !(ent.flags & EntityFlags.ImmuneLaser)) {
+        T_Damage(
+          ent as unknown as Damageable, self as unknown as Damageable, self.activator as unknown as Damageable, self.movedir, tr.endpos,
+          { x: 0, y: 0, z: 0 }, self.dmg, 1, DamageFlags.ENERGY, DamageMod.TARGET_LASER, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+        );
+      }
+
+      // if we hit something that's not a monster or player or is immune to lasers, we're done
+      if (!(ent.svflags & ServerFlags.Monster) && !ent.client) {
+        if (self.spawnflags & SPAWNFLAG_LASER_ZAP) {
+          self.spawnflags &= ~SPAWNFLAG_LASER_ZAP;
+          sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.LASER_SPARKS, count, tr.endpos, tr.plane?.normal ?? { x: 0, y: 0, z: 0 }, self.skin);
+        }
+        break;
+      }
+
+      ignore = ent;
+      start = { ...tr.endpos };
+    }
+
+    self.old_origin = { ...endpos };
+    self.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
+    sys.linkentity(self);
+    return;
+  }
+
   const start: Vec3 = { ...self.origin };
   const end = fadd(start, fscale(self.movedir, 2048));
 

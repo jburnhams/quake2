@@ -81,7 +81,7 @@ function trainBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
 }
 
 /** train_wait */
-function trainWait(self: Entity, sys: EntitySystem): void {
+export function trainWait(self: Entity, sys: EntitySystem): void {
   const corner = self.target_ent!;
   if (corner.pathtarget) {
     const savetarget = corner.target;

@@ -201,6 +201,12 @@ function flyer_set_fly_parameters(self: Entity, melee: boolean): void {
 }
 
 function flyer_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // m_flyer.c:489-495
+    M_SetAnimation(self, flyer_move_attack2, sys);
+    return;
+  }
+
   const f = Math.fround;
   if (self.mass > 50) {
     flyer_run(self, sys);
@@ -280,6 +286,12 @@ function flyer_setskin(self: Entity): void {
 
 function flyer_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, _damage: number, _point: Vec3, _mod: DamageMod, sys: EntitySystem): void {
   sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
+  if (sys.ruleset === 'v321') {
+    // m_flyer.c:569-573 (BecomeExplosion1 -> g_misc.c:314-322)
+    sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+    sys.free(self);
+    return;
+  }
   sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
   self.skin = Math.trunc(self.skin / 2);
   ThrowGibs(self, 55, [

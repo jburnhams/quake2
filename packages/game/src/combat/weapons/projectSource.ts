@@ -12,7 +12,7 @@ import {
   CONTENTS_PLAYER,
   angleVectors,
 } from '@quake2ts/shared';
-import { angleVectorsF } from '../../player/view.js';
+import { angleVectors321, angleVectorsF } from '../../player/view.js';
 import type { Entity } from '../../entities/entity.js';
 import type { GameExports } from '../../index.js';
 
@@ -67,8 +67,9 @@ export type ProjectedShot = { start: Vec3; dir: Vec3; forward: Vec3; right: Vec3
  * `angles` is usually client.v_angle; the super shotgun turns it 5 degrees each way.
  */
 export function P_ProjectShot(game: GameExports, ent: Entity, angles: Vec3, offset: Vec3): ProjectedShot {
-  const { forward, right, up } = angleVectorsF(angles);
-  if ((game as unknown as { ruleset?: string }).ruleset === 'v321') {
+  const isV321 = (game as unknown as { ruleset?: string }).ruleset === 'v321';
+  const { forward, right, up } = isV321 ? angleVectors321(angles) : angleVectorsF(angles);
+  if (isV321) {
     // 3.21 P_ProjectSource + G_ProjectSource: from the origin (not the eye; the offset's z already holds
     // viewheight - 8, so the rerelease's eye-relative z is turned back), no `up` term, and the shot flies
     // along the view, not at what the crosshair is on.

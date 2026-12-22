@@ -896,6 +896,14 @@ export function ai_run_slide(self: Entity, distance: number, sys: EntitySystem):
 
   if (!(mi.aiflags & AIFlags.ManualSteering)) M_ChangeYaw(self, sys);
 
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_ai.c:743-760: no distance clamp and no resetting attack_state = Straight on failure.
+    if (M_walkmove(self, self.ideal_yaw + ofs, distance, sys)) return;
+    mi.lefty = mi.lefty ? 0 : 1;
+    M_walkmove(self, self.ideal_yaw - ofs, distance, sys);
+    return;
+  }
+
   // PMM - clamp maximum sideways move for non flyers to make them look less jerky
   // gi.frame_time_ms is a uint32, so 25 / 10 is 2 and the cap is 4, not 3.2
   if (!(self.flags & EntityFlags.Fly)) distance = Math.min(distance, MAX_SIDESTEP / Math.trunc(Math.round((sys.frameTimeSeconds || 0.025) * 1000) / 10));
@@ -1142,6 +1150,15 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
 
   // PMM -- ai_checkattack up here so the monsters can attack while strafing or charging
   const retval = ai_checkattack(self, dist, sys);
+
+  if (sys.ruleset === 'v321') {
+    // 3.21 g_ai.c:949-958: return on attack or slide without PMM !enemy_vis reset.
+    if (retval) return;
+    if (mi.attack_state === AttackState.Sliding) {
+      ai_run_slide(self, dist, sys);
+      return;
+    }
+  }
 
   // PMM - don't strafe if we can't see our enemy
   if (!enemy_vis && mi.attack_state === AttackState.Sliding) mi.attack_state = AttackState.Straight;

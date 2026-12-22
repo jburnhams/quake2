@@ -566,6 +566,14 @@ static void PF_AddCommandString(char *text) {
 	if (text && (strstr(text, "gamemap") || strstr(text, "map "))) level_exited = true;
 }
 
+static void check_level_exited(edict_t *player) {
+	if (!level_exited && player && player->client &&
+	    player->client->ps.pmove.pm_type == PM_FREEZE &&
+	    player->solid == SOLID_NOT && player->health > 0) {
+		level_exited = true;
+	}
+}
+
 static char cmd_tokens[16][128];
 static char cmd_args_buf[512];
 static int cmd_argc_val = 0;
@@ -706,6 +714,7 @@ static void dump_frame(FILE *out, int frame_idx, double time_s, edict_t *player)
 /* Replay-only initialization commands for restoring mid-campaign state. */
 void door_hit_top(edict_t *self);
 void door_hit_bottom(edict_t *self);
+extern void train_wait(edict_t *self);
 
 static int classic_weapon_idle_frame(const gitem_t *item) {
 	if (!item || !item->classname) return 0;
@@ -819,6 +828,98 @@ static int exec_replay_state_cmd(edict_t *player, const char *cmd) {
 				Move_Calc(e, dot >= 0 ? e->moveinfo.end_origin : e->moveinfo.start_origin,
 					dot >= 0 ? door_hit_top : door_hit_bottom);
 				level.current_entity = previous;
+			} else if (nonzero && e->classname && !strcmp(e->classname, "func_train")) {
+				edict_t *start = e->target_ent ? e->target_ent : (e->target ? G_PickTarget(e->target) : NULL);
+				edict_t *visited[64];
+				int nvisited = 0;
+				float vlen = sqrtf(x * x + y * y + z * z);
+				edict_t *bestB = NULL;
+				float best_dist = 1e30f;
+				float best_align = -1.0f;
+				/* Include the active segment ending at target_ent (open A -> B -> C paths where target_ent = B). */
+				if (e->target_ent && e->target_ent->targetname && !(e->target_ent->spawnflags & 1)) {
+					edict_t *prev = NULL;
+					for (int j = 1; j < ge->num_edicts; j++) {
+						edict_t *cand = EDICT(j);
+						if (cand->inuse && cand->classname && !strcmp(cand->classname, "path_corner") &&
+							cand->target && !strcmp(cand->target, e->target_ent->targetname)) {
+							prev = cand;
+							break;
+						}
+					}
+					if (prev) {
+						vec3_t destA, destB, seg, rel, cp, diff;
+						VectorSubtract(prev->s.origin, e->mins, destA);
+						VectorSubtract(e->target_ent->s.origin, e->mins, destB);
+						VectorSubtract(destB, destA, seg);
+						float segLen2 = seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2];
+						float dot = seg[0] * x + seg[1] * y + seg[2] * z;
+						if (segLen2 > 1e-4f && dot > 0.0f) {
+							VectorSubtract(e->s.origin, destA, rel);
+							float t = (rel[0] * seg[0] + rel[1] * seg[1] + rel[2] * seg[2]) / segLen2;
+							if (t < 0.0f) t = 0.0f;
+							if (t > 1.0f) t = 1.0f;
+							VectorMA(destA, t, seg, cp);
+							VectorSubtract(e->s.origin, cp, diff);
+							best_dist = VectorLength(diff);
+							best_align = dot / (sqrtf(segLen2) * vlen);
+							bestB = e->target_ent;
+						}
+					}
+				}
+				edict_t *cornerA = start;
+				while (cornerA && nvisited < 64) {
+					qboolean seen = false;
+					for (int v = 0; v < nvisited; v++) {
+						if (visited[v] == cornerA) { seen = true; break; }
+					}
+					if (seen) break;
+					visited[nvisited++] = cornerA;
+					if (!cornerA->target) break;
+					edict_t *cornerB = G_PickTarget(cornerA->target);
+					if (!cornerB) break;
+					if (cornerB->spawnflags & 1) {
+						cornerA = cornerB;
+						continue;
+					}
+					vec3_t destA, destB, seg, rel, cp, diff;
+					VectorSubtract(cornerA->s.origin, e->mins, destA);
+					VectorSubtract(cornerB->s.origin, e->mins, destB);
+					VectorSubtract(destB, destA, seg);
+					float segLen2 = seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2];
+					float dot = seg[0] * x + seg[1] * y + seg[2] * z;
+					if (segLen2 > 1e-4f && dot > 0.0f) {
+						VectorSubtract(e->s.origin, destA, rel);
+						float t = (rel[0] * seg[0] + rel[1] * seg[1] + rel[2] * seg[2]) / segLen2;
+						if (t < 0.0f) t = 0.0f;
+						if (t > 1.0f) t = 1.0f;
+						VectorMA(destA, t, seg, cp);
+						VectorSubtract(e->s.origin, cp, diff);
+						float dist = VectorLength(diff);
+						float align = dot / (sqrtf(segLen2) * vlen);
+						if (dist < best_dist - 1e-4f || (fabsf(dist - best_dist) <= 1e-4f && align > best_align)) {
+							best_dist = dist;
+							best_align = align;
+							bestB = cornerB;
+						}
+					}
+					cornerA = cornerB;
+				}
+				if (bestB) {
+					vec3_t destB;
+					VectorSubtract(bestB->s.origin, e->mins, destB);
+					e->target_ent = bestB;
+					e->target = bestB->target;
+					e->moveinfo.wait = bestB->wait;
+					e->moveinfo.state = 0; /* STATE_TOP */
+					VectorCopy(e->s.origin, e->moveinfo.start_origin);
+					VectorCopy(destB, e->moveinfo.end_origin);
+					e->spawnflags |= 1; /* TRAIN_START_ON */
+					edict_t *previous = level.current_entity;
+					level.current_entity = ((e->flags & FL_TEAMSLAVE) && e->teammaster) ? e->teammaster : e;
+					Move_Calc(e, destB, train_wait);
+					level.current_entity = previous;
+				}
 			}
 		}
 		return matched > 0 ? 1 : -1;
@@ -962,6 +1063,74 @@ static int exec_replay_state_cmd(edict_t *player, const char *cmd) {
 		player->client->pers.inventory[ITEM_INDEX(item)] = count;
 		return 1;
 	}
+	if (!strncmp(cmd, "@maxhealth ", 11)) {
+		if (sscanf(cmd, "@maxhealth %d", &count) != 1) return -1;
+		if (count > 0) {
+			player->max_health = count;
+			player->client->pers.max_health = count;
+		}
+		return 1;
+	}
+	if (!strncmp(cmd, "@powerarmor ", 12)) {
+		if (sscanf(cmd, "@powerarmor %31s %d", armor_type, &count) != 2) return -1;
+		if (count != 0 && count != 1) return -1;
+		const char *item_name = NULL;
+		if (!strcmp(armor_type, "shield")) item_name = "Power Shield";
+		else if (!strcmp(armor_type, "screen")) item_name = "Power Screen";
+		else return -1;
+		gitem_t *item = FindItem((char *)item_name);
+		if (!item) return -1;
+		if (count == 1) {
+			if (player->client->pers.inventory[ITEM_INDEX(item)] < 1) {
+				player->client->pers.inventory[ITEM_INDEX(item)] = 1;
+			}
+			player->flags |= FL_POWER_ARMOR;
+		} else {
+			player->flags &= ~FL_POWER_ARMOR;
+		}
+		return 1;
+	}
+	if (!strncmp(cmd, "@quad ", 6)) {
+		float sec;
+		if (sscanf(cmd, "@quad %f", &sec) != 1 || !isfinite(sec) || sec < 0.0f) return -1;
+		player->client->quad_framenum = (sec > 0.0f) ? (float)(level.framenum + (int)lroundf(sec * 10.0f)) : 0.0f;
+		return 1;
+	}
+	if (!strncmp(cmd, "@invuln ", 8)) {
+		float sec;
+		if (sscanf(cmd, "@invuln %f", &sec) != 1 || !isfinite(sec) || sec < 0.0f) return -1;
+		player->client->invincible_framenum = (sec > 0.0f) ? (float)(level.framenum + (int)lroundf(sec * 10.0f)) : 0.0f;
+		return 1;
+	}
+	if (!strncmp(cmd, "@enviro ", 8)) {
+		float sec;
+		if (sscanf(cmd, "@enviro %f", &sec) != 1 || !isfinite(sec) || sec < 0.0f) return -1;
+		player->client->enviro_framenum = (sec > 0.0f) ? (float)(level.framenum + (int)lroundf(sec * 10.0f)) : 0.0f;
+		return 1;
+	}
+	if (!strncmp(cmd, "@breather ", 10)) {
+		float sec;
+		if (sscanf(cmd, "@breather %f", &sec) != 1 || !isfinite(sec) || sec < 0.0f) return -1;
+		player->client->breather_framenum = (sec > 0.0f) ? (float)(level.framenum + (int)lroundf(sec * 10.0f)) : 0.0f;
+		return 1;
+	}
+	if (!strncmp(cmd, "@serverflags ", 13)) {
+		if (sscanf(cmd, "@serverflags %d", &count) != 1) return -1;
+		game.serverflags = count;
+		return 1;
+	}
+	if (!strncmp(cmd, "@removebrush ", 13)) {
+		if (sscanf(cmd, "@removebrush %63s", model) != 1 || model[0] != '*') return -1;
+		int matched = 0;
+		for (int i = 1; i < ge->num_edicts; i++) {
+			edict_t *e = EDICT(i);
+			if (!e->inuse || !e->s.modelindex) continue;
+			if (strcmp(configstrings[CS_MODELS + e->s.modelindex], model)) continue;
+			matched++;
+			G_FreeEdict(e);
+		}
+		return matched > 0 ? 1 : -1;
+	}
 	return 0;
 }
 
@@ -1032,11 +1201,12 @@ static void print_stdio_state(const char *tag, edict_t *player) {
 	double mover_disp = 0.0;
 	for (int i = 1; i < ge->num_edicts; i++) {
 		edict_t *e = EDICT(i);
-		if (!e->inuse || !e->model || e->model[0] != '*') continue;
+		if (!e->inuse || e->solid == SOLID_TRIGGER || e->s.modelindex <= 0 || e->s.modelindex >= MAX_MODELS) continue;
+		if (configstrings[CS_MODELS + e->s.modelindex][0] != '*') continue;
 		mover_disp += fabs(e->s.origin[0]) + fabs(e->s.origin[1]) + fabs(e->s.origin[2]);
 	}
 	fprintf(stdout,
-		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f %d %d %.2f\n",
+		"%s %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %d %.4f %.4f %d %d %.2f %d %d %d\n",
 		tag,
 		player->s.origin[0], player->s.origin[1], player->s.origin[2],
 		player->velocity[0], player->velocity[1], player->velocity[2],
@@ -1046,7 +1216,10 @@ static void print_stdio_state(const char *tag, edict_t *player) {
 		player->health,
 		level_exited ? 1 : 0,
 		dp, dy,
-		ammo, armor, mover_disp);
+		ammo, armor, mover_disp,
+		player->client->ps.gunindex,
+		player->client->ps.gunframe,
+		(int)player->client->weaponstate);
 	fflush(stdout);
 }
 
@@ -1260,7 +1433,9 @@ int main(int argc, char **argv) {
 							accum_ms += cmd.msec;
 							while (accum_ms >= 100) {
 								accum_ms -= 100;
+								num_frame_te = 0;
 								ge->RunFrame();
+								check_level_exited(player);
 								if (level_exited) break;
 							}
 						}
@@ -1279,7 +1454,9 @@ int main(int argc, char **argv) {
 								accum_ms += cmd.msec;
 								while (accum_ms >= 100) {
 									accum_ms -= 100;
+									num_frame_te = 0;
 									ge->RunFrame();
+									check_level_exited(player);
 									if (level_exited) break;
 								}
 							}
@@ -1321,7 +1498,9 @@ int main(int argc, char **argv) {
 									accum_ms += cmd.msec;
 									while (accum_ms >= 100) {
 										accum_ms -= 100;
+										num_frame_te = 0;
 										ge->RunFrame();
+										check_level_exited(player);
 										print_stdio_state("F", player);
 										if (level_exited) break;
 									}
@@ -1335,12 +1514,12 @@ int main(int argc, char **argv) {
 							int tstatus = 0;
 							waitpid(tpid, &tstatus, 0);
 							if (!WIFEXITED(tstatus) || WEXITSTATUS(tstatus) != 0) {
-								fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+								fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
 								fflush(stdout);
 							}
 						} else {
 							perror("fork");
-							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+							fprintf(stdout, "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
 							fflush(stdout);
 						}
 						for (int k = 0; k < got; k++) free(tbuf[k]);
@@ -1435,7 +1614,7 @@ int main(int argc, char **argv) {
 							continue;
 						}
 
-						static const char SENTINEL_LINE[] = "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+						static const char SENTINEL_LINE[] = "S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
 						const size_t sentinel_len = sizeof(SENTINEL_LINE) - 1;
 						typedef struct { pid_t pid; int fd; int trial_idx; qboolean oom; } trial_slot_t;
 						trial_slot_t slots[64];
@@ -1493,7 +1672,9 @@ int main(int argc, char **argv) {
 											accum_ms += cmd.msec;
 											while (accum_ms >= 100) {
 												accum_ms -= 100;
+												num_frame_te = 0;
 												ge->RunFrame();
+												check_level_exited(player);
 												print_stdio_state("F", player);
 												if (level_exited) break;
 											}
@@ -1656,6 +1837,7 @@ int main(int argc, char **argv) {
 		while (accum_ms >= 100) {
 			accum_ms -= 100;
 			ge->RunFrame();
+			check_level_exited(player);
 			server_frame++;
 			dump_frame(out, server_frame, server_frame * 0.1, player);
 			if (level_exited) break;

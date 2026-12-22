@@ -139,4 +139,34 @@ describe('replayInitialStateCommands', () => {
     expect(cmds).toContain('@hand 2');
     expect(cmds).toContain('@mgshots 4');
   });
+
+  it('emits @weapon blaster (not use blaster), @maxhealth, @serverflags, @powerarmor after @ammo, powerups, and @removebrush', () => {
+    const cmds = replayInitialStateCommands({
+      maxHealth: 110,
+      serverflags: 3,
+      armor: 100,
+      armorType: 'body',
+      giveItems: ['bandolier', 'ammo pack'],
+      ammo: { cells: 60, bullets: 150 },
+      powerArmor: 'shield',
+      quadSec: 12.5,
+      invulnSec: 5,
+      enviroSec: 0,
+      breatherSec: 8,
+      removedBrushes: ['*4', '*9'],
+    });
+    expect(cmds[0]).toBe('@maxhealth 110');
+    expect(cmds[1]).toBe('@serverflags 3');
+    expect(cmds).toContain('@weapon blaster');
+    expect(cmds).not.toContain('use blaster');
+    expect(cmds.indexOf('give bandolier')).toBeLessThan(cmds.indexOf('@ammo bullets 150'));
+    expect(cmds.indexOf('give ammo pack')).toBeLessThan(cmds.indexOf('@ammo cells 60'));
+    expect(cmds.indexOf('@ammo cells 60')).toBeLessThan(cmds.indexOf('@powerarmor shield 1'));
+    expect(cmds).toContain('@quad 12.5');
+    expect(cmds).toContain('@invuln 5');
+    expect(cmds).not.toContain('@enviro 0');
+    expect(cmds).toContain('@breather 8');
+    expect(cmds).toContain('@removebrush *4');
+    expect(cmds).toContain('@removebrush *9');
+  });
 });

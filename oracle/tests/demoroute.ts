@@ -46,10 +46,18 @@ export interface DemoPoint {
   ducked?: boolean;
   /** True when the recorded player is jumping (`PMF_JUMP_HELD` or strong upward impulse). */
   jumping?: boolean;
-  /** True when the recorded player fired a weapon during this frame. */
+  /** True when the recorded player fired a weapon during the transition into this snapshot. */
   firing?: boolean;
-  /** Quake II `use <weapon>` command when the recorded player switched weapons on this frame. */
+  /** True when `BUTTON_ATTACK` should remain held through this frame (hand grenade pull/hold, rapid-fire bursts). */
+  fireHold?: boolean;
+  /** Quake II `use <weapon>` command executed during the transition into this snapshot. */
   weaponCmd?: string;
+  /** Extra timed console commands (e.g. `use quad damage`, `use power shield`) executed during the transition into this snapshot. */
+  extraCmds?: string[];
+  /** Recorded viewmodel path (`STAT`/playerstate `gun_index`) on this snapshot. */
+  gunModel?: string;
+  /** Recorded viewmodel frame (`gun_frame`) on this snapshot. */
+  gunFrame?: number;
   /** Recorded player health (`STAT_HEALTH`, stats[1]) on this 10 Hz snapshot. */
   health?: number;
   /** Recorded active-weapon ammo (`STAT_AMMO`, stats[3]) on this 10 Hz snapshot. */
@@ -91,6 +99,7 @@ function useCmdForViewmodel(model: string | undefined): string | undefined {
 
 const PMF_DUCKED = 1;
 const PMF_JUMP_HELD = 2;
+const PM_FREEZE = 4;
 
 let loaded: DemoPoint[] | undefined;
 
@@ -120,12 +129,354 @@ const KNOWN_AMMO_NAMES = new Set([
   'bullets', 'shells', 'cells', 'grenades', 'rockets', 'slugs', 'magslugs', 'flechettes', 'prox', 'disruptor',
 ]);
 
+const EF_QUAD = 0x00008000;
+const EF_PENT = 0x00010000;
+const CS_ITEMS = 1056;
+const MZ_SILENCED = 128;
+/** MZ_LOGIN (9), MZ_LOGOUT (10), MZ_RESPAWN (11), MZ_ITEMRESPAWN (15) are teleport/spawn flashes, not weapon fire. */
+const NON_FIRING_MZ = new Set([9, 10, 11, 15]);
+const RAPID_FIRE_RE = /v_machn|v_chain(?!f)|v_hyperb/i;
+
+/** Q2 v3.21 VWep index order (`(s.skinnum >> 8) & 0xff`, `WEAP_*` in `g_local.h`). */
+const VWEP_TO_VIEWMODEL: readonly (string | undefined)[] = [
+  undefined,
+  'v_blast', // 1 WEAP_BLASTER
+  'v_shotg', // 2 WEAP_SHOTGUN
+  'v_shotg2', // 3 WEAP_SUPERSHOTGUN
+  'v_machn', // 4 WEAP_MACHINEGUN
+  'v_chain', // 5 WEAP_CHAINGUN
+  'v_handgr', // 6 WEAP_GRENADES
+  'v_launch', // 7 WEAP_GRENADELAUNCHER
+  'v_rocket', // 8 WEAP_ROCKETLAUNCHER
+  'v_hyperb', // 9 WEAP_HYPERBLASTER
+  'v_rail', // 10 WEAP_RAILGUN
+  'v_bfg', // 11 WEAP_BFG
+];
+
+/** v3.21 `p_weapon.c` `Weapon_Generic` putaway start frame and frame count (`deactLast - deactFirst + 1`). */
+const WEAPON_DEACTIVATE: readonly [RegExp, { deactFirst: number; deactLen: number }][] = [
+  [/v_blast/i, { deactFirst: 53, deactLen: 3 }],
+  [/v_shotg2/i, { deactFirst: 58, deactLen: 4 }],
+  [/v_shotg/i, { deactFirst: 37, deactLen: 3 }],
+  [/v_machn/i, { deactFirst: 46, deactLen: 4 }],
+  [/v_chain(?!f)/i, { deactFirst: 62, deactLen: 3 }],
+  [/v_handgr/i, { deactFirst: -1, deactLen: 0 }],
+  [/v_launch/i, { deactFirst: 60, deactLen: 5 }],
+  [/v_rocket/i, { deactFirst: 51, deactLen: 4 }],
+  [/v_hyperb/i, { deactFirst: 50, deactLen: 4 }],
+  [/v_rail/i, { deactFirst: 57, deactLen: 5 }],
+  [/v_bfg/i, { deactFirst: 56, deactLen: 3 }],
+];
+
+const CANONICAL_VIEWMODELS: readonly RegExp[] = [
+  /v_shotg2/i,
+  /v_shotg/i,
+  /v_machn/i,
+  /v_chainf/i,
+  /v_chain/i,
+  /v_handgr/i,
+  /v_launch/i,
+  /v_rocket/i,
+  /v_hyperb/i,
+  /v_rail/i,
+  /v_bfg/i,
+  /v_blast/i,
+];
+
+function canonicalViewmodel(model: string | undefined): string | undefined {
+  if (!model) return undefined;
+  for (const re of CANONICAL_VIEWMODELS) {
+    const m = model.match(re);
+    if (m) return m[0].toLowerCase();
+  }
+  return undefined;
+}
+
+function weaponDeactivateInfo(model: string | undefined): { deactFirst: number; deactLen: number } | undefined {
+  if (!model) return undefined;
+  for (const [re, info] of WEAPON_DEACTIVATE) {
+    if (re.test(model)) return info;
+  }
+  return undefined;
+}
+
+function viewerVwepModel(frame: DemoTimeline['frames'][number], viewer: number): string | undefined {
+  const ent = frame.entities?.get?.(viewer);
+  if (!ent) return undefined;
+  const idx = (ent.skinnum >> 8) & 0xff;
+  return VWEP_TO_VIEWMODEL[idx];
+}
+
+/** Detects a level-stitch artifact on frame 0 (e.g. `biggun.dm2` f0..4) where `gun_index` disagrees with VWep. */
+function detectInitialStitchEnd(frames: readonly DemoTimeline['frames'][number][], demo: DemoTimeline): { vwepModel?: string; stitchEnd: number } {
+  const f0 = frames[0];
+  if (!f0) return { stitchEnd: 0 };
+  const vwep0 = viewerVwepModel(f0, demo.viewer);
+  const gm0 = f0.player.gun_index > 0 ? demo.modelName(f0.player.gun_index) : undefined;
+  const canon0 = canonicalViewmodel(gm0);
+  if (!vwep0 || !canon0 || canon0 === vwep0) {
+    return { stitchEnd: 0 };
+  }
+  const maxScan = Math.min(10, frames.length - 1);
+  for (let j = 1; j <= maxScan; j++) {
+    const mj = frames[j]!.player.gun_index > 0 ? demo.modelName(frames[j]!.player.gun_index) : undefined;
+    if (canonicalViewmodel(mj) === vwep0) {
+      return { vwepModel: vwep0, stitchEnd: j };
+    }
+  }
+  return { vwepModel: vwep0, stitchEnd: 0 };
+}
+
+/** Trims trailing `PM_FREEZE` intermission frames (or a trailing `>800u` single-frame teleport on the last 1–2 frames). */
+function trimIntermissionFrames(
+  frames: readonly DemoTimeline['frames'][number][],
+  protocol = 34,
+): {
+  activeFrames: readonly DemoTimeline['frames'][number][];
+  exitsLevel: boolean;
+} {
+  // Rerelease protocol 2023 uses PmType.Freeze = 6 (4 is Dead); legacy Q2 protocols use PM_FREEZE = 4.
+  const freezeType = protocol === 2023 ? 6 : PM_FREEZE;
+  let trimmedLen = frames.length;
+  let exitsLevel = false;
+  while (trimmedLen > 1 && frames[trimmedLen - 1]!.player.pm_type === freezeType) {
+    trimmedLen--;
+    exitsLevel = true;
+  }
+  if (!exitsLevel && trimmedLen > 1) {
+    for (let k = Math.max(1, trimmedLen - 2); k < trimmedLen; k++) {
+      const a = frames[k - 1]!.player.origin;
+      const b = frames[k]!.player.origin;
+      if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > 800) {
+        trimmedLen = k;
+        exitsLevel = true;
+        break;
+      }
+    }
+  }
+  return { activeFrames: trimmedLen === frames.length ? frames : frames.slice(0, trimmedLen), exitsLevel };
+}
+
+const AMMO_BY_WEAPON_NAME: Record<string, string> = {
+  shotgun: 'shells',
+  'super shotgun': 'shells',
+  machinegun: 'bullets',
+  chaingun: 'bullets',
+  grenades: 'grenades',
+  'grenade launcher': 'grenades',
+  'rocket launcher': 'rockets',
+  hyperblaster: 'cells',
+  railgun: 'slugs',
+  bfg10k: 'cells',
+};
+
+const DEFAULT_AMMO_CAPS: ReadonlyArray<readonly [string, number]> = [
+  ['bullets', 200],
+  ['shells', 100],
+  ['rockets', 50],
+  ['grenades', 50],
+  ['cells', 200],
+  ['slugs', 50],
+];
+
+const BANDOLIER_AMMO_CAPS: ReadonlyArray<readonly [string, number]> = [
+  ['bullets', 250],
+  ['shells', 150],
+  ['rockets', 50],
+  ['grenades', 50],
+  ['cells', 250],
+  ['slugs', 75],
+];
+
+const CARRYOVER_SELECTED_ITEMS = new Set([
+  'rebreather',
+  'envirosuit',
+  'environment suit',
+  'quad damage',
+  'invulnerability',
+  'silencer',
+  'power shield',
+  'power screen',
+  'adrenaline',
+]);
+
+const KEY_CLASSNAME_TO_ITEM: Record<string, string> = {
+  key_power_cube: 'power cube',
+  key_pyramid: 'pyramid key',
+  key_pass: 'security pass',
+  key_head: "commander's head",
+  key_commander_head: "commander's head",
+  key_data_spinner: 'data spinner',
+  key_data_cd: 'data cd',
+  key_blue_key: 'blue key',
+  key_red_key: 'red key',
+  key_airstrike_target: 'airstrike marker',
+};
+
+interface BspEntityDict {
+  [key: string]: string;
+}
+
+function parseBspEntities(mapBytes: Uint8Array): BspEntityDict[] {
+  if (mapBytes.byteLength < 16) return [];
+  const view = new DataView(mapBytes.buffer, mapBytes.byteOffset, mapBytes.byteLength);
+  const offset = view.getInt32(8, true);
+  const len = view.getInt32(12, true);
+  if (offset < 0 || len <= 0 || offset + len > mapBytes.byteLength) return [];
+  const text = new TextDecoder('ascii').decode(mapBytes.subarray(offset, offset + len));
+  const ents: BspEntityDict[] = [];
+  for (const m of text.matchAll(/\{([^}]*)\}/g)) {
+    const obj: BspEntityDict = {};
+    for (const kv of m[1]!.matchAll(/"([^"]*)"\s*"([^"]*)"/g)) {
+      obj[kv[1]!] = kv[2]!;
+    }
+    ents.push(obj);
+  }
+  return ents;
+}
+
+function parseBspModelBounds(
+  mapBytes: Uint8Array,
+): Array<{ mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }> {
+  // IBSP header stores lump 13 (LUMP_MODELS) at offset 8 + 13 * 8 = 112; each dmodel_t is 48 bytes.
+  if (mapBytes.byteLength < 120) return [];
+  const view = new DataView(mapBytes.buffer, mapBytes.byteOffset, mapBytes.byteLength);
+  const offset = view.getInt32(112, true);
+  const len = view.getInt32(116, true);
+  if (offset < 0 || len <= 0 || offset + len > mapBytes.byteLength) return [];
+  const count = Math.floor(len / 48);
+  const out: Array<{ mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }> = [];
+  for (let i = 0; i < count; i++) {
+    const base = offset + i * 48;
+    out.push({
+      mins: { x: view.getFloat32(base, true), y: view.getFloat32(base + 4, true), z: view.getFloat32(base + 8, true) },
+      maxs: { x: view.getFloat32(base + 12, true), y: view.getFloat32(base + 16, true), z: view.getFloat32(base + 20, true) },
+    });
+  }
+  return out;
+}
+
+function parseBspVec(s: string | undefined): { x: number; y: number; z: number } {
+  if (!s) return { x: 0, y: 0, z: 0 };
+  const p = s.trim().split(/\s+/).map(Number);
+  return { x: p[0] || 0, y: p[1] || 0, z: p[2] || 0 };
+}
+
+function angleDeltaDeg(a: number, b: number): number {
+  const d = (b - a) % 360;
+  return d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+}
+
+function pickupNameAtFrame(demo: DemoTimeline, fr: DemoTimeline['frames'][number]): string | undefined {
+  const idx = fr.player.stats[8];
+  if (!idx || !demo.itemName) return undefined;
+  return demo.itemName(idx - CS_ITEMS)?.trim().toLowerCase() || undefined;
+}
+
+function computePowerupTimerSec(
+  demo: DemoTimeline,
+  frames: readonly DemoTimeline['frames'][number][],
+  iconName: string,
+): number | undefined {
+  const f0 = frames[0];
+  if (!f0 || !demo.imageName) return undefined;
+  const ti0 = f0.player.stats[9] ? demo.imageName(f0.player.stats[9]) : undefined;
+  if (ti0 !== iconName) return undefined;
+  const base = f0.player.stats[10] ?? 0;
+  const maxScan = Math.min(10, frames.length - 1);
+  for (let k = 1; k <= maxScan; k++) {
+    const fk = frames[k]!;
+    const tik = fk.player.stats[9] ? demo.imageName(fk.player.stats[9]) : undefined;
+    if (tik === iconName && (fk.player.stats[10] ?? 0) < base) {
+      return Math.round((base + k * 0.1) * 10) / 10;
+    }
+  }
+  return Math.round((base + 0.5) * 10) / 10;
+}
+
+/** Collects mid-demo timed item commands (`extraCmds`) indexed by 10 Hz timestamp bucket. */
+function collectMidDemoExtraCmds(
+  demo: DemoTimeline,
+  frames: readonly DemoTimeline['frames'][number][],
+  powerArmorOnFrame0: boolean,
+): Map<number, string[]> {
+  const extraCmdsByBucket = new Map<number, string[]>();
+  const pushCmd = (bucket: number, cmd: string) => {
+    if (bucket <= 0) return;
+    let list = extraCmdsByBucket.get(bucket);
+    if (!list) {
+      list = [];
+      extraCmdsByBucket.set(bucket, list);
+    }
+    if (!list.includes(cmd)) list.push(cmd);
+  };
+
+  const maxBucket = frames.length > 0 ? Math.round(frames[frames.length - 1]!.time * 10) : 0;
+  const sounds = demo.sounds ?? [];
+  const quadSoundFrames = new Set<number>();
+  const pentSoundFrames = new Set<number>();
+  const power1SoundFrames = new Set<number>();
+  for (const s of sounds) {
+    if (s.entity !== demo.viewer) continue;
+    const fi = Math.round(s.time * 10);
+    if (fi <= 0 || fi > maxBucket) continue;
+    if (s.name === 'items/damage.wav') quadSoundFrames.add(fi);
+    else if (s.name === 'items/protect.wav') pentSoundFrames.add(fi);
+    else if (s.name === 'misc/power1.wav') power1SoundFrames.add(fi);
+  }
+
+  let prevEff = frames[0]?.entities?.get?.(demo.viewer)?.effects ?? 0;
+  let lastQuadOn = (prevEff & EF_QUAD) !== 0 ? Math.round(frames[0]!.time * 10) : -100;
+  let lastPentOn = (prevEff & EF_PENT) !== 0 ? Math.round(frames[0]!.time * 10) : -100;
+  let prevTi = frames[0]?.player.stats[9] ? demo.imageName?.(frames[0].player.stats[9]) : undefined;
+  let prevTimer = frames[0]?.player.stats[10] ?? 0;
+
+  for (let i = 1; i < frames.length; i++) {
+    const fr = frames[i]!;
+    const bucket = Math.round(fr.time * 10);
+    const eff = fr.entities?.get?.(demo.viewer)?.effects ?? 0;
+    const ti = fr.player.stats[9] ? demo.imageName?.(fr.player.stats[9]) : undefined;
+    const timer = fr.player.stats[10] ?? 0;
+
+    // Detect sound/fresh-timer activations independently of 0->1 effect transitions so extensions are preserved.
+    const freshQuadTimer = ti === 'p_quad' && (prevTi !== 'p_quad' || timer > prevTimer + 1);
+    const quadEdge = (prevEff & EF_QUAD) === 0 && (eff & EF_QUAD) !== 0;
+    if (quadSoundFrames.has(bucket) || freshQuadTimer || (quadEdge && bucket - lastQuadOn > 10)) {
+      pushCmd(bucket, 'use quad damage');
+    }
+    const freshPentTimer = ti === 'p_invulnerability' && (prevTi !== 'p_invulnerability' || timer > prevTimer + 1);
+    const pentEdge = (prevEff & EF_PENT) === 0 && (eff & EF_PENT) !== 0;
+    if (pentSoundFrames.has(bucket) || freshPentTimer || (pentEdge && bucket - lastPentOn > 10)) {
+      pushCmd(bucket, 'use invulnerability');
+    }
+    if (!powerArmorOnFrame0 && power1SoundFrames.has(bucket)) {
+      pushCmd(bucket, 'use power shield');
+    }
+
+    if ((eff & EF_QUAD) !== 0) lastQuadOn = bucket;
+    if ((eff & EF_PENT) !== 0) lastPentOn = bucket;
+    prevEff = eff;
+    prevTi = ti;
+    prevTimer = timer;
+  }
+
+  return extraCmdsByBucket;
+}
+
 /** Derives known mid-level world and player state from a `.dm2` recording. */
-export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialState | undefined {
-  const f0 = demo.frames[0];
+export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8Array): ReplayInitialState | undefined {
+  const { activeFrames } = trimIntermissionFrames(demo.frames, demo.protocol);
+  const f0 = activeFrames[0];
   if (!f0) return undefined;
   const p = f0.player;
-  const state: ReplayInitialState = {};
+  const state: ReplayInitialState & {
+    maxHealth?: number;
+    powerArmor?: 'screen' | 'shield';
+    quadSec?: number;
+    invulnSec?: number;
+    enviroSec?: number;
+    breatherSec?: number;
+  } = {};
 
   if (Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z) > 1) {
     state.velocity = {
@@ -138,18 +489,152 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   if (typeof health === 'number' && health > 0 && health !== 100) {
     state.health = health;
   }
-  const armor = p.stats[5];
-  if (typeof armor === 'number' && armor > 0) {
-    state.armor = armor;
-    const armorIcon = p.stats[4] ? demo.imageName(p.stats[4]) : undefined;
-    if (armorIcon) {
-      if (/body/i.test(armorIcon)) state.armorType = 'body';
-      else if (/combat/i.test(armorIcon)) state.armorType = 'combat';
-      else if (/jacket/i.test(armorIcon)) state.armorType = 'jacket';
+  // Adrenaline raises max_health above 100 (typically 101..110) without Megahealth's -1 HP/sec decay.
+  if (typeof health === 'number' && health > 100 && health <= 110) {
+    const scanEnd = Math.min(15, activeFrames.length - 1);
+    let decayed = false;
+    let prevH = health;
+    for (let k = 1; k <= scanEnd; k++) {
+      const fk = activeFrames[k]!;
+      const hk = fk.player.stats[1];
+      if (typeof hk !== 'number') continue;
+      const tookDamageFlash = ((fk.player.stats[15] ?? 0) & 1) !== 0;
+      if (hk < prevH && !tookDamageFlash && hk >= health - 2 && prevH - hk <= 1) {
+        decayed = true;
+        break;
+      }
+      prevH = hk;
+    }
+    if (!decayed) {
+      state.maxHealth = health;
     }
   }
-  const gunModel = p.gun_index > 0 ? demo.modelName(p.gun_index) : undefined;
-  const weaponCmd = useCmdForViewmodel(gunModel);
+
+  // Dual armor / Power Shield blink scan over frames[0..15] (stops on armor/cell/power pickup,
+  // power-armor activation sound, or health drop).
+  const initialPower1SoundBuckets = new Set<number>();
+  for (const s of demo.sounds ?? []) {
+    if (s.entity === demo.viewer && s.name === 'misc/power1.wav') {
+      const b = Math.round(s.time * 10);
+      if (b > 0) initialPower1SoundBuckets.add(b);
+    }
+  }
+  let regularArmor: number | undefined;
+  let armorType: 'jacket' | 'combat' | 'body' | undefined;
+  let powerArmor: 'screen' | 'shield' | undefined;
+  let cellsFromShield: number | undefined;
+  let prevStats8 = p.stats[8] ?? 0;
+  let prevScanHealth = p.stats[1];
+  const armorScanEnd = Math.min(15, activeFrames.length - 1);
+  for (let k = 0; k <= armorScanEnd; k++) {
+    const pk = activeFrames[k]!.player;
+    if (k > 0) {
+      if (initialPower1SoundBuckets.has(Math.round(activeFrames[k]!.time * 10))) break;
+      const hk = pk.stats[1];
+      if (typeof hk === 'number' && typeof prevScanHealth === 'number' && hk < prevScanHealth) break;
+      const s8 = pk.stats[8] ?? 0;
+      if (s8 !== 0 && s8 !== prevStats8) {
+        const pname = pickupNameAtFrame(demo, activeFrames[k]!);
+        if (pname && /armor|cell|power|ammo pack|bandolier/i.test(pname)) break;
+      }
+      prevStats8 = s8;
+      prevScanHealth = hk;
+    }
+    const count = pk.stats[5];
+    const iconIdx = pk.stats[4];
+    const icon = iconIdx && demo.imageName ? demo.imageName(iconIdx) : undefined;
+    if (icon) {
+      if (/powershield/i.test(icon)) {
+        powerArmor = 'shield';
+        if (cellsFromShield === undefined && typeof count === 'number' && count > 0) cellsFromShield = count;
+      } else if (/powerscreen/i.test(icon)) {
+        powerArmor = 'screen';
+        if (cellsFromShield === undefined && typeof count === 'number' && count > 0) cellsFromShield = count;
+      } else if (/body/i.test(icon)) {
+        armorType = 'body';
+        if (regularArmor === undefined && typeof count === 'number' && count > 0) regularArmor = count;
+      } else if (/combat/i.test(icon)) {
+        armorType = 'combat';
+        if (regularArmor === undefined && typeof count === 'number' && count > 0) regularArmor = count;
+      } else if (/jacket/i.test(icon)) {
+        armorType = 'jacket';
+        if (regularArmor === undefined && typeof count === 'number' && count > 0) regularArmor = count;
+      }
+    }
+  }
+  if (regularArmor !== undefined && regularArmor > 0) {
+    state.armor = regularArmor;
+    if (armorType) state.armorType = armorType;
+  } else if (powerArmor === undefined && typeof p.stats[5] === 'number' && p.stats[5] > 0) {
+    // Preserve legacy behavior for minimal mock timelines without imageName / power-armor icon.
+    const f0Icon = p.stats[4] && demo.imageName ? demo.imageName(p.stats[4]) : undefined;
+    if (!f0Icon || !/power(shield|screen)/i.test(f0Icon)) {
+      state.armor = p.stats[5];
+    }
+  }
+  if (powerArmor !== undefined) {
+    state.powerArmor = powerArmor;
+  }
+
+  // `p_hud.c`: STAT_HELPICON shows the weapon icon when `fov <= 91` iff `hand == CENTER_HANDED` (2).
+  if ((p.fov ?? 90) <= 91 && p.stats[11] && demo.imageName) {
+    const helpIcon = demo.imageName(p.stats[11]);
+    if (helpIcon && /^(w_|a_grenades)/i.test(helpIcon)) {
+      state.hand = 2;
+    }
+  }
+
+  // Active frame-0 powerup timers.
+  const quadSec = computePowerupTimerSec(demo, activeFrames, 'p_quad');
+  if (quadSec !== undefined) state.quadSec = quadSec;
+  const invulnSec = computePowerupTimerSec(demo, activeFrames, 'p_invulnerability');
+  if (invulnSec !== undefined) state.invulnSec = invulnSec;
+  const enviroSec = computePowerupTimerSec(demo, activeFrames, 'p_envirosuit');
+  if (enviroSec !== undefined) state.enviroSec = enviroSec;
+  const breatherSec = computePowerupTimerSec(demo, activeFrames, 'p_rebreather');
+  if (breatherSec !== undefined) state.breatherSec = breatherSec;
+
+  // Handle masked EF_PENT when Quad masks STAT_TIMER_ICON (e.g. `mine4.dm2`).
+  const viewerEnt0 = f0.entities?.get?.(demo.viewer);
+  if (((viewerEnt0?.effects ?? 0) & EF_PENT) !== 0 && state.invulnSec === undefined) {
+    let foundPent: number | undefined;
+    for (let k = 1; k < activeFrames.length; k++) {
+      const fk = activeFrames[k]!;
+      const tik = fk.player.stats[9] ? demo.imageName?.(fk.player.stats[9]) : undefined;
+      if (tik === 'p_invulnerability') {
+        const base = fk.player.stats[10] ?? 0;
+        let frac = 0.5;
+        for (let m = k + 1; m <= Math.min(k + 10, activeFrames.length - 1); m++) {
+          const tim = activeFrames[m]!.player.stats[9] ? demo.imageName?.(activeFrames[m]!.player.stats[9]) : undefined;
+          if (tim === 'p_invulnerability' && (activeFrames[m]!.player.stats[10] ?? 0) < base) {
+            frac = (m - k) * 0.1;
+            break;
+          }
+        }
+        foundPent = Math.round((base + frac + k * 0.1) * 10) / 10;
+        break;
+      }
+      const effk = fk.entities?.get?.(demo.viewer)?.effects ?? 0;
+      if ((effk & EF_PENT) === 0) {
+        let staysOff = true;
+        for (let m = k + 1; m <= Math.min(k + 8, activeFrames.length - 1); m++) {
+          if (((activeFrames[m]!.entities?.get?.(demo.viewer)?.effects ?? 0) & EF_PENT) !== 0) {
+            staysOff = false;
+            break;
+          }
+        }
+        if (staysOff) {
+          foundPent = Math.round(k * 0.1 * 10) / 10;
+          break;
+        }
+      }
+    }
+    state.invulnSec = foundPent ?? 30;
+  }
+
+  const { vwepModel, stitchEnd } = detectInitialStitchEnd(activeFrames, demo);
+  const f0GunModel = vwepModel ?? (p.gun_index > 0 ? demo.modelName(p.gun_index) : undefined);
+  const weaponCmd = useCmdForViewmodel(f0GunModel);
   if (weaponCmd && weaponCmd !== 'use blaster') {
     state.weaponCmd = weaponCmd;
   }
@@ -157,21 +642,89 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     state.delta_angles = { ...p.delta_angles };
   }
 
-  // Collect any non-blaster weapons/grenades and first-seen ammo counts across the demo
-  // so mid-campaign carry-overs are available in LocalHost from tick 0.
+  const sounds = demo.sounds ?? [];
+  const f0PickupSounds = new Set<string>();
+  const keyUseFrames: number[] = [];
+  for (const s of sounds) {
+    if (s.entity !== demo.viewer) continue;
+    const fi = Math.round(s.time * 10);
+    if (fi === 0 && /pkup\.wav$/i.test(s.name)) f0PickupSounds.add(s.name);
+    if (s.name === 'misc/keyuse.wav' && fi >= 0 && fi < activeFrames.length) {
+      keyUseFrames.push(fi);
+    }
+  }
+
+  const extraCmdsByFrame = collectMidDemoExtraCmds(demo, activeFrames, powerArmor !== undefined);
+
+  // Track pickups before each weapon's first wield frame so mid-demo pickups are not added to
+  // initial carry-over weapons or initial ammo.
   const giveSet = new Set<string>();
   const ammo: Record<string, number> = {};
-  for (const fr of demo.frames) {
-    const m = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
+  const pickedUpItems = new Set<string>();
+  const pickedUpAmmo = new Set<string>();
+  const recordPickup = (name: string) => {
+    pickedUpItems.add(name);
+    if (KNOWN_AMMO_NAMES.has(name)) {
+      pickedUpAmmo.add(name);
+    } else if (name in AMMO_BY_WEAPON_NAME) {
+      pickedUpAmmo.add(AMMO_BY_WEAPON_NAME[name]!);
+    } else if (name === 'bandolier') {
+      for (const a of ['bullets', 'shells', 'cells', 'slugs']) pickedUpAmmo.add(a);
+    } else if (name === 'ammo pack') {
+      for (const a of ['bullets', 'shells', 'grenades', 'rockets', 'cells', 'slugs']) pickedUpAmmo.add(a);
+    }
+  };
+
+  let lastPkRaw = 0;
+  for (let i = 0; i < activeFrames.length; i++) {
+    const fr = activeFrames[i]!;
+    const pkRaw = fr.player.stats[8] ?? 0;
+    if (pkRaw !== 0 && ((i > 0 && pkRaw !== lastPkRaw) || (i === 0 && f0PickupSounds.size > 0))) {
+      const pname = pickupNameAtFrame(demo, fr);
+      if (pname) recordPickup(pname);
+    }
+    lastPkRaw = pkRaw;
+
+    // Grant timed items activated mid-demo without a prior same-demo pickup.
+    const extraCmds = extraCmdsByFrame.get(i);
+    if (extraCmds) {
+      for (const c of extraCmds) {
+        const item = c.replace(/^use\s+/i, '').trim().toLowerCase();
+        if (item && !pickedUpItems.has(item)) {
+          giveSet.add(item);
+        }
+      }
+    }
+
+    // Skip initial movie-stitch frames (`biggun.dm2` f0..4) for carry-over weapon & ammo inference.
+    if (i > 0 && i < stitchEnd) continue;
+    const m = i === 0 && vwepModel
+      ? vwepModel
+      : fr.player.gun_index > 0
+        ? demo.modelName(fr.player.gun_index)
+        : undefined;
     const cmd = useCmdForViewmodel(m);
-    if (cmd && cmd !== 'use blaster') {
-      giveSet.add(cmd.replace(/^use\s+/i, '').trim());
+    const wName = cmd ? cmd.replace(/^use\s+/i, '').trim().toLowerCase() : undefined;
+    if (wName && wName !== 'blaster' && !pickedUpItems.has(wName)) {
+      giveSet.add(wName);
     }
     const ammoName = ammoNameForViewmodel(m);
     const count = fr.player.stats[3];
-    if (ammoName && ammo[ammoName] === undefined && typeof count === 'number' && count > 0) {
+    if (i >= stitchEnd && ammoName && ammo[ammoName] === undefined && !pickedUpAmmo.has(ammoName) && typeof count === 'number' && count > 0) {
       ammo[ammoName] = count;
     }
+  }
+
+  // Carry-over selected usable item on frame 0 (e.g. rebreather, environment suit, quad damage, power shield).
+  if (p.stats[12] && demo.itemName) {
+    const selName = demo.itemName(p.stats[12])?.trim().toLowerCase();
+    if (selName && CARRYOVER_SELECTED_ITEMS.has(selName) && !pickedUpItems.has(selName)) {
+      giveSet.add(selName);
+    }
+  }
+
+  if (cellsFromShield !== undefined && cellsFromShield > 0 && ammo.cells === undefined) {
+    ammo.cells = cellsFromShield;
   }
 
   // Only use svc_inventory as authoritative initial state when captured on frame 0;
@@ -193,8 +746,66 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
     }
   }
 
+  // Add Bandolier or Ammo Pack when starting ammo exceeds default carrying caps.
+  const exceedsCaps = (caps: ReadonlyArray<readonly [string, number]>) =>
+    caps.some(([k, cap]) => (ammo[k] ?? 0) > cap);
+  if (exceedsCaps(BANDOLIER_AMMO_CAPS)) {
+    giveSet.add('ammo pack');
+  } else if (exceedsCaps(DEFAULT_AMMO_CAPS)) {
+    giveSet.add('bandolier');
+  }
+
+  const bspEnts = mapBytes ? parseBspEntities(mapBytes) : undefined;
+  const bspModelBounds = mapBytes ? parseBspModelBounds(mapBytes) : [];
+  const bspByModel = new Map<string, BspEntityDict>();
+  const bspPathCornerByName = new Map<string, BspEntityDict>();
+  const bspStarts: Array<{ x: number; y: number; z: number }> = [];
+  if (bspEnts) {
+    for (const e of bspEnts) {
+      if (e.model && e.model.startsWith('*')) bspByModel.set(e.model, e);
+      if (e.classname === 'info_player_start') bspStarts.push(parseBspVec(e.origin));
+      if (e.classname === 'path_corner' && e.targetname && !bspPathCornerByName.has(e.targetname)) {
+        bspPathCornerByName.set(e.targetname, e);
+      }
+    }
+
+    // Detect cross-level keys from `misc/keyuse.wav` when the key was not picked up earlier in the demo.
+    if (keyUseFrames.length > 0) {
+      const pickedBeforeFrame = new Map<number, Set<string>>();
+      const runningPicked = new Set<string>();
+      const keySet = new Set(keyUseFrames);
+      let pkPrev = 0;
+      for (let i = 0; i < activeFrames.length; i++) {
+        const pkRaw = activeFrames[i]!.player.stats[8] ?? 0;
+        if (pkRaw !== 0 && ((i > 0 && pkRaw !== pkPrev) || (i === 0 && f0PickupSounds.size > 0))) {
+          const pname = pickupNameAtFrame(demo, activeFrames[i]!);
+          if (pname) runningPicked.add(pname);
+        }
+        pkPrev = pkRaw;
+        if (keySet.has(i)) pickedBeforeFrame.set(i, new Set(runningPicked));
+      }
+      const keyTriggers = bspEnts.filter((e) => e.classname === 'trigger_key' && e.item && e.item in KEY_CLASSNAME_TO_ITEM);
+      for (const fi of keyUseFrames) {
+        const pos = activeFrames[fi]!.player.origin;
+        let bestItem: string | undefined;
+        let bestDist = 600;
+        for (const trig of keyTriggers) {
+          const to = parseBspVec(trig.origin);
+          const dist = Math.hypot(to.x - pos.x, to.y - pos.y, to.z - pos.z);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestItem = KEY_CLASSNAME_TO_ITEM[trig.item!];
+          }
+        }
+        if (bestItem && !pickedBeforeFrame.get(fi)?.has(bestItem)) {
+          giveSet.add(bestItem);
+        }
+      }
+    }
+  }
+
   if (weaponCmd && weaponCmd !== 'use blaster') {
-    giveSet.delete(weaponCmd.replace(/^use\s+/i, '').trim());
+    giveSet.delete(weaponCmd.replace(/^use\s+/i, '').trim().toLowerCase());
   }
   if (giveSet.size > 0) {
     state.giveItems = [...giveSet].sort();
@@ -204,35 +815,133 @@ export function extractInitialStateFromDemo(demo: DemoTimeline): ReplayInitialSt
   }
 
   const movedBrushes: ReplayMovedBrush[] = [];
-  const nextFrame = demo.frames.find((fr) => fr.serverFrame > f0.serverFrame);
-  const angleDelta = (a: number, b: number): number => {
-    const d = (b - a) % 360;
-    return d > 180 ? d - 360 : d < -180 ? d + 360 : d;
-  };
+  const seenBrushModels = new Set<string>();
+  const nextFrame = activeFrames.find((fr) => fr.serverFrame > f0.serverFrame);
+  let f0HasStaticDisplacedDoor = false;
   for (const ent of f0.entities.values()) {
     const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
     if (!model || !model.startsWith('*')) continue;
+    seenBrushModels.add(model);
     const next = nextFrame?.entities.get(ent.number);
     const dt = nextFrame && next ? nextFrame.time - f0.time : 0;
     const velocity = next && dt > 0
       ? { x: (next.origin.x - ent.origin.x) / dt, y: (next.origin.y - ent.origin.y) / dt, z: (next.origin.z - ent.origin.z) / dt }
       : undefined;
     const angularVelocity = next && dt > 0
-      ? { x: angleDelta(ent.angles.x, next.angles.x) / dt, y: angleDelta(ent.angles.y, next.angles.y) / dt, z: angleDelta(ent.angles.z, next.angles.z) / dt }
+      ? { x: angleDeltaDeg(ent.angles.x, next.angles.x) / dt, y: angleDeltaDeg(ent.angles.y, next.angles.y) / dt, z: angleDeltaDeg(ent.angles.z, next.angles.z) / dt }
       : undefined;
-    const moved = Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1;
-    const turned = Math.hypot(ent.angles.x, ent.angles.y, ent.angles.z) > 0.01;
     const hasVel = !!velocity && Math.hypot(velocity.x, velocity.y, velocity.z) > 0.01;
     const hasAvel = !!angularVelocity && Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z) > 0.01;
-    if (!moved && !turned && !hasVel && !hasAvel) continue;
-    movedBrushes.push({
-      model,
-      origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
-      ...(turned || hasAvel ? { angles: { ...ent.angles } } : {}),
-      ...(hasVel ? { velocity } : {}),
-      ...(hasAvel ? { angularVelocity } : {}),
-    });
+
+    if (bspEnts) {
+      const be = bspByModel.get(model);
+      const cls = be?.classname;
+      const sf = Number(be?.spawnflags ?? 0);
+      const bspOrigin = parseBspVec(be?.origin);
+      const bspAngles = parseBspVec(be?.angles);
+      const dist = Math.hypot(ent.origin.x - bspOrigin.x, ent.origin.y - bspOrigin.y, ent.origin.z - bspOrigin.z);
+      const maxAng = Math.max(
+        Math.abs(angleDeltaDeg(ent.angles.x, bspAngles.x)),
+        Math.abs(angleDeltaDeg(ent.angles.y, bspAngles.y)),
+        Math.abs(angleDeltaDeg(ent.angles.z, bspAngles.z)),
+      );
+      if (!hasVel && !hasAvel) {
+        // Skip stationary brushes matching BSP spawn (2 deg covers 8-bit demo angle quantization: 360/256 = 1.41 deg).
+        if (dist <= 1 && maxAng <= 2) continue;
+        // Compare func_plat and func_train against their class-specific spawn poses rather than skipping all stationary ones.
+        const modelIdx = Number(model.slice(1));
+        const bounds = Number.isInteger(modelIdx) && modelIdx > 0 ? bspModelBounds[modelIdx] : undefined;
+        if (cls === 'func_plat' && bounds) {
+          const lip = be?.lip !== undefined ? Number(be.lip) : 8;
+          const height = be?.height !== undefined ? Number(be.height) : bounds.maxs.z - bounds.mins.z - lip;
+          const spawnZ = bspOrigin.z - height;
+          if (Math.hypot(ent.origin.x - bspOrigin.x, ent.origin.y - bspOrigin.y, ent.origin.z - spawnZ) <= 1) continue;
+        } else if (cls === 'func_train' && bounds && be?.target) {
+          const corner = bspPathCornerByName.get(be.target);
+          if (corner) {
+            const co = parseBspVec(corner.origin);
+            const sx = co.x - bounds.mins.x;
+            const sy = co.y - bounds.mins.y;
+            const sz = co.z - bounds.mins.z;
+            if (Math.hypot(ent.origin.x - sx, ent.origin.y - sy, ent.origin.z - sz) <= 1) continue;
+          }
+        }
+        if ((cls === 'func_door' || cls === 'func_door_rotating') && (sf & 1) !== 0) continue;
+        if ((cls === 'func_door' || cls === 'func_door_rotating') && (dist > 8 || maxAng > 15)) {
+          f0HasStaticDisplacedDoor = true;
+        }
+      }
+      const turned = maxAng > 0.01;
+      movedBrushes.push({
+        model,
+        origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+        ...(turned || hasAvel ? { angles: { ...ent.angles } } : {}),
+        ...(hasVel ? { velocity } : {}),
+        ...(hasAvel ? { angularVelocity } : {}),
+      });
+    } else {
+      const moved = Math.hypot(ent.origin.x, ent.origin.y, ent.origin.z) > 1;
+      const turned = Math.hypot(ent.angles.x, ent.angles.y, ent.angles.z) > 0.01;
+      if (!moved && !turned && !hasVel && !hasAvel) continue;
+      movedBrushes.push({
+        model,
+        origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+        ...(turned || hasAvel ? { angles: { ...ent.angles } } : {}),
+        ...(hasVel ? { velocity } : {}),
+        ...(hasAvel ? { angularVelocity } : {}),
+      });
+    }
   }
+
+  // Conservatively capture later-PVS pre-opened stationary doors ONLY on revisits.
+  if (bspEnts) {
+    const minStartDist = bspStarts.length > 0
+      ? Math.min(...bspStarts.map((s) => Math.hypot(f0.player.origin.x - s.x, f0.player.origin.y - s.y, f0.player.origin.z - s.z)))
+      : 0;
+    const isRevisit = f0HasStaticDisplacedDoor || minStartDist > 128;
+    if (isRevisit) {
+      for (let i = 1; i < activeFrames.length - 1; i++) {
+        const fr = activeFrames[i]!;
+        const nxt = activeFrames[i + 1]!;
+        const dt = nxt.time - fr.time;
+        for (const ent of fr.entities.values()) {
+          const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
+          if (!model || !model.startsWith('*') || seenBrushModels.has(model)) continue;
+          seenBrushModels.add(model);
+          const be = bspByModel.get(model);
+          if (!be || (be.classname !== 'func_door' && be.classname !== 'func_door_rotating')) continue;
+          if ((Number(be.spawnflags ?? 0) & 1) !== 0) continue;
+          const ne = nxt.entities.get(ent.number);
+          if (!ne) continue;
+          const vel = dt > 0 ? Math.hypot(ne.origin.x - ent.origin.x, ne.origin.y - ent.origin.y, ne.origin.z - ent.origin.z) / dt : 0;
+          const avel = dt > 0
+            ? Math.max(
+                Math.abs(angleDeltaDeg(ent.angles.x, ne.angles.x)),
+                Math.abs(angleDeltaDeg(ent.angles.y, ne.angles.y)),
+                Math.abs(angleDeltaDeg(ent.angles.z, ne.angles.z)),
+              ) / dt
+            : 0;
+          if (vel >= 0.1 || avel >= 0.1) continue;
+          const bo = parseBspVec(be.origin);
+          const ba = parseBspVec(be.angles);
+          const dist = Math.hypot(ent.origin.x - bo.x, ent.origin.y - bo.y, ent.origin.z - bo.z);
+          const maxAng = Math.max(
+            Math.abs(angleDeltaDeg(ent.angles.x, ba.x)),
+            Math.abs(angleDeltaDeg(ent.angles.y, ba.y)),
+            Math.abs(angleDeltaDeg(ent.angles.z, ba.z)),
+          );
+          if (dist > 8 || maxAng > 15) {
+            movedBrushes.push({
+              model,
+              origin: { x: ent.origin.x, y: ent.origin.y, z: ent.origin.z },
+              ...(maxAng > 0.01 ? { angles: { ...ent.angles } } : {}),
+            });
+          }
+        }
+      }
+    }
+  }
+
   if (movedBrushes.length > 0) {
     movedBrushes.sort((a, b) => a.model.localeCompare(b.model));
     state.movedBrushes = movedBrushes;
@@ -291,43 +1000,95 @@ export function detectRemovedMonstersForDemo(
 }
 
 /** Extracts player trajectory points and metadata from any supported .dm2 buffer (protocols 25–36). */
-export function demoPointsFromBuffer(buffer: ArrayBuffer): {
+export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array): {
   protocol: number;
   map: string;
   mapPath: string;
   duration: number;
   points: DemoPoint[];
   initialState?: ReplayInitialState;
+  exitsLevel?: boolean;
   demo: DemoTimeline;
 } {
   const demo: DemoTimeline = readDemo(buffer);
   const map = demo.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
+  const { activeFrames, exitsLevel } = trimIntermissionFrames(demo.frames, demo.protocol);
+  const { vwepModel, stitchEnd } = detectInitialStitchEnd(activeFrames, demo);
+  const maxBucket = activeFrames.length > 0 ? Math.round(activeFrames[activeFrames.length - 1]!.time * 10) : 0;
 
-  // Index player muzzle flashes by frame time (10 Hz buckets) so we can emit BUTTON_ATTACK.
-  const fireTimes = new Set<number>();
-  for (const ev of demo.events) {
-    if (ev.kind === 'flash' && !ev.monster && ev.entity === demo.viewer) {
-      fireTimes.add(Math.round(ev.time * 10));
+  // Index player muzzle flash codes by 10 Hz timestamp bucket, filtering out non-firing flashes.
+  const flashCodesByFrame = new Map<number, number[]>();
+  for (const ev of demo.events ?? []) {
+    if (ev.kind !== 'flash' || ev.monster || ev.entity !== demo.viewer) continue;
+    const mz = ev.weapon & ~MZ_SILENCED;
+    if (NON_FIRING_MZ.has(mz)) continue;
+    const fi = Math.round(ev.time * 10);
+    if (fi < 0 || fi > maxBucket) continue;
+    let list = flashCodesByFrame.get(fi);
+    if (!list) {
+      list = [];
+      flashCodesByFrame.set(fi, list);
+    }
+    list.push(mz);
+  }
+
+  // Index weapon pickup sounds (`misc/w_pkup.wav`) by 10 Hz timestamp bucket for auto-switch suppression.
+  const weaponPickupFrames = new Set<number>();
+  for (const s of demo.sounds ?? []) {
+    if (s.entity === demo.viewer && s.name === 'misc/w_pkup.wav') {
+      const fi = Math.round(s.time * 10);
+      if (fi >= 0 && fi <= maxBucket) weaponPickupFrames.add(fi);
     }
   }
 
-  let lastWeaponCmd: string | undefined;
-  const points: DemoPoint[] = demo.frames.map((fr, idx) => {
-    const nextFr = demo.frames[idx + 1];
+  const initialState = extractInitialStateFromDemo(demo, mapBytes);
+  const powerArmorOnFrame0 = (initialState as { powerArmor?: string } | undefined)?.powerArmor !== undefined;
+  const extraCmdsByFrame = collectMidDemoExtraCmds(demo, activeFrames, powerArmorOnFrame0);
+
+  const gunModels: Array<string | undefined> = activeFrames.map((fr) =>
+    fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined,
+  );
+  const pickupChangedAt = activeFrames.map((fr, idx) => {
+    if (idx === 0) return weaponPickupFrames.has(0) ? pickupNameAtFrame(demo, fr) : undefined;
+    const prevRaw = activeFrames[idx - 1]!.player.stats[8] ?? 0;
+    const curRaw = fr.player.stats[8] ?? 0;
+    return curRaw !== 0 && curRaw !== prevRaw ? pickupNameAtFrame(demo, fr) : undefined;
+  });
+
+  const points: DemoPoint[] = activeFrames.map((fr, idx) => {
+    const nextFr = activeFrames[idx + 1];
     const ducked = (fr.player.pm_flags & PMF_DUCKED) !== 0 || fr.player.viewoffset.z < 10;
     const dzNext = nextFr ? nextFr.player.origin.z - fr.player.origin.z : 0;
     const jumping =
       (fr.player.pm_flags & PMF_JUMP_HELD) !== 0 ||
       fr.player.velocity.z > 180 ||
       (dzNext > 20 && fr.player.velocity.z > 80);
-    const firing = fireTimes.has(Math.round(fr.time * 10));
-    const gunModel = fr.player.gun_index > 0 ? demo.modelName(fr.player.gun_index) : undefined;
-    const cmd = useCmdForViewmodel(gunModel);
-    let weaponCmd: string | undefined;
-    if (cmd && cmd !== lastWeaponCmd) {
-      if (lastWeaponCmd !== undefined) weaponCmd = cmd;
-      lastWeaponCmd = cmd;
+
+    const gunModel = gunModels[idx];
+    const canonModel = canonicalViewmodel(gunModel);
+    const gf = fr.player.gun_frame;
+    const bucket = Math.round(fr.time * 10);
+    const flashes = flashCodesByFrame.get(bucket);
+
+    let firing = false;
+    let fireHold = false;
+    if (canonModel === 'v_handgr') {
+      const prevCanon = idx > 0 ? canonicalViewmodel(gunModels[idx - 1]) : undefined;
+      const prevGf = idx > 0 ? activeFrames[idx - 1]!.player.gun_frame : -1;
+      if (gf === 1 || (idx > 0 && prevCanon === 'v_handgr' && prevGf === 11 && gf === 11)) {
+        firing = true;
+        fireHold = true;
+      }
+    } else if (flashes && flashes.length > 0) {
+      const isChaingunWindDown =
+        canonModel === 'v_chain' &&
+        (gf === 22 || (gf >= 10 && gf <= 14 && flashes.every((mz) => mz === 3)));
+      if (!isChaingunWindDown) {
+        firing = true;
+      }
     }
+
+    const extraCmds = extraCmdsByFrame.get(bucket);
     return {
       time: fr.time,
       origin: { ...fr.player.origin },
@@ -337,21 +1098,90 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer): {
       ducked,
       jumping,
       firing,
+      ...(fireHold ? { fireHold } : {}),
+      ...(gunModel ? { gunModel } : {}),
+      ...(typeof gf === 'number' ? { gunFrame: gf } : {}),
+      ...(extraCmds && extraCmds.length > 0 ? { extraCmds } : {}),
       health: fr.player.stats[1],
       ammo: fr.player.stats[3],
       armor: fr.player.stats[5],
       pickup: (fr.player.stats[7] ?? 0) !== 0,
-      ...(weaponCmd ? { weaponCmd } : {}),
     };
   });
-  const initialState = extractInitialStateFromDemo(demo);
+
+  // Hand grenades starting with gf=1 on frame 0 cannot start mid-pull via `@weapon grenades` (gf=16);
+  // fire+hold on transition into snapshot 1 so the pin pull actually starts.
+  if (
+    activeFrames.length > 1 &&
+    canonicalViewmodel(gunModels[0]) === 'v_handgr' &&
+    activeFrames[0]!.player.gun_frame === 1 &&
+    canonicalViewmodel(gunModels[1]) === 'v_handgr' &&
+    activeFrames[1]!.player.gun_frame === 2
+  ) {
+    points[1]!.firing = true;
+    points[1]!.fireHold = true;
+  }
+
+  // Keep BUTTON_ATTACK held across consecutive firing frames for rapid-fire weapons.
+  for (let i = 0; i < points.length - 1; i++) {
+    const cur = points[i]!;
+    if (!cur.firing || cur.fireHold) continue;
+    if (RAPID_FIRE_RE.test(cur.gunModel ?? '') && points[i + 1]!.firing && cur.gunModel === points[i + 1]!.gunModel) {
+      cur.fireHold = true;
+    }
+  }
+
+  // Attach weapon-switch commands at the exact deactivate-start snapshot frame (`DEACTIVATE_FIRST` lead).
+  const initialCmd = useCmdForViewmodel(vwepModel ?? gunModels[0]);
+  let lastWeaponCmd = initialCmd;
+  for (let i = 1; i < activeFrames.length; i++) {
+    if (i <= stitchEnd) {
+      const cmdAtI = useCmdForViewmodel(gunModels[i]);
+      if (i === stitchEnd && cmdAtI) lastWeaponCmd = cmdAtI;
+      continue;
+    }
+    const newModel = gunModels[i];
+    const newCmd = useCmdForViewmodel(newModel);
+    if (!newCmd || newCmd === lastWeaponCmd) continue;
+    const oldModel = gunModels[i - 1];
+    const oldCanon = canonicalViewmodel(oldModel);
+    const deact = weaponDeactivateInfo(oldModel);
+    let switchIdx = i;
+    if (deact && deact.deactLen > 0) {
+      let found = -1;
+      for (let j = i - 1; j >= Math.max(1, i - deact.deactLen - 2); j--) {
+        if (canonicalViewmodel(gunModels[j]) === oldCanon && activeFrames[j]!.player.gun_frame === deact.deactFirst) {
+          found = j;
+          break;
+        }
+      }
+      switchIdx = found >= 1 ? found : i - deact.deactLen;
+    }
+
+    // Suppress manual `weaponCmd` when the switch was an auto-switch from picking up `newModel`.
+    const newWeaponName = newCmd.replace(/^use\s+/i, '').trim().toLowerCase();
+    let isPickupAutoSwitch = false;
+    for (let j = Math.max(0, switchIdx - 1); j <= Math.min(activeFrames.length - 1, switchIdx); j++) {
+      const jBucket = Math.round(activeFrames[j]!.time * 10);
+      if (weaponPickupFrames.has(jBucket) || pickupChangedAt[j] === newWeaponName) {
+        isPickupAutoSwitch = true;
+        break;
+      }
+    }
+    if (!isPickupAutoSwitch && switchIdx >= 1 && switchIdx < points.length && !points[switchIdx]!.weaponCmd) {
+      points[switchIdx]!.weaponCmd = newCmd;
+    }
+    lastWeaponCmd = newCmd;
+  }
+
   return {
     protocol: demo.protocol,
     map,
     mapPath: demo.mapName,
-    duration: demo.duration,
+    duration: activeFrames.at(-1)?.time ?? demo.duration,
     points,
     ...(initialState ? { initialState } : {}),
+    ...(exitsLevel ? { exitsLevel: true } : {}),
     demo,
   };
 }
@@ -545,16 +1375,17 @@ export function recordDemoUsercmds(opts: {
     const c = followDemo(points, time, player.origin, !!player.groundentity, player.velocity, jumpHeld, cmdMsec, player.waterlevel ?? 0);
     const look = host.look(c.pitch, c.yaw);
     const frameIdx = Math.min(points.length - 1, Math.floor(time / 0.1));
-    const wpnCmd = frameIdx !== lastWeaponFrameIdx ? points[frameIdx]?.weaponCmd : undefined;
+    const nextPt = frameIdx !== lastWeaponFrameIdx ? points[frameIdx + 1] : undefined;
+    const frameCmds = [nextPt?.weaponCmd, ...(nextPt?.extraCmds ?? [])].filter((c): c is string => Boolean(c));
     lastWeaponFrameIdx = frameIdx;
     const baseLine = [cmdMsec, c.buttons, Math.fround(look.x), Math.fround(look.y), 0, c.forward, c.side, c.up].join(' ');
-    const line = wpnCmd ? `${baseLine} | ${wpnCmd}` : baseLine;
+    const line = frameCmds.length > 0 ? `${baseLine} | ${frameCmds.join(' | ')}` : baseLine;
     lines.push(line);
-    if (wpnCmd) {
+    for (const cmd of frameCmds) {
       try {
-        host.command(wpnCmd);
+        host.command(cmd);
       } catch {
-        // ignore if player doesn't own the weapon yet
+        // ignore if player doesn't own the weapon/item yet
       }
     }
     host.stepClientCmd(parseRouteCmd(line, t));
@@ -610,9 +1441,10 @@ export function demoAt(points: DemoPoint[], time: number): DemoPoint {
     velocity: { x: lerp(a.velocity.x, b.velocity.x, k), y: lerp(a.velocity.y, b.velocity.y, k), z: lerp(a.velocity.z, b.velocity.z, k) },
     pitch: lerp(a.pitch, b.pitch, k),
     yaw: lerpYaw(a.yaw, b.yaw, k),
-    ducked: a.ducked || b.ducked,
-    jumping: a.jumping,
-    firing: a.firing,
+    ducked: b.ducked,
+    jumping: b.jumping,
+    firing: b.firing,
+    fireHold: b.fireHold,
   };
 }
 
@@ -650,7 +1482,7 @@ export function followDemo(
   const d = Math.hypot(dx, dy);
   const dm2Speed = Math.hypot(now.velocity.x, now.velocity.y);
   const liveSpeed = vel ? Math.hypot(vel.x, vel.y) : 0;
-  let speed = Math.min(400, d * 8);
+  let speed = Math.min(400, d > 1 ? Math.max(dm2Speed, d * 10) : d * 8);
   let moveYaw = Math.atan2(dy, dx);
   const aimYaw = (now.yaw * Math.PI) / 180;
 
@@ -681,7 +1513,7 @@ export function followDemo(
   const wantJump = !wantCrouch && (wantGroundJump || wantSwimUp);
 
   let buttons = 0;
-  if (now.firing) buttons |= BUTTON_ATTACK;
+  if (now.firing || now.fireHold) buttons |= BUTTON_ATTACK;
   if (wantJump) buttons |= BUTTON_JUMP;
   if (wantCrouch) buttons |= BUTTON_CROUCH;
 

@@ -1,7 +1,8 @@
 import { flymonster_start, walkmonster_start } from '../../ai/monsterStart.js';
 import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
-import { monster_think, ai_stand, ai_walk, ai_run, ai_move, AIFlags } from '../../ai/index.js';
+import { monster_think, ai_stand, ai_walk, ai_move, AIFlags } from '../../ai/index.js';
 import { throwGibs } from '../gibs.js';
+import { ThrowGib321, ThrowHead321 } from './support.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { DamageMod } from '../../combat/damageMods.js';
 
@@ -328,14 +329,10 @@ insane_move_walk_normal = {
     endfunc: insane_walk
 };
 
-// insane_move_run_normal - uses same frames/distances as walk but with ai_run
+// insane_move_run_normal - matches m_insane.c:283 and rerelease m_insane.cpp:286 (ai_walk)
 insane_move_run_normal = {
     firstframe: FRAME_walk27, lastframe: FRAME_walk39,
-    frames: frames_walk_normal.map(f => ({
-        ai: ai_run,
-        dist: f.dist,
-        think: f.think,
-    })),
+    frames: frames_walk_normal,
     endfunc: insane_run
 };
 
@@ -354,14 +351,10 @@ insane_move_walk_insane = {
     endfunc: insane_walk
 };
 
-// insane_move_run_insane - same frames but ai_run
+// insane_move_run_insane - matches m_insane.c:315 and rerelease m_insane.cpp:317 (ai_walk)
 insane_move_run_insane = {
     firstframe: FRAME_walk1, lastframe: FRAME_walk26,
-    frames: frames_walk_insane.map(f => ({
-        ai: ai_run,
-        dist: f.dist,
-        think: f.think,
-    })),
+    frames: frames_walk_insane,
     endfunc: insane_run
 };
 
@@ -508,6 +501,15 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
     };
 
     self.die = (self, inflictor, attacker, damage, point) => {
+        if (context.entities.ruleset === 'v321' && self.health <= (self.gib_health ?? 0)) {
+            // 3.21 m_insane.c:585-595: ATTN_IDLE, 2x bone + 4x sm_meat + head2 (retained, not freed).
+            context.entities.sound(self, 2, 'misc/udeath.wav', 1, 2, 0);
+            for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, context.entities);
+            for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, context.entities);
+            ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, context.entities);
+            self.deadflag = DeadFlag.Dead;
+            return;
+        }
         if (self.health <= -50) { // gib_health is typically -40 or -50
             context.entities.sound(self, 2, 'misc/udeath.wav', 1, 1, 0);
             throwGibs(context.entities, self.origin, damage);
