@@ -34,3 +34,13 @@ describe('3.21 float level time', () => {
     expect(ent.pain_debounce_time).toBe(Math.fround(Math.fround(0.7) + 0.1));
   });
 });
+
+describe('3.21 frame length', () => {
+  it('stays 0.1 s when the rounded level time drifts from the host clock', () => {
+    const system = make();
+    for (const t of [20000.2, 20000.3, 20000.4]) {
+      system.beginFrame(t);
+      if (t > 20000.2) expect(system.frameTimeSeconds).toBe(0.1);
+    }
+  });
+});

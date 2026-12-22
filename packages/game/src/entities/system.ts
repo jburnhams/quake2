@@ -181,7 +181,7 @@ interface ExtendedTargetAwarenessState extends TargetAwarenessState {
 /** Allowance for float rounding when comparing a nextthink with level time. */
 const THINK_TIME_EPSILON = 1e-4;
 
-// The time fields 3.21 declares float: edict_t's, monsterinfo's and gclient_t's.
+// The time fields the v321 paths use that 3.21 holds as floats (edict_t's, monsterinfo's, gclient_t's).
 const ENTITY_TIMERS_321 = [
   'nextthink', 'freetime', 'timestamp', 'touch_debounce_time', 'pain_debounce_time', 'damage_debounce_time',
   'fly_sound_debounce_time', 'last_move_time', 'powerarmor_time', 'teleport_time', 'air_finished',
@@ -220,6 +220,8 @@ export class EntitySystem {
   private spawnRegistry?: SpawnRegistry;
   private readonly modItems = new Map<string, ItemDef>();
   private currentTimeSeconds = 0;
+  /** The host's time before any rounding, so frame lengths stay exact. */
+  private hostTimeSeconds = 0;
   private currentDeltaSeconds = 0;
   private frameNumber = 0;
   private spawnCount = 0;
@@ -712,7 +714,10 @@ export class EntitySystem {
     const thinktime = ent.nextthink;
     if (thinktime <= 0) return true;
     // SV_RunThink allows 0.001 in 3.21
-    if (thinktime > this.currentTimeSeconds + (this.ruleset === 'v321' ? 0.001 : THINK_TIME_EPSILON)) return true;
+    const late = this.ruleset === 'v321'
+      ? Math.fround(thinktime) > this.currentTimeSeconds + 0.001
+      : thinktime > this.currentTimeSeconds + THINK_TIME_EPSILON;
+    if (late) return true;
     ent.nextthink = 0;
     ent.think?.(ent, this);
     return false;
@@ -740,9 +745,12 @@ export class EntitySystem {
   beginFrame(timeSeconds: number): void {
     // id's frame time is a gtime_t: whole milliseconds. The raw difference of two float seconds is
     // 0.02500000000000213 at some times, which made M_MonsterDodge's `eta < FRAME_TIME_MS` true for a 25 ms eta.
-    this.currentDeltaSeconds = Math.round((timeSeconds - this.currentTimeSeconds) * 1000) / 1000;
+    this.currentDeltaSeconds = Math.round((timeSeconds - this.hostTimeSeconds) * 1000) / 1000;
+    this.hostTimeSeconds = timeSeconds;
     // 3.21 keeps level.time and every timer in a float (g_local.h); the port's doubles differ on exact
     // boundaries (`level.time > x + 0.1`) from the start, and by whole frames after hours in one map.
+    // The timers listed above are rounded here, once a frame, so a read in the frame that wrote one still
+    // sees the double (runThink rounds its own).
     if (this.ruleset === 'v321') {
       timeSeconds = Math.fround(timeSeconds);
       this.pool.forEach(roundTimers321);
@@ -1103,6 +1111,7 @@ export class EntitySystem {
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
+    this.hostTimeSeconds = snapshot.timeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
     this.crossUnitFlags = snapshot.crossUnitFlags ?? 0;
     if (snapshot.levelGravity !== undefined && Number.isFinite(snapshot.levelGravity)) {
