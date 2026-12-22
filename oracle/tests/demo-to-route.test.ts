@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import {
   collectDemoInputs,
@@ -19,10 +19,15 @@ import {
   MZ_LOGOUT,
   MZ_RESPAWN,
   ServerCommand,
+  U_ANGLE2,
   U_EFFECTS16,
   U_EFFECTS8,
+  U_MODEL,
   U_MOREBITS1,
   U_MOREBITS2,
+  U_ORIGIN1,
+  U_ORIGIN2,
+  U_ORIGIN3,
   type DemoTimeline,
 } from '@quake2ts/shared';
 import { FULL_PAK_PATH } from './oracle';
@@ -230,6 +235,13 @@ const EF_QUAD = 0x00008000;
 const EF_PENT = 0x00010000;
 const PM_FREEZE = 4;
 
+interface SyntheticEntitySpec {
+  number: number;
+  modelIndex: number;
+  origin: { x: number; y: number; z: number };
+  angles?: { x: number; y: number; z: number };
+}
+
 interface SyntheticFrameSpec {
   serverFrame?: number;
   pmType?: number;
@@ -239,6 +251,7 @@ interface SyntheticFrameSpec {
   gunFrame?: number;
   stats?: Record<number, number>;
   viewerEffects?: number;
+  entities?: SyntheticEntitySpec[];
   muzzleFlashes?: number[];
 }
 
@@ -328,6 +341,20 @@ function buildSyntheticDm2(opts: {
       w.writeByte((bits >> 16) & 0xff);
       w.writeByte(1); // viewer entity number
       w.writeLong(fr.viewerEffects);
+    }
+    for (const ent of fr.entities ?? []) {
+      let bits = U_MODEL | U_ORIGIN1 | U_ORIGIN2 | U_ORIGIN3 | U_MOREBITS1;
+      if (ent.angles !== undefined) bits |= U_ANGLE2;
+      w.writeByte(bits & 0xff);
+      w.writeByte((bits >> 8) & 0xff);
+      w.writeByte(ent.number);
+      w.writeByte(ent.modelIndex);
+      w.writeShort(Math.round(ent.origin.x * 8));
+      w.writeShort(Math.round(ent.origin.y * 8));
+      w.writeShort(Math.round(ent.origin.z * 8));
+      if (ent.angles !== undefined) {
+        w.writeByte(Math.round((ent.angles.y * 256) / 360) & 0xff);
+      }
     }
     w.writeShort(0); // end of packetentities
 
@@ -589,5 +616,178 @@ describe('demoPointsFromBuffer weapon/fire/exit parity', () => {
     expect(parsed.points[4]!.firing).toBe(false);
     expect(parsed.points[5]!.firing).toBe(false);
     expect(parsed.points[6]!.firing).toBe(false);
+  });
+});
+
+describe('demoPointsFromBuffer mover and double-jump hints', () => {
+  it('computes moverDelta and moverActivated across stationary -> moving -> continuing -> stopped frames and ignores PVS pop-in', () => {
+    const buf = buildSyntheticDm2({
+      models: { 2: '*1', 3: '*2' },
+      frames: [
+        { entities: [{ number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 0 } }] },
+        { entities: [{ number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 0 } }] },
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 16 } },
+            // *2 enters PVS already displaced; must not cause a bogus pop-in delta on frame 2.
+            { number: 11, modelIndex: 3, origin: { x: 200, y: 0, z: 0 } },
+          ],
+        },
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 32 } },
+            { number: 11, modelIndex: 3, origin: { x: 200, y: 0, z: 0 } },
+          ],
+        },
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 32 } },
+            { number: 11, modelIndex: 3, origin: { x: 200, y: 0, z: 0 } },
+          ],
+        },
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[0]!.moverDelta).toBeUndefined();
+    expect(parsed.points[0]!.moverActivated).toBeFalsy();
+    expect(parsed.points[0]!.activatedMoverModels).toBeUndefined();
+    expect(parsed.points[1]!.moverDelta).toBeUndefined();
+    expect(parsed.points[1]!.moverActivated).toBeFalsy();
+    expect(parsed.points[1]!.activatedMoverModels).toBeUndefined();
+    expect(parsed.points[2]!.moverDelta).toBeCloseTo(16, 5);
+    expect(parsed.points[2]!.moverActivated).toBe(true);
+    expect(parsed.points[2]!.activatedMoverModels).toEqual(['*1']);
+    expect(parsed.points[3]!.moverDelta).toBeCloseTo(16, 5);
+    expect(parsed.points[3]!.moverActivated).toBeFalsy();
+    expect(parsed.points[3]!.activatedMoverModels).toBeUndefined();
+    expect(parsed.points[4]!.moverDelta).toBeUndefined();
+    expect(parsed.points[4]!.moverActivated).toBeFalsy();
+    expect(parsed.points[4]!.activatedMoverModels).toBeUndefined();
+  });
+
+  it('sets moverActivated and activatedMoverModels on rotating brush entities without inflating moverDelta', () => {
+    const buf = buildSyntheticDm2({
+      models: { 2: '*1' },
+      frames: [
+        { entities: [{ number: 10, modelIndex: 2, origin: { x: 10, y: 20, z: 0 }, angles: { x: 0, y: 0, z: 0 } }] },
+        { entities: [{ number: 10, modelIndex: 2, origin: { x: 10, y: 20, z: 0 }, angles: { x: 0, y: 15, z: 0 } }] },
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[0]!.moverActivated).toBeFalsy();
+    expect(parsed.points[0]!.activatedMoverModels).toBeUndefined();
+    expect(parsed.points[1]!.moverActivated).toBe(true);
+    expect(parsed.points[1]!.activatedMoverModels).toEqual(['*1']);
+    expect(parsed.points[1]!.moverDelta).toBeUndefined();
+  });
+
+  it('records multiple simultaneously activating translating and rotating mover models and omits when empty', () => {
+    const buf = buildSyntheticDm2({
+      models: { 2: '*12', 3: '*47' },
+      frames: [
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 0 }, angles: { x: 0, y: 0, z: 0 } },
+            { number: 11, modelIndex: 3, origin: { x: 10, y: 0, z: 0 }, angles: { x: 0, y: 0, z: 0 } },
+          ],
+        },
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 8 }, angles: { x: 0, y: 0, z: 0 } },
+            { number: 11, modelIndex: 3, origin: { x: 10, y: 0, z: 0 }, angles: { x: 0, y: 10, z: 0 } },
+          ],
+        },
+        {
+          entities: [
+            { number: 10, modelIndex: 2, origin: { x: 0, y: 0, z: 16 }, angles: { x: 0, y: 0, z: 0 } },
+            { number: 11, modelIndex: 3, origin: { x: 10, y: 0, z: 0 }, angles: { x: 0, y: 20, z: 0 } },
+          ],
+        },
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[0]!.activatedMoverModels).toBeUndefined();
+    expect(parsed.points[1]!.activatedMoverModels).toEqual(['*12', '*47']);
+    expect(parsed.points[2]!.activatedMoverModels).toBeUndefined();
+  });
+
+  it('flags doubleJumpHint for vz > 290 and rising velocity spikes, not normal single jumps', () => {
+    const buf = buildSyntheticDm2({
+      frames: [
+        { origin: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } },
+        { origin: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 270 } },   // normal jump
+        { origin: { x: 0, y: 0, z: 23 }, velocity: { x: 0, y: 0, z: 190 } },  // gravity decay
+        { origin: { x: 0, y: 0, z: 38 }, velocity: { x: 0, y: 0, z: 110 } },  // gravity decay
+        { origin: { x: 0, y: 0, z: 50 }, velocity: { x: 0, y: 0, z: 340 } },  // direct double-jump > 290
+        { origin: { x: 0, y: 0, z: 75 }, velocity: { x: 0, y: 0, z: 180 } },  // still rising
+        { origin: { x: 0, y: 0, z: 98 }, velocity: { x: 0, y: 0, z: 260 } },  // secondary rising spike (+80)
+      ],
+    });
+    const parsed = demoPointsFromBuffer(buf);
+    expect(parsed.points[0]!.doubleJumpHint).toBeFalsy();
+    expect(parsed.points[1]!.doubleJumpHint).toBeFalsy();
+    expect(parsed.points[2]!.doubleJumpHint).toBeFalsy();
+    expect(parsed.points[3]!.doubleJumpHint).toBeFalsy();
+    expect(parsed.points[4]!.doubleJumpHint).toBe(true);
+    expect(parsed.points[5]!.doubleJumpHint).toBeFalsy();
+    expect(parsed.points[6]!.doubleJumpHint).toBe(true);
+  });
+
+  it('handles minimal mock timelines with missing entities and modelName without crashing', async () => {
+    vi.resetModules();
+    vi.doMock('../../apps/explorer/src/labs/demo/timeline', () => ({
+      readDemo: () => ({
+        protocol: 34,
+        mapName: 'maps/base1.bsp',
+        viewer: 1,
+        duration: 0.1,
+        frames: [
+          {
+            serverFrame: 1,
+            time: 0,
+            player: {
+              pm_type: 0,
+              origin: { x: 0, y: 0, z: 0 },
+              velocity: { x: 0, y: 0, z: 0 },
+              viewangles: { x: 0, y: 0, z: 0 },
+              viewoffset: { x: 0, y: 0, z: 22 },
+              pm_flags: 0,
+              gun_index: 0,
+              gun_frame: 0,
+              stats: [],
+            },
+          },
+          {
+            serverFrame: 2,
+            time: 0.1,
+            player: {
+              pm_type: 0,
+              origin: { x: 10, y: 0, z: 0 },
+              velocity: { x: 0, y: 0, z: 0 },
+              viewangles: { x: 0, y: 0, z: 0 },
+              viewoffset: { x: 0, y: 0, z: 22 },
+              pm_flags: 0,
+              gun_index: 0,
+              gun_frame: 0,
+              stats: [],
+            },
+          },
+        ],
+      }),
+    }));
+    try {
+      const mod = await import('./demoroute');
+      const parsed = mod.demoPointsFromBuffer(new ArrayBuffer(0));
+      expect(parsed.points).toHaveLength(2);
+      expect(parsed.points[0]!.moverDelta).toBeUndefined();
+      expect(parsed.points[0]!.moverActivated).toBeFalsy();
+      expect(parsed.points[0]!.doubleJumpHint).toBeFalsy();
+      expect(parsed.points[1]!.moverDelta).toBeUndefined();
+      expect(parsed.points[1]!.moverActivated).toBeFalsy();
+      expect(parsed.points[1]!.doubleJumpHint).toBeFalsy();
+    } finally {
+      vi.doUnmock('../../apps/explorer/src/labs/demo/timeline');
+      vi.resetModules();
+    }
   });
 });

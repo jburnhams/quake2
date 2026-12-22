@@ -66,6 +66,14 @@ export interface DemoPoint {
   armor?: number;
   /** True when the `.dm2` recorded an item pickup (`STAT_PICKUP_ICON`, stats[7] != 0) on this frame. */
   pickup?: boolean;
+  /** Total origin displacement (Quake units) of tracked `*` brush entities moving into this frame. */
+  moverDelta?: number;
+  /** True when a tracked `*` brush entity transitions from stationary to moving into this frame. */
+  moverActivated?: boolean;
+  /** Inline brush model names (`*N`) of tracked brush entities transitioning from stationary to moving into this frame. */
+  activatedMoverModels?: string[];
+  /** True when vertical velocity in this frame suggests a double-jump or ramp-jump boost. */
+  doubleJumpHint?: boolean;
 }
 
 const VIEWMODEL_TO_USE_CMD: readonly [RegExp, string][] = [
@@ -818,11 +826,11 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
   const seenBrushModels = new Set<string>();
   const nextFrame = activeFrames.find((fr) => fr.serverFrame > f0.serverFrame);
   let f0HasStaticDisplacedDoor = false;
-  for (const ent of f0.entities.values()) {
-    const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
+  for (const ent of f0.entities?.values?.() ?? []) {
+    const model = ent.modelindex > 0 ? demo.modelName?.(ent.modelindex) : undefined;
     if (!model || !model.startsWith('*')) continue;
     seenBrushModels.add(model);
-    const next = nextFrame?.entities.get(ent.number);
+    const next = nextFrame?.entities?.get?.(ent.number);
     const dt = nextFrame && next ? nextFrame.time - f0.time : 0;
     const velocity = next && dt > 0
       ? { x: (next.origin.x - ent.origin.x) / dt, y: (next.origin.y - ent.origin.y) / dt, z: (next.origin.z - ent.origin.z) / dt }
@@ -904,14 +912,14 @@ export function extractInitialStateFromDemo(demo: DemoTimeline, mapBytes?: Uint8
         const fr = activeFrames[i]!;
         const nxt = activeFrames[i + 1]!;
         const dt = nxt.time - fr.time;
-        for (const ent of fr.entities.values()) {
-          const model = ent.modelindex > 0 ? demo.modelName(ent.modelindex) : undefined;
+        for (const ent of fr.entities?.values?.() ?? []) {
+          const model = ent.modelindex > 0 ? demo.modelName?.(ent.modelindex) : undefined;
           if (!model || !model.startsWith('*') || seenBrushModels.has(model)) continue;
           seenBrushModels.add(model);
           const be = bspByModel.get(model);
           if (!be || (be.classname !== 'func_door' && be.classname !== 'func_door_rotating')) continue;
           if ((Number(be.spawnflags ?? 0) & 1) !== 0) continue;
-          const ne = nxt.entities.get(ent.number);
+          const ne = nxt.entities?.get?.(ent.number);
           if (!ne) continue;
           const vel = dt > 0 ? Math.hypot(ne.origin.x - ent.origin.x, ne.origin.y - ent.origin.y, ne.origin.z - ent.origin.z) / dt : 0;
           const avel = dt > 0
@@ -1055,7 +1063,45 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
     return curRaw !== 0 && curRaw !== prevRaw ? pickupNameAtFrame(demo, fr) : undefined;
   });
 
+  // Precompute per-frame `*` brush-entity origin/angle deltas (guarded for minimal mocks).
+  const brushDeltasByFrame: Array<Map<number, { model: string; dOrigin: number; dAngle: number }>> = activeFrames.map(() => new Map());
+  for (let i = 1; i < activeFrames.length; i++) {
+    const prevFr = activeFrames[i - 1]!;
+    const curFr = activeFrames[i]!;
+    if (
+      typeof curFr.entities?.values !== 'function' ||
+      typeof prevFr.entities?.get !== 'function' ||
+      typeof demo.modelName !== 'function'
+    ) {
+      continue;
+    }
+    const frameMap = brushDeltasByFrame[i]!;
+    for (const ent of curFr.entities.values()) {
+      if (!ent || !ent.origin || ent.modelindex <= 0) continue;
+      const model = demo.modelName(ent.modelindex);
+      if (!model || !model.startsWith('*')) continue;
+      const prevEnt = prevFr.entities.get(ent.number);
+      if (!prevEnt || !prevEnt.origin || prevEnt.modelindex <= 0) continue;
+      if (demo.modelName(prevEnt.modelindex) !== model) continue;
+      const dOrigin = Math.hypot(
+        ent.origin.x - prevEnt.origin.x,
+        ent.origin.y - prevEnt.origin.y,
+        ent.origin.z - prevEnt.origin.z,
+      );
+      const dAngle =
+        ent.angles && prevEnt.angles
+          ? Math.max(
+              Math.abs(angleDeltaDeg(prevEnt.angles.x, ent.angles.x)),
+              Math.abs(angleDeltaDeg(prevEnt.angles.y, ent.angles.y)),
+              Math.abs(angleDeltaDeg(prevEnt.angles.z, ent.angles.z)),
+            )
+          : 0;
+      frameMap.set(ent.number, { model, dOrigin, dAngle });
+    }
+  }
+
   const points: DemoPoint[] = activeFrames.map((fr, idx) => {
+    const prevFr = idx > 0 ? activeFrames[idx - 1] : undefined;
     const nextFr = activeFrames[idx + 1];
     const ducked = (fr.player.pm_flags & PMF_DUCKED) !== 0 || fr.player.viewoffset.z < 10;
     const dzNext = nextFr ? nextFr.player.origin.z - fr.player.origin.z : 0;
@@ -1063,6 +1109,43 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
       (fr.player.pm_flags & PMF_JUMP_HELD) !== 0 ||
       fr.player.velocity.z > 180 ||
       (dzNext > 20 && fr.player.velocity.z > 80);
+
+    let moverDelta = 0;
+    let moverActivated = false;
+    const activatedMoverModels: string[] = [];
+    if (idx > 0) {
+      const curDeltas = brushDeltasByFrame[idx]!;
+      const prevDeltas = brushDeltasByFrame[idx - 1]!;
+      for (const [entNum, cur] of curDeltas) {
+        if (cur.dOrigin > 0.01) moverDelta += cur.dOrigin;
+        const movingNow = cur.dOrigin > 0.5 || cur.dAngle > 2;
+        if (movingNow) {
+          const prev = prevDeltas.get(entNum);
+          const wasMoving = prev ? prev.dOrigin > 0.5 || prev.dAngle > 2 : false;
+          if (!wasMoving) {
+            moverActivated = true;
+            if (!activatedMoverModels.includes(cur.model)) {
+              activatedMoverModels.push(cur.model);
+            }
+          }
+        }
+      }
+    }
+
+    const vz = fr.player.velocity?.z ?? 0;
+    const prevVz = prevFr?.player.velocity?.z ?? 0;
+    const dt = prevFr ? fr.time - prevFr.time : 0;
+    const sameArea =
+      prevFr && prevFr.player.origin && fr.player.origin
+        ? Math.hypot(
+            fr.player.origin.x - prevFr.player.origin.x,
+            fr.player.origin.y - prevFr.player.origin.y,
+            fr.player.origin.z - prevFr.player.origin.z,
+          ) <= 256
+        : false;
+    const doubleJumpHint =
+      vz > 290 ||
+      (sameArea && dt > 0 && dt <= 0.25 && prevVz > 40 && vz > 200 && vz - prevVz > 60);
 
     const gunModel = gunModels[idx];
     const canonModel = canonicalViewmodel(gunModel);
@@ -1106,6 +1189,10 @@ export function demoPointsFromBuffer(buffer: ArrayBuffer, mapBytes?: Uint8Array)
       ammo: fr.player.stats[3],
       armor: fr.player.stats[5],
       pickup: (fr.player.stats[7] ?? 0) !== 0,
+      ...(moverDelta > 0 ? { moverDelta } : {}),
+      ...(moverActivated ? { moverActivated } : {}),
+      ...(activatedMoverModels.length > 0 ? { activatedMoverModels } : {}),
+      ...(doubleJumpHint ? { doubleJumpHint } : {}),
     };
   });
 

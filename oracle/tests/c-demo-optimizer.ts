@@ -94,10 +94,18 @@ export interface COracleState {
   gunIndex: number;
   gunFrame: number;
   weaponState: number;
+  movingMovers?: ReadonlySet<string>;
 }
 
 function parseStateLine(line: string): COracleState {
   const p = line.trim().split(/\s+/);
+  const moversCol = p[20];
+  const movingMovers =
+    moversCol === undefined
+      ? undefined
+      : moversCol === '-'
+        ? new Set<string>()
+        : new Set(moversCol.split(',').filter(Boolean));
   return {
     origin: { x: Number(p[1]), y: Number(p[2]), z: Number(p[3]) },
     velocity: { x: Number(p[4]), y: Number(p[5]), z: Number(p[6]) },
@@ -114,6 +122,7 @@ function parseStateLine(line: string): COracleState {
     gunIndex: p[17] !== undefined ? Number(p[17]) : 0,
     gunFrame: p[18] !== undefined ? Number(p[18]) : 0,
     weaponState: p[19] !== undefined ? Number(p[19]) : 0,
+    ...(movingMovers !== undefined ? { movingMovers } : {}),
   };
 }
 
@@ -675,24 +684,35 @@ export interface RecedingHorizonOptions {
   readonly itersPerFrame?: number;
   readonly workers?: number;
   readonly exitsLevel?: boolean;
+  readonly maxRewinds?: number;
   readonly verbose?: boolean;
 }
 
-interface FrameGene {
+export type DemoPointWithHints = DemoPoint & {
+  readonly moverDelta?: number;
+  readonly moverActivated?: boolean;
+  readonly doubleJumpHint?: boolean;
+};
+
+export interface FrameGene {
   fwd0: number;
   side0: number;
   fwd1: number;
   side1: number;
-  upMode: 'none' | 'crouch' | 'jump';
+  upMode: 'none' | 'crouch' | 'jump' | 'tap';
   jumpStart: number;
   jumpEnd: number;
   yawBias: number;
   fireTick: number;
   fireLen: number;
   firePitchBias: number;
+  fireYawBias: number;
 }
 
 const PMF_DUCKED = 1;
+const REWIND_FRAMES = 18;
+const REWIND_FRAMES_MOVER = 6;
+const REWIND_COOLDOWN = 12;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -702,12 +722,22 @@ function cloneGene(g: FrameGene): FrameGene {
   return { ...g };
 }
 
-function seedGeneFromDemo(
+export function computeFrameUpMove(
+  gene: Pick<FrameGene, 'upMode' | 'jumpStart' | 'jumpEnd'>,
+  tickIdx: number,
+): number {
+  if (gene.upMode === 'crouch') return -400;
+  if (gene.upMode === 'tap') return ((tickIdx + gene.jumpStart) & 1) === 0 ? 400 : 0;
+  if (gene.upMode === 'jump' && tickIdx >= gene.jumpStart && tickIdx < gene.jumpEnd) return 400;
+  return 0;
+}
+
+export function seedGeneFromDemo(
   points: DemoPoint[],
   frameIdx: number,
   nTicks: number,
   curOrigin: { x: number; y: number; z: number },
-  destSnap?: DemoPoint,
+  destSnap?: DemoPointWithHints,
 ): FrameGene {
   const snap = destSnap;
   const hasNextSnap = snap !== undefined || frameIdx + 1 < points.length;
@@ -737,7 +767,9 @@ function seedGeneFromDemo(
   }
   // Read discrete crouch/jump flags from the destination snapshot (demoAt shifts them at exact snapshot times).
   const wantCrouch = Boolean(snap?.ducked ?? p1.ducked);
-  const wantJump = !wantCrouch && Boolean((snap?.jumping ?? p1.jumping) || (snap?.velocity.z ?? p1.velocity.z) > 160);
+  const vz = snap?.velocity.z ?? p1.velocity.z;
+  const wantTap = !wantCrouch && Boolean((snap?.doubleJumpHint ?? false) || vz > 290);
+  const wantJump = !wantCrouch && !wantTap && Boolean((snap?.jumping ?? p1.jumping) || vz > 160);
   const hasFire = Boolean(snap?.firing);
   const holdFire = Boolean(snap?.fireHold);
   return {
@@ -745,17 +777,18 @@ function seedGeneFromDemo(
     side0: side,
     fwd1: fwd,
     side1: side,
-    upMode: wantCrouch ? 'crouch' : wantJump ? 'jump' : 'none',
+    upMode: wantCrouch ? 'crouch' : wantTap ? 'tap' : wantJump ? 'jump' : 'none',
     jumpStart: 0,
     jumpEnd: wantJump ? Math.max(2, Math.min(nTicks, 6)) : 0,
     yawBias: 0,
     fireTick: holdFire || hasFire ? 0 : -1,
     fireLen: holdFire ? nTicks : hasFire ? Math.min(nTicks, 4) : 0,
     firePitchBias: 0,
+    fireYawBias: 0,
   };
 }
 
-function allowFirePitchForPoint(pt?: DemoPoint): boolean {
+export function allowFirePitchForPoint(pt?: DemoPointWithHints): boolean {
   return Boolean(
     !pt?.fireHold &&
       ((pt?.gunModel && /v_rocket|v_launch|v_handgr|v_blast/i.test(pt.gunModel)) ||
@@ -763,7 +796,301 @@ function allowFirePitchForPoint(pt?: DemoPoint): boolean {
   );
 }
 
-function mutateFrameGene(
+export function worldToRelativeAngle(worldDeg: number, deltaDeg: number): number {
+  const w = Math.fround(worldDeg);
+  const worldShort = Math.trunc((w * 65536) / 360) & 0xffff;
+  const deltaShort = Math.round((deltaDeg * 65536) / 360) & 0xffff;
+  const relShort = ((worldShort - deltaShort) << 16) >> 16;
+  return relShort === 0 ? 0 : Math.fround(((relShort + (relShort > 0 ? 0.5 : -0.5)) * 360) / 65536);
+}
+
+export function renderFrameTickLine(params: {
+  points: DemoPoint[];
+  frameIdx: number;
+  startTick: number;
+  nTicks: number;
+  cmdMsec: number;
+  gene: FrameGene;
+  tickIdx: number;
+  deltaPitch: number;
+  deltaYaw: number;
+  world: boolean;
+  destSnap?: DemoPointWithHints;
+}): string {
+  const { points, startTick, nTicks, cmdMsec, gene, tickIdx, deltaPitch, deltaYaw, world, destSnap } = params;
+  const stepSec = cmdMsec / 1000;
+  const half = nTicks >> 1;
+  const cmds = [destSnap?.weaponCmd, ...(destSnap?.extraCmds ?? [])].filter((c): c is string => Boolean(c));
+  const cmdSuffix = cmds.length > 0 ? ` | ${cmds.join(' | ')}` : '';
+  const allowFP = allowFirePitchForPoint(destSnap);
+  const time = (startTick + tickIdx) * stepSec;
+  const target = demoAt(points, time);
+  const firing = gene.fireTick >= 0 && tickIdx >= gene.fireTick && tickIdx < gene.fireTick + gene.fireLen;
+  const pitch = clamp(target.pitch + (firing && allowFP ? gene.firePitchBias : 0), -89, 89);
+  const yaw = target.yaw + (firing ? (allowFP ? gene.yawBias + gene.fireYawBias : 0) : gene.yawBias);
+  const fwd = tickIdx < half ? gene.fwd0 : gene.fwd1;
+  const side = tickIdx < half ? gene.side0 : gene.side1;
+  const up = computeFrameUpMove(gene, tickIdx);
+  const buttons = firing ? 1 : 0;
+  const base = world
+    ? `A ${cmdMsec} ${buttons} ${Math.fround(pitch)} ${Math.fround(yaw)} 0 ${fwd} ${side} ${up}`
+    : `${cmdMsec} ${buttons} ${worldToRelativeAngle(pitch, deltaPitch)} ${worldToRelativeAngle(yaw, deltaYaw)} 0 ${fwd} ${side} ${up}`;
+  return tickIdx === 0 && cmdSuffix ? `${base}${cmdSuffix}` : base;
+}
+
+export function renderFrameLines(params: {
+  points: DemoPoint[];
+  frameIdx: number;
+  startTick: number;
+  nTicks: number;
+  cmdMsec: number;
+  gene: FrameGene;
+  deltaPitch: number;
+  deltaYaw: number;
+  world: boolean;
+  destSnap?: DemoPointWithHints;
+}): string[] {
+  const out: string[] = [];
+  for (let j = 0; j < params.nTicks; j++) {
+    out.push(renderFrameTickLine({ ...params, tickIdx: j }));
+  }
+  return out;
+}
+
+export function computeMoverActivationPenalty(
+  snapPt: DemoPointWithHints | undefined,
+  stMoverDisp: number,
+  prevMoverDisp: number,
+  stMovingMovers?: ReadonlySet<string>,
+): number {
+  if (snapPt?.activatedMoverModels && snapPt.activatedMoverModels.length > 0 && stMovingMovers !== undefined) {
+    let missed = 0;
+    for (const model of snapPt.activatedMoverModels) {
+      if (!stMovingMovers.has(model)) missed++;
+    }
+    return missed * 15000;
+  }
+  return snapPt?.moverActivated && Math.abs(stMoverDisp - prevMoverDisp) < 1 ? 500 : 0;
+}
+
+export function computeAdaptiveHorizon(params: {
+  baseHorizon: number;
+  frameIdx: number;
+  demoTail: number;
+  effectiveServerFrames: number;
+  snapAt: (idx: number) => DemoPointWithHints | undefined;
+  boosted?: boolean;
+}): {
+  wantH: number;
+  nearFire: boolean;
+  nearMover: boolean;
+  nearDoubleJump: boolean;
+  nearTrigger: boolean;
+} {
+  const { baseHorizon, frameIdx, demoTail, effectiveServerFrames, snapAt, boosted } = params;
+  let nearFire = false;
+  let nearMover = false;
+  let nearDoubleJump = false;
+  for (let k = Math.max(0, frameIdx - 1); k < Math.min(effectiveServerFrames, frameIdx + 6); k++) {
+    const s = snapAt(k);
+    if (!s) continue;
+    if (s.firing || s.fireHold) nearFire = true;
+    if (s.moverActivated) nearMover = true;
+    if (s.doubleJumpHint || s.velocity.z > 290) nearDoubleJump = true;
+  }
+  const nearTrigger = frameIdx >= demoTail - 12;
+  let wantH = baseHorizon;
+  if (nearFire) wantH = Math.max(wantH, 14);
+  if (nearMover) wantH = Math.max(wantH, 10);
+  if (nearDoubleJump) wantH = Math.max(wantH, 10);
+  if (nearTrigger) wantH = Math.max(wantH, 10);
+  if (boosted) wantH = Math.max(wantH, baseHorizon + 4, 12);
+  return { wantH, nearFire, nearMover, nearDoubleJump, nearTrigger };
+}
+
+export function shouldTriggerSpikeRewind(params: {
+  died: boolean;
+  actualErr: number;
+  prevErr: number;
+  prevPrevErr?: number;
+  isEndWithoutExit: boolean;
+  missedMover?: boolean;
+  rewindsUsed: number;
+  maxRewinds: number;
+  frame: number;
+  rewindCooldownUntil: number;
+  rewindStart: number;
+  attemptedRewindStarts: ReadonlySet<number>;
+  hasActiveRewind: boolean;
+}): boolean {
+  if (params.hasActiveRewind) return false;
+  if (params.rewindsUsed >= params.maxRewinds) return false;
+  if (params.frame < 0) return false;
+  if (params.frame < params.rewindCooldownUntil && !params.isEndWithoutExit) return false;
+  if (params.attemptedRewindStarts.has(params.rewindStart)) return false;
+  return (
+    params.died ||
+    Boolean(params.missedMover) ||
+    (params.actualErr > 28 &&
+      (params.prevErr < 16 ||
+        (params.prevPrevErr ?? Infinity) < 16 ||
+        (params.prevErr < 36 && params.actualErr - params.prevErr > 16))) ||
+    params.isEndWithoutExit
+  );
+}
+
+export function isRewindStrictlyImproved(params: {
+  expectExit: boolean;
+  origExited: boolean;
+  newExited: boolean;
+  origDied: boolean;
+  newDied: boolean;
+  origFramesSurvived: number;
+  newFramesSurvived: number;
+  origErr: number;
+  newErr: number;
+  origWindowErr?: number;
+  newWindowErr?: number;
+  origMoverMissed?: number;
+  newMoverMissed?: number;
+}): boolean {
+  if (params.expectExit && params.newExited !== params.origExited) {
+    return params.newExited;
+  }
+  if (params.newDied !== params.origDied) {
+    return !params.newDied;
+  }
+  if (params.newDied && params.origDied && params.newFramesSurvived !== params.origFramesSurvived) {
+    return params.newFramesSurvived > params.origFramesSurvived;
+  }
+  if (!params.expectExit && params.newExited !== params.origExited) {
+    return !params.newExited;
+  }
+  if (
+    (params.origMoverMissed ?? 0) > 0 &&
+    (params.newMoverMissed ?? 0) !== (params.origMoverMissed ?? 0)
+  ) {
+    return (params.newMoverMissed ?? 0) < (params.origMoverMissed ?? 0);
+  }
+  const origScore = 0.5 * params.origErr + 0.5 * (params.origWindowErr ?? params.origErr);
+  const newScore = 0.5 * params.newErr + 0.5 * (params.newWindowErr ?? params.newErr);
+  return newScore < origScore - 1e-6 && params.newErr <= params.origErr + 1.0;
+}
+
+export function scoreTrialFrames(params: {
+  points: DemoPoint[];
+  pointByDecisec: ReadonlyMap<number, DemoPointWithHints>;
+  demoTail: number;
+  expectExit: boolean;
+  startFrame: number;
+  genes: readonly FrameGene[];
+  curState: Pick<COracleState, 'health' | 'moverDisp'>;
+  res: { frames: COracleState[]; endState: COracleState };
+}): {
+  cost: number;
+  err0: number;
+  maxErr: number;
+  hpErr0: number;
+  ammoErr0: number;
+  moverErr0: number;
+  exited: boolean;
+} {
+  const { points, pointByDecisec, demoTail, expectExit, startFrame, genes, curState, res } = params;
+  let cost = 0;
+  let err0 = 9999;
+  let maxErr = 0;
+  let hpErr0 = 0;
+  let ammoErr0 = 0;
+  let moverErr0 = 0;
+  let exited = false;
+  for (let h = 0; h < genes.length; h++) {
+    const ranFrame = res.frames[h] !== undefined;
+    const st = res.frames[h] ?? res.endState;
+    if (st.exited) {
+      exited = true;
+      if (expectExit) {
+        if (h === 0) err0 = 0;
+        cost -= 500;
+        break;
+      }
+      // Penalize unexpected exits instead of returning a zero-cost shortcut.
+      cost += 1e6;
+    }
+    const isTailFrame = startFrame + h >= demoTail;
+    if (!isTailFrame) {
+      const target = demoAt(points, (startFrame + h + 1) * 0.1);
+      const snapPt = pointByDecisec.get(startFrame + h + 1);
+      const prevSnap = pointByDecisec.get(startFrame + h);
+      const dx = st.origin.x - target.origin.x;
+      const dy = st.origin.y - target.origin.y;
+      const dz = st.origin.z - target.origin.z;
+      const dPos = Math.hypot(dx, dy, dz);
+      const dVel = Math.hypot(
+        st.velocity.x - target.velocity.x,
+        st.velocity.y - target.velocity.y,
+        st.velocity.z - target.velocity.z,
+      );
+      if (h === 0) err0 = dPos;
+      if (dPos > maxErr) maxErr = dPos;
+      const w = h === 0 ? 2.8 : h === 1 ? 1.6 : 1.0;
+      cost += w * (dx * dx + dy * dy + 2.5 * dz * dz + 0.006 * dVel * dVel);
+      if (snapPt?.health !== undefined && snapPt.health > 0) {
+        const dHp = Math.abs(st.health - snapPt.health);
+        if (h === 0) hpErr0 = dHp;
+        if (st.health < snapPt.health) {
+          cost += w * Math.min(250, 0.5 * dHp * dHp);
+        } else if (st.health > snapPt.health) {
+          cost += w * Math.min(35, 0.15 * dHp * dHp);
+        }
+        const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? res.endState.health);
+        if (ranFrame && prevSnap?.health !== undefined && snapPt.health >= prevSnap.health && st.health < prevHp) {
+          // Unexpected damage on a frame where the .dm2 took none
+          cost += 120;
+        }
+      }
+      if (snapPt?.armor !== undefined) {
+        const dArm = st.armor - snapPt.armor;
+        cost += w * Math.min(25, 0.35 * dArm * dArm);
+      }
+      if (
+        snapPt?.ammo !== undefined &&
+        (snapPt.ammo > 0 || (Boolean(snapPt.firing) && (prevSnap?.ammo ?? 0) > 0))
+      ) {
+        const dAmmo = st.ammo - snapPt.ammo;
+        if (h === 0) ammoErr0 = Math.abs(dAmmo);
+        if (snapPt.ammo > 0) {
+          cost +=
+            snapPt.firing || snapPt.fireHold
+              ? w * Math.min(180, 1.5 * dAmmo * dAmmo)
+              : w * Math.min(20, 0.15 * dAmmo * dAmmo);
+        }
+      }
+      const prevMoverDisp = h === 0 ? curState.moverDisp : (res.frames[h - 1]?.moverDisp ?? res.endState.moverDisp);
+      const moverPen = computeMoverActivationPenalty(snapPt, st.moverDisp, prevMoverDisp, st.movingMovers);
+      if (moverPen > 0) {
+        if (h === 0) moverErr0 = 1;
+        cost += moverPen;
+      }
+      if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
+        cost += 40;
+      }
+    } else if (h === 0) {
+      err0 = 0;
+    }
+    cost += 0.06 * genes[h]!.yawBias * genes[h]!.yawBias;
+    cost += 0.04 * genes[h]!.firePitchBias * genes[h]!.firePitchBias;
+    cost += 0.02 * genes[h]!.fireYawBias * genes[h]!.fireYawBias;
+    if (st.health <= 0) {
+      cost += 1e8;
+    }
+    if (expectExit && startFrame + h >= demoTail && !st.exited && h === genes.length - 1) {
+      cost += 1500;
+    }
+  }
+  return { cost, err0, maxErr, hpErr0, ammoErr0, moverErr0, exited };
+}
+
+export function mutateFrameGene(
   g: FrameGene,
   nTicks: number,
   rand: () => number,
@@ -801,12 +1128,15 @@ function mutateFrameGene(
       out.side1 = ns;
     }
   } else if (pick < 0.85) {
-    // Jump / crouch timing
+    // Jump / tap / crouch timing
     const r = rand();
-    if (r < 0.25) {
+    if (r < 0.2) {
       out.upMode = 'none';
-    } else if (r < 0.4) {
+    } else if (r < 0.35) {
       out.upMode = 'crouch';
+    } else if (r < 0.55) {
+      out.upMode = 'tap';
+      out.jumpStart = rand() < 0.5 ? 0 : 1;
     } else {
       out.upMode = 'jump';
       const s = Math.floor(rand() * nTicks);
@@ -815,38 +1145,55 @@ function mutateFrameGene(
       out.jumpEnd = Math.min(nTicks, s + len);
     }
   } else if (pick < 0.94 || !allowFire) {
-    out.yawBias = clamp(out.yawBias + (rand() * 2 - 1) * 18 * scale, -25, 25);
+    out.yawBias = clamp(out.yawBias + (rand() * 2 - 1) * 12 * scale, -15, 15);
     if (rand() < 0.25) out.yawBias = 0;
   } else {
+    const mutFireAngles = () => {
+      if (!allowFirePitch) {
+        out.firePitchBias = 0;
+        out.fireYawBias = 0;
+        return;
+      }
+      const mutPitch = rand() < 0.7;
+      const mutYaw = !mutPitch || rand() < 0.5;
+      if (mutPitch) {
+        out.firePitchBias = clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35);
+      }
+      if (mutYaw) {
+        out.fireYawBias = clamp(out.fireYawBias + (rand() * 2 - 1) * 30 * scale, -35, 35);
+      }
+    };
     if (preferHoldFire) {
       const r = rand();
       if (r < 0.55) {
         // Keep fire asserted across the entire frame (grenade cooking / continuous MG/CG fire).
         out.fireTick = 0;
         out.fireLen = nTicks;
-        out.firePitchBias = allowFirePitch ? clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35) : 0;
+        mutFireAngles();
       } else if (r < 0.85) {
         // Hold through tick nTicks - 1 so RunFrame() sees BUTTON_ATTACK asserted.
         out.fireTick = Math.floor(rand() * nTicks);
         out.fireLen = nTicks - out.fireTick;
-        out.firePitchBias = allowFirePitch ? clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35) : 0;
+        mutFireAngles();
       } else if (r < 0.95) {
         out.fireTick = Math.floor(rand() * nTicks);
         out.fireLen = 1 + Math.floor(rand() * Math.max(1, nTicks - out.fireTick));
-        out.firePitchBias = allowFirePitch ? clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35) : 0;
+        mutFireAngles();
       } else {
-        out.fireTick = -1;
-        out.fireLen = 0;
-        out.firePitchBias = 0;
+        // Never drop fire during fireHold (avoids premature weapon spindown).
+        out.fireTick = 0;
+        out.fireLen = nTicks;
+        mutFireAngles();
       }
     } else if (rand() < 0.2) {
       out.fireTick = -1;
       out.fireLen = 0;
       out.firePitchBias = 0;
+      out.fireYawBias = 0;
     } else {
       out.fireTick = Math.floor(rand() * nTicks);
       out.fireLen = 1 + Math.floor(rand() * nTicks);
-      out.firePitchBias = allowFirePitch ? clamp(out.firePitchBias + (rand() * 2 - 1) * 30 * scale, -35, 35) : 0;
+      mutFireAngles();
     }
   }
   return out;
@@ -863,7 +1210,6 @@ export async function recedingHorizonOptimizeAgainstCOracle(
   const startOrigin = { ...points[0]!.origin };
   const startYaw = points[0]!.yaw;
   const cmdMsec = opts.clFps ? Math.max(1, Math.min(255, Math.round(1000 / opts.clFps))) : 8;
-  const stepSec = cmdMsec / 1000;
   const baseHorizon = opts.horizonFrames ?? 5;
   const itersPerFrame = opts.itersPerFrame ?? 180;
   const workers = Math.max(1, Math.min(64, Math.floor(opts.workers ?? Math.min(cpus().length, 16))));
@@ -920,56 +1266,87 @@ export async function recedingHorizonOptimizeAgainstCOracle(
     const rand = mulberry32(4242);
     const committedLines: string[] = [];
     let prevHorizon: FrameGene[] = [];
+    const maxRewinds = opts.maxRewinds ?? Math.max(4, Math.floor(effectiveServerFrames / 25));
+    let rewindsUsed = 0;
+    let rewindCooldownUntil = 0;
+    const attemptedRewindStarts = new Set<number>();
+    let prevErr = 0;
+    let prevPrevErr = 0;
+    const frameCmdStart: number[] = [];
+    const frameErrAfter: number[] = [];
+
+    interface RewindAttempt {
+      rewindStart: number;
+      compareFrame: number;
+      savedLines: string[];
+      savedFrameCmdStart: number[];
+      savedFrameErrAfter: number[];
+      savedPrevHorizon: FrameGene[];
+      savedPrevErr: number;
+      savedPrevPrevErr: number;
+      savedExited: boolean;
+      savedDied: boolean;
+      savedMaxFrame: number;
+      savedMoverMissed: number;
+      boostEndFrame: number;
+    }
+    let activeRewind: RewindAttempt | null = null;
+
+    const restoreState = async (prefixLines: readonly string[]): Promise<COracleState> => {
+      const resetState = await session.reset();
+      if (prefixLines.length === 0) return resetState;
+      return session.batch(prefixLines);
+    };
 
     // Map 10 Hz bucket (Math.round(time * 10)) -> DemoPoint for time-aligned command, firing,
     // and stat lookups even if readDemo dropped an invalid frame.
-    const pointByDecisec = new Map<number, DemoPoint>();
+    const pointByDecisec = new Map<number, DemoPointWithHints>();
     for (const pt of points) {
       pointByDecisec.set(Math.round(pt.time * 10), pt);
     }
 
-    const snapAt = (frameIdx: number): DemoPoint | undefined => pointByDecisec.get(frameIdx + 1);
+    const snapAt = (frameIdx: number): DemoPointWithHints | undefined => pointByDecisec.get(frameIdx + 1);
 
     const renderFrame = (
       frameIdx: number,
       gene: FrameGene,
       deltaPitch: number,
       deltaYaw: number,
-    ): string[] => {
-      const n = frameTickCounts[frameIdx]!;
-      const startTick = frameStartTicks[frameIdx]!;
-      const half = n >> 1;
-      const nextPt = snapAt(frameIdx);
-      const cmds = [nextPt?.weaponCmd, ...(nextPt?.extraCmds ?? [])].filter((c): c is string => Boolean(c));
-      const cmdSuffix = cmds.length > 0 ? ` | ${cmds.join(' | ')}` : '';
-      const out: string[] = [];
-      for (let j = 0; j < n; j++) {
-        const time = (startTick + j) * stepSec;
-        const target = demoAt(points, time);
-        const firing = gene.fireTick >= 0 && j >= gene.fireTick && j < gene.fireTick + gene.fireLen;
-        const pitch = clamp(target.pitch + (firing ? gene.firePitchBias : 0), -89, 89);
-        const yaw = target.yaw + gene.yawBias;
-        const lookPitch = Math.fround(pitch - deltaPitch);
-        const lookYaw = Math.fround(yaw - deltaYaw);
-        const fwd = j < half ? gene.fwd0 : gene.fwd1;
-        const side = j < half ? gene.side0 : gene.side1;
-        const up =
-          gene.upMode === 'crouch'
-            ? -400
-            : gene.upMode === 'jump' && j >= gene.jumpStart && j < gene.jumpEnd
-              ? 400
-              : 0;
-        const buttons = firing ? 1 : 0;
-        const base = `${cmdMsec} ${buttons} ${lookPitch} ${lookYaw} 0 ${fwd} ${side} ${up}`;
-        out.push(j === 0 && cmdSuffix ? `${base}${cmdSuffix}` : base);
-      }
-      return out;
-    };
+    ): string[] =>
+      renderFrameLines({
+        points,
+        frameIdx,
+        startTick: frameStartTicks[frameIdx]!,
+        nTicks: frameTickCounts[frameIdx]!,
+        cmdMsec,
+        gene,
+        deltaPitch,
+        deltaYaw,
+        world: false,
+        destSnap: snapAt(frameIdx),
+      });
+
+    const renderFrameWorld = (
+      frameIdx: number,
+      gene: FrameGene,
+    ): string[] =>
+      renderFrameLines({
+        points,
+        frameIdx,
+        startTick: frameStartTicks[frameIdx]!,
+        nTicks: frameTickCounts[frameIdx]!,
+        cmdMsec,
+        gene,
+        deltaPitch: 0,
+        deltaYaw: 0,
+        world: true,
+        destSnap: snapAt(frameIdx),
+      });
 
     const buildHorizonLines = (startFrame: number, genes: readonly FrameGene[]): string[] => {
       const lines: string[] = [];
       for (let h = 0; h < genes.length; h++) {
-        lines.push(...renderFrame(startFrame + h, genes[h]!, curState.deltaPitch, curState.deltaYaw));
+        lines.push(...renderFrameWorld(startFrame + h, genes[h]!));
       }
       return lines;
     };
@@ -980,8 +1357,10 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       maxErr: number;
       hpErr0: number;
       ammoErr0: number;
+      moverErr0: number;
       exited: boolean;
       frames: COracleState[];
+      endState: COracleState;
       lines: string[];
     };
 
@@ -991,84 +1370,17 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       res: { frames: COracleState[]; endState: COracleState },
       lines: string[],
     ): ScoredTrial => {
-      let cost = 0;
-      let err0 = 9999;
-      let maxErr = 0;
-      let hpErr0 = 0;
-      let ammoErr0 = 0;
-      let exited = false;
-      for (let h = 0; h < genes.length; h++) {
-        const ranFrame = res.frames[h] !== undefined;
-        const st = res.frames[h] ?? res.endState;
-        if (st.exited) {
-          exited = true;
-          if (expectExit) {
-            if (h === 0) err0 = 0;
-            cost -= 500;
-            break;
-          }
-          // Penalize unexpected exits instead of returning a zero-cost shortcut.
-          cost += 1e6;
-        }
-        const isTailFrame = startFrame + h >= demoTail;
-        if (!isTailFrame) {
-          const target = demoAt(points, (startFrame + h + 1) * 0.1);
-          const snapPt = pointByDecisec.get(startFrame + h + 1);
-          const prevSnap = pointByDecisec.get(startFrame + h);
-          const dPos = Math.hypot(
-            st.origin.x - target.origin.x,
-            st.origin.y - target.origin.y,
-            st.origin.z - target.origin.z,
-          );
-          const dVel = Math.hypot(
-            st.velocity.x - target.velocity.x,
-            st.velocity.y - target.velocity.y,
-            st.velocity.z - target.velocity.z,
-          );
-          if (h === 0) err0 = dPos;
-          if (dPos > maxErr) maxErr = dPos;
-          const w = h === 0 ? 2.8 : h === 1 ? 1.6 : 1.0;
-          cost += w * (dPos * dPos + 0.006 * dVel * dVel);
-          if (snapPt?.health !== undefined && snapPt.health > 0) {
-            const dHp = Math.abs(st.health - snapPt.health);
-            if (h === 0) hpErr0 = dHp;
-            cost += w * Math.min(35, 0.35 * dHp * dHp);
-            const prevHp = h === 0 ? curState.health : (res.frames[h - 1]?.health ?? res.endState.health);
-            if (ranFrame && prevSnap?.health !== undefined && snapPt.health >= prevSnap.health && st.health < prevHp) {
-              // Unexpected damage on a frame where the .dm2 took none
-              cost += 120;
-            }
-          }
-          if (snapPt?.armor !== undefined) {
-            const dArm = st.armor - snapPt.armor;
-            cost += w * Math.min(25, 0.35 * dArm * dArm);
-          }
-          if (
-            snapPt?.ammo !== undefined &&
-            (snapPt.ammo > 0 || (Boolean(snapPt.firing) && (prevSnap?.ammo ?? 0) > 0))
-          ) {
-            const dAmmo = st.ammo - snapPt.ammo;
-            if (h === 0) ammoErr0 = Math.abs(dAmmo);
-            if (snapPt.ammo > 0) {
-              cost += w * Math.min(20, 0.15 * dAmmo * dAmmo);
-            }
-          }
-          if (Boolean(st.pmFlags & PMF_DUCKED) !== Boolean(target.ducked)) {
-            cost += 40;
-          }
-        } else if (h === 0) {
-          err0 = 0;
-        }
-        cost += 0.03 * genes[h]!.yawBias * genes[h]!.yawBias;
-        cost += 0.04 * genes[h]!.firePitchBias * genes[h]!.firePitchBias;
-        if (st.health <= 0) {
-          cost += 1e8;
-        }
-        if (expectExit && startFrame + h >= demoTail && !st.exited && h === genes.length - 1) {
-          cost += 1500;
-        }
-      }
-      return { cost, err0, maxErr, hpErr0, ammoErr0, exited, frames: res.frames, lines };
+      const scored = scoreTrialFrames({
+        points,
+        pointByDecisec,
+        demoTail,
+        expectExit,
+        startFrame,
+        genes,
+        curState,
+        res,
+      });
+      return { ...scored, frames: res.frames, endState: res.endState, lines };
     };
 
     const scoreHorizon = async (
@@ -1096,17 +1408,16 @@ export async function recedingHorizonOptimizeAgainstCOracle(
     };
 
     for (let f = 0; f < effectiveServerFrames; f++) {
-      // Expand lookahead near firing frames (barrel boosts) and the final 1.2s approaching level exit
-      let nearFire = false;
-      for (let k = Math.max(0, f - 1); k < Math.min(effectiveServerFrames, f + 6); k++) {
-        const s = snapAt(k);
-        if (s?.firing || s?.fireHold) {
-          nearFire = true;
-          break;
-        }
-      }
-      const nearTrigger = f >= demoTail - 12;
-      const wantH = nearFire ? Math.max(baseHorizon, 14) : nearTrigger ? Math.max(baseHorizon, 10) : baseHorizon;
+      const inRewindBoost = activeRewind !== null && f < activeRewind.boostEndFrame;
+      // Expand lookahead near firing frames (barrel boosts), movers, double jumps, and exit trigger zone
+      const { wantH, nearFire, nearMover, nearDoubleJump, nearTrigger } = computeAdaptiveHorizon({
+        baseHorizon,
+        frameIdx: f,
+        demoTail,
+        effectiveServerFrames,
+        snapAt,
+        boosted: inRewindBoost,
+      });
       const H = Math.min(wantH, effectiveServerFrames - f);
 
       // Build warm-start horizon from previous step's tail
@@ -1122,7 +1433,10 @@ export async function recedingHorizonOptimizeAgainstCOracle(
                 h === 0 ? curState.origin : demoAt(points, (f + h) * 0.1).origin,
                 snapAt(f + h),
               );
-        if (!allowFirePitchForPoint(snapAt(f + h))) g.firePitchBias = 0;
+        if (!allowFirePitchForPoint(snapAt(f + h))) {
+          g.firePitchBias = 0;
+          g.fireYawBias = 0;
+        }
         warmGenes.push(g);
       }
 
@@ -1133,14 +1447,15 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         freshGenes.push(seedGeneFromDemo(points, f + h, frameTickCounts[f + h]!, refOrigin, snapAt(f + h)));
       }
 
-      // Evaluate warm seed, fresh seed, and (if firing on step f -> snapshot f+1) the fire grid in one parallel batch.
+      // Evaluate warm seed, fresh seed, jump/tap variants, and fire grid in one parallel batch.
       const seedCandidates: FrameGene[][] = [warmGenes, freshGenes];
       const curSnap = snapAt(f);
       if (curSnap?.firing || curSnap?.fireHold) {
         const n0 = frameTickCounts[f]!;
         const baseSeed = warmGenes;
         const fireLens = curSnap.fireHold ? [n0] : [Math.min(n0, 3), n0];
-        const pbVals = allowFirePitchForPoint(curSnap) ? [-20, -10, 0, 10, 20, 30] : [0];
+        const allowFP = allowFirePitchForPoint(curSnap);
+        const pbVals = allowFP ? [-20, -10, 0, 10, 20, 30] : [0];
         for (const fl of fireLens) {
           const fts = fl >= n0 ? [0] : [0, Math.floor(n0 / 3), Math.floor((2 * n0) / 3)];
           for (const ft of fts) {
@@ -1149,9 +1464,41 @@ export async function recedingHorizonOptimizeAgainstCOracle(
               cand[0]!.fireTick = ft;
               cand[0]!.fireLen = fl;
               cand[0]!.firePitchBias = pb;
+              cand[0]!.fireYawBias = 0;
               seedCandidates.push(cand);
             }
           }
+        }
+        if (allowFP) {
+          for (const fl of fireLens) {
+            for (const yb of [-20, -10, 10, 20]) {
+              const cand = baseSeed.map(cloneGene);
+              cand[0]!.fireTick = 0;
+              cand[0]!.fireLen = fl;
+              cand[0]!.firePitchBias = 0;
+              cand[0]!.fireYawBias = yb;
+              seedCandidates.push(cand);
+            }
+          }
+        }
+      }
+      if (
+        curSnap &&
+        !curSnap.ducked &&
+        (curSnap.jumping || curSnap.doubleJumpHint || curSnap.velocity.z > 160 || curSnap.origin.z - curState.origin.z > 8)
+      ) {
+        const n0 = frameTickCounts[f]!;
+        const jumpVariants: Array<Pick<FrameGene, 'upMode' | 'jumpStart' | 'jumpEnd'>> = [
+          { upMode: 'jump', jumpStart: 0, jumpEnd: Math.max(2, Math.min(n0, 6)) },
+          { upMode: 'tap', jumpStart: 0, jumpEnd: 0 },
+          { upMode: 'tap', jumpStart: 1, jumpEnd: 0 },
+        ];
+        for (const jv of jumpVariants) {
+          const cand = warmGenes.map(cloneGene);
+          cand[0]!.upMode = jv.upMode;
+          cand[0]!.jumpStart = jv.jumpStart;
+          cand[0]!.jumpEnd = jv.jumpEnd;
+          seedCandidates.push(cand);
         }
       }
       const seedEvals = await scoreHorizonBatch(f, seedCandidates);
@@ -1165,13 +1512,21 @@ export async function recedingHorizonOptimizeAgainstCOracle(
       }
 
       // Stochastic hill-climbing with coarse-to-fine step schedule (batched across `workers` leaf forks).
-      const budget = nearFire ? Math.round(itersPerFrame * 1.5) : nearTrigger ? Math.round(itersPerFrame * 1.35) : itersPerFrame;
+      let budget = nearFire
+        ? Math.round(itersPerFrame * 1.5)
+        : nearTrigger || nearMover || nearDoubleJump
+          ? Math.round(itersPerFrame * 1.35)
+          : itersPerFrame;
+      if (inRewindBoost) {
+        budget = Math.round(budget * 1.75);
+      }
       const expectAmmoChange = Boolean(curSnap?.firing);
       for (let it = 0; it < budget; ) {
         if (
           bestEval.err0 < 0.35 &&
           bestEval.maxErr < 1.2 &&
           bestEval.hpErr0 === 0 &&
+          bestEval.moverErr0 === 0 &&
           !(expectExit && f >= demoTail - 2 && !bestEval.exited) &&
           !(expectAmmoChange && bestEval.ammoErr0 !== 0)
         ) {
@@ -1212,23 +1567,219 @@ export async function recedingHorizonOptimizeAgainstCOracle(
         it += batchSize;
       }
 
-      const frame0Lines = renderFrame(f, bestGenes[0]!, curState.deltaPitch, curState.deltaYaw);
+      frameCmdStart[f] = committedLines.length;
+      const winEnd = bestEval.frames[0] ?? bestEval.endState;
+      const deltaChanged =
+        Math.abs(winEnd.deltaPitch - curState.deltaPitch) > 1e-4 ||
+        Math.abs(winEnd.deltaYaw - curState.deltaYaw) > 1e-4;
+      const frame0Lines: string[] = [];
+      if (deltaChanged) {
+        const n0 = frameTickCounts[f]!;
+        let stepState = curState;
+        for (let j = 0; j < n0; j++) {
+          const line = renderFrameTickLine({
+            points,
+            frameIdx: f,
+            startTick: frameStartTicks[f]!,
+            nTicks: n0,
+            cmdMsec,
+            gene: bestGenes[0]!,
+            tickIdx: j,
+            deltaPitch: stepState.deltaPitch,
+            deltaYaw: stepState.deltaYaw,
+            world: false,
+            destSnap: snapAt(f),
+          });
+          frame0Lines.push(line);
+          stepState = await session.step(line);
+          if (stepState.exited) break;
+        }
+        curState = stepState;
+      } else {
+        const relLines = renderFrame(f, bestGenes[0]!, curState.deltaPitch, curState.deltaYaw);
+        frame0Lines.push(...relLines);
+        curState = await session.commit(relLines);
+      }
       committedLines.push(...frame0Lines);
-      curState = await session.commit(frame0Lines);
-      prevHorizon = bestGenes.slice(1);
+
+      const isTailFrame = f >= demoTail;
+      const target0 = demoAt(points, (f + 1) * 0.1);
+      const actualErr = isTailFrame
+        ? 0
+        : Math.hypot(
+            curState.origin.x - target0.origin.x,
+            curState.origin.y - target0.origin.y,
+            curState.origin.z - target0.origin.z,
+          );
+      frameErrAfter[f] = actualErr;
+      const died = curState.health <= 0;
+      const isEndWithoutExit = expectExit && f === effectiveServerFrames - 1 && !curState.exited;
+      const committedMoverMissed =
+        !isTailFrame &&
+        curSnap?.activatedMoverModels &&
+        curSnap.activatedMoverModels.length > 0 &&
+        curState.movingMovers !== undefined
+          ? curSnap.activatedMoverModels.filter((m) => !curState.movingMovers!.has(m)).length
+          : 0;
 
       if (opts.verbose && (f % 20 === 0 || f === effectiveServerFrames - 1 || bestEval.err0 > 12)) {
-        const target0 = demoAt(points, (f + 1) * 0.1);
-        const actualErr = Math.hypot(
-          curState.origin.x - target0.origin.x,
-          curState.origin.y - target0.origin.y,
-          curState.origin.z - target0.origin.z,
-        );
         console.log(
           `  [RH ${opts.id}] f=${f + 1}/${effectiveServerFrames} t=${((f + 1) * 0.1).toFixed(1)}s err=${actualErr.toFixed(2)}u hp=${curState.health}${curState.exited ? ' EXITED' : ''}`,
         );
       }
-      if (curState.exited) break;
+
+      let resolvedRewindThisFrame = false;
+      if (activeRewind) {
+        const shouldEvaluate = f === activeRewind.compareFrame || curState.exited || died;
+        if (shouldEvaluate) {
+          resolvedRewindThisFrame = true;
+          const meanErrSlice = (
+            arr: readonly number[],
+            start: number,
+            endInclusive: number,
+            fallback: number,
+          ): number => {
+            if (start > endInclusive) return fallback;
+            let sum = 0;
+            let count = 0;
+            for (let idx = start; idx <= endInclusive; idx++) {
+              const v = arr[idx];
+              if (v !== undefined) {
+                sum += v;
+                count++;
+              }
+            }
+            return count > 0 ? sum / count : fallback;
+          };
+          const cmpIdx = Math.min(activeRewind.compareFrame, demoTail - 1);
+          const newEndIdx = Math.min(f, demoTail - 1);
+          const origErr = activeRewind.savedFrameErrAfter[cmpIdx] ?? 0;
+          const newErr = frameErrAfter[newEndIdx] ?? actualErr;
+          const origWindowErr = meanErrSlice(
+            activeRewind.savedFrameErrAfter,
+            activeRewind.rewindStart,
+            cmpIdx,
+            origErr,
+          );
+          const newWindowErr = meanErrSlice(
+            frameErrAfter,
+            activeRewind.rewindStart,
+            newEndIdx,
+            newErr,
+          );
+          const sameCompareFrame = f === activeRewind.compareFrame;
+          const improved = isRewindStrictlyImproved({
+            expectExit,
+            origExited: activeRewind.savedExited,
+            newExited: curState.exited,
+            origDied: activeRewind.savedDied,
+            newDied: died,
+            origFramesSurvived: activeRewind.savedMaxFrame + 1,
+            newFramesSurvived: f + 1,
+            origErr,
+            newErr,
+            origWindowErr,
+            newWindowErr,
+            origMoverMissed: sameCompareFrame ? activeRewind.savedMoverMissed : undefined,
+            newMoverMissed: sameCompareFrame ? committedMoverMissed : undefined,
+          });
+          if (opts.verbose) {
+            console.log(
+              `  [RH ${opts.id}] REWIND ${improved ? 'ACCEPTED' : 'RESTORED'} f=${activeRewind.rewindStart + 1}..${f + 1} (cmp=${activeRewind.compareFrame + 1}) err=${origErr.toFixed(2)}->${newErr.toFixed(2)} exited=${activeRewind.savedExited}->${curState.exited}`,
+            );
+          }
+          if (improved) {
+            rewindCooldownUntil = f + REWIND_COOLDOWN;
+            activeRewind = null;
+            if (curState.exited || died) break;
+          } else {
+            const saved = activeRewind;
+            activeRewind = null;
+            committedLines.length = 0;
+            committedLines.push(...saved.savedLines);
+            frameCmdStart.length = 0;
+            frameCmdStart.push(...saved.savedFrameCmdStart);
+            frameErrAfter.length = 0;
+            frameErrAfter.push(...saved.savedFrameErrAfter);
+            curState = await restoreState(committedLines);
+            prevHorizon = saved.savedPrevHorizon.map(cloneGene);
+            prevErr = saved.savedPrevErr;
+            prevPrevErr = saved.savedPrevPrevErr;
+            rewindCooldownUntil = saved.compareFrame + REWIND_COOLDOWN;
+            f = saved.compareFrame;
+            if (saved.savedExited || saved.savedDied) break;
+            continue;
+          }
+        }
+      }
+
+      if (!resolvedRewindThisFrame && !activeRewind) {
+        const useMoverRewind = !died && !isEndWithoutExit && committedMoverMissed > 0;
+        const rewindStart = Math.max(0, f - (useMoverRewind ? REWIND_FRAMES_MOVER : REWIND_FRAMES));
+        if (
+          shouldTriggerSpikeRewind({
+            died,
+            actualErr,
+            prevErr,
+            prevPrevErr,
+            isEndWithoutExit,
+            missedMover: useMoverRewind,
+            rewindsUsed,
+            maxRewinds,
+            frame: f,
+            rewindCooldownUntil,
+            rewindStart,
+            attemptedRewindStarts,
+            hasActiveRewind: false,
+          })
+        ) {
+          rewindsUsed++;
+          attemptedRewindStarts.add(rewindStart);
+          const compareFrame = died ? Math.min(effectiveServerFrames - 1, f + 4) : f;
+          const reason = died
+            ? 'death'
+            : isEndWithoutExit
+              ? 'no-exit'
+              : useMoverRewind
+                ? `mover-miss(${committedMoverMissed})`
+                : `spike(${prevErr.toFixed(1)}->${actualErr.toFixed(1)})`;
+          if (opts.verbose) {
+            console.log(
+              `  [RH ${opts.id}] REWIND #${rewindsUsed}/${maxRewinds} f=${f + 1}->${rewindStart + 1} reason=${reason}`,
+            );
+          }
+          activeRewind = {
+            rewindStart,
+            compareFrame,
+            savedLines: [...committedLines],
+            savedFrameCmdStart: [...frameCmdStart],
+            savedFrameErrAfter: [...frameErrAfter],
+            savedPrevHorizon: bestGenes.slice(1).map(cloneGene),
+            savedPrevErr: actualErr,
+            savedPrevPrevErr: prevErr,
+            savedExited: curState.exited,
+            savedDied: died,
+            savedMaxFrame: f,
+            savedMoverMissed: useMoverRewind ? committedMoverMissed : 0,
+            boostEndFrame: compareFrame + 1,
+          };
+          const prefixLines = committedLines.slice(0, frameCmdStart[rewindStart]!);
+          committedLines.length = frameCmdStart[rewindStart]!;
+          frameCmdStart.length = rewindStart;
+          frameErrAfter.length = rewindStart;
+          curState = await restoreState(prefixLines);
+          prevHorizon = [];
+          prevErr = rewindStart > 0 ? (frameErrAfter[rewindStart - 1] ?? 0) : 0;
+          prevPrevErr = rewindStart > 1 ? (frameErrAfter[rewindStart - 2] ?? 0) : 0;
+          f = rewindStart - 1;
+          continue;
+        }
+      }
+
+      prevHorizon = bestGenes.slice(1);
+      prevPrevErr = prevErr;
+      prevErr = actualErr;
+      if (curState.exited || (died && !activeRewind)) break;
     }
 
     // Final full verification pass from tick 0

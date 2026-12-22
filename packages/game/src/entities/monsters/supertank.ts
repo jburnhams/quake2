@@ -105,14 +105,14 @@ function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
     return addVec3(addVec3(addVec3(start, x), y), z);
 }
 
-function checkClearShot(self: Entity, offset: Vec3, context: any): boolean {
+export function checkClearShot(self: Entity, offset: Vec3, context: any): boolean {
     if (!self.enemy) return false;
 
     const start = getProjectedOffset(self, offset);
     const end = { ...self.enemy.origin };
     end.z += (self.enemy.viewheight || 0);
 
-    const tr = context.trace(start, end, ZERO_VEC3, ZERO_VEC3, self, 1 | 0x80); // MASK_OPAQUE roughly
+    const tr = context.trace(start, ZERO_VEC3, ZERO_VEC3, end, self, 1 | 0x80); // MASK_OPAQUE roughly
 
     if (tr.fraction === 1.0 || tr.ent === self.enemy) {
         return true;

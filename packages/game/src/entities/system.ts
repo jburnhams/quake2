@@ -731,7 +731,8 @@ export class EntitySystem {
     this.registerTarget(entity);
     // SP_object_repair (g_xatrix_func.cpp) intentionally sets solid=SOLID_BBOX so findradius()
     // discovers it, but never calls gi.linkentity() so monster_fixbot does not collide with it.
-    if (entity.classname !== 'object_repair') {
+    // SP_info_notnull (g_misc.c:528-532 / g_misc.cpp:476-480) sets absmin=absmax=origin and never links.
+    if (entity.classname !== 'object_repair' && entity.classname !== 'info_notnull') {
       this.linkentity(entity); // Ensure it's in the spatial grid
     }
   }

@@ -56,6 +56,8 @@ function damage(targ: Entity, train: Entity, amount: number, sys: EntitySystem):
     DamageMod.CRUSH,
     sys.timeSeconds,
     sys.multicast.bind(sys),
+    undefined,
+    sys.ruleset === 'v321' ? sys : undefined,
   );
 }
 

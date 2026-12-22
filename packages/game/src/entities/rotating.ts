@@ -49,6 +49,8 @@ function crush(targ: Entity, self: Entity, sys: EntitySystem): void {
     DamageMod.CRUSH,
     sys.timeSeconds,
     sys.multicast.bind(sys),
+    undefined,
+    sys.ruleset === 'v321' ? sys : undefined,
   );
 }
 
@@ -86,8 +88,10 @@ function rotatingDecel(self: Entity, sys: EntitySystem): void {
 /** rotating_blocked */
 function rotatingBlocked(self: Entity, other: Entity, sys: EntitySystem): void {
   if (!self.dmg) return;
-  if (sys.timeSeconds < self.touch_debounce_time) return;
-  self.touch_debounce_time = sys.timeSeconds + 0.1;
+  if (sys.ruleset !== 'v321') {
+    if (sys.timeSeconds < self.touch_debounce_time) return;
+    self.touch_debounce_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+  }
   crush(other, self, sys);
 }
 
