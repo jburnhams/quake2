@@ -39,8 +39,7 @@ import {
   monster_fire_bullet,
   monster_fire_rocket,
   randomTime,
-  timeAfter,
-} from './support.js';
+  timeAfter, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
 
 /** m_tank.h: the frames this file names. */
 const FRAME = {
@@ -578,6 +577,16 @@ function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | n
   const f = Math.fround;
   // check for gib
   if (M_CheckGib(self, mod)) {
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_tank.c tank_die
+      sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', damage, GIB_METALLIC, sys);
+      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', damage, GIB_NONE, sys);
+      ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', damage, GIB_METALLIC, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(self, damage, [
@@ -597,7 +606,7 @@ function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | n
   if (self.deadflag) return;
 
   // [Paril-KEX] dropped arm
-  if (!self.style) {
+  if (!self.style && sys.ruleset !== 'v321') {
     self.style = 1;
     const { right: rgt, up } = fAngleVectors(self.angles);
     const arm_gib = ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys);

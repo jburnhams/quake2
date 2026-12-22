@@ -20,7 +20,7 @@ import {
   ServerFlags,
   Solid,
 } from '../entity.js';
-import { M_FlyCheck } from './support.js';
+import { M_FlyCheck, gibOrganic321 } from './support.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { throwGibs } from '../gibs.js';
 import type { EntitySystem } from '../system.js';
@@ -523,11 +523,15 @@ death_move = {
     endfunc: mutant_dead
 };
 
+const mutant_move_death1_321: MonsterMove = { firstframe: 15, lastframe: 23, frames: Array.from({ length: 9 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: mutant_dead };
+const mutant_move_death2_321: MonsterMove = { firstframe: 24, lastframe: 33, frames: Array.from({ length: 10 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: mutant_dead };
+
 export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   self.classname = 'monster_mutant';
   self.model = 'models/monsters/mutant/tris.md2';
   self.mins = { x: -32, y: -32, z: -24 };
   self.maxs = { x: 32, y: 32, z: 48 };
+  if (context.entities.ruleset === 'v321') self.gib_health = -120;
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
   self.health = 300 * context.health_multiplier;
@@ -540,6 +544,21 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   };
 
   self.die = (ent, inflictor, attacker, damage, point) => {
+    const sys = context.entities;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_mutant.c mutant_die: the corpse stays solid
+      if (ent.health <= (ent.gib_health ?? 0)) {
+        gibOrganic321(ent, damage, sys);
+        return;
+      }
+      if (ent.deadflag) return;
+      sys.sound(ent, 2, 'mutant/mutdeth1.wav', 1, 1, 0);
+      ent.deadflag = DeadFlag.Dead;
+      ent.takedamage = true;
+      ent.skin = 1;
+      ent.monsterinfo.current_move = sys.rng.frandom() < 0.5 ? mutant_move_death1_321 : mutant_move_death2_321;
+      return;
+    }
     ent.deadflag = DeadFlag.Dead;
     ent.solid = Solid.Not;
 

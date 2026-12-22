@@ -41,8 +41,7 @@ import {
   monster_duck_hold,
   monster_duck_up,
   monster_footstep,
-  timeAfter,
-} from './support.js';
+  timeAfter, gibOrganic321 } from './support.js';
 
 /** m_brain.h: the frames this file names. */
 const FRAME = {
@@ -505,6 +504,10 @@ function brain_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | 
 
   // check for gib
   if (M_CheckGib(self, mod)) {
+    if (sys.ruleset === 'v321') {
+      gibOrganic321(self, damage, sys);
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
 
     self.skin = Math.trunc(self.skin / 2);

@@ -30,8 +30,7 @@ import {
   ThrowGibs,
   brandom,
   monster_dead,
-  monster_footstep,
-} from './support.js';
+  monster_footstep, gibOrganic321 } from './support.js';
 
 const f = Math.fround;
 
@@ -652,6 +651,10 @@ function parasite_die(self: Entity, _inflictor: Entity | null, _attacker: Entity
 
   // check for gib
   if (M_CheckGib(self, mod)) {
+    if (sys.ruleset === 'v321') {
+      gibOrganic321(self, damage, sys);
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(self, damage, [

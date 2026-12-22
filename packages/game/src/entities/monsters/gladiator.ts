@@ -11,12 +11,13 @@ import {
   RANGE_MELEE,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, fire_hit, monster_footstep, monster_muzzleflash, timeAfter } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, fire_hit, monster_footstep, monster_muzzleflash, timeAfter, gibOrganic321 } from './support.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { fAngleVectors } from '../../fvec.js';
 import { EntitySystem } from '../system.js';
 import {
   DeadFlag,
+  ServerFlags,
   Entity,
   MonsterFrame,
   MonsterMove,
@@ -395,6 +396,18 @@ death_move = {
 };
 
 
+/** 3.21 gladiator_dead */
+function gladiator_dead321(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  self.nextthink = 0;
+  sys.linkentity(self);
+}
+
+const gladiator_move_death321: MonsterMove = { firstframe: 61, lastframe: 82, frames: Array.from({ length: 22 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: gladiator_dead321 };
+
 export function SP_monster_gladiator(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
   const isGladb = self.classname === 'monster_gladb';
@@ -494,6 +507,20 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    const sys = context.entities;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_gladiator.c gladiator_die: the corpse stays solid
+      if (self.health <= (self.gib_health ?? 0)) {
+        gibOrganic321(self, damage, sys);
+        return;
+      }
+      if (self.deadflag) return;
+      sys.sound(self, 2, 'gladiator/glddeth2.wav', 1, 1, 0);
+      self.deadflag = DeadFlag.Dead;
+      self.takedamage = true;
+      self.monsterinfo.current_move = gladiator_move_death321;
+      return;
+    }
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 

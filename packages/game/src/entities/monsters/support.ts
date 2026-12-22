@@ -682,6 +682,15 @@ function ClipGibVelocity321(ent: Entity): void {
   };
 }
 
+/** The gib branch most 3.21 monsters share: udeath, two bones, four meat, then the head. */
+export function gibOrganic321(self: Entity, damage: number, sys: EntitySystem): void {
+  sys.sound(self, 2, 'misc/udeath.wav', 1, 1, 0); // CHAN_VOICE, ATTN_NORM
+  for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_NONE, sys);
+  for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+  ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, GIB_NONE, sys);
+  self.deadflag = DeadFlag.Dead;
+}
+
 /**
  * ThrowGib (3.21 g_misc.c): a gib of `gibname` from the thrower's box. Organic gibs (type 0) toss at half the
  * push, anything else bounces. Draws, in order: three crandoms (origin), VelocityForDamage's three, three

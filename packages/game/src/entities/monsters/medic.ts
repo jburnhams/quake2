@@ -23,7 +23,7 @@ import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { T_Damage } from '../../combat/damage.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { duck_down321, duck_hold321, duck_up321, monster_footstep } from './support.js';
+import { duck_down321, duck_hold321, duck_up321, monster_footstep, gibOrganic321 } from './support.js';
 import { FoundTarget, M_CheckAttack } from '../../ai/g_ai.js';
 import { rangeTo, RangeCategory, infront, visible, TraceResult } from '../../ai/perception.js';
 import { checkGroundSpawnPoint, findSpawnPoint } from '../../ai/spawn_utils.js';
@@ -850,6 +850,18 @@ death_move = {
 };
 
 
+/** 3.21 medic_dead */
+function medic_dead321(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  self.nextthink = 0;
+  sys.linkentity(self);
+}
+
+const medic_move_death321: MonsterMove = { firstframe: 147, lastframe: 176, frames: Array.from({ length: 30 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: medic_dead321 };
+
 export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
   const isCommander = self.classname === 'monster_medic_commander';
@@ -894,6 +906,22 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    const sys = context.entities;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_medic.c medic_die: the corpse stays solid
+      // free the pending patient for another medic
+      if (self.enemy && self.enemy.owner === self) self.enemy.owner = null;
+      if (self.health <= (self.gib_health ?? 0)) {
+        gibOrganic321(self, damage, sys);
+        return;
+      }
+      if (self.deadflag) return;
+      sys.sound(self, 2, 'medic/meddeth1.wav', 1, 1, 0);
+      self.deadflag = DeadFlag.Dead;
+      self.takedamage = true;
+      self.monsterinfo.current_move = medic_move_death321;
+      return;
+    }
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
