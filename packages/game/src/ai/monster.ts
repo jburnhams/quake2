@@ -86,7 +86,8 @@ export function M_MoveFrame(self: Entity, context: EntitySystem): void {
 
     mi.next_move_time = mi.high_tick_rate ? now : Math.round((now + 0.1) * 1000) / 1000;
 
-    if (mi.nextframe && !(mi.nextframe >= move.firstframe && mi.nextframe <= move.lastframe)) mi.nextframe = 0;
+    // 3.21 keeps a nextframe the move can't take, so a later attack can still start on it
+    if (context.ruleset !== 'v321' && mi.nextframe && !(mi.nextframe >= move.firstframe && mi.nextframe <= move.lastframe)) mi.nextframe = 0;
   }
 
   // NB: frame thinkfunc can be called on the same frame as the animation changing
