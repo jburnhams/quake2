@@ -102,8 +102,8 @@ export function P_WorldEffects(player: Entity, sys: EntitySystem): void {
         player.pain_debounce_time = sys.timeSeconds;
         damage(player.dmg, DamageFlags.NO_ARMOR, DamageMod.WATER);
       }
-    } else if (airMs() <= nowMs + 3000) {
-      // Paril: almost-drowning sounds
+    } else if (sys.ruleset !== 'v321' && airMs() <= nowMs + 3000) {
+      // Paril: almost-drowning sounds (rerelease only: they also push next_drown_time, delaying the first 3.21 drown)
       if (toMs(client.next_drown_time ?? 0) < nowMs) {
         sys.sound(player, SoundChannel.Voice, `player/wade${1 + (Math.trunc(nowMs / 1000) % 3)}.wav`, 1, ATTN_NORM, 0);
         client.next_drown_time = fromMs(nowMs + 1000);
