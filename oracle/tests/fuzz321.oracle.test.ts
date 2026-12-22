@@ -25,6 +25,7 @@ const CASES = Number(process.env.FUZZ321_CASES ?? 3);
 const SEED = Number(process.env.FUZZ321_SEED ?? 15000);
 const TICKS = Number(process.env.FUZZ321_TICKS ?? 800);
 const MAPS = (process.env.FUZZ321_MAPS ?? 'demo1,rand').split(',');
+const MONSTERS = process.env.FUZZ321_MONSTERS === '1';
 const OUT = process.env.FUZZ321_OUT ?? join(BUILD_DIR, 'fuzz321');
 
 interface CFrame {
@@ -44,7 +45,7 @@ function boxMismatch(host: LocalHost, boxes: { classname: string; origin: number
     if (e.inUse && e !== host.player && e.solid === 2 && e.classname) ts.push({ classname: e.classname, origin: e.origin });
   });
   for (const b of boxes) {
-    if (b.classname !== 'misc_explobox') continue; // (projectiles live a frame or two apart in the two games)
+    if (b.classname !== 'misc_explobox' && !b.classname.startsWith('monster_')) continue; // (projectiles live a frame or two apart in the two games)
     const near = ts
       .filter((e) => e.classname === b.classname)
       .map((e) => Math.hypot(e.origin.x - b.origin[0]!, e.origin.y - b.origin[1]!, e.origin.z - b.origin[2]!))
@@ -70,7 +71,7 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
         readFile: (p) => (p === `maps/${fc.map}.bsp` ? mapBytes : undefined),
         seed: 5489,
         ruleset: 'v321',
-        entityString: withoutMonsters,
+        entityString: MONSTERS ? (raw) => raw : withoutMonsters,
       });
       host.loadMap(fc.map);
       // an explicit start for both games: LocalHost runs settle frames at load that the C host does not
@@ -94,7 +95,7 @@ describe.skipIf(!existsSync(BIN) || !existsSync(FULL_PAK_PATH))('fuzz vs Quake I
 
       const bsp = isArena(fc.map) ? arenaFile(fc.map) : extractMap(`maps/${fc.map}.bsp`, FULL_PAK_PATH).file;
       const out = join(OUT, `s${seed}.jsonl`);
-      execFileSync(BIN, [bsp, fc.map, String(lines.length), out, `route=${route}`, 'god=1', 'nomonsters=1', `start=${start}`]);
+      execFileSync(BIN, [bsp, fc.map, String(lines.length), out, `route=${route}`, 'god=1', ...(MONSTERS ? [] : ['nomonsters=1']), `start=${start}`]);
       const cFrames = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as CFrame);
       // Once the level exit starts the intermission, both games stop running ClientEndServerFrame (which sets the
       // entity's angles), so the view compared from then on is the client's own (ps.viewangles in the C dump). The C

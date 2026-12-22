@@ -1054,6 +1054,11 @@ const func_timer: SpawnFunction = (entity, context) => {
 
     const func_timer_think = (self: Entity, ctx: EntitySystem) => {
         ctx.useTargets(self, self.activator);
+        // 3.21: level.time + wait + crandom() * random, a float sum, not whole milliseconds
+        if (ctx.ruleset === 'v321') {
+            ctx.scheduleThink(self, Math.fround(Math.fround(ctx.timeSeconds + self.wait) + ctx.rng.crandom() * self.random));
+            return;
+        }
         const next = Math.fround(self.wait + Math.fround(ctx.rng.crandom() * self.random));
         ctx.scheduleThink(self, msLater(ctx.timeSeconds, fromSec(next)));
     };
@@ -1083,7 +1088,10 @@ const func_timer: SpawnFunction = (entity, context) => {
         const delay = entity.delay || 0;
         const variance = Math.fround(context.entities.rng.crandom() * entity.random);
         const next = Math.fround(Math.fround(Math.fround(Math.fround(pausetime + delay) + entity.wait)) + variance);
-        context.entities.scheduleThink(entity, msLater(context.entities.timeSeconds, 1 + fromSec(next)));
+        const now = context.entities.timeSeconds;
+        context.entities.scheduleThink(entity, context.entities.ruleset === 'v321'
+            ? Math.fround(now + 1 + pausetime + delay + entity.wait + variance)
+            : msLater(now, 1 + fromSec(next)));
         entity.activator = entity;
     }
 
