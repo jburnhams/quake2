@@ -252,7 +252,7 @@ function flyer_check_melee(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset === 'v321') {
     // 3.21 m_flyer.c: range() is the origin distance under 80, and the loop goes on 80% of the time
     const enemy = self.enemy!;
-    const near = Math.hypot(self.origin.x - enemy.origin.x, self.origin.y - enemy.origin.y, self.origin.z - enemy.origin.z) < MELEE_DISTANCE_321;
+    const near = flength(fsub(self.origin, enemy.origin)) < MELEE_DISTANCE_321;
     M_SetAnimation(self, near && sys.rng.frandom() <= 0.8 ? flyer_move_loop_melee : flyer_move_end_melee, sys);
     return;
   }
