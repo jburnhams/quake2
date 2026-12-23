@@ -478,6 +478,7 @@ function gunner_attack(self: Entity, sys: EntitySystem): void {
 
   // PGM - gunner needs to use his chaingun if he's being attacked by a tesla.
   if (
+    self.bad_area ||
     self.timestamp > sys.timeSeconds ||
     (range_to(self, self.enemy!) <= Math.fround(RANGE_NEAR * Math.fround(0.35)) && M_CheckClearShot(self, monster_flash_offset[MZ2.GUNNER_MACHINEGUN_1]!, sys))
   ) {

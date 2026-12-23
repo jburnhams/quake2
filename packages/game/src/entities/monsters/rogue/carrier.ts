@@ -438,7 +438,12 @@ function carrier_attack(self: Entity, sys: EntitySystem): void {
   const waiting = () => sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0);
   const roll = () => sys.rng.frandom();
 
-  // (the bad_area branch is for tesla danger zones, which the port's M_walkmove does not set)
+  if (self.bad_area) {
+    if (enemy_inback || enemy_below) use(carrier_move_attack_rocket);
+    else if (roll() < f(0.1) || waiting()) use(carrier_move_attack_pre_mg);
+    else carrier_rail(self, sys);
+    return;
+  }
 
   if (self.monsterinfo.attack_state === AttackState.Blind) {
     use(carrier_move_spawn);

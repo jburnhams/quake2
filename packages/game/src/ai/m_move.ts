@@ -10,6 +10,7 @@
  * never moves a monster itself, but keeps id's bookkeeping: a monster that would have taken a
  * path stands still while attacking, and waits 10 s after a failed request.
  */
+import { CheckForBadArea, IsBadAhead, TargetTesla } from './badarea.js';
 import {
   CONTENTS_LAVA,
   CONTENTS_MONSTER,
@@ -30,7 +31,7 @@ import type { EntitySystem } from '../entities/system.js';
 import type { GameTraceResult } from '../imports.js';
 import { getClipMask } from '../physics/pusher.js';
 import { AIFlags, AttackState, RANGE_NEAR } from './constants.js';
-import { range_to, visible } from './g_ai.js';
+import { FoundTarget, range_to, visible } from './g_ai.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_SUPER_STEP, categorizePosition } from './monsterStart.js';
 import { MASK_MONSTERSOLID_321 } from './m_move321.js';
 import { SV_flystep } from './movement.js';
@@ -297,8 +298,27 @@ export function M_CheckBottom(ent: Entity, sys: EntitySystem): boolean {
  */
 export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: EntitySystem): boolean {
   if (sys.ruleset === 'v321') return SV_movestep321(ent, move, relink, sys);
+  // ROGUE: who cares about bad areas if you're dead?
+  let currentBad: Entity | null = null;
+  if (ent.health > 0) {
+    currentBad = CheckForBadArea(ent, sys);
+    if (currentBad) {
+      ent.bad_area = currentBad;
+      // if the tesla is in front of us, back up...
+      if (ent.enemy?.classname === 'tesla_mine' && IsBadAhead(ent, currentBad, move)) move = scale(move, -1);
+    } else if (ent.bad_area) {
+      // if we're no longer in a bad area, get back to business
+      ent.bad_area = null;
+      if (ent.oldenemy) {
+        ent.enemy = ent.oldenemy;
+        ent.goalentity = ent.oldenemy;
+        FoundTarget(ent, sys);
+      }
+    }
+  }
+
   // Flying monsters don't step up.
-  if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) return SV_flystep(ent, move, relink, sys);
+  if (ent.flags & (EntityFlags.Swim | EntityFlags.Fly)) return SV_flystep(ent, move, relink, sys, currentBad);
 
   const oldorg = { ...ent.origin };
 
@@ -381,6 +401,23 @@ export function SV_movestep(ent: Entity, move: Vec3, relink: boolean, sys: Entit
 
   // Check point traces down for dangling corners.
   ent.origin = { ...trace.endpos };
+
+  // ROGUE: AI_BLOCKED tells the caller that we're now mad at a tesla
+  if (ent.health > 0) {
+    const newBad = CheckForBadArea(ent, sys);
+    if (!currentBad && newBad) {
+      const owner = newBad.owner;
+      if (owner?.classname === 'tesla_mine') {
+        const enemy = ent.enemy;
+        if (!enemy?.inUse || (enemy.classname !== 'tesla_mine' && (!enemy.client || !visible(ent, enemy, sys)))) {
+          TargetTesla(ent, owner, sys);
+          ent.monsterinfo.aiflags |= AIFlags.Blocked;
+        }
+      }
+      ent.origin = oldorg;
+      return false;
+    }
+  }
 
   if (!M_CheckBottom(ent, sys)) {
     if (ent.flags & EntityFlags.PartialGround) {

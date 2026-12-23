@@ -42,4 +42,5 @@ export const WEAPON_AMMO_MAP: Record<WeaponId, AmmoType | null> = {
     [WeaponId.Phalanx]: AmmoType.MagSlugs,
     [WeaponId.Disruptor]: AmmoType.Disruptor,
     [WeaponId.Trap]: AmmoType.Trap,
+    [WeaponId.Tesla]: AmmoType.Tesla,
 };

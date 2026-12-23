@@ -603,6 +603,7 @@ export function createFlechette(sys: EntitySystem, owner: Entity, start: Vec3, d
 }
 
 export * from './projectiles/prox.js';
+export * from './projectiles/tesla.js';
 export * from './projectiles/trap.js';
 
 /** EF_GRENADE_LIGHT, bit 37 of the rerelease's 64-bit effects_t: added, as 32-bit `|` cannot reach it. */

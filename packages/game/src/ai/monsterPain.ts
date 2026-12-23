@@ -7,6 +7,8 @@
  * Not ported: the Rogue tesla and medic bookkeeping (no tesla mines or medic heals yet), and
  * monster_death_use's item drop.
  */
+import { MarkTeslaArea, TargetTesla } from './badarea.js';
+import { brandom } from '../entities/monsters/support.js';
 import { angleVectors, lengthVec3, normalizeVec3, type Vec3 } from '@quake2ts/shared';
 import { Entity, EntityFlags, MoveType, ServerFlags, type PainCallback } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -149,10 +151,17 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
 }
 
 /** M_ReactToDamage: a monster that was hurt decides who to be angry at. */
-export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Entity | null, sys: EntitySystem): void {
+export function M_ReactToDamage(targ: Entity, attacker: Entity, inflictor: Entity | null, sys: EntitySystem): void {
   const t = targ as Entity & DeathTargets;
   const mi = targ.monsterinfo;
   if (!attacker.client && !(attacker.svflags & ServerFlags.Monster)) return;
+
+  // ROGUE: shocked by a tesla, mark its field as a bad area and, if it is new, go for the mine
+  if (sys.ruleset !== 'v321' && inflictor?.classname === 'tesla_mine') {
+    const newTesla = MarkTeslaArea(targ, inflictor, sys);
+    if ((newTesla || brandom(sys)) && targ.enemy?.classname !== 'tesla_mine') TargetTesla(targ, inflictor, sys);
+    return;
+  }
 
   if (attacker === targ || attacker === targ.enemy) return;
 

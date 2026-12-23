@@ -8,9 +8,8 @@ import { Entity } from '../entities/entity.js';
 import { EntitySystem } from '../entities/system.js';
 import {
     Weapon_BFG, Weapon_Blaster, Weapon_Chaingun, Weapon_Grenade, Weapon_GrenadeLauncher, Weapon_HyperBlaster, Weapon_Machinegun,
-    Weapon_Disintegrator, Weapon_ETF_Rifle, Weapon_Heatbeam, Weapon_Ionripper, Weapon_Phalanx, Weapon_ProxLauncher, Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun,
+    Weapon_Disintegrator, Weapon_ETF_Rifle, Weapon_Heatbeam, Weapon_Ionripper, Weapon_Phalanx, Weapon_ProxLauncher, Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun, Weapon_Tesla, Weapon_ChainFist,
 } from '../combat/weapons/p_weapon.js';
-import { Weapon_ChainFist } from '../combat/weapons/chainfist.js';
 import { Trap_Think } from '../combat/weapons/trap.js';
 import { Grapple_Think } from '../modes/ctf/grapple.js';
 
@@ -271,6 +270,17 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         pickupAmmo: 5,
         fireRate: 1.0,
         think: Trap_Think,
+    },
+    'weapon_tesla': {
+        type: 'weapon',
+        id: 'weapon_tesla',
+        name: 'Tesla',
+        weaponId: WeaponId.Tesla,
+        ammoType: AmmoType.Tesla,
+        initialAmmo: 3,
+        pickupAmmo: 3,
+        fireRate: 1.0,
+        think: Weapon_Tesla,
     },
     'weapon_grapple': {
         type: 'weapon',

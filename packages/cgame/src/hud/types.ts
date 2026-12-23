@@ -52,4 +52,5 @@ export const WEAPON_ICON_MAP: Record<WeaponId, string> = {
   [WeaponId.Phalanx]: 'w_phalanx',
   [WeaponId.Disruptor]: 'w_disruptor',
   [WeaponId.Trap]: 'w_trap',
+  [WeaponId.Tesla]: 'a_tesla',
 };

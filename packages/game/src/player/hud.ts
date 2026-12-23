@@ -98,7 +98,7 @@ for (const it of items) {
 
 const byClassname = new Map(items.map((it) => [it.classname, it] as const));
 /** The port's names for the rerelease's items (hand grenades and traps are their ammo items). */
-const ALIASES: Record<string, string> = { weapon_grenades: 'ammo_grenades', weapon_trap: 'ammo_trap', weapon_beam: 'weapon_plasmabeam' };
+const ALIASES: Record<string, string> = { weapon_grenades: 'ammo_grenades', weapon_trap: 'ammo_trap', weapon_tesla: 'ammo_tesla', weapon_beam: 'weapon_plasmabeam' };
 let weaponItems: Map<WeaponId, number> | undefined;
 /** WeaponId to item, made on first use (WEAPON_ITEMS and this module import each other). */
 function weaponItemId(): Map<WeaponId, number> {

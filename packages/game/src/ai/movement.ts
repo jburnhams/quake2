@@ -1,4 +1,5 @@
 import { M_CheckGround, M_droptofloor as dropToFloor } from './monsterStart.js';
+import { CheckForBadArea } from './badarea.js';
 import { G_Impact } from '../physics/toss.js';
 import { getClipMask } from '../physics/pusher.js';
 import { angleMod, degToRad, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
@@ -285,7 +286,7 @@ export function G_IdealHoverPosition(ent: Entity, context: EntitySystem): Vec3 {
   return scaleVec3(d, dist);
 }
 
-export function SV_flystep(ent: Entity, move: Vec3, relink: boolean, context: EntitySystem): boolean {
+export function SV_flystep(ent: Entity, move: Vec3, relink: boolean, context: EntitySystem, currentBad: Entity | null = null): boolean {
   if (ent.monsterinfo.aiflags & AIFlags.AlternateFly) {
     if (SV_alternate_flystep(ent, context)) return true;
   }
@@ -346,12 +347,18 @@ export function SV_flystep(ent: Entity, move: Vec3, relink: boolean, context: En
     if (ent.flags & EntityFlags.Swim && ent.waterlevel < 2 && !(context.pointcontents(test()) & MASK_WATER)) return false;
 
     if (trace.fraction === 1 && !trace.allsolid && !trace.startsolid) {
+      const oldorg = ent.origin;
       ent.origin = { ...trace.endpos };
-      if (relink) {
-        context.linkentity(ent);
-        context.touchTriggers(ent);
+      // PGM: don't fly into a bad area
+      if (!currentBad && CheckForBadArea(ent, context)) {
+        ent.origin = oldorg;
+      } else {
+        if (relink) {
+          context.linkentity(ent);
+          context.touchTriggers(ent);
+        }
+        return true;
       }
-      return true;
     }
 
     G_Impact(ent, trace, context);

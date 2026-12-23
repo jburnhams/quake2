@@ -409,8 +409,6 @@ function widow_attack(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy || !enemy.inUse) return;
 
-  // (the bad_area branch is for tesla danger zones, which the port's M_walkmove does not set)
-
   // frames walk13, walk01, walk02, walk03 are rail gun start frames
   // frames walk09, walk10, walk11, walk12 are spawn & blaster start frames
   const rail_frames = self.frame === FRAME.walk13 || (self.frame >= FRAME.walk01 && self.frame <= FRAME.walk03);
@@ -426,6 +424,12 @@ function widow_attack(self: Entity, sys: EntitySystem): void {
   const now = ms(sys.timeSeconds);
   const railWaiting = () => now < ms(self.timestamp);
   const blasterReady = () => ms(mi.fire_wait ?? 0) + BLASTER_TIME_MS <= now;
+
+  if (self.bad_area) {
+    if (sys.rng.frandom() < Math.fround(0.1) || railWaiting()) use(widow_move_attack_pre_blaster);
+    else rail();
+    return;
+  }
 
   // if we can't see the target, spawn stuff regardless of frame
   if (mi.attack_state === AttackState.Blind && M_SlotsLeft(self) >= 2) {
