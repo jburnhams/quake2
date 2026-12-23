@@ -27,6 +27,7 @@ import { fire_tracker } from '../../entities/tracker.js';
 import { fire_flechette } from '../../entities/flechette.js';
 import { fire_prox } from '../../entities/projectiles/prox.js';
 import { fire_tesla } from '../../entities/projectiles/tesla.js';
+import { fire_trap } from '../../entities/projectiles/trap.js';
 import { fire_ionripper, fire_plasma } from '../../entities/xatrix.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
@@ -845,6 +846,36 @@ export function weapon_tesla_fire(ent: Entity, _held: boolean, sys: EntitySystem
 
 export function Weapon_Tesla(ent: Entity, sys: EntitySystem): void {
   Throw_Generic(ent, 8, 32, -1, null, 1, 2, [21], false, null, weapon_tesla_fire, false, sys);
+}
+
+/** TRAP_TIMER, TRAP_MINSPEED, TRAP_MAXSPEED (p_xatrix_weapon.cpp). */
+const TRAP_TIMER_MS = 5000;
+const TRAP_MINSPEED = 300;
+const TRAP_MAXSPEED = 700;
+
+/** weapon_trap_fire: the trap, thrown faster the longer it was held. */
+export function weapon_trap_fire(ent: Entity, _held: boolean, sys: EntitySystem): void {
+  const client = ent.client!;
+
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't throw behind you
+  const v = client.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 8, y: 0, z: -8 }, sys);
+
+  const timerMs = ms(client.grenade_time) - ms(sys.timeSeconds);
+  const speed = Math.trunc(ent.health <= 0
+    ? TRAP_MINSPEED
+    : Math.min(f(TRAP_MINSPEED + f(f(f(TRAP_TIMER_MS - timerMs) / 1000) * f((TRAP_MAXSPEED - TRAP_MINSPEED) / f(TRAP_TIMER_MS / 1000)))),
+      TRAP_MAXSPEED));
+
+  client.grenade_time = 0;
+
+  fire_trap(ent, start, dir, speed, sys);
+
+  G_RemoveAmmo(ent, sys, 1);
+}
+
+export function Weapon_Trap(ent: Entity, sys: EntitySystem): void {
+  Throw_Generic(ent, 15, 48, 5, 'weapons/trapcock.wav', 11, 12, [29, 34, 39, 48], false, 'weapons/traploop.wav', weapon_trap_fire, false, sys);
 }
 
 export function Weapon_ETF_Rifle(ent: Entity, sys: EntitySystem): void {

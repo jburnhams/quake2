@@ -516,8 +516,9 @@ export function Touch_Item(ent: Entity, other: Entity | null, sys: EntitySystem)
       stats[STAT_SELECTED_ITEM_NAME] = 0; // don't set name on pickup item since it's already there
     }
 
-    // (an item's own noise_index is never set by the port's spawns, so the item's sound plays)
-    if (item.pickup_sound) sys.sound(other, SoundChannel.Item, item.pickup_sound, 1, ATTN_NORM, 0);
+    // only the food cube sets its own noise_index
+    if (ent.noise_index) sys.soundByIndex(other, SoundChannel.Item, ent.noise_index, 1, ATTN_NORM, 0);
+    else if (item.pickup_sound) sys.sound(other, SoundChannel.Item, item.pickup_sound, 1, ATTN_NORM, 0);
 
     // the port's scripting hook, as its own pickups call it (handleItemPickup)
     (sys.game as { hooks?: { onPickup?(player: Entity, item: Entity): void } } | undefined)?.hooks?.onPickup?.(other, ent);

@@ -8,9 +8,8 @@ import { Entity } from '../entities/entity.js';
 import { EntitySystem } from '../entities/system.js';
 import {
     Weapon_BFG, Weapon_Blaster, Weapon_Chaingun, Weapon_Grenade, Weapon_GrenadeLauncher, Weapon_HyperBlaster, Weapon_Machinegun,
-    Weapon_Disintegrator, Weapon_ETF_Rifle, Weapon_Heatbeam, Weapon_Ionripper, Weapon_Phalanx, Weapon_ProxLauncher, Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun, Weapon_Tesla, Weapon_ChainFist,
+    Weapon_Disintegrator, Weapon_ETF_Rifle, Weapon_Heatbeam, Weapon_Ionripper, Weapon_Phalanx, Weapon_ProxLauncher, Weapon_Railgun, Weapon_RocketLauncher, Weapon_Shotgun, Weapon_SuperShotgun, Weapon_Tesla, Weapon_Trap, Weapon_ChainFist,
 } from '../combat/weapons/p_weapon.js';
-import { Trap_Think } from '../combat/weapons/trap.js';
 import { Grapple_Think } from '../modes/ctf/grapple.js';
 
 export { AmmoType };
@@ -269,7 +268,7 @@ export const WEAPON_ITEMS: Record<string, WeaponItem> = {
         initialAmmo: 5,
         pickupAmmo: 5,
         fireRate: 1.0,
-        think: Trap_Think,
+        think: Weapon_Trap,
     },
     'weapon_tesla': {
         type: 'weapon',

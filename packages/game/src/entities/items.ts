@@ -21,7 +21,6 @@ import { createPowerupPickupEntity } from './items/powerups.js';
 import { createKeyPickupEntity } from './items/keys.js';
 import { createAmmoPickupEntity } from './items/ammo.js';
 import { createPowerArmorPickupEntity } from './items/powerArmor.js';
-import { createFoodCubePickupEntity } from './items/foodcube.js';
 import { createFlagPickupEntity } from '../modes/ctf/flag.js';
 import { AmmoItemId } from '../inventory/ammo.js';
 import { Entity } from './entity.js';
@@ -32,7 +31,6 @@ import { portedPickup, Touch_Item } from './items/touch.js';
 /** The port's pickup for an item: the touch its own pickup entity has, if it has one. */
 function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
     const pickups = new Map<string, () => Partial<Entity>>();
-    pickups.set('item_foodcube', () => createFoodCubePickupEntity(game));
     for (const item of Object.values(WEAPON_ITEMS)) pickups.set(item.id, () => createWeaponPickupEntity(game, item));
     for (const item of Object.values(HEALTH_ITEMS)) pickups.set(item.id, () => createHealthPickupEntity(game, item));
     for (const item of Object.values(ARMOR_ITEMS)) pickups.set(item.id, () => createArmorPickupEntity(game, item));

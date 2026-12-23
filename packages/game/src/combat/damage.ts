@@ -430,7 +430,8 @@ export function T_Damage(
     if (t !== a && a?.client && targ.health > 0 && !((t.svflags ?? 0) & ServerFlags.DeadMonster || ((targ.flags ?? 0) & EntityDamageFlags.NO_DAMAGE_EFFECTS))
       && mod !== DamageMod.TARGET_LASER) {
       const stats = playerStats(a);
-      stats[STAT_HIT_MARKER] = stats[STAT_HIT_MARKER]! + take + psave + asave;
+      // ps.stats are int16 (the trap deals 100000)
+      stats[STAT_HIT_MARKER] = ((stats[STAT_HIT_MARKER]! + take + psave + asave) << 16) >> 16;
     }
   }
 
