@@ -20,7 +20,7 @@ describe('monster_makron', () => {
     expect(entity.solid).toBe(Solid.BoundingBox);
   });
 
-  it('changes skin on pain', () => {
+  it('setskin switches to the pain skin at half health', () => {
       entity.health = 1400;
       entity.monsterinfo.setskin!(entity);
       expect(entity.skin).toBe(1);

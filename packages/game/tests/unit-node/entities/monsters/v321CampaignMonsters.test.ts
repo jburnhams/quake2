@@ -52,12 +52,13 @@ describe('v3.21 campaign monsters', () => {
     }
 
     // (the rerelease mutant, supertank and boss2 set their stand move before monster_start, so they roll too)
-    for (const [name, spawn] of cases.slice(1, 2)) {
+    const rereleaseRolls: Record<string, number> = { supertank: 1, jorg: 0, boss2: 1, mutant: 1, chick: 1 };
+    for (const [name, spawn] of cases) {
       const rr = createRulesetContext('rerelease');
       const spy = vi.spyOn(rr.entities.rng, 'irandomRange');
       const ent = rr.entities.spawn();
       spawn(ent, rr);
-      expect(spy, `${name} rerelease spawn roll count`).toHaveBeenCalledTimes(0);
+      expect(spy, `${name} rerelease spawn roll count`).toHaveBeenCalledTimes(rereleaseRolls[name]);
     }
   });
 
