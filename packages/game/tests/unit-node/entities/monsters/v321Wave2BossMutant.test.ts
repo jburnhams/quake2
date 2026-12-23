@@ -63,19 +63,17 @@ describe('v3.21 Wave-2 supertank, mutant, and boss2', () => {
     it('uses mutant_idle_v321 with scratch loop and idle sound in v321', () => {
       const ctx = createRulesetContext('v321');
       const soundSpy = vi.spyOn(ctx.entities, 'sound');
-      const standSpy = vi.spyOn(aiModule, 'ai_stand').mockImplementation(() => {});
       const mutant = ctx.entities.spawn();
 
       SP_monster_mutant(mutant, ctx);
-      mutant.monsterinfo.idle!(mutant);
+      mutant.monsterinfo.idle!(mutant, ctx.entities);
 
       const move = mutant.monsterinfo.current_move!;
       expect(move.firstframe).toBe(113);
       expect(move.lastframe).toBe(125);
       expect(move.frames).toHaveLength(13);
       expect(move.frames.every((f) => f.dist === 0)).toBe(true);
-      move.frames[0].ai?.(mutant, 0, ctx.entities);
-      expect(standSpy).toHaveBeenCalledWith(mutant, 0, ctx.entities);
+      expect(move.frames.every((f) => f.ai === aiModule.ai_stand)).toBe(true);
       expect(soundSpy).toHaveBeenCalledWith(mutant, 2, 'mutant/mutidle1.wav', 1, 2, 0);
 
       const frandomSpy = vi.spyOn(ctx.entities.rng, 'frandom');
@@ -90,20 +88,19 @@ describe('v3.21 Wave-2 supertank, mutant, and boss2', () => {
       expect(mutant.monsterinfo.nextframe).toBe(0);
 
       move.endfunc?.(mutant, ctx.entities);
-      expect(mutant.monsterinfo.current_move!.firstframe).toBe(0);
-      standSpy.mockRestore();
+      expect(mutant.monsterinfo.current_move!.firstframe).toBe(62);
     });
 
-    it('keeps mutant_stand as idle without playing idle sound in rerelease', () => {
+    it('plays the scratching idle with its sound in rerelease too', () => {
       const ctx = createRulesetContext('rerelease');
       const soundSpy = vi.spyOn(ctx.entities, 'sound');
       const mutant = ctx.entities.spawn();
 
       SP_monster_mutant(mutant, ctx);
-      mutant.monsterinfo.idle!(mutant);
+      mutant.monsterinfo.idle!(mutant, ctx.entities);
 
-      expect(mutant.monsterinfo.current_move!.firstframe).toBe(0);
-      expect(soundSpy).not.toHaveBeenCalled();
+      expect(mutant.monsterinfo.current_move!.firstframe).toBe(113);
+      expect(soundSpy).toHaveBeenCalledWith(mutant, 2, 'mutant/mutidle1.wav', 1, 2, 0);
     });
   });
 

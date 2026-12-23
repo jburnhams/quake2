@@ -38,7 +38,7 @@ describe('v3.21 campaign monsters', () => {
       ['supertank', SP_monster_supertank, 0, 60],
       ['jorg', SP_monster_jorg, 112, 163],
       ['boss2', SP_monster_boss2, 29, 50],
-      ['mutant', SP_monster_mutant, 0, 51],
+      ['mutant', SP_monster_mutant, 62, 113],
       ['chick', SP_monster_chick, 121, 151],
     ];
 
@@ -51,7 +51,8 @@ describe('v3.21 campaign monsters', () => {
       expect(spy, `${name} v321 spawn roll bounds`).toHaveBeenCalledWith(expectedMin, expectedMax);
     }
 
-    for (const [name, spawn] of cases.slice(0, 4)) {
+    // (the rerelease mutant sets its stand move before monster_start, so it rolls too)
+    for (const [name, spawn] of cases.slice(0, 3)) {
       const rr = createRulesetContext('rerelease');
       const spy = vi.spyOn(rr.entities.rng, 'irandomRange');
       const ent = rr.entities.spawn();
@@ -180,10 +181,10 @@ describe('v3.21 campaign monsters', () => {
     SP_monster_mutant(mutant, context);
 
     expect(mutant.monsterinfo.search).toBeTypeOf('function');
-    mutant.monsterinfo.search?.(mutant);
+    mutant.monsterinfo.search?.(mutant, context.entities);
     expect(soundSpy).toHaveBeenCalledWith(mutant, 2, 'mutant/mutsrch1.wav', 1, 1, 0);
 
-    mutant.monsterinfo.walk?.(mutant);
+    mutant.monsterinfo.walk?.(mutant, context.entities);
     const startWalk = mutant.monsterinfo.current_move!;
     expect(startWalk.firstframe).toBe(126);
     expect(startWalk.lastframe).toBe(129);
@@ -199,9 +200,8 @@ describe('v3.21 campaign monsters', () => {
     const rr = createRulesetContext('rerelease');
     const rrMutant = rr.entities.spawn();
     SP_monster_mutant(rrMutant, rr);
-    expect(rrMutant.monsterinfo.search).toBeUndefined();
-    rrMutant.monsterinfo.walk?.(rrMutant);
-    expect(rrMutant.monsterinfo.current_move?.firstframe).toBe(51);
+    rrMutant.monsterinfo.walk?.(rrMutant, rr.entities);
+    expect(rrMutant.monsterinfo.current_move?.firstframe).toBe(126);
   });
 
   it('matches flipper stand, walk, start_run, run_start, and run_loop under v321', () => {

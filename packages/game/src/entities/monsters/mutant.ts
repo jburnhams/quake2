@@ -1,604 +1,526 @@
+/**
+ * The mutant, ported whole from m_mutant.c (3.21) and m_mutant.cpp (rerelease): stand and the
+ * scratching idle, walk and run, the two-claw melee, the jump with its ramming touch, pain and death,
+ * and the rerelease's jumps over obstacles. Every move, frame function and random draw is the C's,
+ * in the C's order.
+ */
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-  ai_turn,
-  ai_face
-} from '../../ai/index.js';
-import { DamageMod } from '../../combat/damageMods.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  ServerFlags,
-  Solid,
-} from '../entity.js';
-import { M_FlyCheck, gibOrganic321 } from './support.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import type { EntitySystem } from '../system.js';
-import { T_Damage, Damageable } from '../../combat/damage.js';
-import { DamageFlags } from '../../combat/damageFlags.js';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to } from '../../ai/g_ai.js';
+import { AIFlags, AttackState, RANGE_MELEE } from '../../ai/constants.js';
 import { M_CheckBottom } from '../../ai/movement.js';
-import { fAngleVectors } from '../../fvec.js';
+import { M_walkmove } from '../../ai/m_move.js';
+import { BlockedJumpResult, blocked_checkjump, blocked_checkplat, monster_jump_finished } from '../../ai/rogue.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
+import { DamageFlags } from '../../combat/damageFlags.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { fAngleVectors, fadd, flength, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_FlyCheck,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  MELEE_DISTANCE,
+  MELEE_DISTANCE_321,
+  ThrowGibs,
+  brandom,
+  fire_hit,
+  gibOrganic321,
+  monster_dead,
+  randomTime,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+const f = Math.fround;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+/** m_mutant.h: the frames this file names. */
+const FRAME = {
+  attack01: 0, attack02: 1, attack05: 4, attack08: 7, attack09: 8, attack15: 14, death101: 15, death109: 23, death201: 24, death210: 33,
+  pain101: 34, pain105: 38, pain201: 39, pain206: 44, pain301: 45, pain311: 55, run03: 56, run08: 61, stand101: 62, stand151: 112,
+  stand152: 113, stand155: 116, stand164: 125, walk01: 126, walk04: 129, walk05: 130, walk16: 141, jump01: 149, jump05: 153,
+} as const;
+
+const MODEL_SCALE = 1;
+
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const CHAN_BODY = 4;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+/** COMBAT_MELEE */
+const COMBAT_MELEE = 1;
+
+const SPAWNFLAG_MUTANT_NOJUMPING = 8;
+
+/** In the order SP_monster_mutant indexes them. */
+const sound = {
+  swing: 'mutant/mutatck1.wav',
+  hit: 'mutant/mutatck2.wav',
+  hit2: 'mutant/mutatck3.wav',
+  death: 'mutant/mutdeth1.wav',
+  idle: 'mutant/mutidle1.wav',
+  pain1: 'mutant/mutpain1.wav',
+  pain2: 'mutant/mutpain2.wav',
+  sight: 'mutant/mutsght1.wav',
+  search: 'mutant/mutsrch1.wav',
+  step1: 'mutant/step1.wav',
+  step2: 'mutant/step2.wav',
+  step3: 'mutant/step3.wav',
+  thud: 'mutant/thud1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = ((self: Entity, dist: number, sys: EntitySystem) => void) | null;
+
+const fr = (ai: Ai, dist = 0, think?: Think | null): MonsterFrame => ({ ai, dist, think: think ?? null }) as MonsterFrame;
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`mutant move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+const runEnd: Think = (s, sys) => mutant_run(s, sys);
+
+/** 3.21's range() == RANGE_MELEE: under 80 units, origin to origin. */
+const inMelee321 = (self: Entity, enemy: Entity) => flength(fsub(self.origin, enemy.origin)) < MELEE_DISTANCE_321;
+
+function mutant_step(self: Entity, sys: EntitySystem): void {
+  const v321 = sys.ruleset === 'v321';
+  // 3.21 (rand() + 1) % 3 on CHAN_VOICE; the rerelease irandom(3) on CHAN_BODY
+  const n = v321 ? (sys.rng.irandomUint32() + 1) % 3 : sys.rng.irandom(3);
+  sys.sound(self, v321 ? CHAN_VOICE : CHAN_BODY, n === 0 ? sound.step1 : n === 1 ? sound.step2 : sound.step3, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+function mutant_sight(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+function mutant_search(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.search, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
+//
+// stand and idle
+//
+
+const mutant_move_stand = move(FRAME.stand101, FRAME.stand151, ofDists(ai_stand, zeros(51)), null);
+
+function mutant_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, mutant_move_stand, sys);
 }
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-function monster_ai_face(self: Entity, dist: number, context: any): void {
-  ai_face(self, null, dist, MONSTER_TICK);
-}
-
-
-// Forward declarations
-let stand_move: MonsterMove;
-let idle_move_v321: MonsterMove;
-let start_walk_move: MonsterMove;
-let walk_move: MonsterMove;
-let walk_move_v321: MonsterMove;
-let run_move: MonsterMove;
-let attack_move: MonsterMove;
-let pain1_move: MonsterMove;
-let pain2_move: MonsterMove;
-let pain3_move: MonsterMove;
-let death_move: MonsterMove;
-let jump_move: MonsterMove;
-
 
 function mutant_idle_loop(self: Entity, sys: EntitySystem): void {
-  if (sys.rng.frandom() < 0.75) {
-    self.monsterinfo.nextframe = 116;
+  if (sys.rng.frandom() < 0.75) self.monsterinfo.nextframe = FRAME.stand155;
+}
+
+const mutant_move_idle = move(FRAME.stand152, FRAME.stand164, ofDists(ai_stand, zeros(13), { 6: mutant_idle_loop }), (s, sys) => mutant_stand(s, sys));
+
+function mutant_idle(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, mutant_move_idle, sys);
+  sys.sound(self, CHAN_VOICE, sound.idle, 1, ATTN_IDLE, 0);
+}
+
+//
+// walk and run
+//
+
+const mutant_move_walk = move(FRAME.walk05, FRAME.walk16, ofDists(ai_walk, [3, 1, 5, 10, 13, 10, 0, 5, 6, 16, 15, 6]), null);
+
+const mutant_move_start_walk = move(FRAME.walk01, FRAME.walk04, ofDists(ai_walk, [5, 5, -2, 1]), (s, sys) =>
+  M_SetAnimation(s, mutant_move_walk, sys),
+);
+
+function mutant_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, mutant_move_start_walk, sys);
+}
+
+const mutant_move_run = move(FRAME.run03, FRAME.run08, ofDists(ai_run, [40, 40, 24, 5, 17, 10], { 1: mutant_step, 3: mutant_step }), null);
+
+function mutant_run(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, mutant_move_stand, sys);
+  else M_SetAnimation(self, mutant_move_run, sys);
+}
+
+//
+// melee
+//
+
+function mutant_claw(self: Entity, side: number, hit: string, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    const aim = { x: MELEE_DISTANCE_321, y: side, z: 8 };
+    const connected = fire_hit(self, aim, sys.rng.irandomRange(10, 15), 100, sys);
+    sys.sound(self, CHAN_WEAPON, connected ? hit : sound.swing, 1, ATTN_NORM, 0);
+    return;
+  }
+  const aim = { x: MELEE_DISTANCE, y: side, z: 8 };
+  if (fire_hit(self, aim, sys.rng.irandomRange(5, 15), 100, sys)) sys.sound(self, CHAN_WEAPON, hit, 1, ATTN_NORM, 0);
+  else {
+    sys.sound(self, CHAN_WEAPON, sound.swing, 1, ATTN_NORM, 0);
+    self.monsterinfo.melee_debounce_time = timeAfter(sys, 1500);
   }
 }
 
-function mutant_idle_v321(self: Entity, sys: EntitySystem): void {
-  self.monsterinfo.current_move = idle_move_v321;
-  sys.sound(self, 2, 'mutant/mutidle1.wav', 1, 2, 0);
+function mutant_hit_left(self: Entity, sys: EntitySystem): void {
+  mutant_claw(self, self.mins.x, sound.hit, sys);
 }
 
-function mutant_search(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 2, 'mutant/mutsrch1.wav', 1, 1, 0);
+function mutant_hit_right(self: Entity, sys: EntitySystem): void {
+  mutant_claw(self, self.maxs.x, sound.hit2, sys);
 }
 
-function mutant_step(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+function mutant_check_refire(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse || enemy.health <= 0) return;
+
+  const again = sys.ruleset === 'v321'
+    ? (sys.skill === 3 && sys.rng.frandom() < 0.5) || inMelee321(self, enemy)
+    : (self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds && (sys.rng.frandom() < 0.5 || range_to(self, enemy) <= RANGE_MELEE);
+  if (again) self.monsterinfo.nextframe = FRAME.attack09;
 }
 
-function mutant_walk_loop(self: Entity): void {
-  self.monsterinfo.current_move = walk_move_v321;
+const mutant_move_attack = move(
+  FRAME.attack09,
+  FRAME.attack15,
+  ofDists(ai_charge, zeros(7), { 2: mutant_hit_left, 5: mutant_hit_right, 6: mutant_check_refire }),
+  runEnd,
+);
+
+function mutant_melee(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, mutant_move_attack, sys);
 }
 
-function mutant_walk(self: Entity): void {
-  self.monsterinfo.current_move = start_walk_move;
-}
+//
+// the jump
+//
 
-function mutant_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
+function mutant_jump_touch(self: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (self.health <= 0) {
+    self.touch = undefined;
+    return;
+  }
 
-function mutant_run(self: Entity): void {
-  self.monsterinfo.current_move = run_move;
-}
-
-function mutant_swing(self: Entity, damage: number, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'mutant/mutatck1.wav', 1, 1, 0);
-  if (!self.enemy) return;
-
-  const aim = subtractVec3(self.enemy.origin, self.origin);
-  const dist = lengthVec3(aim);
-
-  if (dist > 100) return; // Miss
-
-  const dir = normalizeVec3(aim);
-  T_Damage(
-      self.enemy as unknown as Damageable,
-      self as unknown as Damageable,
-      self as unknown as Damageable,
-      dir,
-      self.enemy.origin,
-      ZERO_VEC3,
-      damage,
-      0,
-      0,
-      DamageMod.UNKNOWN,
-      context.timeSeconds,
-      undefined,
-      undefined,
-      context,
-  );
-}
-
-function mutant_hit_right(self: Entity, context: EntitySystem): void {
-    mutant_swing(self, 30, context);
-}
-
-function mutant_hit_left(self: Entity, context: EntitySystem): void {
-    mutant_swing(self, 30, context);
-}
-
-function mutant_check_ground(self: Entity, context: EntitySystem): void {
-    if (self.flags & (1 << 0)) { // FL_ONGROUND? No, EntityFlags.Fly is bit 0. Wait, check EntityFlags.
-        // In C code: if (self->flags & FL_ONGROUND)
-        // Here check groundentity
-        if (self.groundentity) {
-            self.movetype = MoveType.Step;
-            self.monsterinfo.current_move = run_move;
-            // self.monsterinfo.nextframe = run_move.firstframe; // Wait, run_move sets this?
-        }
+  const v321 = sys.ruleset === 'v321';
+  if (other?.takedamage && (v321 || self.style === 1)) {
+    // only if it is moving fast enough to hurt
+    if (flength(self.velocity) > (v321 ? 400 : 30)) {
+      const velocity = { ...self.velocity };
+      const normal = fnormalized(velocity);
+      const point = fma3(self.origin, normal, self.maxs.x);
+      const damage = Math.trunc(v321 ? 40 + 10 * sys.rng.frandom() : sys.rng.frandomRange(40, 50));
+      // 3.21's T_Damage normalises `dir` in place, and here that is the mutant's own velocity: the
+      // ram all but stops it
+      if (v321) self.velocity = fnormalized(velocity);
+      T_Damage(other as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, velocity, point, normal,
+        damage, damage, DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
+      if (!v321) self.style = 0;
     }
-    // Actually, we need to check if we landed.
-    // If using MoveType.Toss, the engine physics should set groundentity when it lands.
+  }
+
+  if (!M_CheckBottom(self, sys)) {
     if (self.groundentity) {
-        self.movetype = MoveType.Step;
-        self.monsterinfo.current_move = run_move;
+      self.monsterinfo.nextframe = FRAME.attack02;
+      self.touch = undefined;
     }
+    return;
+  }
+
+  self.touch = undefined;
 }
 
-function mutant_jump_touch(self: Entity, other: Entity | null, plane?: any, surf?: any): void {
-    if (self.health <= 0) return;
-
-    if (other && other.takedamage) {
-        if (self.velocity.z > 0) {
-            self.velocity = { ...self.velocity, z: 0 };
-        }
-
-        T_Damage(
-            other as unknown as Damageable,
-            self as unknown as Damageable,
-            self as unknown as Damageable,
-            normalizeVec3(self.velocity),
-            self.origin,
-            ZERO_VEC3,
-            50,
-            0,
-            0,
-            DamageMod.UNKNOWN,
-            0,
-        );
-    }
-
-    if (!other || (!other.takedamage && other.solid !== Solid.Not)) { // World or solid object
-        self.touch = undefined;
-    }
+function mutant_jump_takeoff(self: Entity, sys: EntitySystem): void {
+  const v321 = sys.ruleset === 'v321';
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
+  const { forward } = fAngleVectors(self.angles);
+  self.origin = { ...self.origin, z: f(self.origin.z + 1) };
+  self.velocity = { ...fscale(forward, v321 ? 600 : 425), z: v321 ? 250 : 160 };
+  self.groundentity = null;
+  self.monsterinfo.aiflags |= AIFlags.Ducked;
+  self.monsterinfo.attack_finished = v321 ? sys.timeSeconds + 3 : timeAfter(sys, 3000);
+  if (!v321) self.style = 1;
+  self.touch = (e, other) => mutant_jump_touch(e, other, sys);
 }
 
-function mutant_jump_takeoff(self: Entity, context: EntitySystem): void {
-    const forward = fAngleVectors(self.angles).forward;
+function mutant_check_landing(self: Entity, sys: EntitySystem): void {
+  const v321 = sys.ruleset === 'v321';
+  if (!v321) monster_jump_finished(sys, self);
 
-    self.movetype = MoveType.Toss;
-    self.touch = mutant_jump_touch;
-    self.velocity = addVec3(scaleVec3(forward, 300), { x: 0, y: 0, z: 300 }); // Reduced from 600/250 to ensure control? No, match C.
-    // C code: Velocity 600 forward, 250 up.
-    self.velocity = addVec3(scaleVec3(forward, 600), { x: 0, y: 0, z: 250 });
+  if (self.groundentity) {
+    sys.sound(self, CHAN_WEAPON, sound.thud, 1, ATTN_NORM, 0);
+    if (v321) {
+      self.monsterinfo.attack_finished = 0;
+      self.monsterinfo.aiflags &= ~AIFlags.Ducked;
+      return;
+    }
+    self.monsterinfo.attack_finished = sys.timeSeconds + randomTime(sys, 500, 1500);
+    self.monsterinfo.unduck?.(self);
+    if (self.enemy && range_to(self, self.enemy) <= RANGE_MELEE * 2) self.monsterinfo.melee?.(self, sys);
+    return;
+  }
 
-    self.groundentity = null;
-
-    context.engine.sound?.(self, 0, 'mutant/mutatck2.wav', 1, 1, 0);
+  self.monsterinfo.nextframe = sys.timeSeconds > (self.monsterinfo.attack_finished ?? 0) ? FRAME.attack02 : FRAME.attack05;
 }
 
-function mutant_check_attack(self: Entity, context: EntitySystem): boolean {
-    if (self.enemy && self.enemy.health > 0) {
-        // If close and in front, melee
-        // If mid range, jump?
+const mutant_move_jump = move(
+  FRAME.attack01,
+  FRAME.attack08,
+  ofDists(ai_charge, [0, 17, 15, 15, 15, 0, 3, 0], { 2: mutant_jump_takeoff, 4: mutant_check_landing }),
+  runEnd,
+);
 
-        const diff = subtractVec3(self.enemy.origin, self.origin);
-        const dist = lengthVec3(diff);
+function mutant_jump(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, mutant_move_jump, sys);
+}
 
-        if (dist < 128 && context.rng.frandom() < 0.5) {
-             self.monsterinfo.current_move = attack_move;
-             return true;
-        }
+//
+// checkattack
+//
 
-        if (dist >= 128 && dist < 512 && context.rng.frandom() < 0.3) {
-            self.monsterinfo.current_move = jump_move;
-            return true;
-        }
-    }
+function mutant_check_melee(self: Entity, sys: EntitySystem): boolean {
+  if (sys.ruleset === 'v321') return inMelee321(self, self.enemy!);
+  return range_to(self, self.enemy!) <= RANGE_MELEE && (self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds;
+}
+
+function mutant_check_jump(self: Entity, sys: EntitySystem): boolean {
+  const enemy = self.enemy!;
+  const v321 = sys.ruleset === 'v321';
+  if (v321) {
+    if (self.absmin.z > enemy.absmin.z + 0.75 * enemy.size.z) return false;
+    if (self.absmax.z < enemy.absmin.z + 0.25 * enemy.size.z) return false;
+  } else if (f(self.absmin.z + 125) < enemy.absmin.z) {
+    // no way to reach standing height
     return false;
+  }
+
+  const distance = flength({ ...fsub(self.origin, enemy.origin), z: 0 });
+
+  if (v321) {
+    if (distance < 100) return false;
+    return !(distance > 100 && sys.rng.frandom() < 0.9);
+  }
+
+  // if it isn't trying to avoid a melee, don't jump
+  if (distance < 100 && (self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds) return false;
+  // only use it to close distance gaps
+  if (distance > 265) return false;
+
+  return (self.monsterinfo.attack_finished ?? 0) < sys.timeSeconds && brandom(sys);
 }
 
-function mutant_pain_func(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (self.health < (Math.trunc(self.max_health / 2))) {
-        self.skin = 1;
-    }
+function mutant_checkattack(self: Entity, sys: EntitySystem): boolean {
+  if (!self.enemy || self.enemy.health <= 0) return false;
 
-    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
-    self.pain_finished_time = context.timeSeconds + 3;
+  if (mutant_check_melee(self, sys)) {
+    self.monsterinfo.attack_state = AttackState.Melee;
+    return true;
+  }
 
-    if (context.rng.frandom() < 0.5) {
-         context.engine.sound?.(self, 0, 'mutant/mutpain1.wav', 1, 1, 0);
-         self.monsterinfo.current_move = pain1_move;
-    } else if (context.rng.frandom() < 0.5) {
-         context.engine.sound?.(self, 0, 'mutant/mutpain2.wav', 1, 1, 0);
-         self.monsterinfo.current_move = pain2_move;
-    } else {
-         context.engine.sound?.(self, 0, 'mutant/mutpain3.wav', 1, 1, 0);
-         self.monsterinfo.current_move = pain3_move;
-    }
+  const noJumping = sys.ruleset !== 'v321' && !!(self.spawnflags & SPAWNFLAG_MUTANT_NOJUMPING);
+  if (!noJumping && mutant_check_jump(self, sys)) {
+    self.monsterinfo.attack_state = AttackState.Missile;
+    return true;
+  }
+
+  return false;
 }
 
-function mutant_die(self: Entity): void {
-    self.monsterinfo.current_move = death_move;
+//
+// pain and death
+//
+
+const mutant_move_pain1 = move(FRAME.pain101, FRAME.pain105, ofDists(ai_move, [4, -3, -8, 2, 5]), runEnd);
+const mutant_move_pain2 = move(FRAME.pain201, FRAME.pain206, ofDists(ai_move, [-24, 11, 5, -2, 6, 4]), runEnd);
+const mutant_move_pain3 = move(FRAME.pain301, FRAME.pain311, ofDists(ai_move, [-22, 3, 3, 2, 1, 1, 6, 3, 2, 0, 1]), runEnd);
+
+function mutant_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
+function mutant_pain(self: Entity, mod: DamageMod, sys: EntitySystem): void {
+  const v321 = sys.ruleset === 'v321';
+  if (v321 && self.health < Math.trunc(self.max_health / 2)) self.skin = 1;
+
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+  self.pain_debounce_time = v321 ? sys.timeSeconds + 3 : timeAfter(sys, 3000);
+
+  if (v321 && sys.skill === 3) return; // no pain anims in nightmare
+
+  const r = sys.rng.frandom();
+  const low = v321 ? 0.33 : f(0.33);
+  const mid = v321 ? 0.66 : f(0.66);
+  sys.sound(self, CHAN_VOICE, r >= low && r < mid ? sound.pain2 : sound.pain1, 1, ATTN_NORM, 0);
+
+  if (!v321 && !M_ShouldReactToPain(self, mod, sys)) return;
+
+  M_SetAnimation(self, r < low ? mutant_move_pain1 : r < mid ? mutant_move_pain2 : mutant_move_pain3, sys);
+}
+
+/** 3.21's mutant_dead */
 function mutant_dead(self: Entity, sys: EntitySystem): void {
-    if (sys.ruleset === 'v321') {
-        // 3.21 m_mutant.c:534-543: leave nextthink untouched (M_MoveFrame sets level.time + FRAMETIME)
-        // and call M_FlyCheck instead of halting with nextthink = -1.
-        self.mins = { x: -16, y: -16, z: -24 };
-        self.maxs = { x: 16, y: 16, z: -8 };
-        self.movetype = MoveType.Toss;
-        self.svflags |= ServerFlags.DeadMonster;
-        sys.linkentity(self);
-        M_FlyCheck(self, sys);
-        return;
-    }
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-    self.mins = { x: -16, y: -16, z: -24 };
-    self.maxs = { x: 16, y: 16, z: -8 };
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+  M_FlyCheck(self, sys);
 }
 
+const mutant_move_death1_321 = move(FRAME.death101, FRAME.death109, ofDists(ai_move, zeros(9)), mutant_dead);
+const mutant_move_death2_321 = move(FRAME.death201, FRAME.death210, ofDists(ai_move, zeros(10)), mutant_dead);
 
-// ----------------------------------------------------------------------
-// FRAMES & MOVES
-// ----------------------------------------------------------------------
+// the rerelease slides the corpse sideways and shrinks it
+function mutant_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 0 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+}
 
-const stand_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 }
-];
+function ai_move_slide_right(self: Entity, dist: number, sys: EntitySystem): void {
+  M_walkmove(self, f(self.angles.y + 90), dist, sys);
+}
 
-stand_move = {
-    firstframe: 0,
-    lastframe: 50,
-    frames: stand_frames,
-    endfunc: mutant_stand
-};
+function ai_move_slide_left(self: Entity, dist: number, sys: EntitySystem): void {
+  M_walkmove(self, f(self.angles.y - 90), dist, sys);
+}
 
-const idle_frames_v321: MonsterFrame[] = Array.from({ length: 13 }, (_, i) => ({
-    ai: monster_ai_stand,
-    dist: 0,
-    think: i === 6 ? mutant_idle_loop : undefined,
-}));
+const mutant_move_death1 = move(FRAME.death101, FRAME.death109, ofDists(ai_move_slide_right, [0, 0, 0, 2, 5, 7, 6, 2, 0], { 5: mutant_shrink }), monster_dead);
+const mutant_move_death2 = move(FRAME.death201, FRAME.death210, ofDists(ai_move_slide_left, [0, 0, 0, 1, 3, 6, 8, 5, 2, 0], { 4: mutant_shrink }), monster_dead);
 
-idle_move_v321 = {
-    firstframe: 113,
-    lastframe: 125,
-    frames: idle_frames_v321,
-    endfunc: mutant_stand,
-};
-
-const walk_frames: MonsterFrame[] = [
-    { ai: monster_ai_walk, dist: 3 },
-    { ai: monster_ai_walk, dist: 1 },
-    { ai: monster_ai_walk, dist: 5 },
-    { ai: monster_ai_walk, dist: 10 },
-    { ai: monster_ai_walk, dist: 13 },
-    { ai: monster_ai_walk, dist: 12 },
-    { ai: monster_ai_walk, dist: 0 },
-    { ai: monster_ai_walk, dist: 0 },
-    { ai: monster_ai_walk, dist: 5 },
-    { ai: monster_ai_walk, dist: 6 },
-    { ai: monster_ai_walk, dist: 16 },
-    { ai: monster_ai_walk, dist: 15 },
-    { ai: monster_ai_walk, dist: 6 }
-];
-
-walk_move = {
-    firstframe: 51,
-    lastframe: 63,
-    frames: walk_frames,
-    endfunc: mutant_step
-};
-
-// v3.21 walk tables matching m_mutant.c:190-224 and m_mutant.h (FRAME_walk01=126..FRAME_walk16=141)
-const walk_frames_v321: MonsterFrame[] = [3, 1, 5, 10, 13, 10, 0, 5, 6, 16, 15, 6].map((dist) => ({
-    ai: monster_ai_walk,
-    dist,
-}));
-
-walk_move_v321 = {
-    firstframe: 130,
-    lastframe: 141,
-    frames: walk_frames_v321,
-    endfunc: null,
-};
-
-const start_walk_frames: MonsterFrame[] = [5, 5, -2, 1].map((dist) => ({
-    ai: monster_ai_walk,
-    dist,
-}));
-
-start_walk_move = {
-    firstframe: 126,
-    lastframe: 129,
-    frames: start_walk_frames,
-    endfunc: mutant_walk_loop,
-};
-
-const run_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 20 },
-    { ai: monster_ai_run, dist: 15 },
-    { ai: monster_ai_run, dist: 35 },
-    { ai: monster_ai_run, dist: 20 },
-    { ai: monster_ai_run, dist: 10 },
-    { ai: monster_ai_run, dist: 20 }
-];
-
-run_move = {
-    firstframe: 64,
-    lastframe: 69,
-    frames: run_frames,
-    endfunc: mutant_run
-};
-
-const attack_frames: MonsterFrame[] = [
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 0, think: mutant_hit_left },
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 0, think: mutant_hit_right },
-    { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 0, think: mutant_hit_left },
-    { ai: monster_ai_charge, dist: 0 }
-];
-
-attack_move = {
-    firstframe: 70,
-    lastframe: 77,
-    frames: attack_frames,
-    endfunc: mutant_run
-};
-
-const jump_frames: MonsterFrame[] = [
-    { ai: monster_ai_face, dist: 0 },
-    { ai: monster_ai_face, dist: 0 },
-    { ai: monster_ai_face, dist: 0, think: mutant_jump_takeoff },
-    { ai: monster_ai_move, dist: 0, think: mutant_check_ground },
-    { ai: monster_ai_move, dist: 0, think: mutant_check_ground },
-    { ai: monster_ai_move, dist: 0, think: mutant_check_ground },
-    { ai: monster_ai_move, dist: 0, think: mutant_check_ground },
-    { ai: monster_ai_move, dist: 0, think: mutant_check_ground }
-];
-
-jump_move = {
-    firstframe: 93,
-    lastframe: 100,
-    frames: jump_frames,
-    endfunc: mutant_run // Should loop until grounded? The C code uses a loop for the jump frames.
-};
-// Override to loop jump frames
-jump_move.frames[3].ai = (self: Entity, dist: number, context: any) => {
-    mutant_check_ground(self, context);
-    if (self.groundentity) return; // Landed
-    // Not landed, decrement frame to loop
-    // But frame logic increments. So we need to handle loop manually or allow frame controller to do it.
-    // In standard Quake2 AI, looping involves setting nextframe back.
-    if (self.frame === 99) { // Near end of loop
-        if (!self.groundentity) {
-             self.monsterinfo.nextframe = 96; // Loop back to air frames
-        }
+function mutant_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  const v321 = sys.ruleset === 'v321';
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    if (v321) {
+      gibOrganic321(self, damage, sys);
+      return;
     }
-};
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = Math.trunc(self.skin / 2);
+    ThrowGibs(self, damage, [
+      { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+      { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
+      { count: 2, name: 'models/monsters/mutant/gibs/hand.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+      { count: 2, name: 'models/monsters/mutant/gibs/foot.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/mutant/gibs/chest.md2', type: GIB_SKINNED },
+      { name: 'models/monsters/mutant/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+    ], sys);
+    self.deadflag = DeadFlag.Dead;
+    return;
+  }
 
+  if (self.deadflag) return;
 
-const pain1_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 4 },
-    { ai: monster_ai_move, dist: -3 },
-    { ai: monster_ai_move, dist: -8 },
-    { ai: monster_ai_move, dist: 2 },
-    { ai: monster_ai_move, dist: 5 }
-];
+  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+  if (v321) self.skin = 1;
 
-pain1_move = {
-    firstframe: 78,
-    lastframe: 82,
-    frames: pain1_frames,
-    endfunc: mutant_run
-};
+  const first = sys.rng.frandom() < 0.5;
+  if (v321) M_SetAnimation(self, first ? mutant_move_death1_321 : mutant_move_death2_321, sys);
+  else M_SetAnimation(self, first ? mutant_move_death1 : mutant_move_death2, sys);
+}
 
-const pain2_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: -24 },
-    { ai: monster_ai_move, dist: 11 },
-    { ai: monster_ai_move, dist: 5 },
-    { ai: monster_ai_move, dist: -2 }
-];
+//
+// ROGUE: jumps
+//
 
-pain2_move = {
-    firstframe: 83,
-    lastframe: 86,
-    frames: pain2_frames,
-    endfunc: mutant_run
-};
+function mutant_jump_down_now(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 100));
+  self.velocity = fadd(self.velocity, fscale(up, 300));
+}
 
-const pain3_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 11 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: -2 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 }
-];
+function mutant_jump_up_now(self: Entity): void {
+  const { forward, up } = fAngleVectors(self.angles);
+  self.velocity = fadd(self.velocity, fscale(forward, 200));
+  self.velocity = fadd(self.velocity, fscale(up, 450));
+}
 
-pain3_move = {
-    firstframe: 87,
-    lastframe: 92,
-    frames: pain3_frames,
-    endfunc: mutant_run
-};
+function mutant_jump_wait_land(self: Entity, sys: EntitySystem): void {
+  if (!monster_jump_finished(sys, self) && !self.groundentity) self.monsterinfo.nextframe = self.frame;
+  else self.monsterinfo.nextframe = self.frame + 1;
+}
 
-const death_frames: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 },
-    { ai: monster_ai_move, dist: 0 }
-];
+const mutant_move_jump_up = move(FRAME.jump01, FRAME.jump05, ofDists(ai_move, [-8, -8, 0, 0, 0], { 1: mutant_jump_up_now, 2: mutant_jump_wait_land }), runEnd);
+const mutant_move_jump_down = move(FRAME.jump01, FRAME.jump05, ofDists(ai_move, zeros(5), { 1: mutant_jump_down_now, 2: mutant_jump_wait_land }), runEnd);
 
-death_move = {
-    firstframe: 101,
-    lastframe: 109,
-    frames: death_frames,
-    endfunc: mutant_dead
-};
+function mutant_blocked(self: Entity, dist: number, sys: EntitySystem): boolean {
+  const result = blocked_checkjump(sys, self, dist);
+  if (result !== BlockedJumpResult.NO_JUMP) {
+    if (result !== BlockedJumpResult.JUMP_TURN && self.enemy) {
+      M_SetAnimation(self, result === BlockedJumpResult.JUMP_JUMP_UP ? mutant_move_jump_up : mutant_move_jump_down, sys);
+    }
+    return true;
+  }
+  return blocked_checkplat(sys, self, dist);
+}
 
-const mutant_move_death1_321: MonsterMove = { firstframe: 15, lastframe: 23, frames: Array.from({ length: 9 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: mutant_dead };
-const mutant_move_death2_321: MonsterMove = { firstframe: 24, lastframe: 33, frames: Array.from({ length: 10 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: mutant_dead };
-
+/** QUAKED monster_mutant (1 .5 0) (-32 -32 -24) (32 32 32) Ambush Trigger_Spawn Sight NoJumping */
 export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  const v321 = sys.ruleset === 'v321';
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
   self.classname = 'monster_mutant';
-  self.model = 'models/monsters/mutant/tris.md2';
-  self.mins = { x: -32, y: -32, z: -24 };
-  self.maxs = { x: 32, y: 32, z: 48 };
-  if (context.entities.ruleset === 'v321') self.gib_health = -120;
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 300 * context.health_multiplier;
+  self.model = 'models/monsters/mutant/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+  if (!v321) {
+    for (const gib of ['head', 'chest', 'hand', 'foot']) sys.modelIndex(`models/monsters/mutant/gibs/${gib}.md2`);
+  }
+
+  self.mins = v321 ? { x: -32, y: -32, z: -24 } : { x: -18, y: -18, z: -24 };
+  self.maxs = v321 ? { x: 32, y: 32, z: 48 } : { x: 18, y: 18, z: 30 };
+
+  self.health = Math.trunc(300 * context.health_multiplier);
   self.max_health = self.health;
+  self.gib_health = -120;
   self.mass = 300;
   self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => {
-    mutant_pain_func(ent, other, kick, dmg, context.entities);
-  };
+  self.pain = (s, _other, _kick, _damage, mod) => mutant_pain(s, mod, sys);
+  self.die = (s, _inflictor, _attacker, damage, _point, mod) => mutant_die(s, damage, mod, sys);
 
-  self.die = (ent, inflictor, attacker, damage, point) => {
-    const sys = context.entities;
-    if (sys.ruleset === 'v321') {
-      // 3.21 m_mutant.c mutant_die: the corpse stays solid
-      if (ent.health <= (ent.gib_health ?? 0)) {
-        gibOrganic321(ent, damage, sys);
-        return;
-      }
-      if (ent.deadflag) return;
-      sys.sound(ent, 2, 'mutant/mutdeth1.wav', 1, 1, 0);
-      ent.deadflag = DeadFlag.Dead;
-      ent.takedamage = true;
-      ent.skin = 1;
-      const death = sys.rng.frandom() < 0.5 ? mutant_move_death1_321 : mutant_move_death2_321;
-      ent.monsterinfo.current_move = death;
-      // the port's live frames overlap the death ranges (id's stand frames do not): start at the first
-      ent.monsterinfo.nextframe = death.firstframe;
-      return;
-    }
-    ent.deadflag = DeadFlag.Dead;
-    ent.solid = Solid.Not;
-
-    if (ent.health < -40) {
-        throwGibs(context.entities, ent.origin, damage);
-        context.entities.free(ent);
-        return;
-    }
-
-    context.entities.engine.sound?.(ent, 0, 'mutant/mutdeth1.wav', 1, 1, 0);
-    ent.takedamage = true;
-    mutant_die(ent);
-  };
-
-  self.monsterinfo.stand = mutant_stand;
-  self.monsterinfo.run = mutant_run;
-  self.monsterinfo.checkattack = mutant_check_attack;
-  self.monsterinfo.attack = (ent) => {
-      ent.monsterinfo.current_move = attack_move;
-  };
-  self.monsterinfo.sight = (ent, other) => {
-    context.entities.engine.sound?.(ent, 0, 'mutant/mutsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.idle = mutant_stand;
-
-  if (context.entities.ruleset === 'v321') {
-    context.entities.soundIndex('mutant/mutidle1.wav');
-    self.monsterinfo.idle = (ent) => mutant_idle_v321(ent, context.entities);
-    self.monsterinfo.walk = mutant_walk;
-    self.monsterinfo.search = (ent) => mutant_search(ent, context.entities);
-    mutant_stand(self);
-    walkmonster_start(self, context.entities);
-  } else {
-    self.monsterinfo.walk = mutant_step;
-    walkmonster_start(self, context.entities);
-    mutant_stand(self);
+  const mi = self.monsterinfo;
+  mi.stand = mutant_stand;
+  mi.walk = mutant_walk;
+  mi.run = mutant_run;
+  mi.attack = mutant_jump;
+  mi.melee = mutant_melee;
+  mi.sight = (s) => mutant_sight(s, sys);
+  mi.search = mutant_search;
+  mi.idle = mutant_idle;
+  mi.checkattack = mutant_checkattack;
+  if (!v321) {
+    mi.stinky = true;
+    mi.blocked = (s, dist) => mutant_blocked(s, dist, sys); // PGM
+    mi.setskin = mutant_setskin;
   }
+
+  sys.linkentity(self);
+
+  M_SetAnimation(self, mutant_move_stand, sys);
+
+  mi.scale = MODEL_SCALE;
+  if (!v321) {
+    mi.combat_style = COMBAT_MELEE;
+    mi.can_jump = !(self.spawnflags & SPAWNFLAG_MUTANT_NOJUMPING);
+    mi.drop_height = 256;
+    mi.jump_height = 68;
+  }
+
+  walkmonster_start(self, sys);
 }
 
 export function registerMutantSpawns(registry: SpawnRegistry): void {
