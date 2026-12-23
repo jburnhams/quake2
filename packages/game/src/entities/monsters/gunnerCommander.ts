@@ -565,10 +565,11 @@ function guncmdr_attack(self: Entity, sys: EntitySystem): void {
       fnormalized(fsub(enemy.origin, self.origin)), speed, 2.5, mortar,
     ) !== null;
 
-  // always use chaingun on tesla; kick close enemies
-  if (!self.bad_area && d < RANGE_MELEE && (self.monsterinfo.melee_debounce_time ?? 0) < sys.timeSeconds) {
+  // (bad_area, the tesla's, is not ported)
+  // kick close enemies
+  if (d < RANGE_MELEE && (self.monsterinfo.melee_debounce_time ?? 0) < sys.timeSeconds) {
     M_SetAnimation(self, guncmdr_move_attack_kick, sys);
-  } else if (self.bad_area || ((d <= RANGE_GRENADE || brandom(sys)) && clear(MZ2.GUNCMDR_CHAINGUN_1))) {
+  } else if ((d <= RANGE_GRENADE || brandom(sys)) && clear(MZ2.GUNCMDR_CHAINGUN_1)) {
     M_SetAnimation(self, guncmdr_move_attack_chain, sys);
   } else if (
     // enemy is far below or above us, always try mortar

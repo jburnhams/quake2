@@ -523,11 +523,7 @@ function widow2_attack(self: Entity, sys: EntitySystem): void {
     }
   }
 
-  if (self.bad_area) {
-    if (sys.rng.frandom() < 0.75 || sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) use(widow2_move_attack_pre_beam);
-    else use(widow2_move_attack_disrupt);
-    return;
-  }
+  // (the bad_area branch is for tesla danger zones, which the port's M_walkmove does not set)
 
   WidowCalcSlots(self, sys);
 

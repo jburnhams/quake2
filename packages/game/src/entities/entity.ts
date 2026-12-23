@@ -464,8 +464,6 @@ export class Entity {
   enemy: Entity | null = null;
   /** The enemy before this one, gone back to when this one dies. */
   oldenemy: Entity | null = null;
-  /** The bad area the monster stands in (rogue). */
-  bad_area: Entity | null = null;
   /** When a player_noise was last placed (PlayerNoise), so stale sounds are forgotten. */
   teleport_time = 0;
   movetarget: Entity | null = null;
@@ -683,7 +681,6 @@ export class Entity {
 
     this.enemy = null;
     this.oldenemy = null;
-    this.bad_area = null;
     this.teleport_time = 0;
     this.movetarget = null;
     this.target_ent = null;
@@ -868,7 +865,6 @@ export const ENTITY_FIELD_METADATA: readonly EntityFieldDescriptor[] = [
   { name: 'damage_debounce_time', type: 'float', save: true },
   { name: 'enemy', type: 'entity', save: true },
   { name: 'oldenemy', type: 'entity', save: true },
-  { name: 'bad_area', type: 'entity', save: true },
   { name: 'teleport_time', type: 'float', save: true },
   { name: 'teamchain', type: 'entity', save: true },
   { name: 'teammaster', type: 'entity', save: true },

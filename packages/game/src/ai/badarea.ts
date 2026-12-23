@@ -1,11 +1,14 @@
 /**
- * Rogue's bad areas (g_rogue_newai.cpp): a trigger box monsters will not walk into, spawned under a
- * moving plat and around a tesla mine that has shocked them, and the switch to attacking that mine.
+ * Rogue's bad areas (g_rogue_newai.cpp): a trigger box spawned under a moving plat and around a tesla
+ * mine that has shocked a monster, and the switch to attacking that mine. The boxes keep nobody out:
+ * id's CheckForBadArea casts its void* data to `edict_t *&`, writing the hit into its own argument, so
+ * it always returns null. Everything that waits on it (backing off, AI_BLOCKED, the monsters' bad_area
+ * attacks) is dead code in the game and is left out here.
  */
 import type { Vec3 } from '@quake2ts/shared';
 import { Entity, MoveType, Solid } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
-import { fAngleVectors, fdot, fnormalized, fsub } from '../fvec.js';
+import { fsub } from '../fvec.js';
 import { AIFlags } from './constants.js';
 import { FoundTarget } from './g_ai.js';
 import { cleanupHealTarget } from './monster.js';
@@ -31,24 +34,6 @@ export function SpawnBadArea(mins: Vec3, maxs: Vec3, lifespan: number, owner: En
   }
   badarea.owner = owner;
   return badarea;
-}
-
-/** CheckForBadArea: the first bad area the monster's box touches. */
-export function CheckForBadArea(ent: Entity, sys: EntitySystem): Entity | null {
-  const mins = { x: f(ent.origin.x + ent.mins.x), y: f(ent.origin.y + ent.mins.y), z: f(ent.origin.z + ent.mins.z) };
-  const maxs = { x: f(ent.origin.x + ent.maxs.x), y: f(ent.origin.y + ent.maxs.y), z: f(ent.origin.z + ent.maxs.z) };
-  for (const hit of sys.findInBox(mins, maxs)) {
-    if (hit.solid === Solid.Trigger && hit.classname === 'bad_area') return hit;
-  }
-  return null;
-}
-
-/** IsBadAhead: whether the move goes the way the bad area's centre is, as the monster faces. */
-export function IsBadAhead(self: Entity, bad: Entity, move: Vec3): boolean {
-  const { forward } = fAngleVectors(self.angles);
-  const dpBad = fdot(forward, fnormalized(fsub(bad.origin, self.origin)));
-  const dpMove = fdot(forward, fnormalized(move));
-  return (dpBad < 0 && dpMove < 0) || (dpBad > 0 && dpMove > 0);
 }
 
 /** MarkTeslaArea: a bad area over the tesla's field, once. Returns whether this one is new. */
