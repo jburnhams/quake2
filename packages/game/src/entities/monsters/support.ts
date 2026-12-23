@@ -306,7 +306,7 @@ export function M_MonsterDodge(
     if (!ducker || !tr || tr.endpos.z <= height || mi.aiflags & AIFlags.Ducked) {
       // on Easy & Normal, don't sidestep as often (25% on Easy, 50% on Normal)
       if (!G_SkillCheck([0.25, 0.5, 1, 1], sys)) {
-        mi.dodge_time = sys.timeSeconds + randomTime(sys, 800, 1400);
+        mi.dodge_time = timeAfter(sys, randomTime(sys, 800, 1400) * 1000);
         return;
       }
       if (tr) {
@@ -323,7 +323,7 @@ export function M_MonsterDodge(
         if (ducker && mi.aiflags & AIFlags.Ducked) mi.unduck!(self);
         mi.aiflags |= AIFlags.Dodging;
         mi.attack_state = AttackState.Sliding;
-        mi.dodge_time = sys.timeSeconds + randomTime(sys, 400, 2000);
+        mi.dodge_time = timeAfter(sys, randomTime(sys, 400, 2000) * 1000);
       }
       return;
     }
@@ -335,13 +335,13 @@ export function M_MonsterDodge(
     monster_done_dodge(self);
     if (mi.duck!(self, eta)) {
       // if duck didn't set us yet, do it now
-      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.duck_wait_time = sys.timeSeconds + eta;
+      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.duck_wait_time = timeAfter(sys, eta * 1000);
       monster_duck_down(self, sys);
       // on Easy & Normal mode, duck longer
-      if (sys.skill === 0) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 500, 1000);
-      else if (sys.skill === 1) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 100, 350);
+      if (sys.skill === 0) mi.duck_wait_time = Math.round(((mi.duck_wait_time ?? 0) + randomTime(sys, 500, 1000)) * 1000) / 1000;
+      else if (sys.skill === 1) mi.duck_wait_time = Math.round(((mi.duck_wait_time ?? 0) + randomTime(sys, 100, 350)) * 1000) / 1000;
     }
-    mi.dodge_time = sys.timeSeconds + randomTime(sys, 200, 700);
+    mi.dodge_time = timeAfter(sys, randomTime(sys, 200, 700) * 1000);
   }
 }
 
