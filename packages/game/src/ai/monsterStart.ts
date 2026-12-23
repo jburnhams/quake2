@@ -301,7 +301,7 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
     self.monsterinfo.scale = (self.monsterinfo.scale ?? 1) * s;
     self.mins = { x: self.mins.x * s, y: self.mins.y * s, z: self.mins.z * s };
     self.maxs = { x: self.maxs.x * s, y: self.maxs.y * s, z: self.maxs.z * s };
-    self.mass *= s;
+    self.mass = Math.trunc(Math.fround(self.mass * s)); // an int in the C
   }
 
   // set combat style if unset

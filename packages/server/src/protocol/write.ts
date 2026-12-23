@@ -143,10 +143,17 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.BFG_LASER:
         case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
-        case TempEntity.LIGHTNING:
             // Format: [start, end]
             writer.writePos(args[0] as Vec3);
             writer.writePos(args[1] as Vec3);
+            break;
+
+        case TempEntity.LIGHTNING:
+            // Format: [srcEnt, destEnt, start, end]
+            writer.writeShort(entityIndex(args[0]));
+            writer.writeShort(entityIndex(args[1]));
+            writer.writePos(args[2] as Vec3);
+            writer.writePos(args[3] as Vec3);
             break;
 
         case TempEntity.LASER_SPARKS:
@@ -265,8 +272,9 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.BFG_LASER:
         case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
-        case TempEntity.LIGHTNING:
             return { pos: args[0] as Vec3, pos2: args[1] as Vec3 };
+        case TempEntity.LIGHTNING:
+            return { pos: args[2] as Vec3, pos2: args[3] as Vec3, ent: entityIndex(args[0]) };
         case TempEntity.POWER_SPLASH: {
             const ent = args[0] as Entity | undefined;
             return { pos: ent?.origin ?? { x: 0, y: 0, z: 0 }, ent: ent?.index ?? 0, cnt: (args[1] as number) & 0xff };

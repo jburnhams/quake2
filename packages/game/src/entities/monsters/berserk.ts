@@ -194,7 +194,7 @@ const berserk_move_attack_club_v321 = move(
 );
 
 /** T_SlamRadiusDamage: damage and kick falling off with the square of the distance; players in the air are spared. */
-function T_SlamRadiusDamage(
+export function T_SlamRadiusDamage(
   pointIn: Vec3, inflictor: Entity, attacker: Entity, damage: number, kick: number, ignore: Entity | null, radius: number, mod: DamageMod,
   sys: EntitySystem,
 ): void {
