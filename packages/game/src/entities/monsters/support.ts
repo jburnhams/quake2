@@ -583,8 +583,9 @@ export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: Ent
 
 /** fire_hit (g_weapon.cpp / 3.21 g_weapon.c): a melee blow at the enemy, if it is in reach. */
 export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number, sys: EntitySystem): boolean {
+  // id reads self->enemy unchecked; a gib kill with no attacker can clear it mid-swing
+  if (!self.enemy) return false;
   if (sys.ruleset === 'v321') {
-    if (!self.enemy) return false;
     const f = Math.fround;
     const dir = fsub(self.enemy.origin, self.origin);
     let range = flength(dir);
