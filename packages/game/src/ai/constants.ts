@@ -70,6 +70,8 @@ export enum AIFlags {
   /** AI_TEMP_MELEE_COMBAT: temporarily switch to the melee combat style. */
   TempMeleeCombat = 1 << 29,
   Pathing = 1 << 30, // Custom?
+  /** AI_SPAWNED_WIDOW: put in by a Black Widow (bit 31; aiflags is only ever tested with bit ops). */
+  SpawnedWidow = 1 << 31,
 }
 
 export enum AttackState {

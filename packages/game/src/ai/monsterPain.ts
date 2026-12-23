@@ -40,7 +40,7 @@ export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
 export function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
   self.flags &= ~(EntityFlags.Fly | EntityFlags.Swim);
-  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC; // and AI_DOUBLE_TROUBLE, AI_STINKY, AI_SPAWNED_WIDOW, kept elsewhere
+  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC | AIFlags.SpawnedWidow; // and AI_DOUBLE_TROUBLE, AI_STINKY, kept elsewhere
 
   if (self.item) {
     const item = findItemByClassname(self.item);
