@@ -125,12 +125,14 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.EXPLOSION1_NL:
         case TempEntity.EXPLOSION2_NL:
         case TempEntity.BERSERK_SLAM:
+        case TempEntity.WIDOWSPLASH:
             // Format: [pos]
             writer.writePos(args[0] as Vec3);
             break;
 
         case TempEntity.BLASTER:
         case TempEntity.FLECHETTE:
+        case TempEntity.BLUEHYPERBLASTER_KEX:
             // Format: [pos, dir]
             writer.writePos(args[0] as Vec3);
             writer.writeDir(args[1] as Vec3);
@@ -143,10 +145,17 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
         case TempEntity.BFG_LASER:
         case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
-        case TempEntity.LIGHTNING:
             // Format: [start, end]
             writer.writePos(args[0] as Vec3);
             writer.writePos(args[1] as Vec3);
+            break;
+
+        case TempEntity.LIGHTNING:
+            // Format: [srcEnt, destEnt, start, end]
+            writer.writeShort(entityIndex(args[0]));
+            writer.writeShort(entityIndex(args[1]));
+            writer.writePos(args[2] as Vec3);
+            writer.writePos(args[3] as Vec3);
             break;
 
         case TempEntity.LASER_SPARKS:
@@ -219,8 +228,13 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
             writer.writeByte(args[1] as number || 0);
             break;
 
+        case TempEntity.WIDOWBEAMOUT:
+            // Format: [id, pos]
+            writer.writeShort(args[0] as number);
+            writer.writePos(args[1] as Vec3);
+            break;
+
         case TempEntity.SPLASH:
-        case TempEntity.WIDOWSPLASH:
             // Format: [count, pos, dir, color]
             writer.writeByte(args[0] as number);
             writer.writePos(args[1] as Vec3);
@@ -265,17 +279,19 @@ export function tempEntityFields(type: TempEntity, args: readonly unknown[]): Te
         case TempEntity.BFG_LASER:
         case TempEntity.BFG_ZAP:
         case TempEntity.LIGHTNING_BEAM:
-        case TempEntity.LIGHTNING:
             return { pos: args[0] as Vec3, pos2: args[1] as Vec3 };
+        case TempEntity.LIGHTNING:
+            return { pos: args[2] as Vec3, pos2: args[3] as Vec3, ent: entityIndex(args[0]) };
         case TempEntity.POWER_SPLASH: {
             const ent = args[0] as Entity | undefined;
             return { pos: ent?.origin ?? { x: 0, y: 0, z: 0 }, ent: ent?.index ?? 0, cnt: (args[1] as number) & 0xff };
         }
+        case TempEntity.WIDOWBEAMOUT:
+            return { pos: args[1] as Vec3, ent: args[0] as number };
         case TempEntity.LASER_SPARKS:
         case TempEntity.WELDING_SPARKS:
         case TempEntity.TUNNEL_SPARKS:
         case TempEntity.SPLASH:
-        case TempEntity.WIDOWSPLASH:
             // count and colour are bytes on the wire (a laser passes its whole skinnum, 0xf2f2f0f0)
             return { pos: args[1] as Vec3, dir: args[2] as Vec3, cnt: (args[0] as number) & 0xff, color: ((args[3] as number) || 0) & 0xff };
         case TempEntity.STEAM:

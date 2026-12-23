@@ -13,6 +13,7 @@
  * Not yet ported here: func_door_secret (still in funcs.ts), area portals (visibility only),
  * and bmodel_anim.
  */
+import { SpawnBadArea } from '../ai/badarea.js';
 import { CONTENTS_SOLID, MASK_WATER, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
@@ -797,25 +798,9 @@ export const SP_func_water: SpawnFunction = (self, context) => {
 export const SPAWNFLAG_PLAT_LOW_TRIGGER = 1;
 export const SPAWNFLAG_PLAT_NO_MONSTER = 2;
 
-/** SpawnBadArea (rogue): a trigger monsters keep out of, here under a moving plat. */
-function spawnBadArea(mins: Vec3, maxs: Vec3, owner: Entity, sys: EntitySystem): Entity {
-  const origin = { x: f(f(mins.x + maxs.x) * 0.5), y: f(f(mins.y + maxs.y) * 0.5), z: f(f(mins.z + maxs.z) * 0.5) };
-  const badarea = sys.spawn();
-  badarea.origin = origin;
-  badarea.maxs = { x: f(maxs.x - origin.x), y: f(maxs.y - origin.y), z: f(maxs.z - origin.z) };
-  badarea.mins = { x: f(mins.x - origin.x), y: f(mins.y - origin.y), z: f(mins.z - origin.z) };
-  badarea.touch = () => {};
-  badarea.movetype = MoveType.None;
-  badarea.solid = Solid.Trigger;
-  badarea.classname = 'bad_area';
-  sys.linkentity(badarea);
-  badarea.owner = owner;
-  return badarea;
-}
-
 /** plat2_spawn_danger_area (rogue): the bad area under a plat, 64 units tall. */
 export function plat2SpawnDangerArea(ent: Entity, sys: EntitySystem): void {
-  spawnBadArea(ent.mins, { x: ent.maxs.x, y: ent.maxs.y, z: f(ent.mins.z + 64) }, ent, sys);
+  SpawnBadArea(ent.mins, { x: ent.maxs.x, y: ent.maxs.y, z: f(ent.mins.z + 64) }, 0, ent, sys);
 }
 
 /** plat2_kill_danger_area (rogue) */

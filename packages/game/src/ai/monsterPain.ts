@@ -7,6 +7,8 @@
  * Not ported: the Rogue tesla and medic bookkeeping (no tesla mines or medic heals yet), and
  * monster_death_use's item drop.
  */
+import { MarkTeslaArea, TargetTesla } from './badarea.js';
+import { brandom } from '../entities/monsters/support.js';
 import { angleVectors, lengthVec3, normalizeVec3, type Vec3 } from '@quake2ts/shared';
 import { Entity, EntityFlags, MoveType, ServerFlags, type PainCallback } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -36,11 +38,29 @@ export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
   }
 }
 
+/** ROGUE: a carrier's or widow's monster gives its slot back as it dies. */
+function freeSpawnedSlots(e: Entity): void {
+  const mi = e.monsterinfo;
+  if (mi.aiflags & AIFlags.SpawnedCarrier) {
+    const commander = mi.commander;
+    if (commander?.inUse && commander.classname === 'monster_carrier')
+      commander.monsterinfo.monster_slots = (commander.monsterinfo.monster_slots ?? 0) + 1;
+    mi.commander = undefined;
+  }
+  if (mi.aiflags & AIFlags.SpawnedWidow) {
+    const commander = mi.commander;
+    if (commander?.inUse && commander.classname.startsWith('monster_widow')) {
+      if ((commander.monsterinfo.monster_used ?? 0) > 0) commander.monsterinfo.monster_used!--;
+      mi.commander = undefined;
+    }
+  }
+}
+
 /** monster_death_use: what a dying monster triggers. */
 export function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
   self.flags &= ~(EntityFlags.Fly | EntityFlags.Swim);
-  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC; // and AI_DOUBLE_TROUBLE, AI_STINKY, AI_SPAWNED_WIDOW, kept elsewhere
+  self.monsterinfo.aiflags &= AIFlags.GoodGuy | AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC | AIFlags.SpawnedWidow; // and AI_DOUBLE_TROUBLE, AI_STINKY, kept elsewhere
 
   if (self.item) {
     const item = findItemByClassname(self.item);
@@ -86,6 +106,7 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
 
     if (!e.deadflag) {
       e.enemy = attacker;
+      if (sys.ruleset !== 'v321') freeSpawnedSlots(e);
       if (!(mi.aiflags & AIFlags.DoNotCount) && !(e.spawnflags & SPAWNFLAG_MONSTER_DEAD)) G_MonsterKilled(e, sys);
       e.touch = undefined;
       monster_death_use(e, sys);
@@ -130,10 +151,17 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
 }
 
 /** M_ReactToDamage: a monster that was hurt decides who to be angry at. */
-export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Entity | null, sys: EntitySystem): void {
+export function M_ReactToDamage(targ: Entity, attacker: Entity, inflictor: Entity | null, sys: EntitySystem): void {
   const t = targ as Entity & DeathTargets;
   const mi = targ.monsterinfo;
   if (!attacker.client && !(attacker.svflags & ServerFlags.Monster)) return;
+
+  // ROGUE: shocked by a tesla, mark its field as a bad area and, if it is new, go for the mine
+  if (sys.ruleset !== 'v321' && inflictor?.classname === 'tesla_mine') {
+    const newTesla = MarkTeslaArea(targ, inflictor, sys);
+    if ((newTesla || brandom(sys)) && targ.enemy?.classname !== 'tesla_mine') TargetTesla(targ, inflictor, sys);
+    return;
+  }
 
   if (attacker === targ || attacker === targ.enemy) return;
 

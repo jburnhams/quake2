@@ -376,9 +376,10 @@ export function T_Damage(
   const modifiedDamage = currentDamage;
   const modifiedKnockback = knockback;
 
-  // god mode, and the invulnerability powerup (a client's invincible_time; T_Damage's own sound for
-  // it is not ported)
-  const invincible = ((targ as { client?: { invincible_time?: number } }).client?.invincible_time ?? 0) > time;
+  // god mode, and invulnerability: the powerup's, or a monster's copy of it (the widows)
+  const t = targ as { client?: { invincible_time?: number }; svflags?: number; monsterinfo?: { invincible_time?: number } };
+  const invincible = (t.client?.invincible_time ?? 0) > time ||
+    (!!((t.svflags ?? 0) & ServerFlags.Monster) && (t.monsterinfo?.invincible_time ?? 0) > time);
   const protectedByGod =
     !hasAnyDamageFlag(dflags, DamageFlags.NO_PROTECTION) && (((targ.flags ?? 0) & EntityDamageFlags.GODMODE) !== 0 || invincible) && modifiedDamage > 0;
 
@@ -430,7 +431,8 @@ export function T_Damage(
     if (t !== a && a?.client && targ.health > 0 && !((t.svflags ?? 0) & ServerFlags.DeadMonster || ((targ.flags ?? 0) & EntityDamageFlags.NO_DAMAGE_EFFECTS))
       && mod !== DamageMod.TARGET_LASER) {
       const stats = playerStats(a);
-      stats[STAT_HIT_MARKER] = stats[STAT_HIT_MARKER]! + take + psave + asave;
+      // ps.stats are int16 (the trap deals 100000)
+      stats[STAT_HIT_MARKER] = ((stats[STAT_HIT_MARKER]! + take + psave + asave) << 16) >> 16;
     }
   }
 

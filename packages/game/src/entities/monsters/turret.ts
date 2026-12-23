@@ -1,777 +1,721 @@
-import { angleMod, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, CONTENTS_WINDOW, lengthVec3, MASK_MONSTERSOLID, MASK_PROJECTILE, MASK_SOLID, normalizeVec3, RenderFx, subtractVec3, Vec3, vectorToAngles, ZERO_VEC3 } from '@quake2ts/shared';
+/**
+ * The defence turret, ported whole from the rerelease m_rogue_turret.cpp: the wall gun with its
+ * blaster, machinegun or rocket, blind fire, laser sight and the wall units that slide out when used.
+ * Every move, frame function and random draw is the C's, in the C's order.
+ */
 import {
-    ai_charge,
-    ai_run,
-    ai_stand,
-    AIFlags,
-    AttackState,
-    visible,
-} from '../../ai/index.js';
-import { PredictAim } from '../../ai/rogue.js';
+  CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, CONTENTS_WINDOW, MASK_PROJECTILE, MASK_SOLID,
+  RenderFx, ServerCommand, TempEntity, type Vec3,
+} from '@quake2ts/shared';
+import { FindTarget, ai_run, ai_stand, ai_walk, visible } from '../../ai/g_ai.js';
+import { AIFlags, AttackState } from '../../ai/constants.js';
+import { anglemodf } from '../../ai/m_move.js';
 import { stationarymonster_start } from '../../ai/monsterStart.js';
-import { DamageMod } from '../../combat/damageMods.js';
-import {
-    DeadFlag,
-    Entity,
-    EntityFlags,
-    MonsterFrame,
-    MonsterMove,
-    MoveType,
-    ServerFlags,
-    Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { monster_fire_blaster, monster_fire_rocket } from './attack.js';
-import { monster_muzzleflash } from './support.js';
-import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { fAngleVectors, fvectoangles } from '../../fvec.js';
-import { moveCalc, moveinfo } from '../movers.js';
+import { PredictAim } from '../../ai/rogue.js';
+import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { MulticastType } from '../../imports.js';
 import { ItemId } from '../../items/itemlist.js';
+import { Entity, EntityEffects, EntityFlags, MoveType, ServerFlags, Solid } from '../entity.js';
+import { moveCalc, moveinfo } from '../movers.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { MZ2 } from './flash.js';
+import {
+  DEFAULT_BULLET_HSPREAD,
+  DEFAULT_BULLET_VSPREAD,
+  GIB_DEBRIS,
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  M_AllowSpawn,
+  M_SetAnimation,
+  ThrowGib,
+  ThrowGibs,
+  mframes,
+  mmove,
+  monster_fire_blaster,
+  monster_fire_bullet,
+  monster_fire_rocket,
+  randomTime,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+/** m_rogue_turret.h */
+const FRAME = { stand01: 0, stand02: 1, active01: 2, run01: 8, run02: 9, pow01: 10, pow04: 13 } as const;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-    ai_stand(self, dist, context);
-}
+const MODEL_SCALE = 3.5;
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-    // Turrets don't move, but they track enemies (rotate)
-    ai_run(self, dist, context);
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-    ai_charge(self, dist, context);
-}
-
-const FRAME_stand01 = 0;
-const FRAME_stand02 = 1;
-const FRAME_active01 = 2;
-const FRAME_run01 = 8;
-const FRAME_run02 = 9;
-const FRAME_pow01 = 10;
-const FRAME_pow04 = 13;
-const SPAWNFLAG_TURRET_NO_LASERSIGHT = 1 << 18;
-
-// Forward declarations
-let stand_move: MonsterMove;
-let ready_gun_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_move: MonsterMove;
-let attack_blind_move: MonsterMove;
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-
-function turret_free_lasersight(self: Entity, sys?: any): void {
-    if (self.target_ent && sys) {
-        sys.free(self.target_ent);
-        self.target_ent = null;
-    }
-}
-
-function turret_stand(self: Entity, sys?: any): void {
-    self.monsterinfo.current_move = stand_move;
-    turret_free_lasersight(self, sys);
-}
-
-function turret_ready_gun(self: Entity, sys?: any): void {
-    if (self.monsterinfo.current_move !== ready_gun_move) {
-        self.monsterinfo.current_move = ready_gun_move;
-        if (sys) {
-            self.monsterinfo.weapon_sound = sys.soundIndex('turret/moving.wav');
-        }
-    }
-}
-
-function turret_aim(self: Entity, sys: any): void {
-    if (!self.enemy || !self.enemy.inUse) return;
-    if (self.frame < FRAME_active01) {
-        turret_ready_gun(self, sys);
-        return;
-    }
-    if (self.frame < FRAME_run01) return;
-
-    let end: Vec3;
-    if (self.monsterinfo.current_move === attack_blind_move && self.monsterinfo.blind_fire_target) {
-        const bft = self.monsterinfo.blind_fire_target;
-        end = {
-            x: bft.x,
-            y: bft.y,
-            z: bft.z + (self.enemy.origin.z < bft.z ? self.enemy.viewheight + 10 : self.enemy.mins.z - 10),
-        };
-    } else {
-        end = {
-            x: self.enemy.origin.x,
-            y: self.enemy.origin.y,
-            z: self.enemy.origin.z + (self.enemy.client ? self.enemy.viewheight : 0),
-        };
-    }
-    const dir = subtractVec3(end, self.origin);
-    const ang = fvectoangles(dir);
-
-    let idealPitch = ang.x;
-    let idealYaw = ang.y;
-    const offset = (self as { offset?: Vec3 }).offset;
-    const orientation = Math.trunc(offset ? offset.y : 0);
-
-    switch (orientation) {
-        case -1:
-            if (idealPitch < -90) idealPitch += 360;
-            if (idealPitch > -5) idealPitch = -5;
-            break;
-        case -2:
-            if (idealPitch > -90) idealPitch -= 360;
-            if (idealPitch < -355) idealPitch = -355;
-            else if (idealPitch > -185) idealPitch = -185;
-            break;
-        case 0:
-            if (idealPitch < -180) idealPitch += 360;
-            if (idealPitch > 85) idealPitch = 85;
-            else if (idealPitch < -85) idealPitch = -85;
-            if (idealYaw > 180) idealYaw -= 360;
-            if (idealYaw > 85) idealYaw = 85;
-            else if (idealYaw < -85) idealYaw = -85;
-            break;
-        case 90:
-            if (idealPitch < -180) idealPitch += 360;
-            if (idealPitch > 85) idealPitch = 85;
-            else if (idealPitch < -85) idealPitch = -85;
-            if (idealYaw > 270) idealYaw -= 360;
-            if (idealYaw > 175) idealYaw = 175;
-            else if (idealYaw < 5) idealYaw = 5;
-            break;
-        case 180:
-            if (idealPitch < -180) idealPitch += 360;
-            if (idealPitch > 85) idealPitch = 85;
-            else if (idealPitch < -85) idealPitch = -85;
-            if (idealYaw > 265) idealYaw = 265;
-            else if (idealYaw < 95) idealYaw = 95;
-            break;
-        case 270:
-            if (idealPitch < -180) idealPitch += 360;
-            if (idealPitch > 85) idealPitch = 85;
-            else if (idealPitch < -85) idealPitch = -85;
-            if (idealYaw < 90) idealYaw += 360;
-            if (idealYaw > 355) idealYaw = 355;
-            else if (idealYaw < 185) idealYaw = 185;
-            break;
-    }
-
-    const tickDiv = sys.currentDeltaSeconds > 0 ? Math.round(0.1 / sys.currentDeltaSeconds) : 4;
-    const speed = Math.fround(self.yaw_speed / (tickDiv || 1));
-
-    let pitch = Math.fround(self.angles.x);
-    if (idealPitch !== pitch) {
-        let move = Math.fround(idealPitch - pitch);
-        while (move >= 360) move = Math.fround(move - 360);
-        if (move >= 90) move = Math.fround(move - 360);
-        while (move <= -360) move = Math.fround(move + 360);
-        if (move <= -90) move = Math.fround(move + 360);
-        if (move > speed) move = speed;
-        else if (move < -speed) move = -speed;
-        pitch = Math.fround(angleMod(Math.fround(pitch + move)));
-    }
-
-    let yaw = Math.fround(self.angles.y);
-    if (idealYaw !== yaw) {
-        let move = Math.fround(idealYaw - yaw);
-        if (move >= 180) move = Math.fround(move - 360);
-        if (move <= -180) move = Math.fround(move + 360);
-        if (move > speed) move = speed;
-        else if (move < -speed) move = -speed;
-        yaw = Math.fround(angleMod(Math.fround(yaw + move)));
-    }
-    self.angles = { x: pitch, y: yaw, z: self.angles.z };
-
-    if (self.spawnflags & SPAWNFLAG_TURRET_NO_LASERSIGHT) return;
-
-    if (!self.target_ent) {
-        const sight = sys.spawn();
-        sight.modelindex = 1; // MODELINDEX_WORLD
-        sight.renderfx = RenderFx.Beam;
-        sight.frame = 1;
-        sight.skin = 0xf0f0f0f0 | 0;
-        sight.classname = 'turret_lasersight';
-        sight.origin = { ...self.origin };
-        self.target_ent = sight;
-    }
-
-    const f = Math.fround;
-    let { forward } = fAngleVectors(self.angles);
-    let traceEnd: Vec3 = {
-        x: f(self.origin.x + f(forward.x * 8192)),
-        y: f(self.origin.y + f(forward.y * 8192)),
-        z: f(self.origin.z + f(forward.z * 8192)),
-    };
-    let tr = sys.trace(self.origin, null, null, traceEnd, self, MASK_SOLID);
-
-    const traceFn = (s: Vec3, mn: Vec3 | null, mx: Vec3 | null, e: Vec3, p: Entity | null, m: number) =>
-        sys.trace(s, mn, mx, e, p, m);
-    const visOpts = { timeSeconds: sys.timeSeconds, random: () => sys.rng.frandom() };
-    const scanRange = visible(self, self.enemy, traceFn, visOpts) ? 12 : 64;
-    const tSec = f(sys.timeSeconds);
-    const num = self.index;
-    const jittered: Vec3 = {
-        x: f(tr.endpos.x + f(f(Math.sin(f(tSec + num))) * scanRange)),
-        y: f(tr.endpos.y + f(f(Math.cos(f(f(tSec - num) * 3))) * scanRange)),
-        z: f(tr.endpos.z + f(f(Math.sin(f(f(tSec - num) * f(2.5)))) * scanRange)),
-    };
-    const dx = f(jittered.x - self.origin.x);
-    const dy = f(jittered.y - self.origin.y);
-    const dz = f(jittered.z - self.origin.z);
-    const len = f(Math.sqrt(f(f(dx * dx) + f(dy * dy) + f(dz * dz))));
-    const invLen = len > 0 ? f(1 / len) : 0;
-    forward = { x: f(dx * invLen), y: f(dy * invLen), z: f(dz * invLen) };
-    traceEnd = {
-        x: f(self.origin.x + f(forward.x * 8192)),
-        y: f(self.origin.y + f(forward.y * 8192)),
-        z: f(self.origin.z + f(forward.z * 8192)),
-    };
-    tr = sys.trace(self.origin, null, null, traceEnd, self, MASK_SOLID);
-    const sightEnt = self.target_ent!;
-    sightEnt.old_origin = { ...tr.endpos };
-    sys.linkentity(sightEnt);
-}
-
-function turret_run(self: Entity, sys?: any): void {
-    if (self.frame < FRAME_run01) {
-        turret_ready_gun(self, sys);
-    } else {
-        self.monsterinfo.high_tick_rate = true;
-        self.monsterinfo.current_move = run_move;
-        if (self.monsterinfo.weapon_sound) {
-            self.monsterinfo.weapon_sound = 0;
-            sys?.sound?.(self, 1, 'turret/moved.wav', 1, 1, 0);
-        }
-    }
-}
-
-const MZ2_TURRET_BLASTER = 143;
-const MZ2_TURRET_ROCKET = 144;
-const EF_BLASTER = 0x00000008;
-const TURRET_BLASTER_DAMAGE = 8;
-
-function turret_fire_blind(self: Entity, context: any): void {
-    turret_aim(self, context);
-    if (!self.enemy || !self.enemy.inUse) return;
-    const bft = self.monsterinfo.blind_fire_target;
-    if (!bft) return;
-
-    const dirToTarget = normalizeVec3(subtractVec3(bft, self.origin));
-    const { forward } = fAngleVectors(self.angles);
-    const chance = dirToTarget.x * forward.x + dirToTarget.y * forward.y + dirToTarget.z * forward.z;
-    if (chance < Math.fround(0.98)) return;
-
-    const rocketSpeed = (self.spawnflags & 32) ? 650 : (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) ? 800 : 0;
-    const start: Vec3 = { ...self.origin };
-    const end: Vec3 = {
-        x: bft.x,
-        y: bft.y,
-        z: bft.z + (self.enemy.origin.z < bft.z ? self.enemy.viewheight + 10 : self.enemy.mins.z - 10),
-    };
-    const dir = normalizeVec3(subtractVec3(end, start));
-
-    if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
-        monster_fire_blaster(self, start, dir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2_TURRET_BLASTER, EF_BLASTER, context);
-        monster_muzzleflash(self, start, MZ2_TURRET_BLASTER, context);
-    } else if (self.spawnflags & 32) {
-        monster_fire_rocket(self, start, dir, 40, rocketSpeed, MZ2_TURRET_ROCKET, context);
-        monster_muzzleflash(self, start, MZ2_TURRET_ROCKET, context);
-    }
-}
-
-function turret_fire(self: Entity, context: any): void {
-    turret_aim(self, context);
-    if (!self.enemy || !self.enemy.inUse) return;
-
-    const endBase = (self.monsterinfo.aiflags & AIFlags.LostSight) && self.monsterinfo.blind_fire_target
-        ? self.monsterinfo.blind_fire_target
-        : self.enemy.origin;
-    const dirCheck = normalizeVec3(subtractVec3(endBase, self.origin));
-    const { forward } = fAngleVectors(self.angles);
-    const dot = dirCheck.x * forward.x + dirCheck.y * forward.y + dirCheck.z * forward.z;
-    if (dot < Math.fround(0.98)) return;
-
-    context.rng?.frandom();
-
-    const rocketSpeed = (self.spawnflags & 32) ? 650 : (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) ? 800 : 0;
-    const start: Vec3 = { ...self.origin };
-    const end: Vec3 = {
-        x: endBase.x,
-        y: endBase.y,
-        z: endBase.z + (!(self.monsterinfo.aiflags & AIFlags.LostSight) ? (self.enemy.client ? self.enemy.viewheight : 22) : 0),
-    };
-    let rawDir = subtractVec3(end, start);
-    const dist = lengthVec3(rawDir);
-    if (!(self.monsterinfo.aiflags & AIFlags.LostSight) && !(self.spawnflags & 16)) {
-        const skill = context.skill ?? 1;
-        if (context.rng && context.rng.frandom() < Math.fround(skill / 5)) {
-            const leadOffset =
-                Math.fround((context.rng.frandom() * (3 - skill)) / 3) -
-                Math.fround(context.rng.frandom() * (0.05 * (3 - skill)));
-            const predicted = PredictAim(context, self, self.enemy, start, rocketSpeed, true, leadOffset);
-            rawDir = predicted.aimdir;
-        }
-    }
-    const enemyDir = normalizeVec3(rawDir);
-
-    if (context.trace) {
-        const tr = context.trace(start, null, null, end, self, MASK_PROJECTILE);
-        if (tr.ent && tr.ent !== self.enemy && tr.ent !== context.world) {
-            return;
-        }
-        if ((self.spawnflags & 32) && dist * tr.fraction <= 72) {
-            return;
-        }
-    }
-
-    if (self.spawnflags & 32) {
-        monster_fire_rocket(self, start, enemyDir, 40, rocketSpeed, MZ2_TURRET_ROCKET, context);
-        if (context.multicast) {
-            monster_muzzleflash(self, start, MZ2_TURRET_ROCKET, context);
-        }
-    } else {
-        monster_fire_blaster(self, start, enemyDir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2_TURRET_BLASTER, EF_BLASTER, context);
-        if (context.multicast) {
-            monster_muzzleflash(self, start, MZ2_TURRET_BLASTER, context);
-        }
-    }
-}
-
-function turret_attack(self: Entity, sys?: any): void {
-    if (self.frame < FRAME_run01) {
-        turret_ready_gun(self, sys);
-    } else if (self.monsterinfo.attack_state !== AttackState.Blind) {
-        self.monsterinfo.current_move = attack_move;
-    } else {
-        const delay = self.monsterinfo.blind_fire_delay ?? 0;
-        let chance: number;
-        if (delay < 1.0) chance = 1.0;
-        else if (delay < 7.5) chance = 0.4;
-        else chance = 0.1;
-
-        const r = sys ? sys.rng.frandom() : 0;
-        if (sys) {
-            self.monsterinfo.blind_fire_delay = delay + sys.rng.randomTimeRange(3400, 7400) / 1000;
-        }
-        const bft = self.monsterinfo.blind_fire_target;
-        if (!bft || (bft.x === 0 && bft.y === 0 && bft.z === 0)) return;
-        if (r > Math.fround(chance)) return;
-        self.monsterinfo.current_move = attack_blind_move;
-    }
-}
-
-const TURRET_CHECKATTACK_MASK =
-    CONTENTS_SOLID | CONTENTS_PLAYER | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA | CONTENTS_WINDOW;
-
-function turret_checkattack(self: Entity, sys: any): boolean {
-    if (!self.enemy || !self.enemy.inUse) return false;
-    const traceFn = (s: Vec3, mn: Vec3 | null, mx: Vec3 | null, e: Vec3, p: Entity | null, m: number) =>
-        sys.trace(s, mn, mx, e, p, m);
-    const visOpts = { timeSeconds: sys.timeSeconds, random: () => sys.rng.frandom() };
-
-    if (self.enemy.health > 0) {
-        const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
-        const spot2: Vec3 = { x: self.enemy.origin.x, y: self.enemy.origin.y, z: self.enemy.origin.z + self.enemy.viewheight };
-        const tr = sys.trace(spot1, null, null, spot2, self, TURRET_CHECKATTACK_MASK);
-        if (tr.ent !== self.enemy && !(tr.ent && (tr.ent.svflags & ServerFlags.Player))) {
-            if (self.enemy.solid !== Solid.Not || tr.fraction < 1.0) {
-                if (!(tr.ent && (tr.ent.svflags & ServerFlags.Monster)) && !visible(self, self.enemy, traceFn, visOpts)) {
-                    const bfd = self.monsterinfo.blind_fire_delay ?? 0;
-                    if (self.monsterinfo.blindfire && bfd <= 10.0) {
-                        if (sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) return false;
-                        if (sys.timeSeconds < (self.monsterinfo.trail_time ?? 0) + bfd) return false;
-                        const bft = self.monsterinfo.blind_fire_target;
-                        if (!bft) return false;
-                        const btr = sys.trace(spot1, null, null, bft, self, CONTENTS_MONSTER | CONTENTS_PLAYER);
-                        if (btr.allsolid || btr.startsolid || (btr.fraction < 1.0 && btr.ent !== self.enemy && !(btr.ent && (btr.ent.svflags & ServerFlags.Player)))) {
-                            return false;
-                        }
-                        self.monsterinfo.attack_state = AttackState.Blind;
-                        self.monsterinfo.attack_finished = sys.timeSeconds + sys.rng.randomTimeRange(500, 2500) / 1000;
-                        return true;
-                    }
-                }
-                return false;
-            }
-        }
-    }
-
-    if (sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) {
-        return false;
-    }
-
-    let chance: number;
-    let nexttime: number;
-    const skill = sys.skill ?? 1;
-    if (self.spawnflags & 32) {
-        chance = 0.10;
-        nexttime = 1.8 - 0.2 * skill;
-    } else if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
-        chance = 0.35;
-        nexttime = 1.2 - 0.2 * skill;
-    } else {
-        chance = 0.50;
-        nexttime = 0.8 - 0.1 * skill;
-    }
-
-    if (skill === 0) chance *= 0.5;
-    else if (skill > 1) chance *= 2;
-
-    if ((sys.rng.frandom() < Math.fround(chance) && visible(self, self.enemy, traceFn, visOpts)) || self.enemy.solid === Solid.Not) {
-        self.monsterinfo.attack_state = AttackState.Missile;
-        self.monsterinfo.attack_finished = sys.timeSeconds + nexttime;
-        return true;
-    }
-
-    return false;
-}
-
-function turret_pain(self: Entity): void {
-    self.monsterinfo.current_move = pain_move;
-}
-
-function turret_die(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'turret/death.wav', 1, 1, 0);
-    self.monsterinfo.current_move = death_move;
-}
-
-// Frames
-// Note: Frame indices are relative assumptions as actual MD2 is unavailable.
-// We align with typical Quake 2 turret logic (8 attack frames, fire on one).
-
-const stand_frames: MonsterFrame[] = [
-    { ai: monster_ai_stand, dist: 0 },
-    { ai: monster_ai_stand, dist: 0 },
-];
-
-stand_move = {
-    firstframe: FRAME_stand01,
-    lastframe: FRAME_stand02,
-    frames: stand_frames,
-    endfunc: null,
-};
-
-const ready_gun_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({
-    ai: monster_ai_stand,
-    dist: 0,
-}));
-
-ready_gun_move = {
-    firstframe: FRAME_active01,
-    lastframe: FRAME_run01,
-    frames: ready_gun_frames,
-    endfunc: turret_run,
-};
-
-const run_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-];
-
-run_move = {
-    firstframe: FRAME_run01,
-    lastframe: FRAME_run02,
-    frames: run_frames,
-    endfunc: turret_run,
-};
-
-const attack_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 0, think: turret_fire },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-];
-
-attack_move = {
-    firstframe: FRAME_pow01,
-    lastframe: FRAME_pow04,
-    frames: attack_frames,
-    endfunc: turret_run,
-};
-
-const attack_blind_frames: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_aim },
-    { ai: monster_ai_run, dist: 0, think: turret_fire_blind },
-];
-
-attack_blind_move = {
-    firstframe: FRAME_pow01,
-    lastframe: FRAME_pow04,
-    frames: attack_blind_frames,
-    endfunc: turret_run,
-};
-
-const pain_frames: MonsterFrame[] = Array.from({ length: 2 }, () => ({
-    ai: monster_ai_run,
-    dist: 0,
-}));
-
-pain_move = {
-    firstframe: 9,
-    lastframe: 10,
-    frames: pain_frames,
-    endfunc: turret_run,
-};
-
-const death_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({
-    ai: monster_ai_run, // No movement
-    dist: 0,
-}));
-
-function turret_dead(self: Entity): void {
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-}
-
-death_move = {
-    firstframe: 11,
-    lastframe: 14,
-    frames: death_frames,
-    endfunc: turret_dead,
-};
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
 
 const SPAWNFLAG_TURRET_BLASTER = 0x0008;
-const SPAWNFLAG_TURRET_WEAPONCHOICE = 0x0008 | 0x0010 | 0x0020 | 0x0040;
+const SPAWNFLAG_TURRET_MACHINEGUN = 0x0010;
+const SPAWNFLAG_TURRET_ROCKET = 0x0020;
+const SPAWNFLAG_TURRET_HEATBEAM = 0x0040;
+const SPAWNFLAG_TURRET_WEAPONCHOICE =
+  SPAWNFLAG_TURRET_HEATBEAM | SPAWNFLAG_TURRET_ROCKET | SPAWNFLAG_TURRET_MACHINEGUN | SPAWNFLAG_TURRET_BLASTER;
 const SPAWNFLAG_TURRET_WALL_UNIT = 0x0080;
+const SPAWNFLAG_TURRET_NO_LASERSIGHT = 1 << 18;
 
-function turret_wall_spawn(turret: Entity, sys: any): void {
-    const ent = sys.spawn();
-    ent.origin = { ...turret.origin };
-    ent.old_origin = { ...turret.origin };
-    ent.angles = { ...turret.angles };
+const TURRET_BLASTER_DAMAGE = 8;
+const TURRET_BULLET_DAMAGE = 2;
 
-    let angle = Math.trunc(ent.angles.y);
-    if (ent.angles.x === 90) angle = -1;
-    else if (ent.angles.x === 270) angle = -2;
-    switch (angle) {
-        case -1:
-            ent.mins = { x: -16, y: -16, z: -8 };
-            ent.maxs = { x: 16, y: 16, z: 0 };
-            break;
-        case -2:
-            ent.mins = { x: -16, y: -16, z: 0 };
-            ent.maxs = { x: 16, y: 16, z: 8 };
-            break;
-        case 0:
-            ent.mins = { x: -8, y: -16, z: -16 };
-            ent.maxs = { x: 0, y: 16, z: 16 };
-            break;
-        case 90:
-            ent.mins = { x: -16, y: -8, z: -16 };
-            ent.maxs = { x: 16, y: 0, z: 16 };
-            break;
-        case 180:
-            ent.mins = { x: 0, y: -16, z: -16 };
-            ent.maxs = { x: 8, y: 16, z: 16 };
-            break;
-        case 270:
-            ent.mins = { x: -16, y: 0, z: -16 };
-            ent.maxs = { x: 16, y: 8, z: 16 };
-            break;
-    }
+const sound = { moved: 'turret/moved.wav', moving: 'turret/moving.wav' };
 
-    ent.movetype = MoveType.Push;
-    ent.solid = Solid.Not;
-    ent.teammaster = turret;
-    turret.flags |= EntityFlags.TeamMaster;
-    turret.teammaster = turret;
-    turret.teamchain = ent;
-    ent.teamchain = null;
-    ent.flags |= EntityFlags.TeamSlave;
-    ent.owner = turret;
-    ent.model = 'models/monsters/turretbase/tris.md2';
-    sys.setModel(ent, ent.model);
-    sys.linkentity(ent);
+const f = Math.fround;
+
+function turret_free_lasersight(self: Entity, sys: EntitySystem): void {
+  if (self.target_ent) {
+    sys.free(self.target_ent);
+    self.target_ent = null;
+  }
 }
 
+const clamp = (v: number, lo: number, hi: number) => (v > hi ? hi : v < lo ? lo : v);
+
+function TurretAim(self: Entity, sys: EntitySystem): void {
+  if (!self.enemy || self.enemy === sys.world) {
+    if (!FindTarget(self, sys)) return;
+  }
+
+  // if turret is still in inactive mode, ready the gun, but don't aim
+  if (self.frame < FRAME.active01) {
+    turret_ready_gun(self, sys);
+    return;
+  }
+  // if turret is still readying, don't aim.
+  if (self.frame < FRAME.run01) return;
+
+  const enemy = self.enemy!;
+  let end: Vec3;
+  // PMM - blindfire aiming here
+  if (self.monsterinfo.current_move === turret_move_fire_blind) {
+    const t = self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 };
+    end = { ...t, z: f(t.z + (enemy.origin.z < t.z ? enemy.viewheight + 10 : f(enemy.mins.z - 10))) };
+  } else {
+    end = { ...enemy.origin };
+    if (enemy.client) end = { ...end, z: f(end.z + enemy.viewheight) };
+  }
+
+  const ang = fvectoangles(fsub(end, self.origin));
+
+  // Clamp first
+  let idealPitch = ang.x;
+  let idealYaw = ang.y;
+
+  const orientation = Math.trunc(self.move_origin.y);
+  switch (orientation) {
+    case -1: // up
+      if (idealPitch < -90) idealPitch = f(idealPitch + 360);
+      if (idealPitch > -5) idealPitch = -5;
+      break;
+    case -2: // down
+      if (idealPitch > -90) idealPitch = f(idealPitch - 360);
+      if (idealPitch < -355) idealPitch = -355;
+      else if (idealPitch > -185) idealPitch = -185;
+      break;
+    case 0: // +X
+      if (idealPitch < -180) idealPitch = f(idealPitch + 360);
+      idealPitch = clamp(idealPitch, -85, 85);
+      if (idealYaw > 180) idealYaw = f(idealYaw - 360);
+      idealYaw = clamp(idealYaw, -85, 85);
+      break;
+    case 90: // +Y
+      if (idealPitch < -180) idealPitch = f(idealPitch + 360);
+      idealPitch = clamp(idealPitch, -85, 85);
+      if (idealYaw > 270) idealYaw = f(idealYaw - 360);
+      idealYaw = clamp(idealYaw, 5, 175);
+      break;
+    case 180: // -X
+      if (idealPitch < -180) idealPitch = f(idealPitch + 360);
+      idealPitch = clamp(idealPitch, -85, 85);
+      idealYaw = clamp(idealYaw, 95, 265);
+      break;
+    case 270: // -Y
+      if (idealPitch < -180) idealPitch = f(idealPitch + 360);
+      idealPitch = clamp(idealPitch, -85, 85);
+      if (idealYaw < 90) idealYaw = f(idealYaw + 360);
+      idealYaw = clamp(idealYaw, 185, 355);
+      break;
+  }
+
+  // adjust pitch
+  let current = self.angles.x;
+  const speed = f(self.yaw_speed / Math.trunc(Math.round(1 / sys.frameTimeSeconds) / 10));
+
+  if (idealPitch !== current) {
+    let move = f(idealPitch - current);
+    while (move >= 360) move = f(move - 360);
+    if (move >= 90) move = f(move - 360);
+    while (move <= -360) move = f(move + 360);
+    if (move <= -90) move = f(move + 360);
+    move = clamp(move, -speed, speed);
+    self.angles = { ...self.angles, x: anglemodf(f(current + move)) };
+  }
+
+  // adjust yaw
+  current = self.angles.y;
+
+  if (idealYaw !== current) {
+    let move = f(idealYaw - current);
+    if (move >= 180) move = f(move - 360);
+    if (move <= -180) move = f(move + 360);
+    move = clamp(move, -speed, speed);
+    self.angles = { ...self.angles, y: anglemodf(f(current + move)) };
+  }
+
+  if (self.spawnflags & SPAWNFLAG_TURRET_NO_LASERSIGHT) return;
+
+  // Paril: improved turrets; draw lasersight
+  if (!self.target_ent) {
+    const laser = sys.spawn();
+    laser.modelindex = 1; // MODELINDEX_WORLD
+    laser.renderfx = RenderFx.Beam;
+    laser.frame = 1;
+    laser.skin = 0xf0f0f0f0 | 0;
+    laser.classname = 'turret_lasersight';
+    laser.origin = { ...self.origin };
+    self.target_ent = laser;
+  }
+
+  let { forward } = fAngleVectors(self.angles);
+  let point = fadd(self.origin, fscale(forward, 8192));
+  let tr = sys.trace(self.origin, null, null, point, self, MASK_SOLID);
+
+  const scan_range = visible(self, enemy, sys) ? 12 : 64;
+
+  const time = f(sys.timeSeconds);
+  const jittered = {
+    x: f(tr.endpos.x + f(f(Math.sin(f(time + self.index))) * scan_range)),
+    y: f(tr.endpos.y + f(f(Math.cos(f(f(time - self.index) * 3))) * scan_range)),
+    z: f(tr.endpos.z + f(f(Math.sin(f(f(time - self.index) * 2.5))) * scan_range)),
+  };
+
+  forward = fnormalized(fsub(jittered, self.origin));
+  point = fadd(self.origin, fscale(forward, 8192));
+  tr = sys.trace(self.origin, null, null, point, self, MASK_SOLID);
+
+  self.target_ent.old_origin = { ...tr.endpos };
+  sys.linkentity(self.target_ent);
+}
+
+const turret_move_stand = mmove(FRAME.stand01, FRAME.stand02, mframes(ai_stand, 0, {}, 2), null);
+
+function turret_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, turret_move_stand, sys);
+  turret_free_lasersight(self, sys);
+}
+
+const turret_move_ready_gun = mmove(FRAME.active01, FRAME.run01, mframes(ai_stand, 0, {}, 7), turret_run);
+
+function turret_ready_gun(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.current_move !== turret_move_ready_gun) {
+    M_SetAnimation(self, turret_move_ready_gun, sys);
+    self.monsterinfo.weapon_sound = sys.soundIndex(sound.moving);
+  }
+}
+
+const turret_move_seek = mmove(FRAME.run01, FRAME.run02, mframes(ai_walk, 0, { 0: TurretAim, 1: TurretAim }, 2), null);
+
+function turret_walk(self: Entity, sys: EntitySystem): void {
+  if (self.frame < FRAME.run01) turret_ready_gun(self, sys);
+  else M_SetAnimation(self, turret_move_seek, sys);
+}
+
+const turret_move_run = mmove(FRAME.run01, FRAME.run02, mframes(ai_run, 0, { 0: TurretAim, 1: TurretAim }, 2), turret_run);
+
+function turret_run(self: Entity, sys: EntitySystem): void {
+  if (self.frame < FRAME.run01) {
+    turret_ready_gun(self, sys);
+    return;
+  }
+  self.monsterinfo.high_tick_rate = true;
+  M_SetAnimation(self, turret_move_run, sys);
+
+  if (self.monsterinfo.weapon_sound) {
+    self.monsterinfo.weapon_sound = 0;
+    sys.sound(self, CHAN_WEAPON, sound.moved, 1, ATTN_NORM, 0);
+  }
+}
+
+const rocketSpeedOf = (self: Entity) =>
+  self.spawnflags & SPAWNFLAG_TURRET_ROCKET ? 650 : self.spawnflags & SPAWNFLAG_TURRET_BLASTER ? 800 : 0;
+
+/** dir.dot(forward) against 0.98: is the turret pointing at `at`? */
+function turret_pointing_at(self: Entity, at: Vec3): boolean {
+  const dir = fnormalized(fsub(at, self.origin));
+  return fdot(dir, fAngleVectors(self.angles).forward) >= f(0.98);
+}
+
+function TurretFire(self: Entity, sys: EntitySystem): void {
+  TurretAim(self, sys);
+
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return;
+
+  const lost = !!(self.monsterinfo.aiflags & AIFlags.LostSight);
+  let end: Vec3 = { ...(lost ? (self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 }) : enemy.origin) };
+  if (!turret_pointing_at(self, end)) return;
+
+  sys.rng.frandom(); // chance, drawn and unused
+
+  const rocketSpeed = rocketSpeedOf(self);
+
+  if (!(self.spawnflags & SPAWNFLAG_TURRET_MACHINEGUN) && !visible(self, enemy, sys)) return;
+
+  const start = { ...self.origin };
+
+  // aim for the head.
+  if (!lost) end = { ...end, z: f(end.z + (enemy.client ? enemy.viewheight : 22)) };
+
+  let dir = fsub(end, start);
+  const dist = flength(dir);
+
+  // check for predictive fire
+  // Paril: adjusted to be a bit more fair
+  if (!lost) {
+    // on harder difficulties, randomly fire directly at enemy
+    // more often; makes them more unpredictable
+    if (self.spawnflags & SPAWNFLAG_TURRET_MACHINEGUN) dir = PredictAim(sys, self, enemy, start, 0, true, f(0.3)).aimdir;
+    else if (sys.rng.frandom() < f(sys.skill / 5)) {
+      const a = f(sys.rng.frandomMax(f(3 - sys.skill)) / 3);
+      const b = sys.rng.frandomMax(f(f(0.05) * f(3 - sys.skill)));
+      dir = PredictAim(sys, self, enemy, start, rocketSpeed, true, f(a - b)).aimdir;
+    }
+  }
+
+  dir = fnormalized(dir);
+  const trace = sys.trace(start, null, null, end, self, MASK_PROJECTILE);
+  if (trace.ent !== enemy && (trace.ent ?? sys.world) !== sys.world) return;
+
+  const mi = self.monsterinfo;
+  if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
+    monster_fire_blaster(self, start, dir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2.TURRET_BLASTER, EntityEffects.Blaster, sys);
+  } else if (self.spawnflags & SPAWNFLAG_TURRET_MACHINEGUN) {
+    if (!(mi.aiflags & AIFlags.HoldFrame)) {
+      mi.aiflags |= AIFlags.HoldFrame;
+      mi.duck_wait_time = timeAfter(sys, 2000 + Math.trunc(f(sys.rng.frandomMax(sys.skill) * 1000)));
+      mi.next_duck_time = timeAfter(sys, 1000);
+      sys.sound(self, CHAN_VOICE, 'weapons/chngnu1a.wav', 1, ATTN_NORM, 0);
+    } else {
+      if ((mi.next_duck_time ?? 0) < sys.timeSeconds && (mi.melee_debounce_time ?? 0) <= sys.timeSeconds) {
+        monster_fire_bullet(self, start, dir, TURRET_BULLET_DAMAGE, 0, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, MZ2.TURRET_MACHINEGUN, sys);
+        mi.melee_debounce_time = timeAfter(sys, 100);
+      }
+      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.aiflags &= ~AIFlags.HoldFrame;
+    }
+  } else if (self.spawnflags & SPAWNFLAG_TURRET_ROCKET) {
+    if (f(dist * trace.fraction) > 72) monster_fire_rocket(self, start, dir, 40, rocketSpeed, MZ2.TURRET_ROCKET, sys);
+  }
+}
+
+// PMM
+function TurretFireBlind(self: Entity, sys: EntitySystem): void {
+  TurretAim(self, sys);
+
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return;
+
+  const target = self.monsterinfo.blind_fire_target ?? { x: 0, y: 0, z: 0 };
+  if (!turret_pointing_at(self, target)) return;
+
+  const rocketSpeed = rocketSpeedOf(self);
+
+  const start = { ...self.origin };
+  const end = { ...target, z: f(target.z + (enemy.origin.z < target.z ? enemy.viewheight + 10 : f(enemy.mins.z - 10))) };
+  const dir = fnormalized(fsub(end, start));
+
+  if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
+    monster_fire_blaster(self, start, dir, TURRET_BLASTER_DAMAGE, rocketSpeed, MZ2.TURRET_BLASTER, EntityEffects.Blaster, sys);
+  } else if (self.spawnflags & SPAWNFLAG_TURRET_ROCKET) {
+    monster_fire_rocket(self, start, dir, 40, rocketSpeed, MZ2.TURRET_ROCKET, sys);
+  }
+}
+
+const turret_move_fire = mmove(FRAME.pow01, FRAME.pow04, mframes(ai_run, 0, { 0: TurretFire, 1: TurretAim, 2: TurretAim, 3: TurretAim }, 4), turret_run);
+
+// the blind frames need to aim first
+const turret_move_fire_blind = mmove(
+  FRAME.pow01, FRAME.pow04, mframes(ai_run, 0, { 0: TurretAim, 1: TurretAim, 2: TurretAim, 3: TurretFireBlind }, 4), turret_run,
+);
+
+function turret_attack(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  if (self.frame < FRAME.run01) {
+    turret_ready_gun(self, sys);
+  } else if (mi.attack_state !== AttackState.Blind) {
+    M_SetAnimation(self, turret_move_fire, sys);
+  } else {
+    // setup shot probabilities
+    const delay = mi.blind_fire_delay ?? 0;
+    const chance = delay < 1 ? 1 : delay < 7.5 ? f(0.4) : f(0.1);
+
+    const r = sys.rng.frandom();
+
+    // minimum of 3 seconds, plus 0-4, after the shots are done
+    mi.blind_fire_delay = Math.round((delay + randomTime(sys, 3400, 7400)) * 1000) / 1000;
+    // don't shoot at the origin
+    const t = mi.blind_fire_target;
+    if (!t || (!t.x && !t.y && !t.z)) return;
+
+    // don't shoot if the dice say not to
+    if (r > chance) return;
+
+    M_SetAnimation(self, turret_move_fire_blind, sys);
+  }
+}
+
+function turret_die(self: Entity, damage: number, sys: EntitySystem): void {
+  const { forward } = fAngleVectors(self.angles);
+  self.origin = fadd(self.origin, fscale(forward, 1));
+
+  const debris = [{ count: 2, name: 'models/objects/debris1/tris.md2', type: GIB_METALLIC | GIB_DEBRIS }];
+  ThrowGibs(self, 2, debris, sys);
+  ThrowGibs(self, 1, debris, sys);
+
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.PLAIN_EXPLOSION, self.origin);
+
+  const base = self.teamchain;
+  if (base) {
+    base.solid = Solid.Not;
+    base.takedamage = false;
+    base.movetype = MoveType.None;
+    base.teammaster = base;
+    base.teamchain = null;
+    base.flags &= ~EntityFlags.TeamSlave;
+    base.flags |= EntityFlags.TeamMaster;
+    sys.linkentity(base);
+
+    self.teammaster = self.teamchain = null;
+    self.flags &= ~(EntityFlags.TeamSlave | EntityFlags.TeamMaster);
+  }
+
+  if (self.target) sys.useTargets(self, self.enemy && self.enemy.inUse ? self.enemy : self);
+
+  turret_free_lasersight(self, sys);
+
+  const gib = ThrowGib(
+    self, 'models/monsters/turret/tris.md2', damage, GIB_SKINNED | GIB_METALLIC | GIB_HEAD | GIB_DEBRIS, self.scale, sys,
+  );
+  if (gib) gib.frame = 14;
+}
+
+function turret_wall_spawn(turret: Entity, sys: EntitySystem): void {
+  const ent = sys.spawn();
+  ent.origin = { ...turret.origin };
+  ent.angles = { ...turret.angles };
+
+  let angle = Math.trunc(ent.angles.y);
+  if (ent.angles.x === 90) angle = -1;
+  else if (ent.angles.x === 270) angle = -2;
+  const boxes: Record<number, [number, number, number, number, number, number]> = {
+    [-1]: [-16, -16, -8, 16, 16, 0],
+    [-2]: [-16, -16, 0, 16, 16, 8],
+    0: [-8, -16, -16, 0, 16, 16],
+    90: [-16, -8, -16, 16, 0, 16],
+    180: [0, -16, -16, 8, 16, 16],
+    270: [-16, 0, -16, 16, 8, 16],
+  };
+  const box = boxes[angle];
+  if (box) {
+    ent.mins = { x: box[0], y: box[1], z: box[2] };
+    ent.maxs = { x: box[3], y: box[4], z: box[5] };
+  }
+
+  ent.movetype = MoveType.Push;
+  ent.solid = Solid.Not;
+
+  ent.teammaster = turret;
+  turret.flags |= EntityFlags.TeamMaster;
+  turret.teammaster = turret;
+  turret.teamchain = ent;
+  ent.teamchain = null;
+  ent.flags |= EntityFlags.TeamSlave;
+  ent.owner = turret;
+
+  ent.modelindex = sys.modelIndex('models/monsters/turretbase/tris.md2');
+
+  sys.linkentity(ent);
+}
+
+function turret_monsterinfo(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  mi.stand = (s) => turret_stand(s, sys);
+  mi.walk = (s) => turret_walk(s, sys);
+  mi.run = (s) => turret_run(s, sys);
+  mi.dodge = undefined;
+  mi.attack = (s) => turret_attack(s, sys);
+  mi.melee = undefined;
+  mi.sight = () => {};
+  mi.search = () => {};
+}
+
+// the wall section calls this too when it stops moving
+function turret_wake(ent: Entity, sys: EntitySystem): void {
+  if (ent.flags & EntityFlags.TeamSlave) {
+    ent.sound = 0;
+    return;
+  }
+
+  turret_monsterinfo(ent, sys);
+  M_SetAnimation(ent, turret_move_stand, sys);
+  ent.takedamage = true;
+  ent.movetype = MoveType.None;
+  // prevent counting twice
+  ent.monsterinfo.aiflags |= AIFlags.DoNotCount;
+
+  sys.linkentity(ent);
+
+  stationarymonster_start(ent, sys);
+
+  if (ent.spawnflags & SPAWNFLAG_TURRET_MACHINEGUN) ent.skin = 1;
+  else if (ent.spawnflags & SPAWNFLAG_TURRET_ROCKET) ent.skin = 2;
+
+  // but we do want the death to count
+  ent.monsterinfo.aiflags &= ~AIFlags.DoNotCount;
+}
+
+function turret_activate(self: Entity, sys: EntitySystem): void {
+  self.movetype = MoveType.Push;
+  if (!self.speed) self.speed = 15;
+  const start = (ent: Entity) => {
+    const info = moveinfo(ent);
+    info.speed = info.accel = info.decel = ent.speed;
+  };
+  start(self);
+
+  let forward: Vec3 = { x: 0, y: 0, z: 0 };
+  if (self.angles.x === 270) forward = { x: 0, y: 0, z: 1 };
+  else if (self.angles.x === 90) forward = { x: 0, y: 0, z: -1 };
+  else if (self.angles.y === 0) forward = { x: 1, y: 0, z: 0 };
+  else if (self.angles.y === 90) forward = { x: 0, y: 1, z: 0 };
+  else if (self.angles.y === 180) forward = { x: -1, y: 0, z: 0 };
+  else if (self.angles.y === 270) forward = { x: 0, y: -1, z: 0 };
+
+  // start up the turret
+  const wake = (ent: Entity) => turret_wake(ent, sys);
+  moveCalc(self, fadd(self.origin, fscale(forward, 32)), wake, sys);
+
+  const base = self.teamchain;
+  if (base) {
+    base.movetype = MoveType.Push;
+    base.speed = self.speed;
+    start(base);
+
+    // start up the wall section
+    moveCalc(base, fadd(base.origin, fscale(forward, 32)), wake, sys);
+
+    base.sound = sys.soundIndex(sound.moving);
+    base.loop_attenuation = ATTN_NORM;
+  }
+}
+
+// PMM
+// checkattack .. ignore range, just attack if available
+function turret_checkattack(self: Entity, sys: EntitySystem): boolean {
+  const enemy = self.enemy!;
+  const mi = self.monsterinfo;
+
+  if (enemy.health > 0) {
+    // see if any entities are in the way of the shot
+    const spot1 = { ...self.origin, z: f(self.origin.z + self.viewheight) };
+    const spot2 = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+
+    let tr = sys.trace(
+      spot1, null, null, spot2, self,
+      CONTENTS_SOLID | CONTENTS_PLAYER | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA | CONTENTS_WINDOW,
+    );
+    const hit = tr.ent ?? sys.world;
+
+    // do we have a clear shot?
+    if (hit !== enemy && !(hit.svflags & ServerFlags.Player)) {
+      // PGM - we want them to go ahead and shoot at info_notnulls if they can.
+      if (enemy.solid !== Solid.Not || tr.fraction < 1) {
+        // PMM - if we can't see our target, and we're not blocked by a monster, go into blind fire if available
+        if (!(hit.svflags & ServerFlags.Monster) && !visible(self, enemy, sys)) {
+          const delay = mi.blind_fire_delay ?? 0;
+          if (mi.blindfire && delay <= 10) {
+            if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
+            if (sys.timeSeconds < Math.round(((mi.trail_time ?? 0) + delay) * 1000) / 1000) return false; // wait for our time
+
+            // make sure we're not going to shoot something we don't want to shoot
+            const target = mi.blind_fire_target ?? { x: 0, y: 0, z: 0 };
+            tr = sys.trace(spot1, null, null, target, self, CONTENTS_MONSTER | CONTENTS_PLAYER);
+            const blocker = tr.ent ?? sys.world;
+            if (tr.allsolid || tr.startsolid || (tr.fraction < 1 && blocker !== enemy && !(blocker.svflags & ServerFlags.Player))) {
+              return false;
+            }
+
+            mi.attack_state = AttackState.Blind;
+            mi.attack_finished = timeAfter(sys, randomTime(sys, 500, 2500) * 1000);
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+  }
+
+  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
+
+  let chance: number;
+  let nexttime: number;
+  if (self.spawnflags & SPAWNFLAG_TURRET_ROCKET) {
+    chance = f(0.1);
+    nexttime = 1800 - 200 * sys.skill;
+  } else if (self.spawnflags & SPAWNFLAG_TURRET_BLASTER) {
+    chance = f(0.35);
+    nexttime = 1200 - 200 * sys.skill;
+  } else {
+    chance = 0.5;
+    nexttime = 800 - 100 * sys.skill;
+  }
+
+  if (sys.skill === 0) chance = f(chance * 0.5);
+  else if (sys.skill > 1) chance = f(chance * 2);
+
+  // PGM - go ahead and shoot every time if it's a info_notnull
+  if ((sys.rng.frandom() < chance && visible(self, enemy, sys)) || enemy.solid === Solid.Not) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = timeAfter(sys, nexttime);
+    return true;
+  }
+
+  mi.attack_state = AttackState.Straight;
+  return false;
+}
+
+/**
+ * QUAKED monster_turret (1 .5 0) (-16 -16 -16) (16 16 16) Ambush Trigger_Spawn Sight Blaster MachineGun Rocket Heatbeam WallUnit
+ */
 export function SP_monster_turret(self: Entity, context: SpawnContext): void {
-    const sys = context.entities;
-    if (sys.deathmatch) {
-        context.free(self);
-        return;
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
+  // pre-caches
+  sys.soundIndex(sound.moved);
+  sys.soundIndex(sound.moving);
+  sys.modelIndex('models/objects/debris1/tris.md2');
+
+  self.model = 'models/monsters/turret/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+
+  self.mins = { x: -12, y: -12, z: -12 };
+  self.maxs = { x: 12, y: 12, z: 12 };
+  self.movetype = MoveType.None;
+  self.solid = Solid.BoundingBox;
+
+  self.health = Math.trunc(f(50 * context.health_multiplier));
+  self.gib_health = -100;
+  self.mass = 250;
+  self.yaw_speed = 10 * sys.skill;
+
+  self.monsterinfo.armor_type = ItemId.IT_ARMOR_COMBAT;
+  self.monsterinfo.armor_power = 50;
+
+  self.flags |= EntityFlags.Mechanical;
+
+  self.pain = () => {};
+  self.die = (s, _inflictor, _attacker, damage) => turret_die(s, damage, sys);
+
+  // map designer didn't specify weapon type. set it now.
+  if (!(self.spawnflags & SPAWNFLAG_TURRET_WEAPONCHOICE)) self.spawnflags |= SPAWNFLAG_TURRET_BLASTER;
+
+  if (self.spawnflags & SPAWNFLAG_TURRET_HEATBEAM) {
+    self.spawnflags &= ~SPAWNFLAG_TURRET_HEATBEAM;
+    self.spawnflags |= SPAWNFLAG_TURRET_BLASTER;
+  }
+
+  if (!(self.spawnflags & SPAWNFLAG_TURRET_WALL_UNIT)) {
+    turret_monsterinfo(self, sys);
+    M_SetAnimation(self, turret_move_stand, sys);
+  }
+
+  // PMM
+  self.monsterinfo.checkattack = (s) => turret_checkattack(s, sys);
+
+  self.monsterinfo.aiflags |= AIFlags.ManualSteering;
+  self.monsterinfo.scale = MODEL_SCALE;
+  self.gravity = 0;
+
+  // self->offset keeps the mapper's angles: which way the turret is mounted
+  self.move_origin = { ...self.angles };
+  const angle = Math.trunc(self.angles.y);
+  const o = self.origin;
+  switch (angle) {
+    case -1: // up
+      self.angles = { ...self.angles, x: 270, y: 0 };
+      self.origin = { ...o, z: f(o.z + 2) };
+      break;
+    case -2: // down
+      self.angles = { ...self.angles, x: 90, y: 0 };
+      self.origin = { ...o, z: f(o.z - 2) };
+      break;
+    case 0:
+      self.origin = { ...o, x: f(o.x + 2) };
+      break;
+    case 90:
+      self.origin = { ...o, y: f(o.y + 2) };
+      break;
+    case 180:
+      self.origin = { ...o, x: f(o.x - 2) };
+      break;
+    case 270:
+      self.origin = { ...o, y: f(o.y - 2) };
+      break;
+  }
+
+  sys.linkentity(self);
+
+  if (self.spawnflags & SPAWNFLAG_TURRET_WALL_UNIT) {
+    if (!self.targetname) {
+      sys.free(self);
+      return;
     }
 
-    sys.soundIndex('turret/moved.wav');
-    sys.soundIndex('turret/moving.wav');
-    sys.modelIndex('models/objects/debris1/tris.md2');
+    self.takedamage = false;
+    self.use = (s) => turret_activate(s, sys);
+    turret_wall_spawn(self, sys);
+    const level = sys.level as { total_monsters?: number } | undefined;
+    if (level && !(self.monsterinfo.aiflags & AIFlags.DoNotCount)) level.total_monsters = (level.total_monsters ?? 0) + 1;
+  } else {
+    stationarymonster_start(self, sys);
+  }
 
-    self.model = 'models/monsters/turret/tris.md2';
-    sys.setModel(self, self.model);
-    self.mins = { x: -12, y: -12, z: -12 };
-    self.maxs = { x: 12, y: 12, z: 12 };
-    self.movetype = MoveType.None;
-    self.solid = Solid.BoundingBox;
-    self.health = 50 * context.health_multiplier;
-    self.gib_health = -100;
-    self.mass = 250;
-    self.yaw_speed = 10 * sys.skill;
-    self.monsterinfo.armor_type = ItemId.IT_ARMOR_COMBAT;
-    self.monsterinfo.armor_power = 50;
-    self.gravity = 0;
-    self.viewheight = 0;
-    self.flags |= EntityFlags.Mechanical;
+  if (self.spawnflags & SPAWNFLAG_TURRET_MACHINEGUN) {
+    sys.soundIndex('infantry/infatck1.wav');
+    sys.soundIndex('weapons/chngnu1a.wav');
+    self.skin = 1;
 
-    if (!(self.spawnflags & SPAWNFLAG_TURRET_WEAPONCHOICE)) {
-        self.spawnflags |= SPAWNFLAG_TURRET_BLASTER;
-    }
+    self.spawnflags &= ~SPAWNFLAG_TURRET_WEAPONCHOICE;
+    self.spawnflags |= SPAWNFLAG_TURRET_MACHINEGUN;
+  } else if (self.spawnflags & SPAWNFLAG_TURRET_ROCKET) {
+    sys.soundIndex('weapons/rockfly.wav');
+    sys.modelIndex('models/objects/rocket/tris.md2');
+    sys.soundIndex('chick/chkatck2.wav');
+    self.skin = 2;
 
-    (self as { offset?: Vec3 }).offset = { ...self.angles };
-    const angle = Math.trunc(self.angles.y);
-    if (angle === -1) {
-        self.angles = { x: 270, y: 0, z: self.angles.z };
-        self.origin = { ...self.origin, z: self.origin.z + 2 };
-    } else if (angle === -2) {
-        self.angles = { x: 90, y: 0, z: self.angles.z };
-        self.origin = { ...self.origin, z: self.origin.z - 2 };
-    } else if (angle === 0) {
-        self.origin = { ...self.origin, x: self.origin.x + 2 };
-    } else if (angle === 90) {
-        self.origin = { ...self.origin, y: self.origin.y + 2 };
-    } else if (angle === 180) {
-        self.origin = { ...self.origin, x: self.origin.x - 2 };
-    } else if (angle === 270) {
-        self.origin = { ...self.origin, y: self.origin.y - 2 };
-    }
-    self.old_origin = { ...self.origin };
+    self.spawnflags &= ~SPAWNFLAG_TURRET_WEAPONCHOICE;
+    self.spawnflags |= SPAWNFLAG_TURRET_ROCKET;
+  } else {
+    sys.modelIndex('models/objects/laser/tris.md2');
+    sys.soundIndex('misc/lasfly.wav');
+    sys.soundIndex('soldier/solatck2.wav');
 
-    if (self.spawnflags & 16) {
-        sys.soundIndex('infantry/infatck1.wav');
-        sys.soundIndex('weapons/chngnu1a.wav');
-        self.skin = 1;
-    } else if (self.spawnflags & 32) {
-        sys.soundIndex('weapons/rockfly.wav');
-        sys.modelIndex('models/objects/rocket/tris.md2');
-        sys.soundIndex('chick/chkatck2.wav');
-        self.skin = 2;
-    } else {
-        sys.modelIndex('models/objects/laser/tris.md2');
-        sys.soundIndex('misc/lasfly.wav');
-        sys.soundIndex('soldier/solatck2.wav');
-    }
+    self.spawnflags &= ~SPAWNFLAG_TURRET_WEAPONCHOICE;
+    self.spawnflags |= SPAWNFLAG_TURRET_BLASTER;
+  }
 
-    self.pain = () => {};
-
-    self.die = (self, inflictor, attacker, damage, point) => {
-        turret_free_lasersight(self, sys);
-        self.takedamage = false; // Stop taking damage while dying unless gibbed
-
-        if (self.health <= -40) {
-            self.deadflag = DeadFlag.Dead;
-            self.solid = Solid.Not;
-            sys.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-            throwGibs(sys, self.origin, damage, GIB_METALLIC);
-            sys.free(self);
-            return;
-        }
-
-        self.deadflag = DeadFlag.Dying;
-        self.solid = Solid.Not;
-        turret_die(self, sys);
-    };
-
-    self.monsterinfo.stand = turret_stand;
-    self.monsterinfo.walk = turret_run;
-    self.monsterinfo.run = turret_run;
-    self.monsterinfo.attack = turret_attack;
-    self.monsterinfo.checkattack = turret_checkattack;
-    self.monsterinfo.sight = () => {};
-    self.monsterinfo.aiflags |= AIFlags.ManualSteering | AIFlags.IgnoreShots;
-    if (self.spawnflags & (32 | SPAWNFLAG_TURRET_BLASTER)) {
-        self.monsterinfo.blindfire = true;
-    }
-
-    sys.linkentity(self);
-
-    if (self.spawnflags & SPAWNFLAG_TURRET_WALL_UNIT) {
-        if (!self.targetname) {
-            context.free(self);
-            return;
-        }
-        const soundMoving = sys.soundIndex('turret/moving.wav');
-        self.takedamage = false;
-        turret_wall_spawn(self, sys);
-        const level = sys.level as { total_monsters?: number } | undefined;
-        if (level && !(self.monsterinfo.aiflags & AIFlags.DoNotCount)) {
-            level.total_monsters = (level.total_monsters ?? 0) + 1;
-        }
-
-        const turretWake = (ent: Entity): void => {
-            if (ent.flags & EntityFlags.TeamSlave) {
-                ent.sound = 0;
-                return;
-            }
-            ent.monsterinfo.stand = turret_stand;
-            ent.monsterinfo.walk = turret_run;
-            ent.monsterinfo.run = turret_run;
-            ent.monsterinfo.attack = turret_attack;
-            ent.monsterinfo.sight = (s) => {
-                sys.sound?.(s, 0, 'turret/sight.wav', 1, 1, 0);
-            };
-            turret_stand(ent);
-            ent.takedamage = true;
-            ent.movetype = MoveType.None;
-            ent.monsterinfo.aiflags |= AIFlags.DoNotCount;
-            sys.linkentity(ent);
-            stationarymonster_start(ent, sys);
-            if (ent.spawnflags & 16) {
-                ent.skin = 1;
-            } else if (ent.spawnflags & 32) {
-                ent.skin = 2;
-            }
-            ent.monsterinfo.aiflags &= ~AIFlags.DoNotCount;
-        };
-
-        self.use = (ent) => {
-            ent.movetype = MoveType.Push;
-            if (!ent.speed) ent.speed = 15;
-            const mi = moveinfo(ent);
-            mi.speed = ent.speed;
-            mi.accel = ent.speed;
-            mi.decel = ent.speed;
-
-            let forward: Vec3 = { x: 0, y: 0, z: 0 };
-            if (ent.angles.x === 270) forward = { x: 0, y: 0, z: 1 };
-            else if (ent.angles.x === 90) forward = { x: 0, y: 0, z: -1 };
-            else if (ent.angles.y === 0) forward = { x: 1, y: 0, z: 0 };
-            else if (ent.angles.y === 90) forward = { x: 0, y: 1, z: 0 };
-            else if (ent.angles.y === 180) forward = { x: -1, y: 0, z: 0 };
-            else if (ent.angles.y === 270) forward = { x: 0, y: -1, z: 0 };
-
-            const endpos: Vec3 = {
-                x: ent.origin.x + forward.x * 32,
-                y: ent.origin.y + forward.y * 32,
-                z: ent.origin.z + forward.z * 32,
-            };
-            moveCalc(ent, endpos, turretWake, sys);
-
-            const base = ent.teamchain;
-            if (base) {
-                base.movetype = MoveType.Push;
-                base.speed = ent.speed;
-                const bmi = moveinfo(base);
-                bmi.speed = base.speed;
-                bmi.accel = base.speed;
-                bmi.decel = base.speed;
-                const baseEnd: Vec3 = {
-                    x: base.origin.x + forward.x * 32,
-                    y: base.origin.y + forward.y * 32,
-                    z: base.origin.z + forward.z * 32,
-                };
-                moveCalc(base, baseEnd, turretWake, sys);
-                base.sound = soundMoving;
-            }
-        };
-    } else {
-        turret_stand(self);
-        stationarymonster_start(self, sys);
-    }
+  // PMM  - turrets don't get mad at monsters, and visa versa
+  self.monsterinfo.aiflags |= AIFlags.IgnoreShots;
+  // PMM - blindfire
+  if (self.spawnflags & (SPAWNFLAG_TURRET_ROCKET | SPAWNFLAG_TURRET_BLASTER)) self.monsterinfo.blindfire = true;
 }
 
 export function registerTurretSpawns(registry: SpawnRegistry): void {
-    registry.register('monster_turret', SP_monster_turret);
+  registry.register('monster_turret', SP_monster_turret);
 }

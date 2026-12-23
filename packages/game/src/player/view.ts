@@ -72,6 +72,7 @@ const EF_POWERSCREEN = 1 << 9;
 const EF_QUAD = 1 << 15;
 const EF_PENT = 1 << 16;
 const EF_DOUBLE = 1 << 27;
+const EF_TRACKERTRAIL = 1 << 31;
 const RF_SHELL_RED = 1 << 10;
 const RF_SHELL_GREEN = 1 << 11;
 const RF_SHELL_BLUE = 1 << 12;
@@ -646,6 +647,7 @@ function setClientEffects(ent: Entity, sys: EntitySystem): void {
   // (CTFSetPowerUpEffect outside CTF: the effect itself)
   if ((client.quad_time ?? 0) > now && powerUpExpiring(client.quad_time!, now)) ent.effects |= EF_QUAD;
   if ((client.double_time ?? 0) > now && powerUpExpiring(client.double_time!, now)) ent.effects |= EF_DOUBLE;
+  if ((client.tracker_pain_time ?? 0) > now) ent.effects |= EF_TRACKERTRAIL;
   if ((client.invisible_time ?? 0) > now) {
     const fade = client.invisibility_fade_time ?? 0;
     if (fade <= now) ent.alpha = f(0.1);

@@ -702,6 +702,8 @@ export class NetworkMessageParser {
             cnt = this.stream.readByte(); this.readPos(pos); this.readDir(dir); color = this.stream.readByte(); break;
         case TempEntity.BLUEHYPERBLASTER:
             if (this.getProtocolVersion() >= 32) { this.readPos(pos); this.readPos(pos2); } else { this.readPos(pos); this.readDir(dir); } break;
+        case TempEntity.BLUEHYPERBLASTER_KEX:
+            this.readPos(pos); this.readDir(dir); break;
         case TempEntity.GREENBLOOD:
             if (this.getProtocolVersion() >= 32) { this.readPos(pos); this.readDir(dir); } else { this.readPos(pos); this.readPos(pos2); } break;
         case TempEntity.RAILTRAIL: case TempEntity.BUBBLETRAIL: case TempEntity.BFG_LASER: case TempEntity.DEBUGTRAIL: case TempEntity.BUBBLETRAIL2:

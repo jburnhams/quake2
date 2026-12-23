@@ -9,19 +9,25 @@
  * and the disruptor (Weapon_Beta_Disintegrator).
  */
 import { ATTN_NORM, MZ_BFG, MZ_BFG2, MZ_BLASTER, MZ_CHAINGUN1, MZ_GRENADE, MZ_HYPERBLASTER, MZ_ETF_RIFLE, MZ_ETF_RIFLE_2, MZ_HEATBEAM, MZ_IONRIPPER, MZ_MACHINEGUN, MZ_PHALANX, MZ_PHALANX2, MZ_PROX, MZ_RAILGUN, MZ_ROCKET, MZ_SHOTGUN,
-  MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, type Vec3 } from '@quake2ts/shared';
+  MZ_SSHOTGUN, MZ_TRACKER, MASK_PROJECTILE, CONTENTS_PLAYER, PlayerButton, PmFlag, ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
 import { PlayerNoise, PNOISE_WEAPON } from '../../ai/noise.js';
 import type { Entity } from '../../entities/entity.js';
 import { EntityEffects, EntityFlags } from '../../entities/enums.js';
-import { ServerFlags } from '../../entities/entity.js';
+import { ServerFlags, Solid } from '../../entities/entity.js';
 import { ANIM_ATTACK, ANIM_REVERSED, FRAME_attack1, FRAME_attack8, FRAME_crattak1, FRAME_crattak3, FRAME_crattak9, FRAME_wave01,
   FRAME_wave08 } from '../../entities/player_anim.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fadd, fAngleVectors, fdot, flength, fnormalized, fscale, fsub } from '../../fvec.js';
+import { randomTime } from '../../entities/monsters/support.js';
+import { T_Damage } from '../damage.js';
+import { DamageFlags } from '../damageFlags.js';
+import { CanDamage } from '../radius.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_grenade2, fire_rocket } from '../../entities/projectiles.js';
 import { fire_bfg } from '../../entities/bfg.js';
 import { fire_tracker } from '../../entities/tracker.js';
 import { fire_flechette } from '../../entities/flechette.js';
 import { fire_prox } from '../../entities/projectiles/prox.js';
+import { fire_tesla } from '../../entities/projectiles/tesla.js';
+import { fire_trap } from '../../entities/projectiles/trap.js';
 import { fire_ionripper, fire_plasma } from '../../entities/xatrix.js';
 import type { EntitySystem } from '../../entities/system.js';
 import type { GameExports } from '../../index.js';
@@ -47,6 +53,7 @@ const CHAN_AUTO = 0;
 const CHAN_WEAPON = 1;
 const ATTN_IDLE = 2;
 const BUTTON_ATTACK = PlayerButton.Attack;
+const CENTER_HANDED = 2;
 /** COOP_DAMAGE_FIRING_TIME */
 const COOP_DAMAGE_FIRING_TIME = 2.5;
 
@@ -813,6 +820,64 @@ export function Weapon_ProxLauncher(ent: Entity, sys: EntitySystem): void {
   Weapon_Generic(ent, 5, 16, 59, 64, [34, 51, 59], [6], (e) => weapon_prox_fire(e, sys), sys);
 }
 
+// ======================================================================
+// TESLA
+
+/** weapon_tesla_fire: the mine, thrown faster the longer it was held. */
+export function weapon_tesla_fire(ent: Entity, _held: boolean, sys: EntitySystem): void {
+  const client = ent.client!;
+
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't throw behind you
+  const v = client.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 0, y: 0, z: -22 }, sys);
+
+  const timerMs = ms(client.grenade_time) - ms(sys.timeSeconds);
+  const speed = Math.trunc(ent.health <= 0
+    ? GRENADE_MINSPEED
+    : Math.min(f(GRENADE_MINSPEED + f(f(f(GRENADE_TIMER_MS - timerMs) / 1000) * f((GRENADE_MAXSPEED - GRENADE_MINSPEED) / f(GRENADE_TIMER_MS / 1000)))),
+      GRENADE_MAXSPEED));
+
+  client.grenade_time = 0;
+
+  fire_tesla(ent, start, dir, fireState.damage_multiplier, speed, sys);
+
+  G_RemoveAmmo(ent, sys, 1);
+}
+
+export function Weapon_Tesla(ent: Entity, sys: EntitySystem): void {
+  Throw_Generic(ent, 8, 32, -1, null, 1, 2, [21], false, null, weapon_tesla_fire, false, sys);
+}
+
+/** TRAP_TIMER, TRAP_MINSPEED, TRAP_MAXSPEED (p_xatrix_weapon.cpp). */
+const TRAP_TIMER_MS = 5000;
+const TRAP_MINSPEED = 300;
+const TRAP_MAXSPEED = 700;
+
+/** weapon_trap_fire: the trap, thrown faster the longer it was held. */
+export function weapon_trap_fire(ent: Entity, _held: boolean, sys: EntitySystem): void {
+  const client = ent.client!;
+
+  // Paril: kill sideways angle on grenades; limit upwards angle so you don't throw behind you
+  const v = client.v_angle ?? ent.angles;
+  const { start, dir } = projectSource(ent, { x: Math.max(-62.5, v.x), y: v.y, z: v.z }, { x: 8, y: 0, z: -8 }, sys);
+
+  const timerMs = ms(client.grenade_time) - ms(sys.timeSeconds);
+  const speed = Math.trunc(ent.health <= 0
+    ? TRAP_MINSPEED
+    : Math.min(f(TRAP_MINSPEED + f(f(f(TRAP_TIMER_MS - timerMs) / 1000) * f((TRAP_MAXSPEED - TRAP_MINSPEED) / f(TRAP_TIMER_MS / 1000)))),
+      TRAP_MAXSPEED));
+
+  client.grenade_time = 0;
+
+  fire_trap(ent, start, dir, speed, sys);
+
+  G_RemoveAmmo(ent, sys, 1);
+}
+
+export function Weapon_Trap(ent: Entity, sys: EntitySystem): void {
+  Throw_Generic(ent, 15, 48, 5, 'weapons/trapcock.wav', 11, 12, [29, 34, 39, 48], false, 'weapons/traploop.wav', weapon_trap_fire, false, sys);
+}
+
 export function Weapon_ETF_Rifle(ent: Entity, sys: EntitySystem): void {
   Weapon_Repeating(ent, 4, 7, 37, 41, [18, 28], (e) => weapon_etf_rifle_fire(e, sys), sys);
 }
@@ -1176,4 +1241,113 @@ function weapon_grenade_fire321(ent: Entity, held: boolean, sys: EntitySystem): 
     ent.frame = FRAME_wave08;
     client.anim_end = FRAME_wave01;
   }
+}
+
+// ======================================================================
+// CHAINFIST
+
+const CHAINFIST_REACH = 24;
+const MELEE_MAX_HIT = 4;
+
+/** boxes_intersect */
+const boxesIntersect = (amin: Vec3, amax: Vec3, bmin: Vec3, bmax: Vec3) =>
+  amin.x <= bmax.x && amax.x >= bmin.x && amin.y <= bmax.y && amax.y >= bmin.y && amin.z <= bmax.z && amax.z >= bmin.z;
+
+const closestPointToBox = (p: Vec3, mins: Vec3, maxs: Vec3): Vec3 => ({
+  x: Math.min(Math.max(p.x, mins.x), maxs.x), y: Math.min(Math.max(p.y, mins.y), maxs.y), z: Math.min(Math.max(p.z, mins.z), maxs.z),
+});
+const boxOf = (e: Entity): [Vec3, Vec3] => [fadd(e.origin, e.mins), fadd(e.origin, e.maxs)];
+
+/** fire_player_melee_BoxFilter: something hurtable within reach and, unless the boxes overlap, in front. */
+function meleeTarget(check: Entity, self: Entity, start: Vec3, aim: Vec3, reach: number): boolean {
+  if (!check.inUse || !check.takedamage || check === self) return false;
+  const toCheck = closestPointToBox(start, ...boxOf(check));
+  const toSelf = closestPointToBox(toCheck, ...boxOf(self));
+  const len = flength(fsub(toCheck, toSelf));
+  if (len > reach) return false;
+  // check angle if we aren't intersecting
+  const shrink = { x: 2, y: 2, z: 2 };
+  if (!boxesIntersect(fadd(check.absmin, shrink), fsub(check.absmax, shrink), fadd(self.absmin, shrink), fsub(self.absmax, shrink))) {
+    const dir = fnormalized(fsub(fscale(fadd(check.absmin, check.absmax), 0.5), start));
+    if (fdot(dir, aim) < f(0.7)) return false;
+  }
+  return true;
+}
+
+/** fire_player_melee: hit up to four things within reach. */
+function fire_player_melee(self: Entity, start: Vec3, aim: Vec3, reach: number, damage: number, kick: number, mod: DamageMod, sys: EntitySystem): boolean {
+  const vec = { x: reach - 1, y: reach - 1, z: reach - 1 };
+  const targets = sys.findInBox(fsub(self.absmin, vec), fadd(self.absmax, vec))
+    .filter((e) => e.solid !== Solid.Trigger && e.solid !== Solid.Not && meleeTarget(e, self, start, aim, reach))
+    .slice(0, MELEE_MAX_HIT);
+
+  let wasHit = false;
+  for (const hit of targets) {
+    if (!hit.inUse || !hit.takedamage) continue;
+    if (!CanDamage(self, hit, sys)) continue;
+    const point = closestPointToBox(start, ...boxOf(hit));
+    if (hit.svflags & ServerFlags.Monster) hit.pain_debounce_time -= randomTime(sys, 5, 75);
+    const flags = mod === DamageMod.CHAINFIST ? DamageFlags.DESTROY_ARMOR | DamageFlags.NO_KNOCKBACK : DamageFlags.NO_KNOCKBACK;
+    T_Damage(hit as any, self as any, self as any, aim, point, fscale(aim, -1), damage, Math.trunc(kick / 2), flags, mod, sys.timeSeconds,
+      sys.multicast.bind(sys), undefined, sys);
+    wasHit = true;
+  }
+  return wasHit;
+}
+
+/** weapon_chainfist_fire: saw at what is in front; let go and the blade winds down. */
+export function weapon_chainfist_fire(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  if (!(client.buttons & BUTTON_ATTACK)) {
+    if (client.gun_frame === 13 || client.gun_frame === 23 || client.gun_frame >= 32) {
+      client.gun_frame = 33;
+      return;
+    }
+  }
+
+  let damage = sys.deathmatch ? 15 : 7;
+  if (fireState.is_quad) damage *= fireState.damage_multiplier;
+
+  const { start, dir } = projectSource(ent, client.v_angle ?? ent.angles, { x: 0, y: 0, z: -4 }, sys);
+
+  if (fire_player_melee(ent, start, dir, CHAINFIST_REACH, damage, 100, DamageMod.CHAINFIST, sys)) {
+    if (ms(client.empty_click_sound) < ms(sys.timeSeconds)) {
+      client.empty_click_sound = at(sys.timeSeconds, 0.5);
+      sys.sound(ent, CHAN_WEAPON, 'weapons/sawslice.wav', 1, ATTN_NORM, 0);
+    }
+  }
+
+  PlayerNoise(ent, start, PNOISE_WEAPON, sys);
+
+  client.gun_frame++;
+
+  if (client.buttons & BUTTON_ATTACK) {
+    if (client.gun_frame === 12) client.gun_frame = 14;
+    else if (client.gun_frame === 22) client.gun_frame = 24;
+    else if (client.gun_frame >= 32) client.gun_frame = 7;
+  }
+
+  // start the animation
+  if (client.anim_priority !== ANIM_ATTACK || sys.rng.frandom() < 0.25) attackAnimation(ent, 1);
+}
+
+/** chainfist_smoke: the motor's two-stroke smoke, seen by its owner. */
+function chainfist_smoke(ent: Entity, sys: EntitySystem): void {
+  const { start } = projectSource(ent, ent.client!.v_angle ?? ent.angles, { x: 8, y: 8, z: -4 }, sys);
+  sys.unicast(ent, false, ServerCommand.temp_entity, TempEntity.CHAINFIST_SMOKE, start);
+}
+
+export function Weapon_ChainFist(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client!;
+  Weapon_Repeating(ent, 4, 32, 57, 60, null, (e) => weapon_chainfist_fire(e, sys), sys);
+
+  // smoke on idle sequence
+  if ((client.gun_frame === 42 || client.gun_frame === 51) && sys.rng.irandom(8)) {
+    if ((client.pers as { hand?: number } | undefined)?.hand !== CENTER_HANDED && sys.rng.frandom() < 0.4) chainfist_smoke(ent, sys);
+  }
+
+  // set the appropriate weapon sound
+  if (client.weaponstate === WeaponStateEnum.WEAPON_FIRING) client.weapon_sound = sys.soundIndex('weapons/sawhit.wav');
+  else if (client.weaponstate === WeaponStateEnum.WEAPON_DROPPING) client.weapon_sound = 0;
+  else if (itemOfWeapon(client.inventory.currentWeapon) === ItemId.IT_WEAPON_CHAINFIST) client.weapon_sound = sys.soundIndex('weapons/sawidle.wav');
 }

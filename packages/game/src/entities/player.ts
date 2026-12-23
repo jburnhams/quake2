@@ -25,6 +25,7 @@ import { updateCtfScoreboard } from '../modes/ctf/scoreboard.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
 import { ZERO_VEC3, subtractVec3, normalizeVec3, dotVec3, angleVectors, createRandomGenerator, PmFlag, PmType, RenderFx, ATTN_NORM, SoundChannel } from '@quake2ts/shared';
 import { ServerFlags, EntityFlags, EntityEffects } from './entity.js';
+import { RemoveAttackingPainDaemons } from './tracker.js';
 import { PlayerTrail_Destroy } from '../player/trail.js';
 import { ThrowGibs, VelocityForDamage } from './monsters/support.js';
 
@@ -172,6 +173,9 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
         }
     }
     sys.scriptHooks?.onPlayerDeath?.(self, inflictor, attacker, damage);
+
+    // make sure no trackers are still hurting us.
+    if (client?.tracker_pain_time && sys.ruleset !== 'v321') RemoveAttackingPainDaemons(self, sys);
 
     // remove powerups
     if (client) {

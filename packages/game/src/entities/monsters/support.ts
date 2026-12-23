@@ -19,6 +19,7 @@ import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
 import { fire_bfg } from '../bfg.js';
 import { fire_bullet, fire_rail, fire_shotgun } from '../../combat/lead.js';
+import { fire_flechette } from '../flechette.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
 import { monster_flash_offset } from './flash.js';
 import { monster_flash_offset as monster_flash_offset321 } from './flash321.js';
@@ -105,6 +106,12 @@ export function monster_fire_shotgun(
   sys: EntitySystem,
 ): void {
   fire_shotgun(self, start, aimdir, damage, kick, hspread, vspread, count, DamageMod.UNKNOWN, sys);
+  monster_muzzleflash(self, start, flashtype, sys);
+}
+
+/** monster_fire_flechette: the kick is half the damage. */
+export function monster_fire_flechette(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, sys: EntitySystem): void {
+  fire_flechette(self, start, dir, damage, speed, Math.trunc(damage / 2), sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
 

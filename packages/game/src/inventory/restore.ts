@@ -27,6 +27,7 @@ const WEAPON_IDLE_FIRST: Partial<Record<WeaponId, number>> = {
   [WeaponId.Phalanx]: 21,
   [WeaponId.Disruptor]: 10,
   [WeaponId.Trap]: 16,
+  [WeaponId.Tesla]: 9,
 };
 
 /** Restores a weapon already held at a replay's tick 0, without a pickup/switch animation. */

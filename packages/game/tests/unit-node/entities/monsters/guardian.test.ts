@@ -59,7 +59,7 @@ describe('monster_guardian', () => {
   it('should enter stand animation on spawn', () => {
       // Check if current_move is set to stand move
       expect(entity.monsterinfo.current_move).toBeDefined();
-      expect(entity.monsterinfo.current_move?.firstframe).toBe(76); // FRAME_idle1
+      expect(entity.monsterinfo.current_move?.firstframe).toBe(70); // FRAME_idle1
   });
 
   it('should handle pain', () => {
@@ -88,6 +88,6 @@ describe('monster_guardian', () => {
 
       expect(entity.monsterinfo.current_move).not.toBe(prevMove);
       // Should be pain move
-      expect(entity.monsterinfo.current_move?.firstframe).toBe(68); // FRAME_pain1_1
+      expect(entity.monsterinfo.current_move?.firstframe).toBe(62); // FRAME_pain1_1
   });
 });

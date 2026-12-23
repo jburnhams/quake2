@@ -39,7 +39,7 @@ describe('monster_gekk', () => {
     SP_monster_gekk(entity, context);
     if (entity.monsterinfo.sight) {
         entity.monsterinfo.sight(entity, createPlayerEntityFactory());
-        expect(context.entities.sound).toHaveBeenCalledWith(entity, 0, 'gek/gk_sght1.wav', 1, 1, 0);
+        expect(context.entities.sound).toHaveBeenCalledWith(entity, 2, 'gek/gk_sght1.wav', 1, 1, 0);
     }
   });
 

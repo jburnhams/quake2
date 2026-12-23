@@ -25,4 +25,5 @@ export enum WeaponId {
   Phalanx = 'phalanx',
   Disruptor = 'disruptor',
   Trap = 'trap',
+  Tesla = 'tesla',
 }

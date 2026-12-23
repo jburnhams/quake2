@@ -16,10 +16,10 @@ export function checkSpawnPoint(origin: Vec3, mins: Vec3, maxs: Vec3, sys: Entit
   return !tr.ent || tr.ent === sys.world;
 }
 
-/** FindSpawnPoint: drop to the floor, unsticking first if need be. */
-export function findSpawnPoint(startpoint: Vec3, mins: Vec3, maxs: Vec3, sys: EntitySystem): Vec3 | null {
+/** FindSpawnPoint: drop to the floor, unsticking first if need be (fliers only unstick). */
+export function findSpawnPoint(startpoint: Vec3, mins: Vec3, maxs: Vec3, sys: EntitySystem, shouldDrop = true): Vec3 | null {
   const drop = (from: Vec3) => droptofloorGeneric(from, mins, maxs, false, null as unknown as Entity, MASK_MONSTERSOLID, false, sys);
-  const dropped = drop(startpoint);
+  const dropped = shouldDrop ? drop(startpoint) : null;
   if (dropped) return dropped;
 
   const fix = fixStuckObjectGeneric({
@@ -33,7 +33,7 @@ export function findSpawnPoint(startpoint: Vec3, mins: Vec3, maxs: Vec3, sys: En
   });
   if (fix.result === 'no-good-position') return null;
   // fixed, so drop again
-  return drop(fix.origin);
+  return shouldDrop ? drop(fix.origin) : { ...fix.origin };
 }
 
 /** CheckGroundSpawnPoint: room for the box, and ground under it. (The C takes a height it does not use.) */
@@ -43,11 +43,8 @@ export function checkGroundSpawnPoint(origin: Vec3, mins: Vec3, maxs: Vec3, _hei
   return checkBottomSlow(origin, mins, maxs, null as unknown as Entity, MASK_MONSTERSOLID, false, false, sys);
 }
 
-/** CreateGroundMonster (and CreateMonster): a monster of `classname` at a checked spot. */
-export function createGroundMonster(
-  origin: Vec3, angles: Vec3, mins: Vec3, maxs: Vec3, classname: string, height: number, sys: EntitySystem,
-): Entity | null {
-  if (!checkGroundSpawnPoint(origin, mins, maxs, height, -1, sys)) return null;
+/** CreateMonster: a monster of `classname` put into the world by another. */
+export function createMonster(origin: Vec3, angles: Vec3, classname: string, sys: EntitySystem): Entity | null {
   const spawn = sys.getSpawnFunction(classname);
   const ent = sys.spawn();
   ent.origin = { ...origin };
@@ -68,4 +65,18 @@ export function createGroundMonster(
   });
   ent.renderfx |= RenderFx.IrVisible;
   return ent;
+}
+
+/** CreateFlyMonster: fliers only need the volume to be clear. */
+export function createFlyMonster(origin: Vec3, angles: Vec3, mins: Vec3, maxs: Vec3, classname: string, sys: EntitySystem): Entity | null {
+  if (!checkSpawnPoint(origin, mins, maxs, sys)) return null;
+  return createMonster(origin, angles, classname, sys);
+}
+
+/** CreateGroundMonster: a monster of `classname` at a checked spot. */
+export function createGroundMonster(
+  origin: Vec3, angles: Vec3, mins: Vec3, maxs: Vec3, classname: string, height: number, sys: EntitySystem,
+): Entity | null {
+  if (!checkGroundSpawnPoint(origin, mins, maxs, height, -1, sys)) return null;
+  return createMonster(origin, angles, classname, sys);
 }

@@ -1,43 +1,24 @@
+/** SP_item_foodcube (xatrix/g_xatrix_items.cpp): the health a trap leaves of what it ate. */
+import { ITEMLIST, ItemId } from '../../items/itemlist.js';
+import { EntityEffects, type Entity } from '../entity.js';
+import type { EntitySystem } from '../system.js';
+import { spawnItem } from './spawnItem.js';
+import { SPAWNFLAG_ITEM_DROPPED, Touch_Item } from './touch.js';
 
-import { Entity } from '../entity.js';
-import { GameExports } from '../../index.js';
-import { Solid } from '../entity.js';
+/** HEALTH_IGNORE_MAX (g_local.h health_style_t). */
+const HEALTH_IGNORE_MAX = 1;
 
-// Standard Quake 2 Effect Flag
-const EF_GIB = 0x00000008;
+/** The caller sets `count` (the health) and `scale` first. */
+export function SP_item_foodcube(self: Entity, sys: EntitySystem): void {
+  // g_no_health is not ported
+  self.model = 'models/objects/trapfx/tris.md2';
+  spawnItem(self, ITEMLIST[ItemId.IT_HEALTH_SMALL]!, sys, (ent, other) => Touch_Item(ent, other, sys));
+  self.spawnflags |= SPAWNFLAG_ITEM_DROPPED;
+  self.style = HEALTH_IGNORE_MAX;
+  self.classname = 'item_foodcube';
+  self.effects |= EntityEffects.Gib;
 
-export function createFoodCubePickupEntity(game: GameExports): Partial<Entity> {
-    return {
-        classname: 'item_foodcube',
-        solid: Solid.Trigger,
-        model: 'models/objects/trapfx/tris.md2',
-        effects: EF_GIB,
-        touch: (self, other) => {
-            if (!other || !other.client) {
-                return;
-            }
-
-            // "self->style = HEALTH_IGNORE_MAX;" implies ignoring max health cap.
-            // We assume count is set by the spawner, default to 2 (Small Health).
-            const amount = self.count || 2;
-
-            other.health += amount;
-            // No cap applied here.
-
-            // Sound logic based on amount
-            let sound = 'items/m_health.wav';
-            if (amount < 10) sound = 'items/s_health.wav';
-            else if (amount < 25) sound = 'items/n_health.wav';
-            else if (amount < 50) sound = 'items/l_health.wav';
-
-            game.sound?.(other, 0, sound, 1, 1, 0);
-
-            // "You ate the Food Cube" - implicit feedback, though not in original print.
-            // game.centerprintf?.(other, `You ate the Food Cube`);
-
-            self.solid = Solid.Not;
-            // Remove immediately
-            game.entities.free(self);
-        },
-    };
+  // [Paril-KEX] pickup noise by amount
+  const noise = self.count < 10 ? 's' : self.count < 25 ? 'n' : self.count < 50 ? 'l' : 'm';
+  self.noise_index = sys.soundIndex(`items/${noise}_health.wav`);
 }

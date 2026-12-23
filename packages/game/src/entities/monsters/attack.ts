@@ -5,6 +5,7 @@ import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import type { EntitySystem } from '../system.js';
 import { createBlasterBolt, createGrenade, createRocket, createBfgBall, createIonRipper, createBlueBlaster, createFlechette, fire_heat } from '../projectiles.js';
+import { fire_ionripper } from '../xatrix.js';
 import { monster_muzzleflash } from './support.js';
 import { MulticastType } from '../../imports.js';
 import { PierceArgs, pierce_trace } from '../../combat/lead.js';
@@ -142,7 +143,12 @@ export function monster_fire_blueblaster(
     effect: number,
     context: EntitySystem
 ): void {
-    createBlueBlaster(context, self, start, dir, adjustDamage(self, damage, context), speed);
+    if (context.ruleset === 'v321') {
+        createBlueBlaster(context, self, start, dir, adjustDamage(self, damage, context), speed);
+        return;
+    }
+    createBlasterBolt(context, self, start, dir, damage, speed, DamageMod.BLUEBLASTER, effect);
+    monster_muzzleflash(self, start, flashtype, context);
 }
 
 export function monster_fire_ionripper(
@@ -155,7 +161,12 @@ export function monster_fire_ionripper(
     effect: number,
     context: EntitySystem
 ): void {
-    createIonRipper(context, self, start, dir, adjustDamage(self, damage, context), speed);
+    if (context.ruleset === 'v321') {
+        createIonRipper(context, self, start, dir, adjustDamage(self, damage, context), speed);
+        return;
+    }
+    fire_ionripper(self, start, dir, damage, speed, effect, context);
+    monster_muzzleflash(self, start, flashtype, context);
 }
 
 export function monster_fire_grenade(

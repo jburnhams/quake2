@@ -1,651 +1,712 @@
-import { flymonster_start } from '../../ai/monsterStart.js';
-import { addVec3, scaleVec3, subtractVec3, normalizeVec3, vectorToAngles, lengthVec3, Vec3, ZERO_VEC3, copyVec3, vectorToYaw, ServerCommand, TempEntity, MASK_PROJECTILE } from '@quake2ts/shared';
-import { MulticastType } from '../../imports.js';
+/**
+ * The fixbot, ported whole from the rerelease m_xatrix_fixbot.cpp: roaming between bot_goals, landing
+ * and taking off, welding func_object_repair, the healing beam that revives corpses, the charge
+ * blaster, pain and death. Every move, frame function and random draw is the C's, in the C's order.
+ * 3.21 mode keeps fixbot321.ts.
+ */
 import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-  ai_turn,
-  AIFlags,
-  visible,
-  infront,
-} from '../../ai/index.js';
+  CONTENTS_LAVA,
+  CONTENTS_SLIME,
+  CONTENTS_WATER,
+  MASK_MONSTERSOLID,
+  MASK_PROJECTILE,
+  MASK_WATER,
+  SURF_SKY,
+  ServerCommand,
+  TempEntity,
+  type Vec3,
+} from '@quake2ts/shared';
+import { FindTarget, FoundTarget, ai_charge, ai_move, ai_run, ai_stand, ai_walk, infront, visible } from '../../ai/g_ai.js';
+import { AIFlags } from '../../ai/constants.js';
 import { M_ChangeYaw, M_MoveToGoal, M_walkmove, vectoyaw } from '../../ai/m_move.js';
-import { M_ProjectFlashSource } from './support.js';
-import { DamageMod } from '../../combat/damageMods.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  ServerFlags,
-  Solid,
-  EntityFlags,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { T_Damage, Damageable } from '../../combat/damage.js';
+import { cleanupHealTarget } from '../../ai/monster.js';
+import { flymonster_start } from '../../ai/monsterStart.js';
+import { PlayerNoise, PNOISE_IMPACT } from '../../ai/noise.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
-import { M_CheckBottom } from '../../ai/movement.js';
-import { EntitySystem } from '../system.js';
-import { createBlasterBolt } from '../projectiles.js';
-import { monster_fire_blaster } from './attack.js';
-import { fAngleVectors } from '../../fvec.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { MulticastType } from '../../imports.js';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub, fvectoangles } from '../../fvec.js';
+import { Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import { EntityEffects } from '../enums.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { becomeExplosion1 } from '../train.js';
+import { dabeam_update, monster_fire_dabeam } from './attack.js';
+import { SP_monster_fixbot321 } from './fixbot321.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import { ED_CallSpawn, abortHeal } from './medic.js';
+import {
+  M_AllowSpawn,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  monster_dead_think_for,
+  monster_fire_blaster,
+  timeAfter,
+} from './support.js';
 
-type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
+const f = Math.fround;
 
-const MONSTER_TICK = 0.1;
-
-// Wrappers
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
-}
-
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
-}
-
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let fixbot_move_stand: MonsterMove;
-let fixbot_move_stand2: MonsterMove;
-let fixbot_move_roamgoal: MonsterMove;
-let fixbot_move_turn: MonsterMove;
-let fixbot_move_forward: MonsterMove;
-let fixbot_move_walk: MonsterMove;
-let fixbot_move_run: MonsterMove;
-let fixbot_move_attack2: MonsterMove;
-let fixbot_move_laserattack: MonsterMove;
-let fixbot_move_weld_start: MonsterMove;
-let fixbot_move_weld: MonsterMove;
-let fixbot_move_weld_end: MonsterMove;
-let fixbot_move_start_attack: MonsterMove;
-let fixbot_move_pain3: MonsterMove;
-let fixbot_move_painb: MonsterMove;
-let fixbot_move_paina: MonsterMove;
-
-const MZ2_HOVER_BLASTER_1 = 1; // Placeholder index
-
-function fixbot_set_fly_parameters(self: Entity, heal: boolean, weld: boolean): void {
-    self.monsterinfo.fly_position_time = 0;
-    self.monsterinfo.fly_acceleration = 5;
-    self.monsterinfo.fly_speed = 110;
-    self.monsterinfo.fly_buzzard = false;
-    self.monsterinfo.fly_thrusters = false;
-
-    if (heal) {
-        self.monsterinfo.fly_min_distance = 100;
-        self.monsterinfo.fly_max_distance = 100;
-        self.monsterinfo.fly_thrusters = true;
-    } else if (weld) {
-        self.monsterinfo.fly_min_distance = 24;
-        self.monsterinfo.fly_max_distance = 24;
-    } else {
-        // timid bot
-        self.monsterinfo.fly_min_distance = 300;
-        self.monsterinfo.fly_max_distance = 500;
-    }
-}
-
-function fixbot_FindRepairObject(self: Entity, context: EntitySystem): Entity | null {
-    const candidates = context.findByRadius(self.origin, 1024);
-    for (const ent of candidates) {
-        if (ent.classname !== 'object_repair') continue;
-        if (ent.health <= 0) continue;
-        if (!visible(self, ent, context.trace)) continue;
-        return ent;
-    }
-    return null;
-}
-
-function fixbot_FindDeadMonster(self: Entity, context: EntitySystem): Entity | null {
-    const radius = 1024;
-    const candidates = context.findByRadius(self.origin, radius);
-    let best: Entity | null = null;
-
-    for (const ent of candidates) {
-        if (ent === self) continue;
-        if (!(ent.svflags & ServerFlags.Monster)) continue; // Must be monster
-        if (ent.monsterinfo.aiflags & AIFlags.GoodGuy) continue;
-        // if (ent.monsterinfo.badMedic...) continue;
-        // Check if already has healer?
-
-        if (ent.health > 0) continue; // Must be dead
-        if (ent.nextthink && ent.think === context.free) continue; // Should be monster_dead_think but we don't have that easily accessible ref, assuming free means disappearing?
-        // Actually dead monsters usually have think = null or specific cleanup.
-        // If it's exploding/gibbed, health is very low.
-        if (ent.health <= -40) continue; // Gibbed
-
-        if (!visible(self, ent, context.trace)) continue;
-
-        if (!best) {
-            best = ent;
-            continue;
-        }
-        if (ent.max_health <= best.max_health) continue; // Pick stronger monster
-        best = ent;
-    }
-    return best;
-}
+/** m_xatrix_fixbot.h: the frames this file names. */
+const FRAME = {
+  charging_01: 0, charging_31: 30, landing_01: 31, landing_58: 88, takeoff_01: 105, takeoff_16: 120, ambient_01: 121, ambient_19: 139,
+  paina_01: 140, paina_06: 145, painb_01: 146, painb_08: 153, freeze_01: 181, shoot_01: 182, shoot_06: 187, weldstart_01: 188,
+  weldstart_10: 197, weldmiddle_01: 198, weldmiddle_07: 204, weldend_01: 205, weldend_07: 211,
+} as const;
 
 const SPAWNFLAG_FIXBOT_FIXIT = 4;
 const SPAWNFLAG_FIXBOT_TAKEOFF = 8;
 const SPAWNFLAG_FIXBOT_LANDING = 16;
 const SPAWNFLAG_FIXBOT_WORKING = 32;
 
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+const MODEL_SCALE = 1;
+const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
+const DEFAULT_SHOTGUN_HSPREAD = 1000;
+const DEFAULT_SHOTGUN_VSPREAD = 500;
+const SPLASH_UNKNOWN = 0;
+const SPLASH_BLUE_WATER = 2;
+const SPLASH_SLIME = 4;
+const SPLASH_LAVA = 5;
+
+const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
+const BOX_MINS: Vec3 = { x: -32, y: -32, z: -24 };
+const BOX_MAXS: Vec3 = { x: 32, y: 32, z: 24 };
+
+/** In the order SP_monster_fixbot indexes them. */
+const sound = {
+  pain1: 'flyer/flypain1.wav',
+  die: 'flyer/flydeth1.wav',
+  weld1: 'misc/welder1.wav',
+  weld2: 'misc/welder2.wav',
+  weld3: 'misc/welder3.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai, dist = 0, think: Think | null = null): MonsterFrame => ({ ai, dist: f(dist), think });
+const same = (n: number, ai: Ai, dist = 0, think: Think | null = null) => Array.from({ length: n }, () => fr(ai, dist, think));
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`fixbot move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+
+/** bot_goal_check: [Paril-KEX] frees a goal its bot has dropped. */
 function bot_goal_check(self: Entity, sys: EntitySystem): void {
-    if (!self.owner || !self.owner.inUse || self.owner.goalentity !== self) {
-        sys.free(self);
-        return;
-    }
-    self.nextthink = sys.timeSeconds + 0.001;
+  if (!self.owner || !self.owner.inUse || self.owner.goalentity !== self) {
+    sys.free(self);
+    return;
+  }
+  self.nextthink = timeAfter(sys, 1);
 }
 
-function fixbot_search(self: Entity, context: EntitySystem): boolean {
-    if (!self.enemy) {
-        const ent = fixbot_FindDeadMonster(self, context);
-        if (ent) {
-            self.oldenemy = self.enemy;
-            self.enemy = ent;
-            self.monsterinfo.aiflags |= AIFlags.Medic;
-            fixbot_run(self);
-            fixbot_set_fly_parameters(self, true, false);
-            return true;
-        }
-    }
-    return false;
+/** The scratch entity a fixbot flies to. */
+function spawn_goal(self: Entity, sys: EntitySystem): Entity {
+  const ent = sys.spawn();
+  ent.classname = 'bot_goal';
+  ent.solid = Solid.BoundingBox;
+  ent.owner = self;
+  ent.think = (e) => bot_goal_check(e, sys);
+  return ent;
 }
 
-function change_to_roam(self: Entity, context: EntitySystem): void {
-    if (fixbot_search(self, context)) return;
-
-    self.monsterinfo.current_move = fixbot_move_roamgoal;
-
-    if (self.spawnflags & SPAWNFLAG_FIXBOT_FIXIT) {
-        self.monsterinfo.current_move = fixbot_move_roamgoal;
-        self.spawnflags &= ~SPAWNFLAG_FIXBOT_FIXIT;
-        self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
-    }
-    if (!self.spawnflags) {
-        self.monsterinfo.current_move = fixbot_move_stand2;
-    }
+/** Let a goal go: it frees itself in 100 ms. */
+function drop_goal(goal: Entity, sys: EntitySystem): void {
+  goal.nextthink = timeAfter(sys, 100);
+  goal.think = (e) => sys.free(e);
 }
 
-function roam_goal(self: Entity, context: EntitySystem): void {
-    const ent = context.spawn();
-    ent.classname = 'bot_goal';
-    ent.solid = Solid.BoundingBox;
-    ent.owner = self;
-    ent.think = (e) => bot_goal_check(e, context);
-    ent.nextthink = context.timeSeconds + 0.001;
-    context.linkentity(ent);
+function fixbot_FindDeadMonster(self: Entity, sys: EntitySystem): Entity | null {
+  const deadThink = monster_dead_think_for(sys);
+  let best: Entity | null = null;
 
-    let oldlen = 0;
-    let whichvec: Vec3 = { x: 0, y: 0, z: 0 };
-
-    for (let i = 0; i < 12; i++) {
-        const yaw = i < 6 ? self.angles.y + 30 * i : self.angles.y - 30 * (i - 6);
-        const { forward } = fAngleVectors({ x: self.angles.x, y: yaw, z: self.angles.z });
-        const end: Vec3 = {
-            x: self.origin.x + forward.x * 8192,
-            y: self.origin.y + forward.y * 8192,
-            z: self.origin.z + forward.z * 8192,
-        };
-        const tr = context.trace(self.origin, null, null, end, self, MASK_PROJECTILE);
-        const dx = self.origin.x - tr.endpos.x;
-        const dy = self.origin.y - tr.endpos.y;
-        const dz = self.origin.z - tr.endpos.z;
-        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len > oldlen) {
-            oldlen = len;
-            whichvec = { ...tr.endpos };
-        }
+  for (const ent of sys.findByRadius(self.origin, 1024)) {
+    const mi = ent.monsterinfo;
+    if (ent === self) continue;
+    if (!(ent.svflags & ServerFlags.Monster)) continue;
+    if (mi.aiflags & AIFlags.GoodGuy) continue;
+    // check to make sure we haven't bailed on this guy already
+    if (mi.badMedic1 === self || mi.badMedic2 === self) continue;
+    const healer = mi.healer;
+    if (healer && healer.inUse && healer.health > 0 && healer.svflags & ServerFlags.Monster && healer.monsterinfo.aiflags & AIFlags.Medic) continue;
+    if (ent.health > 0) continue;
+    if (ent.nextthink && ent.think !== deadThink) continue;
+    if (!visible(self, ent, sys)) continue;
+    if (!best) {
+      best = ent;
+      continue;
     }
+    if (ent.max_health <= best.max_health) continue;
+    best = ent;
+  }
 
-    ent.origin = whichvec;
+  return best;
+}
+
+function fixbot_set_fly_parameters(self: Entity, heal: boolean, weld: boolean): void {
+  const mi = self.monsterinfo;
+  mi.fly_position_time = 0;
+  mi.fly_acceleration = 5;
+  mi.fly_speed = 110;
+  mi.fly_buzzard = false;
+
+  if (heal) {
+    mi.fly_min_distance = 100;
+    mi.fly_max_distance = 100;
+    mi.fly_thrusters = true;
+  } else if (weld) {
+    mi.fly_min_distance = 24;
+    mi.fly_max_distance = 24;
+  } else {
+    // timid bot
+    mi.fly_min_distance = 300;
+    mi.fly_max_distance = 500;
+  }
+}
+
+function fixbot_search(self: Entity, sys: EntitySystem): boolean {
+  if (self.enemy) return false;
+  const ent = fixbot_FindDeadMonster(self, sys);
+  if (!ent) return false;
+  self.oldenemy = self.enemy;
+  self.enemy = ent;
+  ent.monsterinfo.healer = self;
+  self.monsterinfo.aiflags |= AIFlags.Medic;
+  FoundTarget(self, sys);
+  fixbot_set_fly_parameters(self, true, false);
+  return true;
+}
+
+/** landing_goal and takeoff_goal: a goal straight below, or above. */
+function vertical_goal(self: Entity, height: number, anim: MonsterMove, sys: EntitySystem): void {
+  const ent = spawn_goal(self, sys);
+  sys.linkentity(ent);
+  ent.mins = { ...BOX_MINS };
+  ent.maxs = { ...BOX_MAXS };
+
+  const { up } = fAngleVectors(self.angles);
+  const end = fadd(self.origin, fscale(up, height));
+  const tr = sys.trace(self.origin, ent.mins, ent.maxs, end, self, MASK_MONSTERSOLID);
+  ent.origin = { ...tr.endpos };
+
+  self.goalentity = self.enemy = ent;
+  M_SetAnimation(self, anim, sys);
+}
+
+function change_to_roam(self: Entity, sys: EntitySystem): void {
+  if (fixbot_search(self, sys)) return;
+
+  M_SetAnimation(self, fixbot_move_roamgoal, sys);
+
+  if (self.spawnflags & SPAWNFLAG_FIXBOT_LANDING) {
+    vertical_goal(self, -8096, fixbot_move_landing, sys);
+    M_SetAnimation(self, fixbot_move_landing, sys);
+    self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
+  }
+  if (self.spawnflags & SPAWNFLAG_FIXBOT_TAKEOFF) {
+    vertical_goal(self, 128, fixbot_move_takeoff, sys);
+    M_SetAnimation(self, fixbot_move_takeoff, sys);
+    self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
+  }
+  if (self.spawnflags & SPAWNFLAG_FIXBOT_FIXIT) {
+    M_SetAnimation(self, fixbot_move_roamgoal, sys);
+    self.spawnflags = SPAWNFLAG_FIXBOT_WORKING;
+  }
+  if (!self.spawnflags) M_SetAnimation(self, fixbot_move_stand2, sys);
+}
+
+function roam_goal(self: Entity, sys: EntitySystem): void {
+  const ent = spawn_goal(self, sys);
+  ent.nextthink = timeAfter(sys, 1);
+  sys.linkentity(ent);
+
+  let oldlen = 0;
+  let whichvec: Vec3 = ZERO;
+
+  for (let i = 0; i < 12; i++) {
+    const yaw = f(i < 6 ? self.angles.y + 30 * i : self.angles.y - 30 * (i - 6));
+    const { forward } = fAngleVectors({ ...self.angles, y: yaw });
+    const end = fadd(self.origin, fscale(forward, 8192));
+    const tr = sys.trace(self.origin, null, null, end, self, MASK_PROJECTILE);
+    const len = flength(fsub(self.origin, tr.endpos));
+    if (len > oldlen) {
+      oldlen = len;
+      whichvec = tr.endpos;
+    }
+  }
+
+  ent.origin = { ...whichvec };
+  self.goalentity = self.enemy = ent;
+
+  M_SetAnimation(self, fixbot_move_turn, sys);
+}
+
+function use_scanner(self: Entity, sys: EntitySystem): void {
+  for (const ent of sys.findByRadius(self.origin, 1024)) {
+    if (ent.health < 100 || ent.classname !== 'object_repair' || !visible(self, ent, sys)) continue;
+    // remove the old one
+    if (self.goalentity?.classname === 'bot_goal') drop_goal(self.goalentity, sys);
     self.goalentity = self.enemy = ent;
-    self.monsterinfo.current_move = fixbot_move_turn;
-}
+    const len = flength(fsub(self.origin, ent.origin));
+    fixbot_set_fly_parameters(self, false, true);
+    if (len < 32) M_SetAnimation(self, fixbot_move_weld_start, sys);
+    return;
+  }
 
-function ai_facing(self: Entity, _dist: number, context: EntitySystem): void {
-    if (!self.goalentity) {
-        fixbot_stand(self);
-        return;
-    }
-    if (infront(self, self.goalentity)) {
-        self.monsterinfo.current_move = fixbot_move_forward;
+  const goal = self.goalentity;
+  if (!goal) {
+    M_SetAnimation(self, fixbot_move_stand, sys);
+    return;
+  }
+
+  const repairing = goal.classname === 'object_repair';
+  if (flength(fsub(self.origin, goal.origin)) < 32) {
+    if (repairing) {
+      M_SetAnimation(self, fixbot_move_weld_start, sys);
     } else {
-        const v = subtractVec3(self.goalentity.origin, self.origin);
-        self.ideal_yaw = vectoyaw(v);
-        M_ChangeYaw(self, context);
+      drop_goal(goal, sys);
+      self.goalentity = self.enemy = null;
+      M_SetAnimation(self, fixbot_move_stand, sys);
     }
+    return;
+  }
+
+  // bot is stuck: get a new goalentity
+  if (flength(fsub(self.origin, self.old_origin)) === 0) {
+    if (!repairing) {
+      drop_goal(goal, sys);
+      self.goalentity = self.enemy = null;
+    }
+    M_SetAnimation(self, fixbot_move_stand, sys);
+  }
 }
 
-function ai_movetogoal(self: Entity, dist: number, context: EntitySystem): void {
-    M_MoveToGoal(self, dist, context);
-}
+/** blastoff: a shotgun pellet of exhaust, with its puff, splash and bubbles. */
+function blastoff(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, hspreadIn: number, vspreadIn: number, sys: EntitySystem): void {
+  let water = false;
+  let water_start: Vec3 = start;
+  let content_mask = MASK_PROJECTILE | MASK_WATER;
 
-function use_scanner(self: Entity, context: EntitySystem): void {
-    const traceFn = (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, passent: Entity | null, mask: number) =>
-        context.trace(start, mins, maxs, end, passent, mask);
-    const candidates = context.findByRadius(self.origin, 1024);
-    for (const ent of candidates) {
-        if (ent.health >= 100 && ent.classname === 'object_repair' && visible(self, ent, traceFn)) {
-            if (self.goalentity && self.goalentity.classname === 'bot_goal') {
-                const oldGoal = self.goalentity;
-                oldGoal.nextthink = context.timeSeconds + 0.1;
-                oldGoal.think = (e) => context.free(e);
-            }
-            self.goalentity = self.enemy = ent;
-            const len = lengthVec3(subtractVec3(self.origin, ent.origin));
-            fixbot_set_fly_parameters(self, false, true);
-            if (len < 32) {
-                self.monsterinfo.current_move = fixbot_move_weld_start;
-            }
-            return;
+  const hspread = hspreadIn + (self.frame - FRAME.takeoff_01);
+  const vspread = vspreadIn + (self.frame - FRAME.takeoff_01);
+
+  const spread = (from: Vec3, angles: Vec3, scale: number) => {
+    const { forward, right, up } = fAngleVectors(angles);
+    const r = f(f(sys.rng.crandom() * hspread) * scale);
+    const u = f(f(sys.rng.crandom() * vspread) * scale);
+    return fadd(fadd(fadd(from, fscale(forward, 8192)), fscale(right, r)), fscale(up, u));
+  };
+
+  let tr = sys.trace(self.origin, null, null, start, self, MASK_PROJECTILE);
+  if (!(tr.fraction < 1)) {
+    let end = spread(start, fvectoangles(aimdir), 1);
+
+    if (sys.pointcontents(start) & MASK_WATER) {
+      water = true;
+      water_start = start;
+      content_mask &= ~MASK_WATER;
+    }
+
+    tr = sys.trace(start, null, null, end, self, content_mask);
+
+    // see if we hit water
+    const contents = tr.contents ?? 0;
+    if (contents & MASK_WATER) {
+      water = true;
+      water_start = tr.endpos;
+
+      if (start.x !== tr.endpos.x || start.y !== tr.endpos.y || start.z !== tr.endpos.z) {
+        // traces carry no surface name, so "*brwater" splashes blue, as in combat/lead.ts
+        const color = contents & CONTENTS_WATER ? SPLASH_BLUE_WATER
+          : contents & CONTENTS_SLIME ? SPLASH_SLIME : contents & CONTENTS_LAVA ? SPLASH_LAVA : SPLASH_UNKNOWN;
+        if (color !== SPLASH_UNKNOWN) {
+          sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 8, tr.endpos, tr.plane?.normal ?? ZERO, color);
         }
+        // change bullet's course when it enters water
+        end = spread(water_start, fvectoangles(fsub(end, start)), 2);
+      }
+
+      // re-trace ignoring water this time
+      tr = sys.trace(water_start, null, null, end, self, MASK_PROJECTILE);
     }
+  }
 
-    if (!self.goalentity) {
-        self.monsterinfo.current_move = fixbot_move_stand;
-        return;
-    }
+  const sky = !!((tr.surfaceFlags ?? 0) & SURF_SKY);
 
-    const len = lengthVec3(subtractVec3(self.origin, self.goalentity.origin));
-    if (len < 32) {
-        if (self.goalentity.classname === 'object_repair') {
-            self.monsterinfo.current_move = fixbot_move_weld_start;
-        } else {
-            const oldGoal = self.goalentity;
-            oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = (e) => context.free(e);
-            self.goalentity = self.enemy = null;
-            self.monsterinfo.current_move = fixbot_move_stand;
-        }
-        return;
-    }
-
-    // bot is stuck: get a new goalentity (m_xatrix_fixbot.cpp:362-383)
-    const moved = lengthVec3(subtractVec3(self.origin, self.old_origin));
-    if (moved === 0) {
-        if (self.goalentity.classname === 'object_repair') {
-            self.monsterinfo.current_move = fixbot_move_stand;
-        } else {
-            const oldGoal = self.goalentity;
-            oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = (e) => context.free(e);
-            self.goalentity = self.enemy = null;
-            self.monsterinfo.current_move = fixbot_move_stand;
-        }
-    }
-}
-
-function fixbot_dead(self: Entity): void {
-    self.mins = { x: -16, y: -16, z: -24 };
-    self.maxs = { x: 16, y: 16, z: -8 };
-    self.movetype = MoveType.Toss;
-    // self.svflags |= SVF_DEADMONSTER;
-    self.nextthink = -1;
-}
-
-function fixbot_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, mod: DamageMod, context: EntitySystem): void {
-    context.engine.sound?.(self, 0, 'flyer/flydeth1.wav', 1, 1, 0);
-    context.multicast?.(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
-    throwGibs(context, self.origin, damage, GIB_METALLIC); // Placeholder for explosion
-    self.deadflag = DeadFlag.Dead;
-    self.takedamage = false; // Usually dead things don't take damage unless gibbed
-    context.free(self); // Explodes, so free?
-}
-
-function fixbot_fire_blaster_func(self: Entity, context: EntitySystem): void {
-    if (!self.enemy || !self.enemy.inUse) {
-        self.monsterinfo.current_move = fixbot_move_run;
-        return;
-    }
-
-    const vectors = fAngleVectors(self.angles);
-    const start = addVec3(self.origin, addVec3(scaleVec3(vectors.forward, 0), addVec3(scaleVec3(vectors.right, 0), scaleVec3(vectors.up, 0)))); // Offset needed
-    // M_ProjectFlashSource(self, monster_flash_offset[MZ2_HOVER_BLASTER_1], forward, right, context);
-
-    const end = copyVec3(self.enemy.origin);
-    (end as MutableVec3).z += (self.enemy.viewheight || 0);
-    const dir = normalizeVec3(subtractVec3(end, start));
-
-    monster_fire_blaster(self, start, dir, 15, 1000, MZ2_HOVER_BLASTER_1, 0, context); // EF_BLASTER
-}
-
-function fixbot_fire_laser(self: Entity, context: EntitySystem): void {
-    // Repair logic
-    if (!self.enemy || !self.enemy.inUse || self.enemy.health <= -40) { // gib_health
-        self.monsterinfo.current_move = fixbot_move_stand;
-        self.monsterinfo.aiflags &= ~AIFlags.Medic;
-        return;
-    }
-
-    // Beam effect (monster_fire_dabeam) - NOT IMPLEMENTED in this context usually.
-    // We will simulate repair.
-
-    if (self.enemy.health < self.enemy.max_health) {
-        self.enemy.health += 5; // Healing rate
-        if (self.enemy.health > self.enemy.max_health) self.enemy.health = self.enemy.max_health;
+  // send gun puff / flash
+  if (!sky && tr.fraction < 1) {
+    const hit = tr.ent as Entity | null;
+    if (hit?.takedamage) {
+      T_Damage(hit as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, aimdir, tr.endpos, tr.plane?.normal ?? ZERO,
+        damage, kick, DamageFlags.BULLET, DamageMod.BLASTOFF, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
     } else {
-        // Resurrect if dead?
-        if (self.enemy.deadflag === DeadFlag.Dead) {
-             // Resurrect logic (reset flags, health, etc)
-             self.enemy.deadflag = DeadFlag.Alive;
-             self.enemy.solid = Solid.BoundingBox; // Restore solid
-             self.enemy.takedamage = true;
-             self.enemy.health = self.enemy.max_health;
-             self.enemy.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
-             // self.enemy.think = ... (restore think?)
-             // This is complex without storing original think.
-             // Usually specific monsters have logic to handle resurrection.
-             // Or we just heal.
-        }
-
-        self.monsterinfo.current_move = fixbot_move_stand;
-        self.monsterinfo.aiflags &= ~AIFlags.Medic;
-        self.enemy = null;
+      sys.multicast(tr.endpos, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SHOTGUN, tr.endpos, tr.plane?.normal ?? ZERO);
+      if (self.client) PlayerNoise(self, tr.endpos, PNOISE_IMPACT, sys);
     }
+  }
+
+  // if went through water, determine where the end is and make a bubble trail
+  if (water) {
+    const dir = fnormalized(fsub(tr.endpos, water_start));
+    const pos = fadd(tr.endpos, fscale(dir, -2));
+    const end = sys.pointcontents(pos) & MASK_WATER ? pos : sys.trace(pos, null, null, water_start, tr.ent as Entity | null, MASK_WATER).endpos;
+    const mid = fscale(fadd(water_start, end), 0.5);
+    sys.multicast(mid, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.BUBBLETRAIL, water_start, end);
+  }
 }
 
-function ai_move2(self: Entity, dist: number, context: EntitySystem): void {
-    if (!self.goalentity) {
-        fixbot_stand(self);
+function face_goal(self: Entity, goal: Entity, sys: EntitySystem): void {
+  self.ideal_yaw = vectoyaw(fsub(goal.origin, self.origin));
+  M_ChangeYaw(self, sys);
+}
+
+function goal_reached(self: Entity, goal: Entity, sys: EntitySystem): void {
+  drop_goal(goal, sys);
+  M_SetAnimation(self, fixbot_move_stand, sys);
+  self.goalentity = self.enemy = null;
+}
+
+/** fly_vertical: taking off, kicking up exhaust. */
+function fly_vertical(self: Entity, sys: EntitySystem): void {
+  const goal = self.goalentity;
+  if (goal) {
+    face_goal(self, goal, sys);
+    if (self.frame === FRAME.landing_58 || self.frame === FRAME.takeoff_16) goal_reached(self, goal, sys);
+  }
+
+  // kick up some particles
+  const { forward } = fAngleVectors({ ...self.angles, x: f(self.angles.x + 90) });
+  const start = { ...self.origin };
+
+  for (let i = 0; i < 10; i++) blastoff(self, start, forward, 2, 1, DEFAULT_SHOTGUN_HSPREAD, DEFAULT_SHOTGUN_VSPREAD, sys);
+}
+
+function fly_vertical2(self: Entity, sys: EntitySystem): void {
+  const goal = self.goalentity;
+  if (!goal) return;
+  const len = flength(fsub(goal.origin, self.origin));
+  face_goal(self, goal, sys);
+  if (len < 32) goal_reached(self, goal, sys);
+}
+
+const fixbot_move_landing: MonsterMove = move(FRAME.landing_01, FRAME.landing_58, [fr(ai_move), ...same(57, ai_move, 0, fly_vertical2)], null);
+
+// generic ambient stand
+const fixbot_move_stand: MonsterMove = move(FRAME.ambient_01, FRAME.ambient_19, [...same(18, ai_move), fr(ai_move, 0, change_to_roam)], null);
+const fixbot_move_stand2: MonsterMove = move(FRAME.ambient_01, FRAME.ambient_19, [...same(18, ai_stand), fr(ai_stand, 0, change_to_roam)], null);
+
+/** A move of the single freeze frame. */
+const freeze = (ai: Ai, dist = 0, think: Think | null = null, endfunc: Think | null = null) =>
+  move(FRAME.freeze_01, FRAME.freeze_01, [fr(ai, dist, think)], endfunc);
+
+const fixbot_move_roamgoal: MonsterMove = freeze(ai_move, 0, roam_goal);
+
+function ai_facing(self: Entity, _dist: number, sys: EntitySystem): void {
+  const goal = self.goalentity;
+  if (!goal) {
+    fixbot_stand(self, sys);
+    return;
+  }
+  if (infront(self, goal)) M_SetAnimation(self, fixbot_move_forward, sys);
+  else face_goal(self, goal, sys);
+}
+
+const fixbot_move_turn: MonsterMove = freeze(ai_facing);
+
+const fixbot_move_takeoff: MonsterMove = move(FRAME.takeoff_01, FRAME.takeoff_16, same(16, ai_move, 0.01, fly_vertical), null);
+
+const run: Think = (s, sys) => fixbot_run(s, sys);
+const fixbot_move_paina = move(FRAME.paina_01, FRAME.paina_06, same(6, ai_move), run);
+const fixbot_move_painb = move(FRAME.painb_01, FRAME.painb_08, same(8, ai_move), run);
+const fixbot_move_pain3 = freeze(ai_move, -1, null, run);
+
+const fixbot_move_forward: MonsterMove = freeze(M_MoveToGoalAi, 5, use_scanner);
+const fixbot_move_walk = freeze(ai_walk, 5);
+const fixbot_move_run = freeze(ai_run, 10);
+
+function M_MoveToGoalAi(self: Entity, dist: number, sys: EntitySystem): void {
+  M_MoveToGoal(self, dist, sys);
+}
+
+/** fixbot_laser_update: aims the healing beam from just ahead of the bot at the corpse's middle. */
+function fixbot_laser_update(laser: Entity, sys: EntitySystem): void {
+  const self = laser.owner!;
+  let dir = fAngleVectors(self.angles).forward;
+  const start = fadd(self.origin, fscale(dir, 16));
+
+  if (self.enemy && self.health > 0) {
+    let point = fscale(fadd(self.enemy.absmin, self.enemy.absmax), 0.5);
+    if (self.monsterinfo.aiflags & AIFlags.Medic) point = { ...point, x: f(point.x + f(f(Math.sin(f(sys.timeSeconds))) * 8)) };
+    dir = fnormalized(fsub(point, self.origin));
+  }
+
+  laser.origin = start;
+  laser.movedir = dir;
+  sys.linkentity(laser);
+  dabeam_update(laser, true, sys);
+}
+
+/** fixbot_fire_laser: heals the corpse, and gets it up once it has health enough. */
+function fixbot_fire_laser(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  // critter dun got blown up while bein' fixed
+  if (!enemy || !enemy.inUse || enemy.health <= (enemy.gib_health ?? 0)) {
+    M_SetAnimation(self, fixbot_move_stand, sys);
+    self.monsterinfo.aiflags &= ~AIFlags.Medic;
+    return;
+  }
+
+  monster_fire_dabeam(self, -1, false, fixbot_laser_update, sys);
+
+  const mi = enemy.monsterinfo;
+  if (enemy.health <= Math.trunc(enemy.mass / 10)) {
+    mi.aiflags |= AIFlags.Resurrecting;
+    return;
+  }
+
+  enemy.spawnflags = 0;
+  // AI_STINKY is monsterinfo.stinky here
+  mi.aiflags &= AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC;
+  enemy.target = undefined;
+  enemy.targetname = undefined;
+  enemy.combattarget = undefined;
+  enemy.deathtarget = undefined;
+  enemy.healthtarget = undefined;
+  enemy.itemtarget = undefined;
+  mi.healer = self;
+
+  // compensate for the change when they die
+  const maxs = fadd(enemy.maxs, { x: 0, y: 0, z: 48 });
+  const tr = sys.trace(enemy.origin, enemy.mins, maxs, enemy.origin, enemy, MASK_MONSTERSOLID);
+  if (tr.startsolid || tr.allsolid || tr.ent !== sys.world) {
+    abortHeal(self, false, true, false, sys);
+    return;
+  }
+
+  mi.aiflags |= AIFlags.IgnoreShots | AIFlags.DoNotCount;
+
+  // backup & restore health stuff, because of multipliers
+  const old_max_health = enemy.max_health;
+  const old_power_armor_type = mi.initial_power_armor_type;
+  const old_power_armor_power = mi.max_power_armor_power;
+  const old_base_health = mi.base_health;
+  const old_health_scaling = mi.health_scaling;
+  const reinforcements = mi.reinforcements;
+  const monster_slots = mi.monster_slots;
+  const monster_used = mi.monster_used;
+  const old_gib_health = enemy.gib_health;
+
+  ED_CallSpawn(enemy, sys, { reinforcements: '' });
+
+  mi.reinforcements = reinforcements;
+  mi.monster_slots = monster_slots;
+  mi.monster_used = monster_used;
+
+  enemy.gib_health = Math.trunc((old_gib_health ?? 0) / 2);
+  enemy.health = enemy.max_health = old_max_health;
+  mi.power_armor_power = mi.max_power_armor_power = old_power_armor_power;
+  mi.power_armor_type = mi.initial_power_armor_type = old_power_armor_type;
+  mi.base_health = old_base_health;
+  mi.health_scaling = old_health_scaling;
+
+  mi.setskin?.(enemy);
+
+  if (enemy.think) {
+    enemy.nextthink = sys.timeSeconds;
+    enemy.think(enemy, sys);
+  }
+  mi.aiflags &= ~AIFlags.Resurrecting;
+  mi.aiflags |= AIFlags.IgnoreShots | AIFlags.DoNotCount;
+  // turn off flies
+  enemy.effects &= ~EntityEffects.Flies;
+  mi.healer = undefined;
+
+  // clean up target, if we have one and it's legit
+  if (enemy.inUse) {
+    cleanupHealTarget(enemy, sys);
+
+    if (self.oldenemy && self.oldenemy.inUse && self.oldenemy.health > 0) {
+      enemy.enemy = self.oldenemy;
+      FoundTarget(enemy, sys);
+    } else {
+      enemy.enemy = null;
+      if (!FindTarget(enemy, sys)) {
+        // no valid enemy, so stop acting
+        mi.pausetime = HOLD_FOREVER;
+        mi.stand?.(enemy, sys);
+      }
+      self.enemy = null;
+      self.oldenemy = null;
+      if (!FindTarget(self, sys)) {
+        self.monsterinfo.pausetime = HOLD_FOREVER;
+        self.monsterinfo.stand?.(self, sys);
         return;
+      }
     }
-    M_walkmove(self, self.angles.y, dist, context);
-    const v = subtractVec3(self.goalentity.origin, self.origin);
-    self.ideal_yaw = vectoyaw(v);
-    M_ChangeYaw(self, context);
+  }
+
+  M_SetAnimation(self, fixbot_move_stand, sys);
 }
 
-function fixbot_fire_welder(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
+const fixbot_move_laserattack = move(FRAME.shoot_01, FRAME.shoot_06, same(6, ai_charge, 0, fixbot_fire_laser), null);
 
-    const { forward, right } = fAngleVectors(self.angles);
-    const start = M_ProjectFlashSource(self, { x: 24.0, y: Math.fround(-0.8), z: -10.0 }, forward, right, context);
+const fixbot_move_attack2 = move(
+  FRAME.charging_01,
+  FRAME.charging_31,
+  [...same(10, ai_charge), ...same(10, ai_charge, -10), fr(ai_charge, 0, fixbot_fire_blaster), ...same(10, ai_charge)],
+  run,
+);
 
-    context.multicast?.(
-        self.origin,
-        MulticastType.Pvs,
-        ServerCommand.temp_entity,
-        TempEntity.WELDING_SPARKS,
-        10,
-        start,
-        ZERO_VEC3,
-        context.rng.irandomRange(0xe0, 0xe8),
-    );
-
-    if (context.rng.frandom() > Math.fround(0.8)) {
-        const r = context.rng.frandom();
-        if (r < Math.fround(0.33)) context.sound?.(self, 2, 'misc/welder1.wav', 1, 2, 0);
-        else if (r < Math.fround(0.66)) context.sound?.(self, 2, 'misc/welder2.wav', 1, 2, 0);
-        else context.sound?.(self, 2, 'misc/welder3.wav', 1, 2, 0);
-    }
+function weldstate(self: Entity, sys: EntitySystem): void {
+  if (self.frame === FRAME.weldstart_10) {
+    M_SetAnimation(self, fixbot_move_weld, sys);
+  } else if (self.goalentity && self.frame === FRAME.weldmiddle_07) {
+    if (self.goalentity.health <= 0) {
+      if (self.enemy) self.enemy.owner = null;
+      M_SetAnimation(self, fixbot_move_weld_end, sys);
+    } else self.goalentity.health -= 10;
+  } else {
+    self.goalentity = self.enemy = null;
+    M_SetAnimation(self, fixbot_move_stand, sys);
+  }
 }
 
-function fixbot_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (context.timeSeconds < (self.pain_debounce_time || 0)) return;
-
-    self.pain_debounce_time = context.timeSeconds + 3;
-    context.engine.sound?.(self, 0, 'flyer/flypain1.wav', 1, 1, 0);
-
-    if (damage <= 10) self.monsterinfo.current_move = fixbot_move_pain3;
-    else if (damage <= 25) self.monsterinfo.current_move = fixbot_move_painb;
-    else self.monsterinfo.current_move = fixbot_move_paina;
+function ai_move2(self: Entity, dist: number, sys: EntitySystem): void {
+  const goal = self.goalentity;
+  if (!goal) {
+    fixbot_stand(self, sys);
+    return;
+  }
+  M_walkmove(self, self.angles.y, dist, sys);
+  face_goal(self, goal, sys);
 }
 
-function fixbot_stand(self: Entity): void {
-    self.monsterinfo.current_move = fixbot_move_stand;
+const fixbot_move_weld_start = move(FRAME.weldstart_01, FRAME.weldstart_10, [...same(9, ai_move2), fr(ai_move2, 0, weldstate)], null);
+const fixbot_move_weld: MonsterMove = move(
+  FRAME.weldmiddle_01,
+  FRAME.weldmiddle_07,
+  [...same(6, ai_move2, 0, fixbot_fire_welder), fr(ai_move2, 0, weldstate)],
+  null,
+);
+const fixbot_move_weld_end: MonsterMove = move(FRAME.weldend_01, FRAME.weldend_07, [...same(6, ai_move2, -2), fr(ai_move2, -2, weldstate)], null);
+
+function fixbot_fire_welder(self: Entity, sys: EntitySystem): void {
+  if (!self.enemy) return;
+
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, { x: 24, y: f(-0.8), z: -10 }, forward, right, sys);
+
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, 10, start, ZERO, sys.rng.irandomRange(0xe0, 0xe8));
+
+  if (sys.rng.frandom() > f(0.8)) {
+    const r = sys.rng.frandom();
+    sys.sound(self, CHAN_VOICE, r < f(0.33) ? sound.weld1 : r < f(0.66) ? sound.weld2 : sound.weld3, 1, ATTN_IDLE, 0);
+  }
 }
 
-function fixbot_walk(self: Entity): void {
-    self.monsterinfo.current_move = fixbot_move_walk;
+function fixbot_fire_blaster(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  if (!visible(self, enemy, sys)) M_SetAnimation(self, fixbot_move_run, sys);
+
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.HOVER_BLASTER_1]!, forward, right, sys);
+  const end = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+  monster_fire_blaster(self, start, fnormalized(fsub(end, start)), 15, 1000, MZ2.HOVER_BLASTER_1, EntityEffects.Blaster, sys);
 }
 
-function fixbot_run(self: Entity): void {
-    if (self.monsterinfo.aiflags & AIFlags.StandGround)
-        self.monsterinfo.current_move = fixbot_move_stand;
-    else
-        self.monsterinfo.current_move = fixbot_move_run;
+function fixbot_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, fixbot_move_stand, sys);
 }
 
-function fixbot_start_attack(self: Entity): void {
-    self.monsterinfo.current_move = fixbot_move_start_attack;
+function fixbot_run(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, self.monsterinfo.aiflags & AIFlags.StandGround ? fixbot_move_stand : fixbot_move_run, sys);
 }
 
-function fixbot_attack(self: Entity): void {
-    if (self.monsterinfo.aiflags & AIFlags.Medic) {
-        // Laser repair
-        self.monsterinfo.current_move = fixbot_move_laserattack;
-    } else {
-        // Blaster
-        self.monsterinfo.current_move = fixbot_move_attack2;
-    }
+function fixbot_walk(self: Entity, sys: EntitySystem): void {
+  const goal = self.goalentity;
+  if (goal?.classname === 'object_repair' && flength(fsub(self.origin, goal.origin)) < 32) {
+    M_SetAnimation(self, fixbot_move_weld_start, sys);
+    return;
+  }
+  M_SetAnimation(self, fixbot_move_walk, sys);
 }
 
-function weldstate(self: Entity): void {
-    if (self.frame === 197) {
-        self.monsterinfo.current_move = fixbot_move_weld;
-    } else if (self.goalentity && self.frame === 204) {
-        if (self.goalentity.health <= 0) {
-            if (self.enemy) self.enemy.owner = null;
-            self.monsterinfo.current_move = fixbot_move_weld_end;
-        } else {
-            self.goalentity.health -= 10;
-        }
-    } else {
-        self.goalentity = self.enemy = null;
-        self.monsterinfo.current_move = fixbot_move_stand;
-    }
-}
-
-// Moves
-
-// STAND (FRAME_ambient_01..FRAME_ambient_19 = 121..139)
-const frames_stand: MonsterFrame[] = Array(19).fill({ ai: monster_ai_move, dist: 0 });
-frames_stand[18] = { ai: monster_ai_move, dist: 0, think: change_to_roam };
-fixbot_move_stand = {
-    firstframe: 121, // FRAME_ambient_01
-    lastframe: 139,
-    frames: frames_stand,
-    endfunc: null
-};
-
-const frames_stand2: MonsterFrame[] = Array(19).fill({ ai: monster_ai_stand, dist: 0 });
-frames_stand2[18] = { ai: monster_ai_stand, dist: 0, think: change_to_roam };
-fixbot_move_stand2 = {
-    firstframe: 121, // FRAME_ambient_01
-    lastframe: 139,
-    frames: frames_stand2,
-    endfunc: null
-};
-
-// ROAM GOAL / TURN / FORWARD (FRAME_freeze_01 = 181)
-fixbot_move_roamgoal = {
-    firstframe: 181,
-    lastframe: 181,
-    frames: [{ ai: monster_ai_move, dist: 0, think: roam_goal }],
-    endfunc: null
-};
-
-fixbot_move_turn = {
-    firstframe: 181,
-    lastframe: 181,
-    frames: [{ ai: ai_facing as any, dist: 0 }],
-    endfunc: null
-};
-
-fixbot_move_forward = {
-    firstframe: 181,
-    lastframe: 181,
-    frames: [{ ai: ai_movetogoal as any, dist: 5, think: use_scanner }],
-    endfunc: null
-};
-
-// WALK
-const frames_walk: MonsterFrame[] = [
-    { ai: monster_ai_walk, dist: 5 }
-];
-fixbot_move_walk = {
-    firstframe: 0,
-    lastframe: 0,
-    frames: frames_walk,
-    endfunc: null
-};
-
-// RUN
-const frames_run: MonsterFrame[] = [
-    { ai: monster_ai_run, dist: 10 }
-];
-fixbot_move_run = {
-    firstframe: 0,
-    lastframe: 0,
-    frames: frames_run,
-    endfunc: null
-};
-
-// ATTACK 2 (Blaster)
-const frames_attack2: MonsterFrame[] = Array(31).fill({ ai: monster_ai_charge, dist: 0 });
-frames_attack2[20] = { ai: monster_ai_charge, dist: 0, think: fixbot_fire_blaster_func }; // Frame 21
-fixbot_move_attack2 = {
-    firstframe: 121, // FRAME_charging_01
-    lastframe: 151,
-    frames: frames_attack2,
-    endfunc: fixbot_run
-};
-
-// LASER ATTACK (Repair)
-const frames_laserattack: MonsterFrame[] = Array(6).fill({ ai: monster_ai_charge, dist: 0, think: fixbot_fire_laser });
-fixbot_move_laserattack = {
-    firstframe: 115, // FRAME_shoot_01
-    lastframe: 120,
-    frames: frames_laserattack,
-    endfunc: null // Loops or handled by AI?
-};
-
-// WELD START
-const frames_weld_start: MonsterFrame[] = Array(10).fill({ ai: ai_move2, dist: 0 });
-frames_weld_start[9] = { ai: ai_move2, dist: 0, think: weldstate };
-fixbot_move_weld_start = {
-    firstframe: 188, // FRAME_weldstart_01
-    lastframe: 197,
-    frames: frames_weld_start,
-    endfunc: null
-};
-
-// WELD
-const frames_weld: MonsterFrame[] = Array(7).fill({ ai: ai_move2, dist: 0, think: fixbot_fire_welder });
-frames_weld[6] = { ai: ai_move2, dist: 0, think: weldstate };
-fixbot_move_weld = {
-    firstframe: 198, // FRAME_weldmiddle_01
-    lastframe: 204,
-    frames: frames_weld,
-    endfunc: null
-};
-
-// WELD END
-const frames_weld_end: MonsterFrame[] = Array(7).fill({ ai: ai_move2, dist: -2 });
-frames_weld_end[6] = { ai: ai_move2, dist: -2, think: weldstate };
-fixbot_move_weld_end = {
-    firstframe: 205, // FRAME_weldend_01
-    lastframe: 211,
-    frames: frames_weld_end,
-    endfunc: null
-};
-
-// START ATTACK
-const frames_start_attack: MonsterFrame[] = [
-    { ai: monster_ai_charge, dist: 0 }
-];
-fixbot_move_start_attack = {
-    firstframe: 0,
-    lastframe: 0,
-    frames: frames_start_attack,
-    endfunc: fixbot_attack
-};
-
-// PAIN 3
-const frames_pain3: MonsterFrame[] = [
-    { ai: monster_ai_move, dist: -1 }
-];
-fixbot_move_pain3 = {
-    firstframe: 0,
-    lastframe: 0,
-    frames: frames_pain3,
-    endfunc: fixbot_run
-};
-
-// PAIN B
-const frames_painb: MonsterFrame[] = Array(8).fill({ ai: monster_ai_move, dist: 0 });
-fixbot_move_painb = {
-    firstframe: 107, // FRAME_painb_01
-    lastframe: 114,
-    frames: frames_painb,
-    endfunc: fixbot_run
-};
-
-// PAIN A
-const frames_paina: MonsterFrame[] = Array(6).fill({ ai: monster_ai_move, dist: 0 });
-fixbot_move_paina = {
-    firstframe: 101, // FRAME_paina_01
-    lastframe: 106,
-    frames: frames_paina,
-    endfunc: fixbot_run
-};
-
-
-export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
-    const sys = context.entities;
-    self.classname = 'monster_fixbot';
-    sys.soundIndex('flyer/flypain1.wav');
-    sys.soundIndex('flyer/flydeth1.wav');
-    sys.soundIndex('misc/welder1.wav');
-    sys.soundIndex('misc/welder2.wav');
-    sys.soundIndex('misc/welder3.wav');
-
-    self.model = 'models/monsters/fixbot/tris.md2';
-    sys.setModel(self, self.model);
-    self.mins = { x: -32, y: -32, z: -24 };
-    self.maxs = { x: 32, y: 32, z: 24 };
-    self.movetype = MoveType.Step; // But flies
-    self.solid = Solid.BoundingBox;
-    self.health = 150 * context.health_multiplier;
-    self.max_health = self.health;
-    self.mass = 150;
-
-    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, sys);
-    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys);
-
-    self.monsterinfo.stand = fixbot_stand;
-    self.monsterinfo.walk = fixbot_walk;
-    self.monsterinfo.run = fixbot_run;
-    self.monsterinfo.attack = fixbot_start_attack;
-
-    sys.linkentity(self);
-
-    self.monsterinfo.current_move = fixbot_move_stand;
+function fixbot_attack(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Medic) {
+    const enemy = self.enemy;
+    if (!enemy || !visible(self, enemy, sys)) return;
+    if (flength(fsub(self.origin, enemy.origin)) > 128) return;
+    M_SetAnimation(self, fixbot_move_laserattack, sys);
+  } else {
     fixbot_set_fly_parameters(self, false, false);
-    self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+    M_SetAnimation(self, fixbot_move_attack2, sys);
+  }
+}
 
-    flymonster_start(self, sys);
-    self.flags |= EntityFlags.Fly;
+function fixbot_pain(self: Entity, damage: number, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  fixbot_set_fly_parameters(self, false, false);
+  self.pain_debounce_time = timeAfter(sys, 3000);
+  sys.sound(self, CHAN_VOICE, sound.pain1, 1, ATTN_NORM, 0);
+
+  M_SetAnimation(self, damage <= 10 ? fixbot_move_pain3 : damage <= 25 ? fixbot_move_painb : fixbot_move_paina, sys);
+
+  abortHeal(self, false, false, false, sys);
+}
+
+function fixbot_die(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.die, 1, ATTN_NORM, 0);
+  becomeExplosion1(self, sys);
+}
+
+/** QUAKED monster_fixbot (1 .5 0) (-32 -32 -24) (32 32 24) Ambush Trigger_Spawn Fixit Takeoff Landing */
+export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  if (sys.ruleset === 'v321') {
+    SP_monster_fixbot321(self, context);
+    return;
+  }
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
+  self.classname = 'monster_fixbot';
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+
+  self.model = 'models/monsters/fixbot/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+  self.mins = { ...BOX_MINS };
+  self.maxs = { ...BOX_MAXS };
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
+  self.health = Math.trunc(150 * context.health_multiplier);
+  self.max_health = self.health;
+  self.mass = 150;
+  self.takedamage = true;
+
+  self.pain = (s, _other, _kick, damage) => fixbot_pain(s, damage, sys);
+  self.die = (s) => fixbot_die(s, sys);
+
+  const mi = self.monsterinfo;
+  mi.stand = fixbot_stand;
+  mi.walk = fixbot_walk;
+  mi.run = fixbot_run;
+  mi.attack = fixbot_attack;
+
+  sys.linkentity(self);
+
+  M_SetAnimation(self, fixbot_move_stand, sys);
+  mi.scale = MODEL_SCALE;
+  mi.aiflags |= AIFlags.AlternateFly;
+  fixbot_set_fly_parameters(self, false, false);
+
+  flymonster_start(self, sys);
 }
 
 export function registerFixbotSpawns(registry: SpawnRegistry): void {

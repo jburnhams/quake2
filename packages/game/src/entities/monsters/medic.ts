@@ -128,14 +128,14 @@ const M_SlotsLeft = (self: Entity) => (self.monsterinfo.monster_slots ?? 0) - (s
 const realrange = (self: Entity, other: Entity) => flength(fsub(self.origin, other.origin));
 
 /** M_PickReinforcements */
-function M_PickReinforcements(self: Entity, sys: EntitySystem): number[] {
+export function M_PickReinforcements(self: Entity, sys: EntitySystem, maxSlots = 0): number[] {
   const chosen = new Array<number>(MAX_REINFORCEMENTS).fill(255);
   // on a logarithmic scale, so we don't spawn too much too often
   const num_slots = Math.max(1, Math.trunc(Math.fround(Math.log2(sys.rng.frandomMax(inverse_log_slots)))));
   let remaining = M_SlotsLeft(self);
   const list = self.monsterinfo.reinforcements ?? [];
   for (let n = 0; n < num_slots; n++) {
-    if (!remaining) break;
+    if ((maxSlots && n === maxSlots) || !remaining) break;
     const available: number[] = [];
     list.forEach((r, i) => {
       if (r.strength <= remaining) available.push(i);
@@ -148,7 +148,7 @@ function M_PickReinforcements(self: Entity, sys: EntitySystem): number[] {
 }
 
 /** M_SetupReinforcements: each listed monster is spawned once, to learn its box. */
-function M_SetupReinforcements(reinforcements: string, sys: EntitySystem): Reinforcement[] {
+export function M_SetupReinforcements(reinforcements: string, sys: EntitySystem): Reinforcement[] {
   const count = reinforcements.split(';').length;
   const tokens = reinforcements.split(/[;\s]+/).filter((t) => t);
   const list: Reinforcement[] = [];
@@ -166,7 +166,7 @@ function M_SetupReinforcements(reinforcements: string, sys: EntitySystem): Reinf
 }
 
 /** ED_CallSpawn on an edict the game made itself, with an empty spawn_temp_t but for `keys`. */
-function ED_CallSpawn(ent: Entity, sys: EntitySystem, keys: Record<string, string> = {}): void {
+export function ED_CallSpawn(ent: Entity, sys: EntitySystem, keys: Record<string, string> = {}): void {
   ent.gravityVector = { x: 0, y: 0, z: -1 };
   const spawn = sys.getSpawnFunction(ent.classname);
   if (!spawn) {
@@ -203,7 +203,7 @@ function cleanupHeal(self: Entity, change_frame: boolean, sys: EntitySystem): vo
   if (change_frame) self.monsterinfo.nextframe = FRAME.attack52;
 }
 
-function abortHeal(self: Entity, change_frame: boolean, gib: boolean, mark: boolean, sys: EntitySystem): void {
+export function abortHeal(self: Entity, change_frame: boolean, gib: boolean, mark: boolean, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (enemy && enemy.inUse) {
     cleanupHealTarget(enemy, sys);
