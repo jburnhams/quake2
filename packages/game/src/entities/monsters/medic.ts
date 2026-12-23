@@ -166,7 +166,7 @@ function M_SetupReinforcements(reinforcements: string, sys: EntitySystem): Reinf
 }
 
 /** ED_CallSpawn on an edict the game made itself, with an empty spawn_temp_t but for `keys`. */
-function ED_CallSpawn(ent: Entity, sys: EntitySystem, keys: Record<string, string> = {}): void {
+export function ED_CallSpawn(ent: Entity, sys: EntitySystem, keys: Record<string, string> = {}): void {
   ent.gravityVector = { x: 0, y: 0, z: -1 };
   const spawn = sys.getSpawnFunction(ent.classname);
   if (!spawn) {
@@ -203,7 +203,7 @@ function cleanupHeal(self: Entity, change_frame: boolean, sys: EntitySystem): vo
   if (change_frame) self.monsterinfo.nextframe = FRAME.attack52;
 }
 
-function abortHeal(self: Entity, change_frame: boolean, gib: boolean, mark: boolean, sys: EntitySystem): void {
+export function abortHeal(self: Entity, change_frame: boolean, gib: boolean, mark: boolean, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (enemy && enemy.inUse) {
     cleanupHealTarget(enemy, sys);

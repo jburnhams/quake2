@@ -4,7 +4,6 @@ import { Entity } from '../../../../src/entities/entity.js';
 import { createTestContext } from '@quake2ts/test-utils';
 import * as gibs from '../../../../src/entities/gibs.js';
 import { SP_monster_icarus } from '../../../../src/entities/monsters/icarus.js';
-import { SP_monster_fixbot } from '../../../../src/entities/monsters/fixbot.js';
 import { SP_monster_turret } from '../../../../src/entities/monsters/turret.js';
 
 describe('Robot Gibbing System', () => {
@@ -66,14 +65,10 @@ describe('Robot Gibbing System', () => {
 
     // monster_medic, monster_supertank, monster_boss2 and monster_flyer are not here: the rerelease throws their meat
     // gibs with their metal ones (medic_die,
-    // supertank_gib, boss2_gib, flyer_die).
+    // supertank_gib, boss2_gib, flyer_die). monster_fixbot throws none: fixbot_die is BecomeExplosion1.
 
     it('monster_icarus throws metallic gibs', () => {
         checkRobotGibs(SP_monster_icarus, 'monster_icarus');
-    });
-
-    it('monster_fixbot throws metallic gibs', () => {
-        checkRobotGibs(SP_monster_fixbot, 'monster_fixbot');
     });
 
     it('monster_turret throws metallic gibs', () => {
