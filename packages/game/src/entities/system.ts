@@ -1221,7 +1221,7 @@ export class EntitySystem {
     bucket.add(entity);
   }
 
-  private unregisterTarget(entity: Entity): void {
+  unregisterTarget(entity: Entity): void {
     if (!entity.targetname) {
       return;
     }

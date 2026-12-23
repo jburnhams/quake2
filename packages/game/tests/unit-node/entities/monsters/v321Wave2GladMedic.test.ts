@@ -348,9 +348,9 @@ describe('v3.21 Wave 2: gladiator and medic parity', () => {
       medic.monsterinfo.aiflags |= AiFlags.Medic;
       const result = medic.monsterinfo.checkattack!(medic, sys);
       expect(result).toBe(true);
-      expect(medic.monsterinfo.current_move?.firstframe).toBe(106);
+      expect(medic.monsterinfo.current_move?.firstframe).toBe(209); // FRAME_attack33
 
-      // endfunc of attack_cable_move dispatches to medic_run_v321 under v321
+      // the cable move ends in medic_run
       medic.monsterinfo.current_move!.endfunc!(medic, sys);
       expect(medic.monsterinfo.current_move?.firstframe).toBe(102);
     });

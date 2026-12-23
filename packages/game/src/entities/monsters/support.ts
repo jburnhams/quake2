@@ -390,6 +390,14 @@ export function monster_dead_think(self: Entity, sys: EntitySystem): void {
 
 /** monster_dead */
 export function monster_dead(self: Entity, sys: EntitySystem): void {
+  // 3.21's *_dead functions stop thinking altogether, which is also what lets a medic revive the corpse
+  if (sys.ruleset === 'v321') {
+    self.movetype = MoveType.Toss;
+    self.svflags |= ServerFlags.DeadMonster;
+    self.nextthink = 0;
+    sys.linkentity(self);
+    return;
+  }
   self.think = (s) => monster_dead_think(s, sys);
   self.nextthink = timeAfter(sys, 100);
   self.movetype = MoveType.Toss;
@@ -684,8 +692,8 @@ function ClipGibVelocity321(ent: Entity): void {
 }
 
 /** The gib branch most 3.21 monsters share: udeath, two bones, four meat, then the head. */
-export function gibOrganic321(self: Entity, damage: number, sys: EntitySystem): void {
-  sys.sound(self, 2, 'misc/udeath.wav', 1, 1, 0); // CHAN_VOICE, ATTN_NORM
+export function gibOrganic321(self: Entity, damage: number, sys: EntitySystem, attenuation = 1): void {
+  sys.sound(self, 2, 'misc/udeath.wav', 1, attenuation, 0); // CHAN_VOICE, ATTN_NORM
   for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_NONE, sys);
   for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
   ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, GIB_NONE, sys);

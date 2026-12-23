@@ -263,7 +263,8 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
 /** ai_walk: the monster is walking its beat. */
 export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
   let tempGoal: Entity | null = null;
-  if (!self.goalentity && self.monsterinfo.aiflags & AIFlags.GoodGuy) {
+  // 3.21 g_ai.c ai_walk makes no temporary goal: with none, the good guy just steps ahead
+  if (sys.ruleset !== 'v321' && !self.goalentity && self.monsterinfo.aiflags & AIFlags.GoodGuy) {
     const { forward } = angleVectors(self.angles);
     tempGoal = tempGoalAt(add(self.origin, scale(forward, 64)), sys);
     self.goalentity = tempGoal;
@@ -979,7 +980,8 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   }
 
   if (hesDeadJim && !(self.hackflags & HACKFLAG_ATTACK_PLAYER)) {
-    mi.aiflags &= ~AIFlags.Medic;
+    // 3.21 g_ai.c drops AI_MEDIC only for a patient that lives again, not for one that is gone
+    if (sys.ruleset !== 'v321' || self.enemy?.inUse) mi.aiflags &= ~AIFlags.Medic;
     self.enemy = self.goalentity = null;
     mi.close_sight_tripped = false;
     if (self.oldenemy && self.oldenemy.health > 0) {

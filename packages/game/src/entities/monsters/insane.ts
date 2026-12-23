@@ -1,12 +1,12 @@
-import { flymonster_start, walkmonster_start } from '../../ai/monsterStart.js';
-import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
-import { monster_think, ai_stand, ai_walk, ai_move, AIFlags } from '../../ai/index.js';
-import { throwGibs } from '../gibs.js';
-import { ThrowGib321, ThrowHead321 } from './support.js';
+/**
+ * misc_insane, from m_insane.c (3.21) and m_insane.cpp (rerelease): the moves and frame functions
+ * are shared, and the two differ in the sounds, the running, pain, death and spawn.
+ */
+import { flymonster_start, stationarymonster_start, walkmonster_start } from '../../ai/monsterStart.js';
+import { Entity, MonsterFrame, MonsterMove, MoveType, ServerFlags, Solid, DeadFlag, EntityFlags } from '../entity.js';
+import { ai_stand, ai_walk, ai_move, AIFlags } from '../../ai/index.js';
+import { GIB_HEAD, M_CheckGib, ThrowGibs, gibOrganic321, monster_dead, monster_footstep as footstep } from './support.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { DamageMod } from '../../combat/damageMods.js';
-
-const MONSTER_TICK = 0.1;
 
 const SPAWNFLAG_INSANE_CRAWL = 4;
 const SPAWNFLAG_INSANE_CRUCIFIED = 8;
@@ -23,6 +23,7 @@ const FRAME_stand60 = 59;
 const FRAME_stand65 = 64;
 const FRAME_stand94 = 93;
 const FRAME_stand96 = 95;
+const FRAME_stand99 = 98;
 const FRAME_stand100 = 99;
 const FRAME_stand160 = 159;
 
@@ -86,48 +87,45 @@ const sound_screams = [
     'insane/insane10.wav'
 ];
 
-function insane_fist(self: Entity, context: any) {
-    context.sound(self, 2, sound_fist, 1, 2, 0);
+const CHAN_VOICE = 2;
+const ATTN_IDLE = 2;
+
+function voice(self: Entity, name: string, sys: any) {
+    sys.sound(self, CHAN_VOICE, name, 1, ATTN_IDLE, 0);
 }
 
+function insane_fist(self: Entity, context: any) {
+    voice(self, sound_fist, context);
+}
+
+// 3.21 has no QUIET spawnflag, and no pause between moans
 function insane_shake(self: Entity, context: any) {
-    if ((self.spawnflags & SPAWNFLAG_INSANE_QUIET) === 0) {
-        context.sound(self, 2, sound_shake, 1, 2, 0);
+    if (context.ruleset !== 'v321' && self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
+    voice(self, sound_shake, context);
+}
+
+/** The rerelease moans or screams at most every one to three seconds. */
+function insane_paced(self: Entity, context: any, name: () => string) {
+    if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
+    if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
+        voice(self, name(), context);
+        self.monsterinfo.attack_finished = context.timeSeconds + context.rng.randomTimeRange(1000, 3000) / 1000;
     }
 }
 
 function insane_moan(self: Entity, context: any) {
-    if (context.ruleset === 'v321') {
-        // 3.21 m_insane.c:47-50: play moan directly with no attack_finished gate or RNG draw.
-        context.sound(self, 2, sound_moan, 1, 2, 0);
-        return;
-    }
-    if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
-
-    if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
-        context.sound(self, 2, sound_moan, 1, 2, 0);
-        self.monsterinfo.attack_finished = context.timeSeconds + 1 + context.rng.frandom() * 2;
-    }
+    if (context.ruleset === 'v321') voice(self, sound_moan, context);
+    else insane_paced(self, context, () => sound_moan);
 }
 
 function insane_scream(self: Entity, context: any) {
-    if (context.ruleset === 'v321') {
-        // 3.21 m_insane.c:52-55: sound_scream[rand()%8] with no attack_finished gate.
-        const sound = sound_screams[context.rng.irandom(sound_screams.length)];
-        context.sound(self, 2, sound, 1, 2, 0);
-        return;
-    }
-    if (self.spawnflags & SPAWNFLAG_INSANE_QUIET) return;
-
-    if ((self.monsterinfo.attack_finished ?? 0) < context.timeSeconds) {
-        const sound = sound_screams[Math.floor(context.rng.frandom() * sound_screams.length)];
-        context.sound(self, 2, sound, 1, 2, 0);
-        self.monsterinfo.attack_finished = context.timeSeconds + 1 + context.rng.frandom() * 2;
-    }
+    if (context.ruleset === 'v321') voice(self, sound_screams[context.rng.irandomUint32() % sound_screams.length]!, context);
+    else insane_paced(self, context, () => sound_screams[context.rng.irandom(sound_screams.length)]!);
 }
 
+// only the rerelease's insane has footsteps
 function monster_footstep(self: Entity, context: any) {
-    // Footsteps
+    if (context.ruleset !== 'v321') footstep(self);
 }
 
 // Logic functions
@@ -188,17 +186,21 @@ function insane_walk(self: Entity, context: any) {
     }
 }
 
+/** On the floor: crawling, or in the frames from stand99 to stand160. */
+function isDown(frame: number): boolean {
+    return (frame >= FRAME_crawl1 && frame <= FRAME_crawl9) || (frame >= FRAME_stand99 && frame <= FRAME_stand160);
+}
+
 function insane_run(self: Entity, context: any) {
     if ((self.spawnflags & SPAWNFLAG_INSANE_STAND_GROUND) && self.frame === FRAME_cr_pain10) {
         self.monsterinfo.current_move = insane_move_down;
         return;
     }
 
+    // the rerelease also keeps crawling one that was on the ground
     const frame = self.frame;
-    const isCrawling = (self.spawnflags & SPAWNFLAG_INSANE_CRAWL) ||
-        (frame >= FRAME_cr_pain2 && frame <= FRAME_cr_pain10) ||
-        (frame >= FRAME_crawl1 && frame <= FRAME_crawl9) ||
-        (frame >= FRAME_stand100 && frame <= FRAME_stand160);
+    const isCrawling = (self.spawnflags & SPAWNFLAG_INSANE_CRAWL) || (context.ruleset !== 'v321' &&
+        ((frame >= FRAME_cr_pain2 && frame <= FRAME_cr_pain10) || isDown(frame)));
 
     if (isCrawling) {
         self.monsterinfo.current_move = insane_move_runcrawl;
@@ -216,10 +218,14 @@ function insane_dead(self: Entity, context: any) {
         self.mins = { x: -16, y: -16, z: -24 };
         self.maxs = { x: 16, y: 16, z: -8 };
         self.movetype = MoveType.Toss;
-        // Important: Update collision bounds in physics world
-        context.linkentity(self);
     }
-    self.nextthink = -1;
+    if (context.ruleset !== 'v321') {
+        monster_dead(self, context);
+        return;
+    }
+    self.svflags |= ServerFlags.DeadMonster;
+    self.nextthink = 0;
+    context.linkentity(self);
 }
 
 function m(ai: any, dist: number = 0, think?: (self: Entity, context: any) => void): MonsterFrame {
@@ -390,12 +396,12 @@ const frames_crawl = [
 insane_move_crawl = {
     firstframe: FRAME_crawl1, lastframe: FRAME_crawl9,
     frames: frames_crawl,
-    endfunc: insane_walk
+    endfunc: null
 };
 insane_move_runcrawl = {
     firstframe: FRAME_crawl1, lastframe: FRAME_crawl9,
     frames: frames_crawl,
-    endfunc: insane_run
+    endfunc: null
 };
 
 // insane_move_crawl_pain
@@ -411,7 +417,7 @@ insane_move_crawl_pain = {
 
 // insane_move_crawl_death
 const frames_crawl_death = [
-    m(ai_move), m(ai_move), m(ai_move), m(ai_move), m(ai_move, 0, insane_scream), m(ai_move), m(ai_move)
+    m(ai_move), m(ai_move), m(ai_move), m(ai_move), m(ai_move), m(ai_move), m(ai_move)
 ];
 insane_move_crawl_death = {
     firstframe: FRAME_cr_death10, lastframe: FRAME_cr_death16,
@@ -444,15 +450,68 @@ insane_move_struggle_cross = {
 };
 
 
+function insane_pain(self: Entity, sys: any) {
+    const v321 = sys.ruleset === 'v321';
+    if (sys.timeSeconds < self.pain_debounce_time) return;
+    self.pain_debounce_time = sys.timeSeconds + 3;
+
+    const r = v321 ? 1 + (sys.rng.irandomUint32() & 1) : 1 + (sys.rng.irandom(2) === 0 ? 1 : 0);
+    const l = self.health < 25 ? 25 : self.health < 50 ? 50 : self.health < 75 ? 75 : 100;
+    voice(self, `player/male/pain${l}_${r}.wav`, sys);
+
+    if (v321 && sys.skill === 3) return; // no pain anims in nightmare
+
+    // Don't go into pain frames if crucified.
+    if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
+        self.monsterinfo.current_move = insane_move_struggle_cross;
+        return;
+    }
+
+    const frame = self.frame;
+    const down = isDown(frame) || (!v321 && frame >= FRAME_stand1 && frame <= FRAME_stand40);
+    self.monsterinfo.current_move = down ? insane_move_crawl_pain : insane_move_stand_pain;
+}
+
+function insane_die(self: Entity, damage: number, mod: number, sys: any) {
+    const v321 = sys.ruleset === 'v321';
+    if (M_CheckGib(self, mod, sys.ruleset)) {
+        if (v321) {
+            // 3.21 m_insane.c: the groans of a gibbing here are ATTN_IDLE
+            gibOrganic321(self, damage, sys, ATTN_IDLE);
+            return;
+        }
+        voice(self, 'misc/udeath.wav', sys);
+        ThrowGibs(self, damage, [
+            { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+            { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
+            { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
+        ], sys);
+        self.deadflag = DeadFlag.Dead;
+        return;
+    }
+
+    if (self.deadflag) return;
+
+    const n = v321 ? sys.rng.irandomUint32() % 4 : sys.rng.irandom(4);
+    voice(self, `player/male/death${n + 1}.wav`, sys);
+
+    self.deadflag = DeadFlag.Dead;
+    self.takedamage = true;
+
+    if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) insane_dead(self, sys);
+    else self.monsterinfo.current_move = isDown(self.frame) ? insane_move_crawl_death : insane_move_stand_death;
+}
+
 export function SP_misc_insane(self: Entity, context: SpawnContext) {
     const sys = context.entities;
+    const v321 = sys.ruleset === 'v321';
     if (sys.deathmatch) {
         sys.free(self);
         return;
     }
 
     sys.soundIndex(sound_fist);
-    if (!(self.spawnflags & SPAWNFLAG_INSANE_QUIET)) {
+    if (v321 || !(self.spawnflags & SPAWNFLAG_INSANE_QUIET)) {
         sys.soundIndex(sound_shake);
         sys.soundIndex(sound_moan);
         for (const s of sound_screams) {
@@ -460,12 +519,12 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
         }
     }
 
+    self.movetype = MoveType.Step;
+    self.solid = Solid.BoundingBox;
     self.model = 'models/monsters/insane/tris.md2';
     sys.setModel(self, self.model);
     self.mins = { x: -16, y: -16, z: -24 };
     self.maxs = { x: 16, y: 16, z: 32 };
-    self.movetype = MoveType.Step;
-    self.solid = Solid.BoundingBox;
 
     self.health = 100 * context.health_multiplier;
     self.max_health = self.health;
@@ -473,113 +532,47 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
     self.mass = 300;
     self.takedamage = true;
 
-    self.pain = (self, other, kick, damage) => {
-        if (context.entities.timeSeconds < self.pain_debounce_time) return;
-        self.pain_debounce_time = context.entities.timeSeconds + 3;
+    self.pain = (s: Entity) => insane_pain(s, sys);
+    self.die = (s, _inflictor, _attacker, damage, _point, mod) => insane_die(s, damage, mod, sys);
 
-        const r = 1 + Math.floor(context.entities.rng.frandom() * 2);
-        let l = 100;
-        if (self.health < 25) l = 25;
-        else if (self.health < 50) l = 50;
-        else if (self.health < 75) l = 75;
+    const mi = self.monsterinfo;
+    mi.stand = insane_stand;
+    mi.walk = insane_walk;
+    mi.run = insane_run;
+    mi.dodge = undefined;
+    mi.attack = undefined;
+    mi.melee = undefined;
+    mi.sight = undefined;
+    mi.aiflags |= AIFlags.GoodGuy;
 
-        context.entities.sound(self, 2, `player/male/pain${l}_${r}.wav`, 1, 1, 0);
-
-        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
-            self.monsterinfo.current_move = insane_move_struggle_cross;
-            return;
-        }
-
-        const frame = self.frame;
-        if ((frame >= FRAME_crawl1 && frame <= FRAME_crawl9) ||
-            (frame >= FRAME_stand100 && frame <= FRAME_stand160) ||
-            (frame >= FRAME_stand1 && frame <= FRAME_stand40)) {
-            self.monsterinfo.current_move = insane_move_crawl_pain;
-        } else {
-            self.monsterinfo.current_move = insane_move_stand_pain;
-        }
-    };
-
-    self.die = (self, inflictor, attacker, damage, point) => {
-        if (context.entities.ruleset === 'v321' && self.health <= (self.gib_health ?? 0)) {
-            // 3.21 m_insane.c:585-595: ATTN_IDLE, 2x bone + 4x sm_meat + head2 (retained, not freed).
-            context.entities.sound(self, 2, 'misc/udeath.wav', 1, 2, 0);
-            for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, context.entities);
-            for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, context.entities);
-            ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, context.entities);
-            self.deadflag = DeadFlag.Dead;
-            return;
-        }
-        if (self.health <= -50) { // gib_health is typically -40 or -50
-            context.entities.sound(self, 2, 'misc/udeath.wav', 1, 1, 0);
-            throwGibs(context.entities, self.origin, damage);
-            self.deadflag = DeadFlag.Dead;
-            self.takedamage = false;
-            context.entities.free(self);
-            return;
-        }
-
-        if (self.deadflag === DeadFlag.Dead) return;
-
-        const deathSound = `player/male/death${1 + Math.floor(context.entities.rng.frandom() * 5)}.wav`;
-        context.entities.sound(self, 2, deathSound, 1, 1, 0);
-
-        self.deadflag = DeadFlag.Dead;
-        self.takedamage = true;
-
-        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
-            insane_dead(self, context.entities);
-        } else {
-            const frame = self.frame;
-            if ((frame >= FRAME_crawl1 && frame <= FRAME_crawl9) ||
-                (frame >= FRAME_stand100 && frame <= FRAME_stand160)) {
-                self.monsterinfo.current_move = insane_move_crawl_death;
-            } else {
-                self.monsterinfo.current_move = insane_move_stand_death;
-            }
-        }
-    };
-
-    self.monsterinfo = {
-        ...self.monsterinfo,
-        stand: insane_stand,
-        walk: insane_walk,
-        run: insane_run,
-        attack: undefined,
-        melee: undefined,
-        sight: undefined,
-        aiflags: self.monsterinfo.aiflags | AIFlags.GoodGuy
-    };
-
-    context.entities.linkentity(self);
+    sys.linkentity(self);
 
     if (self.spawnflags & SPAWNFLAG_INSANE_STAND_GROUND) {
-        self.monsterinfo.aiflags |= AIFlags.StandGround;
+        mi.aiflags |= AIFlags.StandGround;
     }
 
-    self.monsterinfo.current_move = insane_move_stand_normal;
-    self.monsterinfo.scale = 1.0;
+    mi.current_move = insane_move_stand_normal;
+    mi.scale = 1.0;
 
-    if (sys.ruleset === 'v321') {
-        // 3.21 m_insane.c:681-692
-        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
+    const crucified = !!(self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED);
+    if (v321) {
+        if (crucified) {
             self.mins = { x: -16, y: 0, z: 0 };
             self.maxs = { x: 16, y: 8, z: 32 };
             self.flags |= EntityFlags.NoKnockback;
             flymonster_start(self, sys);
         } else {
             walkmonster_start(self, sys);
-            self.skin = sys.rng.irandom(3);
+            self.skin = sys.rng.irandomUint32() % 3;
         }
     } else {
-        walkmonster_start(self, context.entities);
-
-        if (self.spawnflags & SPAWNFLAG_INSANE_CRUCIFIED) {
-            self.mass = 100000;
+        if (crucified) {
+            self.flags |= EntityFlags.NoKnockback;
+            stationarymonster_start(self, sys);
+        } else {
+            walkmonster_start(self, sys);
         }
-
-        // Random skin
-        self.skin = Math.floor(context.entities.rng.frandom() * 3);
+        self.skin = sys.rng.irandom(3);
     }
 }
 

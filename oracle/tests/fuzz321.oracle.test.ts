@@ -45,7 +45,7 @@ function boxMismatch(host: LocalHost, boxes: { classname: string; origin: number
     if (e.inUse && e !== host.player && e.solid === 2 && e.classname) ts.push({ classname: e.classname, origin: e.origin });
   });
   for (const b of boxes) {
-    if (b.classname !== 'misc_explobox' && !b.classname.startsWith('monster_')) continue; // (projectiles live a frame or two apart in the two games)
+    if (b.classname !== 'misc_explobox' && b.classname !== 'misc_insane' && !b.classname.startsWith('monster_')) continue; // (projectiles live a frame or two apart in the two games)
     const near = ts
       .filter((e) => e.classname === b.classname)
       .map((e) => Math.hypot(e.origin.x - b.origin[0]!, e.origin.y - b.origin[1]!, e.origin.z - b.origin[2]!))

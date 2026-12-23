@@ -467,7 +467,12 @@ export function T_Damage(
     if (isMonster && v321) {
       // 3.21 g_combat.c Killed(): call die() immediately instead of deferring to M_ProcessPain.
       if (!ent.deadflag) {
-        if (!(ent.monsterinfo.aiflags & AIFlags.GoodGuy) && sys) G_MonsterKilled(ent, sys);
+        if (!(ent.monsterinfo.aiflags & AIFlags.GoodGuy) && sys) {
+          G_MonsterKilled(ent, sys);
+          // medics won't heal monsters that they kill themselves
+          const killer = attacker as Entity | null;
+          if (killer?.classname === 'monster_medic') ent.owner = killer;
+        }
         ent.touch = undefined;
         if (sys) monster_death_use(ent, sys);
       }
