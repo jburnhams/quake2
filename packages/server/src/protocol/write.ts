@@ -132,6 +132,7 @@ function writeTempEntity(writer: BinaryWriter, type: TempEntity, args: any[]): v
 
         case TempEntity.BLASTER:
         case TempEntity.FLECHETTE:
+        case TempEntity.BLUEHYPERBLASTER_KEX:
             // Format: [pos, dir]
             writer.writePos(args[0] as Vec3);
             writer.writeDir(args[1] as Vec3);
