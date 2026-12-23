@@ -6,13 +6,14 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { FoundTarget } from '../../ai/g_ai.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import { AIFlags, AttackState } from '../../ai/constants.js';
-import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
@@ -862,4 +863,91 @@ export function BossExplode321(self: Entity, sys: EntitySystem): void {
   const org: Vec3 = { x: orgX, y: orgY, z: orgZ };
   sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, org);
   self.nextthink = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+}
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+
+/** An mframe_t table: one ai call throughout, a distance per frame and the frame functions by index. */
+export function mframes(
+  ai: ((self: Entity, dist: number, sys: EntitySystem) => void) | null,
+  dists: number | readonly number[],
+  thinks: Record<number, Think> = {},
+  count = typeof dists === 'number' ? 0 : dists.length,
+): MonsterFrame[] {
+  return Array.from({ length: count }, (_, i) => ({ ai, dist: typeof dists === 'number' ? dists : dists[i]!, think: thinks[i] ?? null }) as MonsterFrame);
+}
+
+/** An mmove_t; the table must have a frame for every frame number. */
+export function mmove(firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+}
+
+/**
+ * The checkattack 3.21 gives its bosses (Boss2_CheckAttack, Makron_CheckAttack): a clear shot, then
+ * a roll by range. Only the chances at near and mid range differ between them.
+ */
+export function bossCheckAttack321(self: Entity, sys: EntitySystem, nearChance: number, midChance: number): boolean {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  if (!enemy) return false;
+  const mi = self.monsterinfo;
+
+  if (enemy.health > 0) {
+    const spot1 = { ...self.origin, z: f(self.origin.z + self.viewheight) };
+    const spot2 = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+    const mask = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA;
+    if (sys.trace(spot1, null, null, spot2, self, mask).ent !== enemy) return false;
+  }
+
+  const diff = fsub(enemy.origin, self.origin);
+  const dist = flength(diff);
+  self.ideal_yaw = vectoyaw(diff, true);
+
+  if (dist < MELEE_DISTANCE_321) {
+    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
+    return true;
+  }
+
+  if (!mi.attack) return false;
+  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
+  if (dist >= 1000) return false;
+
+  const chance = mi.aiflags & AIFlags.StandGround ? 0.4 : dist < 500 ? nearChance : midChance;
+  if (sys.rng.frandom() < chance) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = sys.timeSeconds + 2 * sys.rng.frandom();
+    return true;
+  }
+
+  if (self.flags & EntityFlags.Fly) mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
+  return false;
+}
+
+/** The rerelease's BossExplode (g_rogue_newai.cpp): a helper entity that sets off explosions over the dying boss. */
+export function BossExplode(self: Entity, sys: EntitySystem): void {
+  if (self.spawnflags & (1 << 16)) return; // SPAWNFLAG_MONSTER_DEAD: no blowy on deady
+  const exploder = sys.spawn();
+  exploder.owner = self;
+  exploder.count = self.spawn_count;
+  exploder.style = self.modelindex;
+  let explosions = 0;
+  const think: Think = (e) => {
+    const owner = e.owner;
+    if (!owner || !owner.inUse || owner.modelindex !== e.style || e.count !== owner.spawn_count) {
+      sys.free(e);
+      return;
+    }
+    const f = Math.fround;
+    const base = fadd(owner.origin, owner.mins);
+    const x = f(base.x + f(sys.rng.frandom() * owner.size.x));
+    const y = f(base.y + f(sys.rng.frandom() * owner.size.y));
+    const z = f(base.z + f(sys.rng.frandom() * owner.size.z));
+    const org = { x, y, z };
+    sys.multicast(org, MulticastType.Pvs, ServerCommand.temp_entity, explosions % 3 ? TempEntity.EXPLOSION1_NL : TempEntity.EXPLOSION1, org);
+    explosions++;
+    e.nextthink = sys.timeSeconds + randomTime(sys, 50, 200);
+  };
+  exploder.think = think;
+  exploder.nextthink = sys.timeSeconds + randomTime(sys, 75, 250);
 }

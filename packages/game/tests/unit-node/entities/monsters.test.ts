@@ -27,7 +27,7 @@ describe('Monster Spawning', () => {
     { classname: 'monster_hover', expectedHealth: 240 },
     { classname: 'monster_infantry', expectedHealth: 100 },
     { classname: 'monster_supertank', expectedHealth: 1500 },
-    { classname: 'monster_boss2', expectedHealth: 3000 },
+    { classname: 'monster_boss2', expectedHealth: 2000 },
     { classname: 'monster_jorg', expectedHealth: 3000 },
     { classname: 'monster_makron', expectedHealth: 3000 },
   ];

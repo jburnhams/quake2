@@ -5,10 +5,8 @@ import { createTestContext } from '@quake2ts/test-utils';
 import * as gibs from '../../../../src/entities/gibs.js';
 import { SP_monster_medic } from '../../../../src/entities/monsters/medic.js';
 import { SP_monster_icarus } from '../../../../src/entities/monsters/icarus.js';
-import { SP_monster_supertank } from '../../../../src/entities/monsters/supertank.js';
 import { SP_monster_fixbot } from '../../../../src/entities/monsters/fixbot.js';
 import { SP_monster_turret } from '../../../../src/entities/monsters/turret.js';
-import { SP_monster_boss2 } from '../../../../src/entities/monsters/boss2.js';
 
 describe('Robot Gibbing System', () => {
     let context: EntitySystem;
@@ -71,14 +69,11 @@ describe('Robot Gibbing System', () => {
         checkRobotGibs(SP_monster_medic, 'monster_medic');
     });
 
-    // monster_flyer is not here: the rerelease throws its meat gibs with its metal ones (flyer_die).
+    // monster_supertank, monster_boss2 and monster_flyer are not here: the rerelease throws their meat
+    // gibs with their metal ones (supertank_gib, boss2_gib, flyer_die).
 
     it('monster_icarus throws metallic gibs', () => {
         checkRobotGibs(SP_monster_icarus, 'monster_icarus');
-    });
-
-    it('monster_supertank throws metallic gibs', () => {
-        checkRobotGibs(SP_monster_supertank, 'monster_supertank');
     });
 
     it('monster_fixbot throws metallic gibs', () => {
@@ -87,10 +82,5 @@ describe('Robot Gibbing System', () => {
 
     it('monster_turret throws metallic gibs', () => {
         checkRobotGibs(SP_monster_turret, 'monster_turret');
-    });
-
-    // Boss2 is Hornet/Supertank boss, effectively Supertank logic
-    it('monster_boss2 throws metallic gibs', () => {
-        checkRobotGibs(SP_monster_boss2, 'monster_boss2');
     });
 });

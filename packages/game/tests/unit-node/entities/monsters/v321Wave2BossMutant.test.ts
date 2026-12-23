@@ -38,24 +38,21 @@ describe('v3.21 Wave-2 supertank, mutant, and boss2', () => {
 
       const frandomSpy = vi.spyOn(ctx.entities.rng, 'frandom');
       frandomSpy.mockReturnValueOnce(0.49);
-      tank.monsterinfo.search!(tank);
+      tank.monsterinfo.search!(tank, ctx.entities);
       expect(soundSpy).toHaveBeenLastCalledWith(tank, 2, 'bosstank/btkunqv1.wav', 1, 1, 0);
 
       frandomSpy.mockReturnValueOnce(0.5);
-      tank.monsterinfo.search!(tank);
+      tank.monsterinfo.search!(tank, ctx.entities);
       expect(soundSpy).toHaveBeenLastCalledWith(tank, 2, 'bosstank/btkunqv2.wav', 1, 1, 0);
     });
 
-    it('does not precache or assign search sound in rerelease', () => {
+    it('has the search sounds in rerelease too', () => {
       const ctx = createRulesetContext('rerelease');
-      const soundIndexSpy = vi.spyOn(ctx.entities, 'soundIndex');
       const tank = ctx.entities.spawn();
 
       SP_monster_supertank(tank, ctx);
 
-      expect(soundIndexSpy).not.toHaveBeenCalledWith('bosstank/btkunqv1.wav');
-      expect(soundIndexSpy).not.toHaveBeenCalledWith('bosstank/btkunqv2.wav');
-      expect(tank.monsterinfo.search).toBeUndefined();
+      expect(tank.monsterinfo.search).toBeTypeOf('function');
     });
   });
 
@@ -118,12 +115,12 @@ describe('v3.21 Wave-2 supertank, mutant, and boss2', () => {
 
       const frandomSpy = vi.spyOn(ctx.entities.rng, 'frandom');
       frandomSpy.mockReturnValueOnce(0.49);
-      boss.monsterinfo.search!(boss);
+      boss.monsterinfo.search!(boss, ctx.entities);
       expect(soundSpy).toHaveBeenCalledTimes(1);
       expect(soundSpy).toHaveBeenCalledWith(boss, 2, 'bosshovr/bhvunqv1.wav', 1, 0, 0);
 
       frandomSpy.mockReturnValueOnce(0.5);
-      boss.monsterinfo.search!(boss);
+      boss.monsterinfo.search!(boss, ctx.entities);
       expect(soundSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -133,29 +130,23 @@ describe('v3.21 Wave-2 supertank, mutant, and boss2', () => {
       SP_monster_boss2(v321Boss, v321);
 
       v321Boss.enemy = null;
-      v321Boss.monsterinfo.run!(v321Boss);
-      expect(v321Boss.monsterinfo.current_move!.firstframe).toBe(0);
+      v321Boss.monsterinfo.run!(v321Boss, v321.entities);
+      expect(v321Boss.monsterinfo.current_move!.firstframe).toBe(50);
       expect(v321Boss.monsterinfo.current_move!.frames.every((f) => f.dist === 8)).toBe(true);
 
       v321Boss.monsterinfo.aiflags |= AIFlags.StandGround;
-      v321Boss.monsterinfo.run!(v321Boss);
-      expect(v321Boss.monsterinfo.current_move!.firstframe).toBe(29);
+      v321Boss.monsterinfo.run!(v321Boss, v321.entities);
+      expect(v321Boss.monsterinfo.current_move!.firstframe).toBe(0);
 
       const rr = createRulesetContext('rerelease');
       const rrBoss = rr.entities.spawn();
       SP_monster_boss2(rrBoss, rr);
-      expect(rrBoss.monsterinfo.search).toBeUndefined();
-      expect(rrBoss.monsterinfo.checkattack).toBe(M_CheckAttack);
+      expect(rrBoss.monsterinfo.search).toBeTypeOf('function');
 
+      // boss2_run looks at StandGround alone in the rerelease too
       rrBoss.enemy = null;
-      rrBoss.monsterinfo.run!(rrBoss);
-      expect(rrBoss.monsterinfo.current_move!.firstframe).toBe(29);
-
-      const enemy = rr.entities.spawn();
-      enemy.health = 100;
-      rrBoss.enemy = enemy;
-      rrBoss.monsterinfo.run!(rrBoss);
-      expect(rrBoss.monsterinfo.current_move!.firstframe).toBe(0);
+      rrBoss.monsterinfo.run!(rrBoss, rr.entities);
+      expect(rrBoss.monsterinfo.current_move!.firstframe).toBe(50);
       expect(rrBoss.monsterinfo.current_move!.frames.every((f) => f.dist === 10)).toBe(true);
     });
 
