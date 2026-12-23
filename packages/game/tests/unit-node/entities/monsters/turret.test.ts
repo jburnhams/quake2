@@ -3,11 +3,12 @@ import { registerTurretSpawns } from '../../../../src/entities/monsters/turret.j
 import { Entity, EntityFlags, MoveType, Solid } from '../../../../src/entities/entity.js';
 import { SpawnRegistry } from '../../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../../src/entities/system.js';
-import { monster_fire_blaster } from '../../../../src/entities/monsters/attack.js';
+import { monster_fire_blaster } from '../../../../src/entities/monsters/support.js';
 import { createTestContext, createSpawnRegistry } from '@quake2ts/test-utils';
 
 // Mock dependencies
-vi.mock('../../../../src/entities/monsters/attack.js', () => ({
+vi.mock('../../../../src/entities/monsters/support.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../src/entities/monsters/support.js')>()),
   monster_fire_blaster: vi.fn(),
 }));
 
@@ -99,7 +100,7 @@ describe('monster_turret', () => {
     expect(turret.teammaster).toBe(turret);
     expect(turret.teamchain).toBeTruthy();
     expect(turret.teamchain!.flags & EntityFlags.TeamSlave).toBeTruthy();
-    expect(turret.teamchain!.model).toBe('models/monsters/turretbase/tris.md2');
+    expect(turret.teamchain!.modelindex).toBe(sys.modelIndex('models/monsters/turretbase/tris.md2'));
     expect(level.total_monsters).toBe(1);
     expect(turret.use).toBeDefined();
 
@@ -120,7 +121,7 @@ describe('monster_turret', () => {
   it('wall unit without targetname frees itself immediately', () => {
     registerTurretSpawns(spawnRegistry);
     const spawnFn = (spawnRegistry.register as any).mock.calls[0][1];
-    const freeSpy = vi.spyOn(context, 'free');
+    const freeSpy = vi.spyOn(sys, 'free');
 
     turret.spawnflags = 0x0080; // SPAWNFLAG_TURRET_WALL_UNIT
     turret.targetname = undefined;

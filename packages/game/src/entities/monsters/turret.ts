@@ -303,7 +303,7 @@ function TurretFire(self: Entity, sys: EntitySystem): void {
         monster_fire_bullet(self, start, dir, TURRET_BULLET_DAMAGE, 0, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, MZ2.TURRET_MACHINEGUN, sys);
         mi.melee_debounce_time = timeAfter(sys, 100);
       }
-      if (mi.duck_wait_time! < sys.timeSeconds) mi.aiflags &= ~AIFlags.HoldFrame;
+      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.aiflags &= ~AIFlags.HoldFrame;
     }
   } else if (self.spawnflags & SPAWNFLAG_TURRET_ROCKET) {
     if (f(dist * trace.fraction) > 72) monster_fire_rocket(self, start, dir, 40, rocketSpeed, MZ2.TURRET_ROCKET, sys);

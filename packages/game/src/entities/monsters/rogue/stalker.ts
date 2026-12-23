@@ -431,7 +431,7 @@ const stalker_jump_down: Think = (self) => stalker_leap(self, 100, 300);
 const stalker_jump_up: Think = (self) => stalker_leap(self, 200, 450);
 
 function stalker_jump_wait_land(self: Entity, sys: EntitySystem): void {
-  if (sys.rng.frandom() < f(0.4) && sys.timeSeconds >= self.monsterinfo.attack_finished!) {
+  if (sys.rng.frandom() < f(0.4) && sys.timeSeconds >= (self.monsterinfo.attack_finished ?? 0)) {
     self.monsterinfo.attack_finished = timeAfter(sys, 300);
     stalker_shoot_attack(self, sys);
   }

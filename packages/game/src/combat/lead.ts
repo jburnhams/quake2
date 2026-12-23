@@ -410,7 +410,7 @@ export function fire_rail(self: Entity, start: Vec3, aimdir: Vec3, damage: numbe
  * goes on along the same line through water (halving the damage), hurts what it ends on, puffs steam on a wall, and sends the
  * beam itself to everyone.
  */
-export function fire_heatbeam(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem): void {
+export function fire_heatbeam(self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, sys: EntitySystem, monster = false): void {
   let mask = MASK_PROJECTILE | MASK_WATER;
   // [Paril-KEX] players do not shoot each other in co-op (G_ShouldPlayersCollide)
   if (self.client && sys.coop) mask &= ~CONTENTS_PLAYER;
@@ -475,7 +475,7 @@ export function fire_heatbeam(self: Entity, start: Vec3, aimdir: Vec3, damage: n
   }
 
   const beamEnd = !underwater && !water ? tr.endpos : endpoint;
-  sys.multicast(self.origin, MulticastType.All, ServerCommand.temp_entity, TempEntity.HEATBEAM, self, start, beamEnd);
+  sys.multicast(self.origin, MulticastType.All, ServerCommand.temp_entity, monster ? TempEntity.MONSTER_HEATBEAM : TempEntity.HEATBEAM, self, start, beamEnd);
 }
 
 type SearchCallback = (viewer: Vec3, point: Vec3) => boolean;

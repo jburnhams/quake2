@@ -78,6 +78,12 @@ function tracker_pain_daemon_spawn(owner: Entity | null, enemy: Entity | null, d
   daemon.dmg = damage;
 }
 
+/** RemoveAttackingPainDaemons (p_client.cpp): the dead are not hurt on. */
+export function RemoveAttackingPainDaemons(self: Entity, sys: EntitySystem): void {
+  for (const daemon of sys.findByClassname('pain daemon')) if (daemon.enemy === self) sys.free(daemon);
+  if (self.client) self.client.tracker_pain_time = 0;
+}
+
 function tracker_explode(self: Entity, sys: EntitySystem): void {
   sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.TRACKER_EXPLOSION, self.origin);
   sys.free(self);
