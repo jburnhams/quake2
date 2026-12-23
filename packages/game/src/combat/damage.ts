@@ -1,4 +1,5 @@
 import { playerStats, STAT_HIT_MARKER } from '../player/hud.js';
+import { abandonPatient } from '../ai/monsterPain.js';
 import { addVec3, closestPointToBox, lengthVec3, normalizeVec3, scaleVec3, subtractVec3, type Vec3 } from '@quake2ts/shared';
 import { applyRegularArmor, type PowerArmorState, type RegularArmorState } from './armor.js';
 import { DamageFlags, EntityDamageFlags, hasAnyDamageFlag, hasImmortalFlag } from './damageFlags.js';
@@ -463,6 +464,8 @@ export function T_Damage(
       ent.dead_time = time;
     }
     if (targ.health < -999) targ.health = -999;
+    // [Paril-KEX] a dying medic lets go of its patient, while it is still its enemy
+    if (!v321 && sys && isMonster && ent.monsterinfo.aiflags & AIFlags.Medic) abandonPatient(ent, sys);
     ent.enemy = (attacker as Entity | null) ?? null; // Killed(): every victim, not only monsters
     if (isMonster && v321) {
       // 3.21 g_combat.c Killed(): call die() immediately instead of deferring to M_ProcessPain.

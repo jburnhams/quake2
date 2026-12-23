@@ -389,6 +389,17 @@ export function monster_dead_think(self: Entity, sys: EntitySystem): void {
   self.nextthink = timeAfter(sys, 100);
 }
 
+const deadThinks = new WeakMap<EntitySystem, (self: Entity) => void>();
+/** The one monster_dead_think closure per entity system, so the medic can test for it as the C does. */
+export function monster_dead_think_for(sys: EntitySystem): (self: Entity) => void {
+  let think = deadThinks.get(sys);
+  if (!think) {
+    think = (s: Entity) => monster_dead_think(s, sys);
+    deadThinks.set(sys, think);
+  }
+  return think;
+}
+
 /** monster_dead */
 export function monster_dead(self: Entity, sys: EntitySystem): void {
   // 3.21's *_dead functions stop thinking altogether, which is also what lets a medic revive the corpse
@@ -399,7 +410,7 @@ export function monster_dead(self: Entity, sys: EntitySystem): void {
     sys.linkentity(self);
     return;
   }
-  self.think = (s) => monster_dead_think(s, sys);
+  self.think = monster_dead_think_for(sys);
   self.nextthink = timeAfter(sys, 100);
   self.movetype = MoveType.Toss;
   self.svflags |= ServerFlags.DeadMonster;

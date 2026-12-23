@@ -123,6 +123,14 @@ export function monsterThinkFor(sys: EntitySystem): (self: Entity) => void {
   return think;
 }
 
+/** cleanupHealTarget (rogue/g_rogue_combat.cpp): the patient a medic gives up on. */
+export function cleanupHealTarget(ent: Entity, sys: EntitySystem): void {
+  ent.monsterinfo.healer = undefined;
+  ent.takedamage = true;
+  ent.monsterinfo.aiflags &= ~AIFlags.Resurrecting;
+  M_SetEffects(ent, sys);
+}
+
 /** M_SetEffects: the shells, sounds and shadow a monster shows this frame. */
 export function M_SetEffects(ent: Entity, sys: EntitySystem): void {
   ent.effects &= ~(EntityEffects.ColorShell | EntityEffects.Powerscreen | EntityEffects.Double | EntityEffects.Quad | EntityEffects.Pent | EntityEffects.Flies);

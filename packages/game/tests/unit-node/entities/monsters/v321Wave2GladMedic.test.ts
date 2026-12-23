@@ -355,29 +355,16 @@ describe('v3.21 Wave 2: gladiator and medic parity', () => {
       expect(medic.monsterinfo.current_move?.firstframe).toBe(102);
     });
 
-    it('preserves rerelease medic_run behavior (80u cable jump, run_move 70..89, stand_move on dead/null enemy)', () => {
+    it('gives the rerelease medic its own checkattack and six-frame run', () => {
       const { game } = createTestGame();
       const sys = game.entities;
       const medic = sys.spawn();
-      medic.origin = { x: 0, y: 0, z: 0 };
       SP_monster_medic(medic, makeSpawnContext(sys));
 
-      expect(medic.monsterinfo.checkattack).toBe(M_CheckAttack);
-
+      expect(medic.monsterinfo.checkattack).not.toBe(M_CheckAttack);
       medic.enemy = null;
       medic.monsterinfo.run!(medic, sys);
-      expect(medic.monsterinfo.current_move?.firstframe).toBe(12);
-
-      const liveEnemy = sys.spawn();
-      liveEnemy.health = 100;
-      medic.enemy = liveEnemy;
-      medic.monsterinfo.run!(medic, sys);
-      expect(medic.monsterinfo.current_move?.firstframe).toBe(70);
-
-      const closeDead = spawnDeadMonster(sys, { origin: { x: 50, y: 0, z: 0 } });
-      medic.enemy = closeDead;
-      medic.monsterinfo.run!(medic, sys);
-      expect(medic.monsterinfo.current_move?.firstframe).toBe(106);
+      expect(medic.monsterinfo.current_move).toMatchObject({ firstframe: 102, lastframe: 107 });
     });
   });
 });

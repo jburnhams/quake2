@@ -330,6 +330,69 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     return bolt;
 }
 
+function blaster2_touch(sys: EntitySystem, self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
+    if (other === self.owner) return;
+    if (surf && surf.flags & SURF_SKY) {
+        sys.free(self);
+        return;
+    }
+    const owner = self.owner;
+    if (owner?.client) PlayerNoise(owner, self.origin, PNOISE_IMPACT, sys);
+    const normal = plane ? plane.normal : ZERO_VEC3;
+    const splash = (ignore: Entity | null) => {
+        if (self.dmg >= 5) radiusDamage(self, owner, self.dmg * 2, ignore, self.dmg_radius, DamageFlags.ENERGY, DamageMod.UNKNOWN, sys);
+    };
+    if (other?.takedamage) {
+        // the only time players will be firing blaster2 bolts will be from the defender sphere
+        const mod = owner?.client ? DamageMod.DEFENDER_SPHERE : DamageMod.BLASTER2;
+        const damagestat = owner?.takedamage;
+        if (owner) owner.takedamage = false;
+        splash(other);
+        T_Damage(other as any, self as any, owner as any, self.velocity, self.origin, normal, self.dmg, 1, DamageFlags.ENERGY, mod, sys.timeSeconds, sys.multicast.bind(sys), { hooks: sys.scriptHooks, sys }, sys);
+        if (owner) owner.takedamage = damagestat!;
+    } else {
+        // PMM - yeowch this will get expensive
+        splash(owner);
+        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BLASTER2, self.origin, normal);
+    }
+    sys.free(self);
+}
+
+/** fire_blaster2 (rogue/g_rogue_newweap.cpp): the green bolt. */
+export function fire_blaster2(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, effect: number): Entity {
+    const bolt = sys.spawn();
+    bolt.origin = { ...start };
+    bolt.old_origin = { ...start };
+    bolt.angles = fvectoangles(dir);
+    bolt.velocity = fscale(dir, speed);
+    bolt.svflags |= ServerFlags.Projectile;
+    bolt.movetype = MoveType.FlyMissile;
+    bolt.clipmask = MASK_PROJECTILE;
+    bolt.flags |= EntityFlags.Dodge;
+    bolt.solid = Solid.BoundingBox;
+    bolt.effects |= effect;
+    if (effect) bolt.effects |= EntityEffects.Tracker;
+    bolt.dmg_radius = 128;
+    bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
+    bolt.skin = 2;
+    bolt.scale = 2.5;
+    bolt.touch = (self, other, plane, surf) => blaster2_touch(sys, self, other, plane, surf);
+    bolt.owner = owner;
+    bolt.think = (self: Entity) => sys.free(self);
+    sys.scheduleThink(bolt, sys.timeSeconds + 2);
+    bolt.dmg = damage;
+    bolt.classname = 'bolt';
+    sys.finalizeSpawn(bolt);
+
+    const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
+    if (tr.fraction < 1) {
+        const n = tr.plane?.normal ?? ZERO_VEC3;
+        bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
+        bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null, false);
+    }
+    return bolt;
+}
+
 export function createIonRipper(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number) {
     const ion = sys.spawn();
     ion.classname = 'ionripper';

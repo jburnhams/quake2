@@ -15,6 +15,7 @@ import { AIFlags } from './constants.js';
 import { findItemByClassname } from '../entities/items/spawnItem.js';
 import { Drop_Item } from '../player/commands.js';
 import { FoundTarget, visible } from './g_ai.js';
+import { cleanupHealTarget } from './monster.js';
 
 const SPAWNFLAG_MONSTER_DEAD = 1 << 16;
 
@@ -63,6 +64,12 @@ export function monster_death_use(self: Entity, sys: EntitySystem): void {
   }
 }
 
+/** A medic that dies or turns on someone lets go of its patient. 3.21 keeps none on its patients. */
+export function abandonPatient(medic: Entity, sys: EntitySystem): void {
+  if (sys.ruleset !== 'v321' && medic.enemy?.inUse && medic.enemy.svflags & ServerFlags.Monster) cleanupHealTarget(medic.enemy, sys);
+  medic.monsterinfo.aiflags &= ~AIFlags.Medic;
+}
+
 /** M_ProcessPain: the frame's damage, as one call to pain or die. */
 export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
   const mi = e.monsterinfo;
@@ -75,7 +82,7 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
 
   if (e.health <= 0) {
     // ROGUE
-    if (mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
+    if (mi.aiflags & AIFlags.Medic) abandonPatient(e, sys);
 
     if (!e.deadflag) {
       e.enemy = attacker;
@@ -85,6 +92,14 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
     }
 
     e.die?.(e, inflictor, attacker, mi.damage_blood, from, mod);
+
+    // [Paril-KEX] medic commander only gets his slots back once the monster is gibbed, since we can revive them
+    if (sys.ruleset !== 'v321' && e.health <= (e.gib_health ?? 0) && mi.aiflags & AIFlags.SpawnedMedicC) {
+      const commander = mi.commander;
+      if (commander?.inUse && commander.classname === 'monster_medic_commander')
+        commander.monsterinfo.monster_used = (commander.monsterinfo.monster_used ?? 0) - (mi.monster_slots ?? 0);
+      mi.commander = undefined;
+    }
 
     const move = mi.current_move;
     if (e.inUse && e.health > (e.gib_health ?? 0) && move && e.frame === move.lastframe) {
@@ -143,6 +158,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   if (!v321 && targ.enemy && mi.aiflags & AIFlags.Medic) {
     // ignore it some of the time
     if (targ.enemy.inUse && Math.fround(targ.health / targ.max_health) > 0.25) return;
+    cleanupHealTarget(targ.enemy, sys);
     mi.aiflags &= ~AIFlags.Medic;
   }
 
@@ -152,7 +168,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
   }
 
   const getMad = (enemy: Entity) => {
-    if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
+    if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) abandonPatient(targ, sys);
     if (targ.enemy?.client) t.oldenemy = targ.enemy;
     targ.enemy = enemy;
     if (!(mi.aiflags & AIFlags.Ducked)) FoundTarget(targ, sys);
@@ -172,7 +188,7 @@ export function M_ReactToDamage(targ: Entity, attacker: Entity, _inflictor: Enti
         t.oldenemy = targ.enemy;
       }
       // [Paril-KEX]
-      if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) mi.aiflags &= ~AIFlags.Medic;
+      if (!v321 && targ.svflags & ServerFlags.Monster && mi.aiflags & AIFlags.Medic) abandonPatient(targ, sys);
       targ.enemy = attacker;
       if (!(mi.aiflags & AIFlags.Ducked)) FoundTarget(targ, sys);
     }
