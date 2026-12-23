@@ -29,6 +29,9 @@ import {
   M_MonsterDodge,
   M_ProjectFlashSource,
   M_SetAnimation,
+  duck_down321,
+  duck_hold321,
+  duck_up321,
   M_ShouldReactToPain,
   ThrowGib321,
   ThrowGibs,
@@ -164,7 +167,8 @@ function gunner_pain(self: Entity, _other: Entity | null, _kick: number, damage:
   self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
 
   // PMM - clear duck flag
-  if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+  // 3.21's pain leaves a ducked gunner ducked
+  if (sys.ruleset !== 'v321' && self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
 }
 
 function gunner_setskin(self: Entity): void {
@@ -178,6 +182,8 @@ function gunner_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function gunner_shrink(self: Entity, sys: EntitySystem): void {
+  // a rerelease addition: 3.21 corpses keep their box until the death move ends
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: -4 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);
@@ -192,7 +198,7 @@ const gunner_move_death = move(
 
 function gunner_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     if (sys.ruleset === 'v321') {
       // 3.21 m_gunner.c:340-349: 2 bone gibs, 4 sm_meat gibs, and head2 via ThrowHead.
@@ -232,6 +238,28 @@ const gunner_move_duck = move(
   ofDists(ai_move, [1, 1, 1, 0, -1, -1, 0, -1], { 0: monster_duck_down, 2: monster_duck_hold, 6: monster_duck_up }),
   runEnd,
 );
+
+/** 3.21 m_gunner.c gunner_duck_down: on hard and above it may lob a grenade as it goes down. */
+function gunner_duck_down321(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
+  // id sets the flag, then fires: GunnerGrenade does not read it
+  if (sys.skill >= 2 && sys.rng.frandom() > 0.5) GunnerGrenade(self, sys);
+  duck_down321(self, sys);
+}
+
+const gunner_move_duck321 = move(
+  FRAME.duck01,
+  FRAME.duck08,
+  ofDists(ai_move, [1, 1, 1, 0, -1, -1, 0, -1], { 0: gunner_duck_down321, 2: duck_hold321, 6: duck_up321 }),
+  runEnd,
+);
+
+/** 3.21 m_gunner.c gunner_dodge. */
+function gunner_dodge321(self: Entity, attacker: Entity | null, sys: EntitySystem): void {
+  if (sys.rng.frandom() > 0.25) return;
+  if (!self.enemy) self.enemy = attacker;
+  M_SetAnimation(self, gunner_move_duck321, sys);
+}
 
 function gunner_opengun(self: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_VOICE, sound.open, 1, ATTN_IDLE, 0);
@@ -588,13 +616,17 @@ export function SP_monster_gunner(self: Entity, context: SpawnContext): void {
   mi.stand = (s) => gunner_stand(s, sys);
   mi.walk = (s) => gunner_walk(s, sys);
   mi.run = (s) => gunner_run(s, sys);
-  // pmm
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s, eta) => gunner_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => gunner_sidestep(s, sys);
-  mi.blocked = (s, dist) => gunner_blocked(s, dist, sys); // PGM
-  // pmm
+  if (sys.ruleset === 'v321') {
+    mi.dodge = (s, attacker) => gunner_dodge321(s, attacker, sys);
+  } else {
+    // pmm
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.duck = (s, eta) => gunner_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.sidestep = (s) => gunner_sidestep(s, sys);
+    mi.blocked = (s, dist) => gunner_blocked(s, dist, sys); // PGM
+    // pmm
+  }
   mi.attack = (s) => gunner_attack(s, sys);
   mi.melee = undefined;
   mi.sight = (s, other) => gunner_sight(s, other, sys);

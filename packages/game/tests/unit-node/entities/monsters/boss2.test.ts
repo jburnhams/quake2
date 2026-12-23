@@ -15,27 +15,30 @@ describe('monster_boss2', () => {
 
   it('initializes with correct properties', () => {
     expect(entity.classname).toBe('monster_boss2');
-    expect(entity.health).toBe(3000);
+    expect(entity.health).toBe(2000);
     expect(entity.flags & EntityFlags.Fly).toBe(EntityFlags.Fly);
     expect(entity.movetype).toBe(MoveType.Step);
     expect(entity.solid).toBe(Solid.BoundingBox);
   });
 
   it('changes skin when damaged below 50%', () => {
+    // boss2_setskin
     entity.health = 900;
-    entity.pain!(entity, entity, 0, 10);
+    entity.monsterinfo.setskin!(entity);
     expect(entity.skin).toBe(1);
 
     entity.health = 1500;
-    entity.pain!(entity, entity, 0, 10);
+    entity.monsterinfo.setskin!(entity);
     expect(entity.skin).toBe(0);
   });
 
   it('handles death', () => {
     entity.die!(entity, entity, entity, 100, { x: 0, y: 0, z: 0 });
     expect(entity.deadflag).toBe(DeadFlag.Dead);
-    expect(entity.solid).toBe(Solid.Not);
-    expect(entity.monsterinfo.current_move!.firstframe).toBe(112);
+    // the box stays solid until boss2_dead gibs him
+    expect(entity.solid).toBe(Solid.BoundingBox);
+    expect(entity.takedamage).toBe(false);
+    expect(entity.monsterinfo.current_move!.firstframe).toBe(132);
   });
 
   it('chooses attack based on range', () => {
@@ -46,8 +49,8 @@ describe('monster_boss2', () => {
     // Close range
     entity.origin = { x: 0, y: 0, z: 0 };
     enemy.origin = { x: 100, y: 0, z: 0 };
-    entity.monsterinfo.attack!(entity);
-    // Should choose Pre-MG move (frame 50-58)
-    expect(entity.monsterinfo.current_move!.firstframe).toBe(50);
+    entity.monsterinfo.attack!(entity, context.entities);
+    // Should choose Pre-MG move (frames 70-78)
+    expect(entity.monsterinfo.current_move!.firstframe).toBe(70);
   });
 });

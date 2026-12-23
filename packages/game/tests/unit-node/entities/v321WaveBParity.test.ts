@@ -8,7 +8,6 @@ import { SPAWNFLAG_LASER_ON } from '../../../src/entities/laser.js';
 import { ServerFlags, Solid, type Entity } from '../../../src/entities/entity.js';
 import { SP_monster_jorg } from '../../../src/entities/monsters/jorg.js';
 import { SP_monster_soldier_light } from '../../../src/entities/monsters/soldier.js';
-import { checkClearShot } from '../../../src/entities/monsters/supertank.js';
 import { createDefaultSpawnRegistry } from '../../../src/entities/spawn.js';
 import { floorWorld } from '../ai/floorWorld.js';
 
@@ -418,36 +417,6 @@ describe('Phase 1 Wave B parity fixes', () => {
       frandomSpy.mockReturnValueOnce(0.1).mockReturnValueOnce(Math.fround(0.66));
       soldier.monsterinfo.dodge!(soldier, attacker, 0.2);
       expect(soldier.monsterinfo.current_move!.firstframe).toBe(30);
-    });
-  });
-
-  describe('supertank checkClearShot trace arg order', () => {
-    it('passes (start, ZERO_VEC3, ZERO_VEC3, end, self, mask) to context.trace', () => {
-      const ctx = createRulesetContext('v321');
-      const sys = ctx.entities;
-      const tank = sys.spawn();
-      tank.origin = { x: 10, y: 20, z: 30 };
-      tank.angles = { x: 0, y: 0, z: 0 };
-      const enemy = sys.spawn();
-      enemy.origin = { x: 200, y: 20, z: 30 };
-      enemy.viewheight = 22;
-      tank.enemy = enemy;
-
-      const traceSpy = vi.spyOn(sys, 'trace').mockReturnValue({
-        fraction: 1.0,
-        ent: enemy,
-      } as any);
-
-      expect(checkClearShot(tank, { x: 5, y: 0, z: 10 }, sys)).toBe(true);
-      expect(traceSpy).toHaveBeenCalledWith(
-        { x: 15, y: 20, z: 40 },
-        ZERO_VEC3,
-        ZERO_VEC3,
-        { x: 200, y: 20, z: 52 },
-        tank,
-        1 | 0x80,
-      );
-      expect(tank.solid).not.toBe(Solid.Trigger);
     });
   });
 

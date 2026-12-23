@@ -17,7 +17,7 @@ import {
 } from '../../ai/index.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { M_ShouldReactToPain, monster_done_dodge } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, monster_fire_rocket as monster_fire_rocket_support, fire_hit, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, monster_footstep, monster_muzzleflash, monster_fire_rocket as monster_fire_rocket_support, fire_hit, M_AllowSpawn, ThrowGib321, ThrowHead321, GIB_NONE, duck_down321, duck_hold321, duck_up321 } from './support.js';
 import { visible as visible_g_ai } from '../../ai/g_ai.js';
 import { MZ2, monster_flash_offset } from './flash.js';
 import { DamageMod } from '../../combat/damageMods.js';
@@ -88,9 +88,13 @@ function chick_walk(self: Entity): void {
   self.monsterinfo.current_move = walk_move;
 }
 
-function chick_run(self: Entity): void {
-  // Clear blindfire flag
-  monster_done_dodge(self);
+/** The rerelease's footstep frame functions; 3.21's tables have none. */
+function chick_footstep(self: Entity, context: EntitySystem): void {
+  if (context.ruleset !== 'v321') monster_footstep(self);
+}
+
+function chick_run(self: Entity, context: EntitySystem): void {
+  if (context.ruleset !== 'v321') monster_done_dodge(self);
 
   if (self.monsterinfo.aiflags & AIFlags.StandGround) {
     self.monsterinfo.current_move = stand_move;
@@ -270,12 +274,16 @@ function chick_rerocket(self: Entity, context: EntitySystem): void {
 }
 
 function chick_reslash(self: Entity, context: EntitySystem): void {
-  if (self.enemy && self.enemy.health > 0) {
-      // melee range check omitted
-      if (context.rng.frandom() <= 0.9) {
-          self.monsterinfo.current_move = slash_move;
-          return;
-      }
+  // m_chick.c:556-573, m_chick.cpp chick_reslash: only while the enemy is still in melee range
+  const enemy = self.enemy;
+  if (enemy && enemy.health > 0) {
+    const inMelee = context.ruleset === 'v321'
+      ? flength(fsub(self.origin, enemy.origin)) < MELEE_DISTANCE
+      : rangeTo(self, enemy) <= RANGE_MELEE;
+    if (inMelee && context.rng.frandom() <= 0.9) {
+      self.monsterinfo.current_move = slash_move;
+      return;
+    }
   }
   self.monsterinfo.current_move = end_slash_move;
 }
@@ -356,12 +364,12 @@ stand_move = {
 // WALK (FRAME_walk11 = 191 .. FRAME_walk20 = 200)
 const walk_frames: MonsterFrame[] = [
   { ai: monster_ai_walk, dist: 6 },
-  { ai: monster_ai_walk, dist: 8, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 8, think: chick_footstep },
   { ai: monster_ai_walk, dist: 13 },
   { ai: monster_ai_walk, dist: 5 },
   { ai: monster_ai_walk, dist: 7 },
   { ai: monster_ai_walk, dist: 4 },
-  { ai: monster_ai_walk, dist: 11, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 11, think: chick_footstep },
   { ai: monster_ai_walk, dist: 5 },
   { ai: monster_ai_walk, dist: 9 },
   { ai: monster_ai_walk, dist: 7 },
@@ -377,9 +385,9 @@ walk_move = {
 const start_run_frames: MonsterFrame[] = [
   { ai: monster_ai_run, dist: 1 },
   { ai: monster_ai_run, dist: 0 },
-  { ai: monster_ai_run, dist: 0, think: monster_footstep },
+  { ai: monster_ai_run, dist: 0, think: chick_footstep },
   { ai: monster_ai_run, dist: -1 },
-  { ai: monster_ai_run, dist: -1, think: monster_footstep },
+  { ai: monster_ai_run, dist: -1, think: chick_footstep },
   { ai: monster_ai_run, dist: 0 },
   { ai: monster_ai_run, dist: 1 },
   { ai: monster_ai_run, dist: 3 },
@@ -396,12 +404,12 @@ start_run_move = {
 // RUN (FRAME_walk11 = 191 .. FRAME_walk20 = 200)
 const run_frames: MonsterFrame[] = [
   { ai: monster_ai_run, dist: 6 },
-  { ai: monster_ai_run, dist: 8, think: monster_footstep },
+  { ai: monster_ai_run, dist: 8, think: chick_footstep },
   { ai: monster_ai_run, dist: 13 },
-  { ai: monster_ai_run, dist: 5, think: monster_done_dodge },
+  { ai: monster_ai_run, dist: 5, think: (s: Entity, c: EntitySystem) => { if (c.ruleset !== 'v321') monster_done_dodge(s); } },
   { ai: monster_ai_run, dist: 7 },
   { ai: monster_ai_run, dist: 4 },
-  { ai: monster_ai_run, dist: 11, think: monster_footstep },
+  { ai: monster_ai_run, dist: 11, think: chick_footstep },
   { ai: monster_ai_run, dist: 5 },
   { ai: monster_ai_run, dist: 9 },
   { ai: monster_ai_run, dist: 7 },
@@ -428,7 +436,7 @@ pain3_move = { firstframe: 100, lastframe: 120, frames: pain3_frames, endfunc: c
 
 function chick_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
   if (self.health < (Math.trunc(self.max_health / 2))) {
-    self.skin |= 1;
+    self.skin = context.ruleset === 'v321' ? 1 : self.skin | 1;
   }
 
   if (context.timeSeconds < (self.pain_debounce_time || 0)) return;
@@ -445,7 +453,7 @@ function chick_pain(self: Entity, other: Entity | null, kick: number, damage: nu
   }
 
   // Clear blindfire manual steering (keep monsterinfo.blindfire capability intact)
-  self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+  if (context.ruleset !== 'v321') self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
 
   if (damage <= 10) self.monsterinfo.current_move = pain1_move;
   else if (damage <= 25) self.monsterinfo.current_move = pain2_move;
@@ -531,7 +539,7 @@ const start_attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: -3 },
     { ai: monster_ai_charge, dist: 3 },
     { ai: monster_ai_charge, dist: 5 },
-    { ai: monster_ai_charge, dist: 7, think: monster_footstep },
+    { ai: monster_ai_charge, dist: 7, think: chick_footstep },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
@@ -541,19 +549,19 @@ start_attack1_move = { firstframe: 0, lastframe: 12, frames: start_attack1_frame
 
 const attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: 19, think: chick_rocket },
-    { ai: monster_ai_charge, dist: -6, think: monster_footstep },
+    { ai: monster_ai_charge, dist: -6, think: chick_footstep },
     { ai: monster_ai_charge, dist: -5 },
     { ai: monster_ai_charge, dist: -2 },
-    { ai: monster_ai_charge, dist: -7, think: monster_footstep },
+    { ai: monster_ai_charge, dist: -7, think: chick_footstep },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 1 },
     { ai: monster_ai_charge, dist: 10, think: chick_reload },
     { ai: monster_ai_charge, dist: 4 },
-    { ai: monster_ai_charge, dist: 5, think: monster_footstep },
+    { ai: monster_ai_charge, dist: 5, think: chick_footstep },
     { ai: monster_ai_charge, dist: 6 },
     { ai: monster_ai_charge, dist: 6 },
     { ai: monster_ai_charge, dist: 4 },
-    { ai: monster_ai_charge, dist: 3, think: (self, ctx) => { chick_rerocket(self, ctx); monster_footstep(self); } },
+    { ai: monster_ai_charge, dist: 3, think: (self, ctx) => { chick_rerocket(self, ctx); chick_footstep(self, ctx); } },
 ];
 attack1_move = { firstframe: 13, lastframe: 26, frames: attack1_frames, endfunc: null };
 
@@ -562,7 +570,7 @@ const end_attack1_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: -6 },
     { ai: monster_ai_charge, dist: -4 },
-    { ai: monster_ai_charge, dist: -2, think: monster_footstep },
+    { ai: monster_ai_charge, dist: -2, think: chick_footstep },
 ];
 end_attack1_move = { firstframe: 27, lastframe: 31, frames: end_attack1_frames, endfunc: chick_run };
 
@@ -599,12 +607,24 @@ end_slash_move = { firstframe: 44, lastframe: 47, frames: end_slash_frames, endf
 const duck_frames: MonsterFrame[] = Array.from({ length: 7 }, () => ({ ai: monster_ai_move, dist: 0 }));
 duck_move = { firstframe: 83, lastframe: 89, frames: duck_frames, endfunc: chick_run };
 
+// 3.21 m_chick.c chick_frames_duck.
+const duck_move_321: MonsterMove = {
+    firstframe: 83,
+    lastframe: 89,
+    frames: [0, 1, 4, -4, -5, 3, 1].map((dist, i) => ({
+        ai: monster_ai_move,
+        dist,
+        think: i === 0 ? duck_down321 : i === 2 ? duck_hold321 : i === 4 ? duck_up321 : null,
+    })),
+    endfunc: chick_run,
+};
+
 function chick_dodge(self: Entity, attacker: Entity, eta: number, context: EntitySystem): void {
     if (context.ruleset === 'v321') {
         // m_chick.c:428-437
         if (context.rng.frandom() > 0.25) return;
         if (!self.enemy) self.enemy = attacker;
-        self.monsterinfo.current_move = duck_move;
+        self.monsterinfo.current_move = duck_move_321;
         return;
     }
     if (self.monsterinfo.current_move === start_attack1_move || self.monsterinfo.current_move === attack1_move) {
@@ -619,6 +639,10 @@ function chick_blocked(self: Entity, dist: number, context: EntitySystem): void 
 
 export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
   self.classname = 'monster_chick';
 
   sys.soundIndex('chick/chkatck1.wav');
@@ -639,11 +663,9 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
 
   self.model = 'models/monsters/bitch/tris.md2';
   sys.setModel(self, self.model);
-  sys.modelIndex('models/monsters/bitch/gibs/arm.md2');
-  sys.modelIndex('models/monsters/bitch/gibs/chest.md2');
-  sys.modelIndex('models/monsters/bitch/gibs/foot.md2');
-  sys.modelIndex('models/monsters/bitch/gibs/head.md2');
-  sys.modelIndex('models/monsters/bitch/gibs/tube.md2');
+  if (sys.ruleset !== 'v321') {
+    for (const gib of ['arm', 'chest', 'foot', 'head', 'tube']) sys.modelIndex(`models/monsters/bitch/gibs/${gib}.md2`);
+  }
   self.mins = { x: -16, y: -16, z: 0 };
   self.maxs = { x: 16, y: 16, z: 56 };
   self.movetype = MoveType.Step;
@@ -659,14 +681,14 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
 
   self.monsterinfo.stand = chick_stand;
   self.monsterinfo.walk = chick_walk;
-  self.monsterinfo.run = chick_run;
+  self.monsterinfo.run = (s) => chick_run(s, sys);
   self.monsterinfo.dodge = (s, attacker, eta) => chick_dodge(s, attacker, eta, sys);
   self.monsterinfo.attack = (s) => chick_attack(s, sys);
   self.monsterinfo.melee = chick_melee;
   self.monsterinfo.sight = (s, o) => {
       sys.sound?.(s, 2, 'chick/chksght1.wav', 1, 1, 0);
   };
-  self.monsterinfo.blocked = chick_blocked;
+  if (sys.ruleset !== 'v321') self.monsterinfo.blocked = chick_blocked;
 
   sys.linkentity(self);
 

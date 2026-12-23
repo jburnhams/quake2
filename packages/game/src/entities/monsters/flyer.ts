@@ -249,6 +249,13 @@ function flyer_melee(self: Entity, sys: EntitySystem): void {
 }
 
 function flyer_check_melee(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    // 3.21 m_flyer.c: range() is the origin distance under 80, and the loop goes on 80% of the time
+    const enemy = self.enemy!;
+    const near = flength(fsub(self.origin, enemy.origin)) < MELEE_DISTANCE_321;
+    M_SetAnimation(self, near && sys.rng.frandom() <= 0.8 ? flyer_move_loop_melee : flyer_move_end_melee, sys);
+    return;
+  }
   if (range_to(self, self.enemy!) <= RANGE_MELEE) {
     if ((self.monsterinfo.melee_debounce_time ?? 0) <= sys.timeSeconds) {
       M_SetAnimation(self, flyer_move_loop_melee, sys);

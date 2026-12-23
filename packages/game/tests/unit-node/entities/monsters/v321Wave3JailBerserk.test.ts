@@ -170,7 +170,7 @@ describe('v3.21 Wave 3 mutant_dead', () => {
     expect(m.nextthink).toBeCloseTo(tNow + 7, 3);
   });
 
-  it('preserves rerelease mutant_dead behavior (nextthink = -1, no DeadMonster/Toss)', () => {
+  it('hands the rerelease corpse to monster_dead, keeping its box', () => {
     const { entities, spawned, run } = floorWorld(mutantAt(), { ruleset: 'rerelease' });
     const m = spawned[0]!;
     run(0.1);
@@ -178,16 +178,11 @@ describe('v3.21 Wave 3 mutant_dead', () => {
     hurt(m, 300, entities);
     run(0.025);
     const deathMove = m.monsterinfo.current_move!;
-    const frandomSpy = vi.spyOn(entities.rng, 'frandom');
     deathMove.endfunc?.(m, entities);
 
-    expect(m.monsterinfo.nextframe).toBe(deathMove.lastframe);
-    expect(m.nextthink).toBe(-1);
-    expect(m.mins).toEqual({ x: -16, y: -16, z: -24 });
-    expect(m.maxs).toEqual({ x: 16, y: 16, z: -8 });
-    expect(m.movetype).toBe(MoveType.Step);
-    expect(m.svflags & ServerFlags.DeadMonster).toBe(0);
-    expect(frandomSpy).not.toHaveBeenCalled();
+    expect(m.movetype).toBe(MoveType.Toss);
+    expect(m.svflags & ServerFlags.DeadMonster).toBeTruthy();
+    expect(m.maxs).toEqual({ x: 18, y: 18, z: 30 });
   });
 });
 

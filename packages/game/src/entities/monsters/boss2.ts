@@ -1,485 +1,416 @@
+/**
+ * boss2, the hovering gunship, ported whole from m_boss2.c (3.21) and m_boss2.cpp (rerelease,
+ * including the N64 hyperblaster variant). Every move, frame function and random draw is the C's, in
+ * the C's order.
+ */
 import { flymonster_start } from '../../ai/monsterStart.js';
-import {
-  AIFlags,
-  AttackState,
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import { vectoyaw } from '../../ai/m_move.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-  EntityFlags,
-  PainCallback
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { monster_fire_rocket, monster_fire_bullet, monster_fire_blaster } from './attack.js';
+import { M_CheckAttack_Base, ai_charge, ai_move, ai_run, ai_stand, ai_walk, infront } from '../../ai/g_ai.js';
+import { AIFlags } from '../../ai/constants.js';
+import { PredictAim } from '../../ai/rogue.js';
+import type { DamageMod } from '../../combat/damageMods.js';
+import { fAngleVectors, flength, fma3, fnormalized, fsub } from '../../fvec.js';
+import { MulticastType } from '../../imports.js';
+import { EntityEffects, ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
 import { MZ2, monster_flash_offset } from './flash.js';
-import { BossExplode321, M_ProjectFlashSource, monster_fire_rocket as monster_fire_rocket_support } from './support.js';
 import {
-  CONTENTS_LAVA,
-  CONTENTS_MONSTER,
-  CONTENTS_PLAYER,
-  CONTENTS_SLIME,
-  CONTENTS_SOLID,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  scaleVec3,
-  addVec3,
-  ZERO_VEC3,
-  lengthVec3,
-} from '@quake2ts/shared';
-import { DamageMod } from '../../combat/damageMods.js';
-import { rangeTo, infront, visible } from '../../ai/perception.js';
-import { EntitySystem } from '../system.js';
-import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
+  BossExplode,
+  BossExplode321,
+  DEFAULT_BULLET_HSPREAD,
+  DEFAULT_BULLET_VSPREAD,
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  bossCheckAttack321,
+  mframes,
+  mmove,
+  monster_fire_blaster,
+  monster_fire_bullet,
+  monster_fire_rocket,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+const f = Math.fround;
 
-// Constants - Source: rerelease/m_boss2.c
-const BOSS2_HEALTH = 3000;
-const BOSS2_HEALTH_V321 = 2000;
-const BOSS2_MASS = 1000;
-const BOSS2_VIEWHEIGHT = 64;
-const BOSS2_GIB_HEALTH = -80;
-const BOSS2_GIB_HEALTH_V321 = -200;
-const BOSS2_MACHINEGUN_RANGE = 125;
-const BOSS2_MACHINEGUN_CHANCE = 0.6;
-const BOSS2_MACHINEGUN_REFIRE_CHANCE = 0.7;
-const BOSS2_ROCKET_DAMAGE = 50;
-const BOSS2_ROCKET_SPEED = 500;
-const BOSS2_MACHINEGUN_DAMAGE = 6;
-const BOSS2_MACHINEGUN_KICK = 4;
-const BOSS2_MACHINEGUN_HSPREAD = 0.1;
-const BOSS2_MACHINEGUN_VSPREAD = 0.05;
-const V321_RANGE_MELEE = 80;
-const V321_RANGE_NEAR = 500;
-const V321_RANGE_MID = 1000;
+/** m_boss2.h: the frames this file names. */
+const FRAME = {
+  stand30: 0, stand50: 20, walk1: 50, walk20: 69, attack1: 70, attack9: 78, attack10: 79, attack15: 84, attack16: 85, attack19: 88,
+  attack20: 89, attack39: 108, attack40: 109, pain2: 110, pain19: 127, pain20: 128, pain23: 131, death2: 132, death50: 180,
+} as const;
 
-// Offsets
-const BOSS2_ROCKET_OFFSET_1: Vec3 = { x: 0, y: 30, z: -15 };
-const BOSS2_ROCKET_OFFSET_2: Vec3 = { x: 0, y: 15, z: 0 };
-const BOSS2_ROCKET_OFFSET_3: Vec3 = { x: 0, y: -15, z: 0 };
-const BOSS2_ROCKET_OFFSET_4: Vec3 = { x: 0, y: -30, z: -15 };
+const CHAN_VOICE = 2;
+const ATTN_NONE = 0;
+const SPAWNFLAG_BOSS2_N64 = 8;
+const SPAWNFLAG_MONSTER_DEAD = 1 << 16;
+const BOSS2_ROCKET_SPEED = 750;
 
-const BOSS2_MG_LEFT_OFFSET: Vec3 = { x: 30, y: 20, z: 0 };
-const BOSS2_MG_RIGHT_OFFSET: Vec3 = { x: 30, y: -20, z: 0 };
+const sound = {
+  pain1: 'bosshovr/bhvpain1.wav',
+  pain2: 'bosshovr/bhvpain2.wav',
+  pain3: 'bosshovr/bhvpain3.wav',
+  death: 'bosshovr/bhvdeth1.wav',
+  search1: 'bosshovr/bhvunqv1.wav',
+};
+const ENGINE_SOUND = 'bosshovr/bhvengn1.wav';
 
-// Wrappers
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const gibModel = (name: string) => `models/monsters/boss2/gibs/${name}.md2`;
+
+function boss2_search(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) sys.sound(self, CHAN_VOICE, sound.search1, 1, ATTN_NONE, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+//
+// weapons
+//
+
+function flashSource(self: Entity, id: number, sys: EntitySystem): Vec3 {
+  const { forward, right } = fAngleVectors(self.angles);
+  return M_ProjectFlashSource(self, monster_flash_offset[id]!, forward, right, sys);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+const eyesOf = (e: Entity): Vec3 => ({ ...e.origin, z: f(e.origin.z + e.viewheight) });
+
+const ROCKETS = [MZ2.BOSS2_ROCKET_1, MZ2.BOSS2_ROCKET_2, MZ2.BOSS2_ROCKET_3, MZ2.BOSS2_ROCKET_4];
+
+function Boss2PredictiveRocket(self: Entity, sys: EntitySystem): void {
+  const lead = [f(-0.1), f(-0.05), f(0.05), f(0.1)];
+  ROCKETS.forEach((id, i) => {
+    const start = flashSource(self, id, sys);
+    const { aimdir } = PredictAim(sys, self, self.enemy!, start, BOSS2_ROCKET_SPEED, false, lead[i]!);
+    monster_fire_rocket(self, start, aimdir, 50, BOSS2_ROCKET_SPEED, id, sys);
+  });
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
+function Boss2Rocket(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_pre_mg_move: MonsterMove;
-let attack_mg_move: MonsterMove;
-let attack_post_mg_move: MonsterMove;
-let attack_rocket_move: MonsterMove;
-let walk_move_v321: MonsterMove;
-let run_move_v321: MonsterMove;
-let attack_pre_mg_move_v321: MonsterMove;
-let attack_mg_move_v321: MonsterMove;
-let attack_post_mg_move_v321: MonsterMove;
-let attack_rocket_move_v321: MonsterMove;
-let pain_heavy_move: MonsterMove;
-let pain_light_move: MonsterMove;
-let death_move: MonsterMove;
-
-function boss2_search_v321(self: Entity, sys: EntitySystem): void {
-  if (sys.rng.frandom() < 0.5) {
-    sys.sound(self, 2, 'bosshovr/bhvunqv1.wav', 1, 0, 0);
-  }
-}
-
-function boss2_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
-
-function boss2_walk(self: Entity, sys?: EntitySystem): void {
-  self.monsterinfo.current_move = sys?.ruleset === 'v321' ? walk_move_v321 : walk_move;
-}
-
-function boss2_run(self: Entity, sys?: EntitySystem): void {
-  if (sys?.ruleset === 'v321') {
-    self.monsterinfo.current_move = (self.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move : run_move_v321;
+  if (sys.ruleset === 'v321') {
+    for (const id of ROCKETS) {
+      const start = flashSource(self, id, sys);
+      monster_fire_rocket(self, start, fnormalized(fsub(eyesOf(enemy), start)), 50, 500, id, sys);
+    }
     return;
   }
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
+
+  if (enemy.client && sys.rng.frandom() < f(0.9)) {
+    Boss2PredictiveRocket(self, sys);
+    return;
   }
+  const { right } = fAngleVectors(self.angles);
+  const spread = [f(0.4), f(0.025), f(-0.025), f(-0.4)];
+  ROCKETS.forEach((id, i) => {
+    const start = flashSource(self, id, sys);
+    const vec = i === 0 || i === 3 ? { ...enemy.origin, z: f(enemy.origin.z - 15) } : enemy.origin;
+    const dir = fnormalized(fma3(fnormalized(fsub(vec, start)), right, spread[i]!));
+    monster_fire_rocket(self, start, dir, 50, 500, id, sys);
+  });
 }
 
-function Boss2_CheckAttack(self: Entity, sys: EntitySystem): boolean {
+// the N64's rockets, one at a time from a launcher that walks across
+function Boss2Rocket64(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
-  if (!enemy) return false;
-  const mi = self.monsterinfo;
+  if (!enemy) return;
+  const { right } = fAngleVectors(self.angles);
+  let start = flashSource(self, MZ2.BOSS2_ROCKET_1, sys);
+  const scale = self.scale || 1;
+  start = { ...start, z: f(start.z + 10 * scale) };
+  start = fma3(start, right, f(-2 * scale));
+  start = fma3(start, right, -f((self.count++ % 4) * 8 * scale));
 
-  if (enemy.health > 0) {
-    const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
-    const spot2: Vec3 = { x: enemy.origin.x, y: enemy.origin.y, z: enemy.origin.z + enemy.viewheight };
-    const tr = sys.trace(
-      spot1,
-      null,
-      null,
-      spot2,
-      self,
-      CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA,
-    );
-    if (tr.ent !== enemy) return false;
-  }
-
-  const diff = fsub(enemy.origin, self.origin);
-  const dist = lengthVec3(diff);
-  const isMelee = dist < V321_RANGE_MELEE;
-  const isNear = !isMelee && dist < V321_RANGE_NEAR;
-  const isMid = !isMelee && !isNear && dist < V321_RANGE_MID;
-
-  self.ideal_yaw = vectoyaw(diff, true);
-
-  if (isMelee) {
-    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
-    return true;
-  }
-
-  if (!mi.attack) return false;
-  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
-  if (!isNear && !isMid) return false;
-
-  let chance: number;
-  if (mi.aiflags & AIFlags.StandGround) {
-    chance = 0.4;
+  let vec: Vec3;
+  if (enemy.client && sys.rng.frandom() < f(0.9)) {
+    const time = f(flength(fsub(enemy.origin, start)) / BOSS2_ROCKET_SPEED);
+    vec = fma3(enemy.origin, enemy.velocity, f(time - f(0.3)));
   } else {
-    chance = 0.8;
+    vec = { ...enemy.origin, z: f(enemy.origin.z - 15) };
+  }
+  monster_fire_rocket(self, start, fnormalized(fsub(vec, start)), 35, BOSS2_ROCKET_SPEED, MZ2.BOSS2_ROCKET_1, sys);
+}
+
+function boss2_firebullet(self: Entity, id: number, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const start = flashSource(self, id, sys);
+
+  if (sys.ruleset === 'v321') {
+    const target = fma3(enemy.origin, enemy.velocity, f(-0.2));
+    const forward = fnormalized(fsub({ ...target, z: f(target.z + enemy.viewheight) }, start));
+    monster_fire_bullet(self, start, forward, 6, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, id, sys);
+    return;
+  }
+  const { aimdir } = PredictAim(sys, self, enemy, start, 0, true, f(-0.2));
+  monster_fire_bullet(self, start, aimdir, 6, 4, DEFAULT_BULLET_HSPREAD * 3, DEFAULT_BULLET_VSPREAD, id, sys);
+}
+
+function Boss2MachineGun(self: Entity, sys: EntitySystem): void {
+  boss2_firebullet(self, MZ2.BOSS2_MACHINEGUN_L1, sys);
+  boss2_firebullet(self, MZ2.BOSS2_MACHINEGUN_R1, sys);
+}
+
+function Boss2HyperBlaster(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const id = self.frame & 1 ? MZ2.BOSS2_MACHINEGUN_L2 : MZ2.BOSS2_MACHINEGUN_R2;
+  const start = flashSource(self, id, sys);
+  const forward = fnormalized(fsub(eyesOf(enemy), start));
+  monster_fire_blaster(self, start, forward, 2, 1000, id, self.frame % 4 ? 0 : EntityEffects.HyperBlaster, sys);
+}
+
+//
+// moves
+//
+
+const boss2_move_stand = mmove(FRAME.stand30, FRAME.stand50, mframes(ai_stand, 0, {}, 21), null);
+
+function boss2_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, boss2_move_stand, sys);
+}
+
+function boss2_run(self: Entity, sys: EntitySystem): void {
+  const run = sys.ruleset === 'v321' ? v321.run : rr.run;
+  M_SetAnimation(self, self.monsterinfo.aiflags & AIFlags.StandGround ? boss2_move_stand : run, sys);
+}
+
+const runEnd = (self: Entity, sys: EntitySystem) => boss2_run(self, sys);
+
+function boss2_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, sys.ruleset === 'v321' ? v321.walk : rr.walk, sys);
+}
+
+const boss2_n64 = (self: Entity) => !!(self.spawnflags & SPAWNFLAG_BOSS2_N64);
+
+function boss2_attack_mg(self: Entity, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') M_SetAnimation(self, v321.mg, sys);
+  else M_SetAnimation(self, boss2_n64(self) ? boss2_move_attack_hb : rr.mg, sys);
+}
+
+function boss2_reattack_mg(self: Entity, sys: EntitySystem): void {
+  const chance = sys.ruleset === 'v321' ? 0.7 : f(0.7);
+  if (self.enemy && infront(self, self.enemy, sys.aiSenses) && sys.rng.frandom() <= chance) boss2_attack_mg(self, sys);
+  else M_SetAnimation(self, sys.ruleset === 'v321' ? v321.postMg : rr.postMg, sys);
+}
+
+const guns = (think: (s: Entity, sys: EntitySystem) => void) => Object.fromEntries([0, 1, 2, 3, 4].map((i) => [i, think]));
+
+// 3.21 and the rerelease share the tables but for the distances
+function movesFor(walkDist: number, chargeDist: number, recoil: number) {
+  const rocket = mframes(ai_charge, chargeDist, { 12: Boss2Rocket }, 21);
+  rocket[12] = { ...rocket[12]!, ai: ai_move, dist: recoil };
+  return {
+    walk: mmove(FRAME.walk1, FRAME.walk20, mframes(ai_walk, walkDist, {}, 20), null),
+    run: mmove(FRAME.walk1, FRAME.walk20, mframes(ai_run, walkDist, {}, 20), null),
+    preMg: mmove(FRAME.attack1, FRAME.attack9, mframes(ai_charge, chargeDist, { 8: boss2_attack_mg }, 9), null),
+    mg: mmove(FRAME.attack10, FRAME.attack15, mframes(ai_charge, chargeDist, { ...guns(Boss2MachineGun), 5: boss2_reattack_mg }, 6), null),
+    postMg: mmove(FRAME.attack16, FRAME.attack19, mframes(ai_charge, chargeDist, {}, 4), runEnd),
+    rocket: mmove(FRAME.attack20, FRAME.attack40, rocket, runEnd),
+  };
+}
+
+const v321 = movesFor(8, 1, -20);
+const rr = movesFor(10, 2, -5);
+
+const boss2_move_attack_hb = mmove(FRAME.attack10, FRAME.attack15, mframes(ai_charge, 2, {
+  ...guns(Boss2HyperBlaster),
+  5: (s, sys) => {
+    Boss2HyperBlaster(s, sys);
+    boss2_reattack_mg(s, sys);
+  },
+}, 6), null);
+
+const rockets64 = Object.fromEntries([0, 4, 8, 12, 16].map((i) => [i, Boss2Rocket64]));
+const boss2_move_attack_rocket2 = mmove(FRAME.attack20, FRAME.attack39, mframes(ai_charge, 2, rockets64, 20), runEnd);
+
+function boss2_attack(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const old = sys.ruleset === 'v321';
+  const guns_ = flength(fsub(enemy.origin, self.origin)) <= 125 || sys.rng.frandom() <= (old ? 0.6 : f(0.6));
+
+  if (old) M_SetAnimation(self, guns_ ? v321.preMg : v321.rocket, sys);
+  else if (guns_) M_SetAnimation(self, boss2_n64(self) ? boss2_move_attack_hb : rr.preMg, sys);
+  else M_SetAnimation(self, boss2_n64(self) ? boss2_move_attack_rocket2 : rr.rocket, sys);
+}
+
+//
+// pain and death
+//
+
+const boss2_move_pain_heavy = mmove(FRAME.pain2, FRAME.pain19, mframes(ai_move, 0, {}, 18), runEnd);
+const boss2_move_pain_light = mmove(FRAME.pain20, FRAME.pain23, mframes(ai_move, 0, {}, 4), runEnd);
+
+function boss2_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  if (old && self.health < Math.trunc(self.max_health / 2)) self.skin = 1;
+
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+  self.pain_debounce_time = old ? sys.timeSeconds + 3 : timeAfter(sys, 3000);
+
+  // American wanted these at no attenuation
+  sys.sound(self, CHAN_VOICE, damage < 10 ? sound.pain3 : damage < 30 ? sound.pain1 : sound.pain2, 1, ATTN_NONE, 0);
+
+  if (!old && !M_ShouldReactToPain(self, mod, sys)) return;
+  M_SetAnimation(self, damage < 30 ? boss2_move_pain_light : boss2_move_pain_heavy, sys);
+}
+
+function boss2_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
+}
+
+function boss2_dead_321(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -56, y: -56, z: 0 };
+  self.maxs = { x: 56, y: 56, z: 80 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  self.nextthink = 0;
+  sys.linkentity(self);
+}
+
+function boss2_gib(self: Entity, sys: EntitySystem): void {
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1_BIG, self.origin);
+  self.sound = 0;
+  self.skin = Math.trunc(self.skin / 2);
+  self.gravityVector = { ...self.gravityVector, z: -1 };
+
+  const skinned = GIB_SKINNED;
+  const upright = GIB_SKINNED | GIB_UPRIGHT;
+  ThrowGibs(self, 500, [
+    { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+    { count: 2, name: 'models/objects/gibs/sm_metal/tris.md2', type: GIB_METALLIC },
+    { name: gibModel('chest'), type: skinned },
+    { count: 2, name: gibModel('chaingun'), type: upright },
+    { name: gibModel('cpu'), type: upright },
+    { name: gibModel('engine'), type: skinned },
+    { name: gibModel('rocket'), type: upright },
+    { name: gibModel('spine'), type: skinned },
+    { count: 2, name: gibModel('wing'), type: upright },
+    { name: gibModel('larm'), type: upright },
+    { name: gibModel('rarm'), type: upright },
+    { name: gibModel('larm'), type: upright, scale: 2 },
+    { name: gibModel('rarm'), type: upright, scale: 2 },
+    { name: gibModel('larm'), type: upright, scale: f(1.35) },
+    { name: gibModel('rarm'), type: upright, scale: f(1.35) },
+    { name: gibModel('head'), type: GIB_SKINNED | GIB_METALLIC | GIB_HEAD },
+  ], sys);
+}
+
+function boss2_dead(self: Entity, sys: EntitySystem): void {
+  // no blowy on deady
+  if (self.spawnflags & SPAWNFLAG_MONSTER_DEAD) {
+    self.deadflag = DeadFlag.Alive;
+    self.takedamage = true;
+    return;
+  }
+  boss2_gib(self, sys);
+}
+
+function boss2_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: 50 };
+  sys.linkentity(self);
+}
+
+// 3.21 explodes from the last frame, the rerelease from the first
+const boss2_move_death_321 = mmove(FRAME.death2, FRAME.death50, mframes(ai_move, 0, { 48: BossExplode321 }, 49), boss2_dead_321);
+const boss2_move_death = mmove(FRAME.death2, FRAME.death50, mframes(ai_move, 0, { 0: BossExplode, 31: boss2_shrink }, 49), boss2_dead);
+
+function boss2_die(self: Entity, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.ruleset === 'v321') {
+    sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NONE, 0);
+    self.deadflag = DeadFlag.Dead;
+    self.takedamage = false;
+    self.count = 0;
+    M_SetAnimation(self, boss2_move_death_321, sys);
+    return;
   }
 
-  if (sys.rng.frandom() < chance) {
-    mi.attack_state = AttackState.Missile;
-    mi.attack_finished = sys.timeSeconds + 2 * sys.rng.frandom();
-    return true;
-  }
-
-  if (self.flags & EntityFlags.Fly) {
-    mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
-  }
-
-  return false;
-}
-
-function boss2_attack(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    const range = rangeTo(self, self.enemy);
-
-    if (range <= BOSS2_MACHINEGUN_RANGE || context.rng.frandom() <= BOSS2_MACHINEGUN_CHANCE) {
-        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_pre_mg_move_v321 : attack_pre_mg_move;
-    } else {
-        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_rocket_move_v321 : attack_rocket_move;
+  if (self.spawnflags & SPAWNFLAG_MONSTER_DEAD) {
+    if (M_CheckGib(self, mod, sys.ruleset)) {
+      boss2_gib(self, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
     }
-}
-
-function boss2_attack_mg(self: Entity, sys?: EntitySystem): void {
-    self.monsterinfo.current_move = sys?.ruleset === 'v321' ? attack_mg_move_v321 : attack_mg_move;
-}
-
-function boss2_reattack_mg(self: Entity, context: EntitySystem): void {
-    if (self.enemy && infront(self, self.enemy) && context.rng.frandom() <= BOSS2_MACHINEGUN_REFIRE_CHANCE) {
-        boss2_attack_mg(self, context);
-    } else {
-        self.monsterinfo.current_move = context.ruleset === 'v321' ? attack_post_mg_move_v321 : attack_post_mg_move;
-    }
-}
-
-function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = fAngleVectors(self.angles);
-    const start = { ...self.origin };
-
-    const x = scaleVec3(forward, offset.x);
-    const y = scaleVec3(right, offset.y);
-    const z = scaleVec3(up, offset.z);
-
-    return addVec3(addVec3(addVec3(start, x), y), z);
-}
-
-function boss2_fire_mg(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    context.engine.sound?.(self, 1, 'boss2/machgun.wav', 1, 1, 0);
-
-    // Fire left
-    const startL = getProjectedOffset(self, BOSS2_MG_LEFT_OFFSET);
-    const dirL = normalizeVec3(subtractVec3(self.enemy.origin, startL));
-    monster_fire_bullet(self, startL, dirL, BOSS2_MACHINEGUN_DAMAGE, BOSS2_MACHINEGUN_KICK, BOSS2_MACHINEGUN_HSPREAD, BOSS2_MACHINEGUN_VSPREAD, 0, context, DamageMod.MACHINEGUN);
-
-    // Fire right
-    const startR = getProjectedOffset(self, BOSS2_MG_RIGHT_OFFSET);
-    const dirR = normalizeVec3(subtractVec3(self.enemy.origin, startR));
-    monster_fire_bullet(self, startR, dirR, BOSS2_MACHINEGUN_DAMAGE, BOSS2_MACHINEGUN_KICK, BOSS2_MACHINEGUN_HSPREAD, BOSS2_MACHINEGUN_VSPREAD, 0, context, DamageMod.MACHINEGUN);
-}
-
-function boss2_fire_rocket(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    if (context.ruleset === 'v321') {
-        // m_boss2.c:55-93 (Boss2Rocket): fire all 4 rockets from MZ2_BOSS2_ROCKET_1..4
-        const f = Math.fround;
-        const { forward, right } = fAngleVectors(self.angles);
-        const flashes = [MZ2.BOSS2_ROCKET_1, MZ2.BOSS2_ROCKET_2, MZ2.BOSS2_ROCKET_3, MZ2.BOSS2_ROCKET_4];
-        for (const flashNumber of flashes) {
-            const start = M_ProjectFlashSource(self, monster_flash_offset[flashNumber]!, forward, right, context);
-            const vec = {
-                x: self.enemy.origin.x,
-                y: self.enemy.origin.y,
-                z: f(self.enemy.origin.z + (self.enemy.viewheight || 0)),
-            };
-            const dir = fnormalized(fsub(vec, start));
-            monster_fire_rocket_support(self, start, dir, BOSS2_ROCKET_DAMAGE, BOSS2_ROCKET_SPEED, flashNumber, context);
-        }
-        return;
-    }
-
-    // C code fires different rockets based on frame or sequence.
-    // We will just fire based on current frame index or passed context if possible,
-    // but here we can just fire a spread or one by one.
-    // The animation calls this function.
-    // We'll approximate by firing from one of the pods randomly or cycling.
-
-    const offsets = [BOSS2_ROCKET_OFFSET_1, BOSS2_ROCKET_OFFSET_2, BOSS2_ROCKET_OFFSET_3, BOSS2_ROCKET_OFFSET_4];
-    const offset = offsets[Math.floor(context.rng.frandom() * offsets.length)];
-
-    const start = getProjectedOffset(self, offset);
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    monster_fire_rocket(self, start, forward, BOSS2_ROCKET_DAMAGE, BOSS2_ROCKET_SPEED, 0, context);
-}
-
-function boss2_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
-    self.pain_finished_time = context.timeSeconds + 3.0;
-
-    context.engine.sound?.(self, 0, 'boss2/bs2pain1.wav', 1, 1, 0);
-
-    if (damage < 10) {
-        self.monsterinfo.current_move = pain_light_move;
-    } else if (damage < 30) {
-        self.monsterinfo.current_move = pain_light_move;
-    } else {
-        self.monsterinfo.current_move = pain_heavy_move;
-    }
-}
-
-function boss2_die(self: Entity, context: any): void {
-  if (context.ruleset === 'v321') {
-    context.sound?.(self, 2, 'bosshovr/bhvdeth1.wav', 1, 0, 0);
+    if (self.deadflag) return;
   } else {
-    context.engine.sound?.(self, 0, 'boss2/bs2deth1.wav', 1, 1, 0);
+    sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NONE, 0);
+    self.deadflag = DeadFlag.Dead;
+    self.takedamage = false;
+    self.count = 0;
+    self.velocity = { x: 0, y: 0, z: 0 };
+    self.gravityVector = { ...self.gravityVector, z: f(self.gravityVector.z * f(0.3)) };
   }
-  self.monsterinfo.current_move = death_move;
+  M_SetAnimation(self, boss2_move_death, sys);
 }
 
-function boss2_dead(self: Entity): void {
-  self.monsterinfo.nextframe = death_move.lastframe;
-  self.nextthink = -1;
-}
-
-// Frames (rerelease)
-// Walk/Run: 20 frames (1-20)
-const walk_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_walk, dist: 10 }));
-walk_move = { firstframe: 0, lastframe: 19, frames: walk_frames, endfunc: boss2_walk };
-
-run_move = { firstframe: 0, lastframe: 19, frames: walk_frames, endfunc: boss2_run };
-
-// Classic v3.21 frames
-const walk_frames_v321: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_walk, dist: 8 }));
-walk_move_v321 = { firstframe: 0, lastframe: 19, frames: walk_frames_v321, endfunc: boss2_walk };
-
-const run_frames_v321: MonsterFrame[] = Array.from({ length: 20 }, () => ({ ai: monster_ai_run, dist: 8 }));
-run_move_v321 = { firstframe: 0, lastframe: 19, frames: run_frames_v321, endfunc: boss2_run };
-
-// Stand: 21 frames (30-50)
-const stand_frames: MonsterFrame[] = Array.from({ length: 21 }, () => ({ ai: monster_ai_stand, dist: 0 }));
-stand_move = { firstframe: 29, lastframe: 49, frames: stand_frames, endfunc: boss2_stand };
-
-// Attack Pre MG: 9 frames (51-59)
-const attack_pre_mg_frames: MonsterFrame[] = Array.from({ length: 9 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 2,
-    think: (i === 8) ? boss2_attack_mg : null
-}));
-attack_pre_mg_move = { firstframe: 50, lastframe: 58, frames: attack_pre_mg_frames, endfunc: null };
-
-const attack_pre_mg_frames_v321: MonsterFrame[] = Array.from({ length: 9 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 1,
-    think: (i === 8) ? boss2_attack_mg : null
-}));
-attack_pre_mg_move_v321 = { firstframe: 50, lastframe: 58, frames: attack_pre_mg_frames_v321, endfunc: null };
-
-// Attack MG: 6 frames (60-65) - Loops
-const attack_mg_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-    ai: monster_ai_charge,
-    dist: 2,
-    think: boss2_fire_mg
-}));
-attack_mg_move = { firstframe: 59, lastframe: 64, frames: attack_mg_frames, endfunc: boss2_reattack_mg };
-
-const attack_mg_frames_v321: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-    ai: monster_ai_charge,
-    dist: 1,
-    think: boss2_fire_mg
-}));
-attack_mg_move_v321 = { firstframe: 59, lastframe: 64, frames: attack_mg_frames_v321, endfunc: boss2_reattack_mg };
-
-// Attack Post MG: 4 frames (66-69)
-const attack_post_mg_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_charge, dist: 2 }));
-attack_post_mg_move = { firstframe: 65, lastframe: 68, frames: attack_post_mg_frames, endfunc: boss2_run };
-
-const attack_post_mg_frames_v321: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_charge, dist: 1 }));
-attack_post_mg_move_v321 = { firstframe: 65, lastframe: 68, frames: attack_post_mg_frames_v321, endfunc: boss2_run };
-
-// Attack Rocket: 21 frames (70-90)
-const attack_rocket_frames: MonsterFrame[] = Array.from({ length: 21 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 2,
-    think: (i === 12) ? boss2_fire_rocket : null // Fire around middle
-}));
-// To match C behavior of firing 4 rockets, we should fire multiple times
-attack_rocket_move = { firstframe: 69, lastframe: 89, frames: attack_rocket_frames, endfunc: boss2_run };
-
-const attack_rocket_frames_v321: MonsterFrame[] = Array.from({ length: 21 }, (_, i) => ({
-    ai: (i === 12) ? monster_ai_move : monster_ai_charge,
-    dist: (i === 12) ? -20 : 1,
-    think: (i === 12) ? boss2_fire_rocket : null // Fire around middle
-}));
-// C code: frame 12 calls Boss2Rocket which fires 4 rockets in spread.
-attack_rocket_move_v321 = { firstframe: 69, lastframe: 89, frames: attack_rocket_frames_v321, endfunc: boss2_run };
-
-
-// Pain Heavy: 18 frames (91-108)
-const pain_heavy_frames: MonsterFrame[] = Array.from({ length: 18 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain_heavy_move = { firstframe: 90, lastframe: 107, frames: pain_heavy_frames, endfunc: boss2_run };
-
-// Pain Light: 4 frames (109-112)
-const pain_light_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain_light_move = { firstframe: 108, lastframe: 111, frames: pain_light_frames, endfunc: boss2_run };
-
-// Death: 49 frames (113-161)
-const death_frames: MonsterFrame[] = Array.from({ length: 49 }, (_, i) => ({
-  ai: monster_ai_move,
-  dist: 0,
-  think: i === 48 ? (s: Entity, ctx: EntitySystem) => { if (ctx.ruleset === 'v321') BossExplode321(s, ctx); } : null,
-}));
-death_move = { firstframe: 112, lastframe: 160, frames: death_frames, endfunc: boss2_dead };
-
-
+/** QUAKED monster_boss2 (1 .5 0) (-56 -56 0) (56 56 80) Ambush Trigger_Spawn Sight Hyperblaster */
 export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
-  self.classname = 'monster_boss2';
-  self.model = 'models/monsters/boss2/tris.md2';
+  const sys = context.entities;
+  const old = sys.ruleset === 'v321';
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
 
-  // Gibs
-  // context.precacheModel('models/monsters/boss2/gibs/chaingun.md2');
-  // ... remove precacheModel calls as they don't exist on context ...
+  self.classname = 'monster_boss2';
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+  if (!old) {
+    sys.soundIndex('tank/rocket.wav');
+    sys.soundIndex(boss2_n64(self) ? 'flyer/flyatck3.wav' : 'infantry/infatck1.wav');
+  }
+  const mi = self.monsterinfo;
+  if (old) mi.engine_sound = sys.soundIndex(ENGINE_SOUND);
+  else mi.weapon_sound = sys.soundIndex(ENGINE_SOUND);
+  if (old) self.sound = mi.engine_sound!;
+
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
+  self.model = 'models/monsters/boss2/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+  if (!old) {
+    for (const g of ['chaingun', 'chest', 'cpu', 'engine', 'head', 'larm', 'rarm', 'rocket', 'spine', 'wing']) sys.modelIndex(gibModel(g));
+  }
 
   self.mins = { x: -56, y: -56, z: 0 };
   self.maxs = { x: 56, y: 56, z: 80 };
-  self.movetype = MoveType.Step;
-  self.solid = Solid.BoundingBox;
-  const baseHealth = context.entities.ruleset === 'v321' ? BOSS2_HEALTH_V321 : BOSS2_HEALTH;
-  if (context.health_multiplier) {
-    self.health = baseHealth * context.health_multiplier;
-  } else {
-    self.health = baseHealth;
-  }
+
+  self.health = Math.trunc(2000 * context.health_multiplier);
   self.max_health = self.health;
-  if (context.entities.ruleset === 'v321') {
-    self.gib_health = BOSS2_GIB_HEALTH_V321;
-  }
-  self.mass = BOSS2_MASS;
+  self.gib_health = -200;
+  self.mass = 1000;
   self.takedamage = true;
-  self.flags |= EntityFlags.Fly;
-  self.viewheight = BOSS2_VIEWHEIGHT;
+  if (!old) self.yaw_speed = 50;
 
-  self.pain = (self, other, kick, damage) => {
-    // Skin change
-    if (self.health < (Math.trunc(self.max_health / 2))) {
-      self.skin = 1;
-    } else {
-      self.skin = 0;
-    }
-    boss2_pain(self, other, kick, damage, context.entities);
-  };
+  self.flags |= EntityFlags.ImmuneLaser;
 
-  self.die = (self, inflictor, attacker, damage, point) => {
-    if (context.entities.ruleset === 'v321') {
-      // m_boss2.c:509-515
-      self.deadflag = DeadFlag.Dead;
-      self.takedamage = false;
-      self.count = 0;
-      boss2_die(self, context.entities);
-      return;
-    }
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
+  self.pain = (s, _other, _kick, damage, mod) => boss2_pain(s, damage, mod, sys);
+  self.die = (s, _inflictor, _attacker, _damage, _point, mod) => boss2_die(s, mod, sys);
 
-    if (self.health < BOSS2_GIB_HEALTH) {
-        context.entities.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-        throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-        context.entities.free(self);
-        return;
-    }
+  mi.stand = boss2_stand;
+  mi.walk = boss2_walk;
+  mi.run = boss2_run;
+  mi.attack = boss2_attack;
+  mi.search = boss2_search;
+  mi.checkattack = old
+    ? (s, system) => bossCheckAttack321(s, system, 0.8, 0.8)
+    : (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.8), f(0.8), 0, 0);
+  if (!old) mi.setskin = boss2_setskin;
 
-    boss2_die(self, context.entities);
-  };
+  sys.linkentity(self);
 
-  self.monsterinfo.stand = boss2_stand;
-  self.monsterinfo.walk = (ent) => boss2_walk(ent, context.entities);
-  self.monsterinfo.run = (ent) => boss2_run(ent, context.entities);
-  self.monsterinfo.attack = (ent) => boss2_attack(ent, context.entities);
-  self.monsterinfo.sight = (self, other) => {
-      context.entities.sound?.(self, 0, 'boss2/sight.wav', 1, 1, 0);
-  };
+  M_SetAnimation(self, boss2_move_stand, sys);
+  mi.scale = 1;
 
-  if (context.entities.ruleset === 'v321') {
-    context.entities.soundIndex('bosshovr/bhvdeth1.wav');
-    context.entities.soundIndex('bosshovr/bhvunqv1.wav');
-    self.monsterinfo.search = (ent) => boss2_search_v321(ent, context.entities);
-    self.monsterinfo.checkattack = Boss2_CheckAttack;
-    boss2_stand(self);
-    flymonster_start(self, context.entities);
-  } else {
-    flymonster_start(self, context.entities);
-    boss2_stand(self);
-  }
+  if (!old) mi.aiflags |= AIFlags.IgnoreShots;
+
+  flymonster_start(self, sys);
 }
 
 export function registerBoss2Spawns(registry: SpawnRegistry): void {

@@ -263,7 +263,8 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
 /** ai_walk: the monster is walking its beat. */
 export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
   let tempGoal: Entity | null = null;
-  if (!self.goalentity && self.monsterinfo.aiflags & AIFlags.GoodGuy) {
+  // 3.21 g_ai.c ai_walk makes no temporary goal: with none, the good guy just steps ahead
+  if (sys.ruleset !== 'v321' && !self.goalentity && self.monsterinfo.aiflags & AIFlags.GoodGuy) {
     const { forward } = angleVectors(self.angles);
     tempGoal = tempGoalAt(add(self.origin, scale(forward, 64)), sys);
     self.goalentity = tempGoal;
@@ -294,7 +295,8 @@ export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
 /** ai_charge: turns towards the enemy and advances. A distance of 0 replaces ai_face. */
 export function ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
   const mi = self.monsterinfo;
-  if (!self.enemy || !self.enemy.inUse) return;
+  // 3.21 ai_charge has no inuse check: a freed enemy sits at the world origin and the monster turns to it
+  if (!self.enemy || (!self.enemy.inUse && sys.ruleset !== 'v321')) return;
 
   if (visible(self, self.enemy, sys)) {
     mi.blind_fire_target = fadd(self.enemy.origin, fscale(self.enemy.velocity, Math.fround(-0.1)));
@@ -942,7 +944,9 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
     }
 
     if (mi.aiflags & AIFlags.SoundTarget && self.enemy) {
-      if (now - self.enemy.teleport_time > 5) {
+      // 3.21 subtracts two floats (g_ai.c): 7.8 - 2.8 is exactly 5 there, a hair over in double
+      const heard = now - self.enemy.teleport_time;
+      if ((sys.ruleset === 'v321' ? Math.fround(heard) : heard) > 5) {
         if (self.goalentity === self.enemy) self.goalentity = self.movetarget ?? null;
         mi.aiflags &= ~AIFlags.SoundTarget;
         if (sys.ruleset === 'v321' && mi.aiflags & AIFlags.TempStandGround) {
@@ -977,7 +981,8 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   }
 
   if (hesDeadJim && !(self.hackflags & HACKFLAG_ATTACK_PLAYER)) {
-    mi.aiflags &= ~AIFlags.Medic;
+    // 3.21 g_ai.c drops AI_MEDIC only for a patient that lives again, not for one that is gone
+    if (sys.ruleset !== 'v321' || self.enemy?.inUse) mi.aiflags &= ~AIFlags.Medic;
     self.enemy = self.goalentity = null;
     mi.close_sight_tripped = false;
     if (self.oldenemy && self.oldenemy.health > 0) {

@@ -1,3 +1,4 @@
+import { AIFlags } from '../ai/constants.js';
 /**
  * Things that blow up, ported whole from the rerelease g_misc.cpp: func_explosive (a brush that
  * breaks into debris, with a radius explosion if it has dmg) and misc_explobox (the barrel, which
@@ -298,6 +299,8 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
 
   self.die = (e, _inflictor, attacker, damage) => barrel_delay(e, attacker, damage, sys);
   self.takedamage = true;
+  // 3.21: a pushed barrel steps 1 unit, not 18 (g_misc.c sets AI_NOSTEP; the rerelease does not)
+  if (sys.ruleset === 'v321') self.monsterinfo.aiflags = AIFlags.NoStep;
   // (FL_TRAP is bit 32 of the rerelease's 64-bit flags, past the port's 32)
 
   // barrel_touch: something on the ground that walks into it pushes it

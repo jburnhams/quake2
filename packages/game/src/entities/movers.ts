@@ -175,7 +175,8 @@ function calcAcceleratedMove321(mi: MoveInfo): void {
   let decelDist = accelerationDistance(speed, decel);
   if (f(f(remaining - accelDist) - decelDist) < 0) {
     const k = f(f(accel + decel) / f(accel * decel));
-    mi.move_speed = f(f(-2 + f(Math.sqrt(f(4 - f(f(4 * k) * f(-2 * remaining)))))) / f(2 * k));
+    // sqrt() is double in C: one rounding, at the assignment
+    mi.move_speed = f((-2 + Math.sqrt(f(4 - f(f(4 * k) * f(-2 * remaining))))) / f(2 * k));
     decelDist = accelerationDistance(mi.move_speed, decel);
   }
   mi.decel_distance = decelDist;
@@ -201,7 +202,8 @@ function accelerate321(mi: MoveInfo): void {
   }
   if (current === moveSpeed && f(remaining - current) < decelDistance) {
     const p1 = f(remaining - decelDistance);
-    const p2 = f(moveSpeed * f(1 - f(p1 / moveSpeed)));
+    // 1.0 is a double constant in C
+    const p2 = f(moveSpeed * (1 - f(p1 / moveSpeed)));
     const distance = f(p1 + p2);
     mi.current_speed = moveSpeed;
     mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));
@@ -216,7 +218,7 @@ function accelerate321(mi: MoveInfo): void {
     if (f(remaining - cur) >= decelDistance) return;
     const p1 = f(remaining - decelDistance);
     const p1Speed = f(f(oldSpeed + moveSpeed) / 2);
-    const p2 = f(moveSpeed * f(1 - f(p1 / p1Speed)));
+    const p2 = f(moveSpeed * (1 - f(p1 / p1Speed)));
     const distance = f(p1 + p2);
     mi.current_speed = f(f(p1Speed * f(p1 / distance)) + f(moveSpeed * f(p2 / distance)));
     mi.next_speed = f(moveSpeed - f(decel * f(p2 / distance)));

@@ -35,10 +35,10 @@ describe('v3.21 campaign monsters', () => {
 
   it('consumes 1 rng.irandomRange roll during spawn under v321 for supertank, jorg, boss2, mutant, and chick', () => {
     const cases: Array<[string, (ent: any, ctx: any) => void, number, number]> = [
-      ['supertank', SP_monster_supertank, 0, 60],
+      ['supertank', SP_monster_supertank, 194, 254],
       ['jorg', SP_monster_jorg, 112, 163],
-      ['boss2', SP_monster_boss2, 29, 50],
-      ['mutant', SP_monster_mutant, 0, 51],
+      ['boss2', SP_monster_boss2, 0, 21],
+      ['mutant', SP_monster_mutant, 62, 113],
       ['chick', SP_monster_chick, 121, 151],
     ];
 
@@ -51,12 +51,14 @@ describe('v3.21 campaign monsters', () => {
       expect(spy, `${name} v321 spawn roll bounds`).toHaveBeenCalledWith(expectedMin, expectedMax);
     }
 
-    for (const [name, spawn] of cases.slice(0, 4)) {
+    // (the rerelease mutant, supertank and boss2 set their stand move before monster_start, so they roll too)
+    const rereleaseRolls: Record<string, number> = { supertank: 1, jorg: 0, boss2: 1, mutant: 1, chick: 1 };
+    for (const [name, spawn] of cases) {
       const rr = createRulesetContext('rerelease');
       const spy = vi.spyOn(rr.entities.rng, 'irandomRange');
       const ent = rr.entities.spawn();
       spawn(ent, rr);
-      expect(spy, `${name} rerelease spawn roll count`).toHaveBeenCalledTimes(0);
+      expect(spy, `${name} rerelease spawn roll count`).toHaveBeenCalledTimes(rereleaseRolls[name]);
     }
   });
 
@@ -68,26 +70,18 @@ describe('v3.21 campaign monsters', () => {
     expect(ent.monsterinfo.current_move?.frames).toHaveLength(60);
     expect(ent.monsterinfo.current_move?.frames.every((f) => f.dist === 0)).toBe(true);
 
-    const walkSpy = vi.spyOn(aiModule, 'ai_walk').mockImplementation(() => {});
-    ent.monsterinfo.walk?.(ent);
+    ent.monsterinfo.walk?.(ent, context.entities);
     const walkMove = ent.monsterinfo.current_move!;
     expect(walkMove.frames).toHaveLength(18);
-    expect(walkMove.frames.every((f) => f.dist === 4)).toBe(true);
-    walkMove.frames[0].ai?.(ent, 4, context.entities);
-    expect(walkSpy).toHaveBeenCalledWith(ent, 4, context.entities);
-    walkSpy.mockRestore();
+    expect(walkMove.frames.every((f) => f.dist === 4 && f.ai === aiModule.ai_walk)).toBe(true);
 
-    const runSpy = vi.spyOn(aiModule, 'ai_run').mockImplementation(() => {});
-    ent.monsterinfo.run?.(ent);
+    ent.monsterinfo.run?.(ent, context.entities);
     const runMove = ent.monsterinfo.current_move!;
     expect(runMove.frames).toHaveLength(18);
-    expect(runMove.frames.every((f) => f.dist === 12)).toBe(true);
-    runMove.frames[0].ai?.(ent, 12, context.entities);
-    expect(runSpy).toHaveBeenCalledWith(ent, 12, context.entities);
-    runSpy.mockRestore();
+    expect(runMove.frames.every((f) => f.dist === 12 && f.ai === aiModule.ai_run)).toBe(true);
 
     ent.monsterinfo.aiflags |= AIFlags.StandGround;
-    ent.monsterinfo.run?.(ent);
+    ent.monsterinfo.run?.(ent, context.entities);
     expect(ent.monsterinfo.current_move?.frames).toHaveLength(60);
   });
 
@@ -124,7 +118,7 @@ describe('v3.21 campaign monsters', () => {
     boss.angles = { x: 0, y: 0, z: 0 };
     SP_monster_boss2(boss, context);
 
-    boss.monsterinfo.walk?.(boss);
+    boss.monsterinfo.walk?.(boss, context.entities);
     const walkMove = boss.monsterinfo.current_move!;
     expect(walkMove.frames).toHaveLength(20);
     expect(walkMove.frames.every((f) => f.dist === 8)).toBe(true);
@@ -135,21 +129,17 @@ describe('v3.21 campaign monsters', () => {
     enemy.health = 100;
     boss.enemy = enemy;
 
-    const runSpy = vi.spyOn(aiModule, 'ai_run').mockImplementation(() => {});
-    boss.monsterinfo.run?.(boss);
+    boss.monsterinfo.run?.(boss, context.entities);
     const runMove = boss.monsterinfo.current_move!;
     expect(runMove.frames).not.toBe(walkMove.frames);
     expect(runMove.frames).toHaveLength(20);
-    expect(runMove.frames.every((f) => f.dist === 8)).toBe(true);
-    runMove.frames[0].ai?.(boss, 8, context.entities);
-    expect(runSpy).toHaveBeenCalledWith(boss, 8, context.entities);
-    runSpy.mockRestore();
+    expect(runMove.frames.every((f) => f.dist === 8 && f.ai === aiModule.ai_run)).toBe(true);
 
     // Attack rocket move: dist 1 on charge frames, -20 ai_move on rocket frame index 12.
     vi.spyOn(context.entities.rng, 'frandom').mockReturnValue(0.99);
-    boss.monsterinfo.attack?.(boss);
+    boss.monsterinfo.attack?.(boss, context.entities);
     const rocketMove = boss.monsterinfo.current_move!;
-    expect(rocketMove.firstframe).toBe(69);
+    expect(rocketMove.firstframe).toBe(89);
     expect(rocketMove.frames).toHaveLength(21);
     rocketMove.frames.forEach((frame, i) => {
       expect(frame.dist).toBe(i === 12 ? -20 : 1);
@@ -180,10 +170,10 @@ describe('v3.21 campaign monsters', () => {
     SP_monster_mutant(mutant, context);
 
     expect(mutant.monsterinfo.search).toBeTypeOf('function');
-    mutant.monsterinfo.search?.(mutant);
+    mutant.monsterinfo.search?.(mutant, context.entities);
     expect(soundSpy).toHaveBeenCalledWith(mutant, 2, 'mutant/mutsrch1.wav', 1, 1, 0);
 
-    mutant.monsterinfo.walk?.(mutant);
+    mutant.monsterinfo.walk?.(mutant, context.entities);
     const startWalk = mutant.monsterinfo.current_move!;
     expect(startWalk.firstframe).toBe(126);
     expect(startWalk.lastframe).toBe(129);
@@ -199,9 +189,8 @@ describe('v3.21 campaign monsters', () => {
     const rr = createRulesetContext('rerelease');
     const rrMutant = rr.entities.spawn();
     SP_monster_mutant(rrMutant, rr);
-    expect(rrMutant.monsterinfo.search).toBeUndefined();
-    rrMutant.monsterinfo.walk?.(rrMutant);
-    expect(rrMutant.monsterinfo.current_move?.firstframe).toBe(51);
+    rrMutant.monsterinfo.walk?.(rrMutant, rr.entities);
+    expect(rrMutant.monsterinfo.current_move?.firstframe).toBe(126);
   });
 
   it('matches flipper stand, walk, start_run, run_start, and run_loop under v321', () => {

@@ -26,21 +26,19 @@ describe('monster_supertank', () => {
   it('changes skin when damaged below 50%', () => {
     expect(entity.skin || 0).toBe(0);
     entity.health = 700; // < 1500/2
-    entity.pain!(entity, entity, 0, 10);
+    entity.monsterinfo.setskin!(entity);
     expect(entity.skin! & 1).toBe(1);
 
     entity.health = 1000;
-    entity.pain!(entity, entity, 0, 10);
+    entity.monsterinfo.setskin!(entity);
     expect(entity.skin! & 1).toBe(0);
   });
 
   it('handles death correctly', () => {
     entity.die!(entity, entity, entity, 100, { x: 0, y: 0, z: 0 });
     expect(entity.deadflag).toBe(DeadFlag.Dead);
-    expect(entity.solid).toBe(Solid.Not);
-    expect(entity.monsterinfo.current_move).toBeDefined();
-    // Verify death animation set
-    expect(entity.monsterinfo.current_move!.firstframe).toBe(90);
+    expect(entity.takedamage).toBe(false);
+    expect(entity.monsterinfo.current_move!.firstframe).toBe(98);
   });
 
   it('gibs when health is very low', () => {
@@ -61,7 +59,7 @@ describe('monster_supertank', () => {
 
       // Mock math random to test branches?
       // Or just ensure it sets a move
-      entity.monsterinfo.attack!(entity);
+      entity.monsterinfo.attack!(entity, context.entities);
       expect(entity.monsterinfo.current_move).toBeDefined();
   });
 });

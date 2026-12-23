@@ -11,12 +11,13 @@ import {
   RANGE_MELEE,
 } from '../../ai/index.js';
 import { M_ShouldReactToPain } from './common.js';
-import { M_CheckClearShot, M_ProjectFlashSource, fire_hit, monster_footstep, monster_muzzleflash, timeAfter } from './support.js';
+import { M_CheckClearShot, M_ProjectFlashSource, fire_hit, M_AllowSpawn, MELEE_DISTANCE_321, monster_fire_railgun as monster_fire_railgun321, monster_footstep, monster_muzzleflash, timeAfter, gibOrganic321 } from './support.js';
 import { MZ2, monster_flash_offset } from './flash.js';
-import { fAngleVectors } from '../../fvec.js';
+import { fAngleVectors, flength, fnormalized, fsub } from '../../fvec.js';
 import { EntitySystem } from '../system.js';
 import {
   DeadFlag,
+  ServerFlags,
   Entity,
   MonsterFrame,
   MonsterMove,
@@ -90,6 +91,11 @@ function gladiator_run(self: Entity, context?: EntitySystem): void {
   }
 }
 
+/** The rerelease's footstep frame functions; 3.21's tables have none. */
+function gladiator_footstep(self: Entity, context: EntitySystem): void {
+  if (context.ruleset !== 'v321') monster_footstep(self);
+}
+
 function gladiator_melee_start(self: Entity, context?: EntitySystem): void {
   self.monsterinfo.current_move = context?.ruleset === 'v321' ? attack_melee_move_v321 : attack_melee_move;
 }
@@ -100,6 +106,16 @@ function gladiator_cleaver_swing(self: Entity, context: EntitySystem): void {
 
 function gladiator_attack(self: Entity, context: EntitySystem): void {
   if (!self.enemy) return;
+
+  if (context.ruleset === 'v321') {
+    // m_gladiator.c gladiator_attack: a safe zone of MELEE_DISTANCE + 32, and no clear-shot check
+    const enemy = self.enemy;
+    if (flength(fsub(self.origin, enemy.origin)) <= MELEE_DISTANCE_321 + 32) return;
+    context.sound?.(self, 1, 'gladiator/railgun.wav', 1, 1, 0);
+    self.pos1 = { x: enemy.origin.x, y: enemy.origin.y, z: Math.fround(enemy.origin.z + enemy.viewheight) };
+    self.monsterinfo.current_move = attack_gun_move;
+    return;
+  }
 
   const range = lengthVec3(subtractVec3(self.origin, self.enemy.origin));
   if (range <= (RANGE_MELEE + 32) && (self.monsterinfo.melee_debounce_time ?? 0) <= context.timeSeconds) {
@@ -127,7 +143,7 @@ function gladiator_attack(self: Entity, context: EntitySystem): void {
 function gladiator_melee(self: Entity, context: EntitySystem): void {
   if (context.ruleset === 'v321') {
     // 3.21 m_gladiator.c:129-138: MELEE_DISTANCE = 80, fire_hit, no melee_debounce_time.
-    const aim: Vec3 = { x: 80, y: self.mins.x, z: -4 };
+    const aim: Vec3 = { x: MELEE_DISTANCE_321, y: self.mins.x, z: -4 };
     if (fire_hit(self, aim, 20 + context.rng.irandom(5), 300, context)) {
       context.sound?.(self, 0, 'gladiator/melee2.wav', 1, 1, 0);
     } else {
@@ -145,6 +161,14 @@ function gladiator_melee(self: Entity, context: EntitySystem): void {
 }
 
 function gladiator_fire_railgun(self: Entity, context: EntitySystem): void {
+   if (context.ruleset === 'v321') {
+     // m_gladiator.c GladiatorGun: aims at pos1 whatever has become of the enemy; fire_rail, unscaled by skill
+     const { forward, right } = fAngleVectors(self.angles);
+     const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.GLADIATOR_RAILGUN_1], forward, right, context);
+     monster_fire_railgun321(self, start, fnormalized(fsub(self.pos1, start)), 50, 100, MZ2.GLADIATOR_RAILGUN_1, context);
+     return;
+   }
+
    if (!self.enemy) return;
 
    const { forward, right } = fAngleVectors(self.angles);
@@ -217,7 +241,7 @@ const walk_frames: MonsterFrame[] = [
   { ai: monster_ai_walk, dist: 7 },
   { ai: monster_ai_walk, dist: 6 },
   { ai: monster_ai_walk, dist: 5 },
-  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 2, think: gladiator_footstep },
   { ai: monster_ai_walk, dist: 0 },
   { ai: monster_ai_walk, dist: 2 },
   { ai: monster_ai_walk, dist: 8 },
@@ -225,7 +249,7 @@ const walk_frames: MonsterFrame[] = [
   { ai: monster_ai_walk, dist: 8 },
   { ai: monster_ai_walk, dist: 5 },
   { ai: monster_ai_walk, dist: 5 },
-  { ai: monster_ai_walk, dist: 2, think: monster_footstep },
+  { ai: monster_ai_walk, dist: 2, think: gladiator_footstep },
   { ai: monster_ai_walk, dist: 2 },
   { ai: monster_ai_walk, dist: 1 },
   { ai: monster_ai_walk, dist: 8 },
@@ -242,10 +266,10 @@ walk_move = {
 const run_frames: MonsterFrame[] = [
   { ai: monster_ai_run, dist: 23 },
   { ai: monster_ai_run, dist: 14 },
-  { ai: monster_ai_run, dist: 14, think: monster_footstep },
+  { ai: monster_ai_run, dist: 14, think: gladiator_footstep },
   { ai: monster_ai_run, dist: 21 },
   { ai: monster_ai_run, dist: 12 },
-  { ai: monster_ai_run, dist: 13, think: monster_footstep },
+  { ai: monster_ai_run, dist: 13, think: gladiator_footstep },
 ];
 
 run_move = {
@@ -315,7 +339,7 @@ const attack_gun_frames: MonsterFrame[] = [
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
     { ai: monster_ai_charge, dist: 0 },
-    { ai: monster_ai_charge, dist: 0, think: monster_footstep },
+    { ai: monster_ai_charge, dist: 0, think: gladiator_footstep },
     { ai: monster_ai_charge, dist: 0 },
 ];
 
@@ -395,15 +419,31 @@ death_move = {
 };
 
 
+/** 3.21 gladiator_dead */
+function gladiator_dead321(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  self.nextthink = 0;
+  sys.linkentity(self);
+}
+
+const gladiator_move_death321: MonsterMove = { firstframe: 61, lastframe: 82, frames: Array.from({ length: 22 }, () => ({ ai: monster_ai_move, dist: 0 })), endfunc: gladiator_dead321 };
+
 export function SP_monster_gladiator(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
   const isGladb = self.classname === 'monster_gladb';
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
   self.classname = isGladb ? 'monster_gladb' : 'monster_gladiator';
 
   sys.soundIndex('gladiator/pain.wav');
   sys.soundIndex('gladiator/gldpain2.wav');
   sys.soundIndex('gladiator/glddeth2.wav');
-  sys.soundIndex('gladiator/death.wav');
+  if (sys.ruleset !== 'v321') sys.soundIndex('gladiator/death.wav');
   sys.soundIndex('gladiator/melee1.wav');
   sys.soundIndex('gladiator/melee2.wav');
   sys.soundIndex('gladiator/melee3.wav');
@@ -413,11 +453,9 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
 
   self.model = 'models/monsters/gladiatr/tris.md2';
   sys.setModel(self, self.model);
-  sys.modelIndex('models/monsters/gladiatr/gibs/chest.md2');
-  sys.modelIndex('models/monsters/gladiatr/gibs/head.md2');
-  sys.modelIndex('models/monsters/gladiatr/gibs/larm.md2');
-  sys.modelIndex('models/monsters/gladiatr/gibs/rarm.md2');
-  sys.modelIndex('models/monsters/gladiatr/gibs/thigh.md2');
+  if (sys.ruleset !== 'v321') {
+    for (const gib of ['chest', 'head', 'larm', 'rarm', 'thigh']) sys.modelIndex(`models/monsters/gladiatr/gibs/${gib}.md2`);
+  }
 
   self.mins = { x: -32, y: -32, z: -24 };
   self.maxs = { x: 32, y: 32, z: sys.ruleset === 'v321' ? 64 : 42 };
@@ -441,7 +479,8 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
     sys.soundIndex('gladiator/railgun.wav');
     self.health = 400 * context.health_multiplier;
     self.mass = 400;
-    self.monsterinfo.weapon_sound = sys.soundIndex('weapons/rg_hum.wav');
+    // the rerelease's hum
+    if (sys.ruleset !== 'v321') self.monsterinfo.weapon_sound = sys.soundIndex('weapons/rg_hum.wav');
   }
   self.max_health = self.health;
   self.gib_health = -175;
@@ -494,6 +533,20 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   };
 
   self.die = (self, inflictor, attacker, damage, point) => {
+    const sys = context.entities;
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_gladiator.c gladiator_die: the corpse stays solid
+      if (self.health <= (self.gib_health ?? 0)) {
+        gibOrganic321(self, damage, sys);
+        return;
+      }
+      if (self.deadflag) return;
+      sys.sound(self, 2, 'gladiator/glddeth2.wav', 1, 1, 0);
+      self.deadflag = DeadFlag.Dead;
+      self.takedamage = true;
+      self.monsterinfo.current_move = gladiator_move_death321;
+      return;
+    }
     self.deadflag = DeadFlag.Dead;
     self.solid = Solid.Not;
 
@@ -521,6 +574,7 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
     sys.sound?.(ent, 2, 'gladiator/gldsrch1.wav', 1, 1, 0);
   };
 
+  sys.linkentity(self);
   gladiator_stand(self);
   walkmonster_start(self, context.entities);
 }

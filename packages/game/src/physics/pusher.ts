@@ -163,8 +163,10 @@ function push(pusher: Entity, move: Vec3, amove: Vec3, pushed: Pushed[], sys: En
         continue;
       }
 
-      // If it's fine to leave it where it was, do (a rider, not something pushed).
-      check.origin = oldPosition;
+      // If it's fine to leave it where it was, do (a rider, not something pushed). 3.21 takes back
+      // only the move, not the turn ("FIXME: this doesn't acount for rotation"), so a rider on a
+      // rotating door can block it from here.
+      check.origin = sys.ruleset === 'v321' ? sub(check.origin, move) : oldPosition;
       if (!testEntityPosition(check, sys)) {
         pushed.pop();
         continue;

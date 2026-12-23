@@ -20,15 +20,15 @@ describe('monster_makron', () => {
     expect(entity.solid).toBe(Solid.BoundingBox);
   });
 
-  it('changes skin on pain', () => {
+  it('setskin switches to the pain skin at half health', () => {
       entity.health = 1400;
-      entity.pain!(entity, entity, 0, 10);
+      entity.monsterinfo.setskin!(entity);
       expect(entity.skin).toBe(1);
   });
 
   it('handles death', () => {
     entity.die!(entity, entity, entity, 100, { x: 0, y: 0, z: 0 });
     expect(entity.deadflag).toBe(DeadFlag.Dead);
-    expect(entity.monsterinfo.current_move!.firstframe).toBe(155);
+    expect(entity.monsterinfo.current_move!.firstframe).toBe(251);
   });
 });

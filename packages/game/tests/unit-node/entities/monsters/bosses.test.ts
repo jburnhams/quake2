@@ -32,11 +32,13 @@ describe('Boss/Monster Spawns', () => {
       expect(entity.monsterinfo.attack).toBeDefined();
     });
 
-    it('handles death (gibbing)', () => {
+    it('gibs into its own head at the end of the death move, however hard it was hit', () => {
         SP_monster_supertank(entity, context);
-        entity.health = -100; // Trigger gib
-        entity.die?.(entity, null, null, 100, {x:0,y:0,z:0} as any, 0 as any);
-        expect(context.entities.free).toHaveBeenCalledWith(entity);
+        entity.health = -1000;
+        entity.die?.(entity, null, null, 1000, {x:0,y:0,z:0} as any, 0 as any);
+        expect(context.entities.free).not.toHaveBeenCalled();
+        entity.monsterinfo.current_move!.endfunc!(entity, context.entities);
+        expect(entity.model).toBe('models/monsters/boss1/gibs/head.md2');
     });
 
     it('handles death (normal)', () => {
@@ -44,7 +46,7 @@ describe('Boss/Monster Spawns', () => {
         entity.health = 0;
         entity.die?.(entity, null, null, 10, {x:0,y:0,z:0} as any, 0 as any);
         expect(entity.deadflag).toBe(DeadFlag.Dead);
-        expect(entity.solid).toBe(Solid.Not);
+        expect(entity.solid).toBe(Solid.BoundingBox);
         // Should transition to death frames
         expect(entity.monsterinfo.current_move).toBeDefined();
     });
@@ -54,7 +56,7 @@ describe('Boss/Monster Spawns', () => {
     it('sets correct stats', () => {
         SP_monster_boss2(entity, context);
         expect(entity.classname).toBe('monster_boss2');
-        expect(entity.health).toBe(3000);
+        expect(entity.health).toBe(2000);
         expect(entity.flags & EntityFlags.Fly).toBeTruthy();
     });
   });

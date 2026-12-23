@@ -30,8 +30,7 @@ import {
   ThrowGibs,
   brandom,
   monster_dead,
-  monster_footstep,
-} from './support.js';
+  monster_footstep, gibOrganic321 } from './support.js';
 
 const f = Math.fround;
 
@@ -633,6 +632,8 @@ function parasite_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function parasite_shrink(self: Entity, sys: EntitySystem): void {
+  // a rerelease addition: 3.21 corpses keep their box until the death move ends
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: 0 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);
@@ -649,7 +650,11 @@ function parasite_die(self: Entity, _inflictor: Entity | null, _attacker: Entity
   if (self.proboscus && self.proboscus.style !== 2) proboscis_reset(self.proboscus, sys);
 
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    if (sys.ruleset === 'v321') {
+      gibOrganic321(self, damage, sys);
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(self, damage, [

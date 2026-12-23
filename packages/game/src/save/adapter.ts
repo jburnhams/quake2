@@ -105,7 +105,7 @@ export function applySerializedGameState(state: SerializedGameState, context: Ad
 
   // Restore Entity System
   if (state._internalSnapshot) {
-    entitySystem.restore(state._internalSnapshot);
+    entitySystem.restore(state._internalSnapshot, undefined, state.time);
   } else {
     // Fallback: Best effort restore from partial data
     // This path is risky as it misses Thinks and Pool state

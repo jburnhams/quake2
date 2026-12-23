@@ -504,7 +504,6 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       const makron = sys.spawn();
       SP_monster_makron(makron, ctx);
 
-      expect(makron.viewheight).toBe(25);
       expect(makron.gib_health).toBe(-2000);
       expect(makron.mass).toBe(500);
       expect(makron.monsterinfo.scale).toBe(1.0);
@@ -517,20 +516,17 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       makron.monsterinfo.sight!(makron, sys.world);
       expect(soundSpy).not.toHaveBeenCalled();
 
-      makron.monsterinfo.stand!(makron);
+      makron.monsterinfo.stand!(makron, sys);
       expect(makron.monsterinfo.current_move!.firstframe).toBe(414);
       expect(makron.monsterinfo.current_move!.lastframe).toBe(473);
 
       // walk reuses run_frames (ai_run) per m_boss32.c:198
-      const runAiSpy = vi.spyOn(aiModule, 'ai_run').mockImplementation(() => {});
-      makron.monsterinfo.walk!(makron);
+      makron.monsterinfo.walk!(makron, sys);
       const walkMove = makron.monsterinfo.current_move!;
       expect(walkMove.firstframe).toBe(477);
       expect(walkMove.lastframe).toBe(486);
       expect(walkMove.frames.map((f) => f.dist)).toEqual([3, 12, 8, 8, 8, 6, 12, 9, 6, 12]);
-      walkMove.frames[0]!.ai!(makron, 3, sys);
-      expect(runAiSpy).toHaveBeenCalledWith(makron, 3, sys);
-      runAiSpy.mockRestore();
+      expect(walkMove.frames[0]!.ai).toBe(aiModule.ai_run);
 
       walkMove.frames[0]!.think!(makron, sys);
       expect(soundSpy).toHaveBeenLastCalledWith(makron, SoundChannel.Body, 'makron/step1.wav', 1, ATTN_NORM, 0);
@@ -538,7 +534,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       expect(soundSpy).toHaveBeenLastCalledWith(makron, SoundChannel.Body, 'makron/step2.wav', 1, ATTN_NORM, 0);
 
       makron.monsterinfo.aiflags |= AIFlags.StandGround;
-      makron.monsterinfo.run!(makron);
+      makron.monsterinfo.run!(makron, sys);
       expect(makron.monsterinfo.current_move!.firstframe).toBe(414);
     });
 
@@ -621,7 +617,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       // Attack3: BFG (201..208)
       const bfgSpy = vi.spyOn(support, 'monster_fire_bfg').mockImplementation(() => {});
       frandomSpy.mockReturnValueOnce(0.3);
-      makron.monsterinfo.attack!(makron);
+      makron.monsterinfo.attack!(makron, sys);
       const bfgMove = makron.monsterinfo.current_move!;
       expect(bfgMove.firstframe).toBe(201);
       expect(bfgMove.lastframe).toBe(208);
@@ -635,7 +631,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       const blasterSpy = vi.spyOn(support, 'monster_fire_blaster').mockImplementation(() => {});
       soundSpy.mockClear();
       frandomSpy.mockReturnValueOnce(0.6);
-      makron.monsterinfo.attack!(makron);
+      makron.monsterinfo.attack!(makron, sys);
       const hbMove = makron.monsterinfo.current_move!;
       expect(hbMove.firstframe).toBe(209);
       expect(hbMove.lastframe).toBe(234);
@@ -664,7 +660,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       // Attack5: Railgun (235..250)
       const railSpy = vi.spyOn(support, 'monster_fire_railgun').mockImplementation(() => {});
       frandomSpy.mockReturnValueOnce(0.61);
-      makron.monsterinfo.attack!(makron);
+      makron.monsterinfo.attack!(makron, sys);
       const railMove = makron.monsterinfo.current_move!;
       expect(railMove.firstframe).toBe(235);
       expect(railMove.lastframe).toBe(250);
@@ -755,6 +751,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       const makron = sys.spawn();
       makron.origin = { x: 0, y: 0, z: 0 };
       SP_monster_makron(makron, ctx);
+      makron.viewheight = 25; // walkmonster_start_go, at the first think
 
       const enemy = sys.spawn();
       enemy.health = 100;
@@ -797,7 +794,7 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
   });
 
   describe('rerelease behavior preservation', () => {
-    it('keeps rerelease defaults untouched for jorg and makron', () => {
+    it('keeps rerelease defaults untouched for jorg, and gives makron the same frames', () => {
       const ctx = createRulesetContext('rerelease');
       const sys = ctx.entities;
 
@@ -812,11 +809,9 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
 
       const makron = sys.spawn();
       SP_monster_makron(makron, ctx);
-      expect(makron.viewheight).toBe(90);
-      expect(makron.monsterinfo.current_move!.firstframe).toBe(250);
+      expect(makron.monsterinfo.current_move!.firstframe).toBe(188);
       makron.die!(makron, sys.world, sys.world, 100, ZERO_VEC3);
-      expect(makron.solid).toBe(Solid.Not);
-      expect(makron.monsterinfo.current_move!.firstframe).toBe(155);
+      expect(makron.monsterinfo.current_move!.firstframe).toBe(251);
       frandomSpy.mockRestore();
     });
   });

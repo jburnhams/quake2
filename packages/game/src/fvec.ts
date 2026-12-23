@@ -20,17 +20,24 @@ export function fnormalized(a: Vec3): Vec3 {
 }
 
 const RAD_PER_DEG = f(f(f(Math.PI) * 2) / 360);
+// 3.21's M_PI is math.h's double, and only the product with it is narrowed to float
+const RAD_PER_DEG_321 = (Math.PI * 2) / 360;
+let radPerDeg = RAD_PER_DEG;
+/** Which id build fAngleVectors follows; the entity system sets it with its ruleset and before each frame. */
+export function setClassicAngles(classic: boolean): void {
+  radPerDeg = classic ? RAD_PER_DEG_321 : RAD_PER_DEG;
+}
 const DEG_PER_RAD = f(180 / f(Math.PI));
 
-/** AngleVectors in float (sinf and cosf of the float angle). */
+/** AngleVectors in float (sinf and cosf of the float angle), with the current ruleset's degree constant. */
 export function fAngleVectors(angles: Vec3): { forward: Vec3; right: Vec3; up: Vec3 } {
-  let a = f(angles.y * RAD_PER_DEG);
+  let a = f(angles.y * radPerDeg);
   const sy = f(Math.sin(a));
   const cy = f(Math.cos(a));
-  a = f(angles.x * RAD_PER_DEG);
+  a = f(angles.x * radPerDeg);
   const sp = f(Math.sin(a));
   const cp = f(Math.cos(a));
-  a = f(angles.z * RAD_PER_DEG);
+  a = f(angles.z * radPerDeg);
   const sr = f(Math.sin(a));
   const cr = f(Math.cos(a));
   const srsp = f(f(-sr) * sp);

@@ -6,13 +6,14 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
-import { CONTENTS_DEADMONSTER, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_DEADMONSTER, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import { FoundTarget } from '../../ai/g_ai.js';
+import { vectoyaw } from '../../ai/m_move.js';
 import { AIFlags, AttackState } from '../../ai/constants.js';
-import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterMove } from '../entity.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
 import { createBlasterBolt, fire_grenade, fire_grenade321, fire_rocket } from '../projectiles.js';
@@ -191,8 +192,9 @@ export function M_ShouldReactToPain(self: Entity, mod: DamageMod, sys: EntitySys
 }
 
 /** M_CheckGib */
-export function M_CheckGib(self: Entity, mod: DamageMod): boolean {
-  if (self.deadflag && mod === DamageMod.CRUSH) return true;
+export function M_CheckGib(self: Entity, mod: DamageMod, ruleset?: string): boolean {
+  // (the rerelease's rule; 3.21 gibs on health alone, so a door crushing a corpse only damages it)
+  if (ruleset !== 'v321' && self.deadflag && mod === DamageMod.CRUSH) return true;
   return self.health <= (self.gib_health ?? 0);
 }
 
@@ -227,6 +229,31 @@ export function monster_duck_up(self: Entity, sys: EntitySystem): void {
   const next = self.monsterinfo.next_duck_time ?? 0;
   if (next > sys.timeSeconds) self.monsterinfo.next_duck_time = timeAfter(sys, Math.trunc(((next - sys.timeSeconds) * 1000) / 2));
   sys.linkentity(self);
+}
+
+/**
+ * 3.21's per-monster duck_down (m_soldier.c, m_gunner.c and the others): the box drops by 32 and the
+ * duck lasts a second. No DUCK_INTERVAL bookkeeping, which is the rerelease's.
+ */
+export function duck_down321(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
+  self.monsterinfo.aiflags |= AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z - 32 };
+  self.takedamage = true;
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + 1);
+  sys.linkentity(self);
+}
+
+export function duck_up321(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags &= ~AIFlags.Ducked;
+  self.maxs = { ...self.maxs, z: self.maxs.z + 32 };
+  self.takedamage = true;
+  sys.linkentity(self);
+}
+
+export function duck_hold321(self: Entity, sys: EntitySystem): void {
+  if (Math.fround(sys.timeSeconds) >= (self.monsterinfo.pausetime ?? 0)) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
 }
 
 /** G_SkillCheck: true if the skill's chance passes (always at 1). */
@@ -364,6 +391,14 @@ export function monster_dead_think(self: Entity, sys: EntitySystem): void {
 
 /** monster_dead */
 export function monster_dead(self: Entity, sys: EntitySystem): void {
+  // 3.21's *_dead functions stop thinking altogether, which is also what lets a medic revive the corpse
+  if (sys.ruleset === 'v321') {
+    self.movetype = MoveType.Toss;
+    self.svflags |= ServerFlags.DeadMonster;
+    self.nextthink = 0;
+    sys.linkentity(self);
+    return;
+  }
   self.think = (s) => monster_dead_think(s, sys);
   self.nextthink = timeAfter(sys, 100);
   self.movetype = MoveType.Toss;
@@ -657,6 +692,15 @@ function ClipGibVelocity321(ent: Entity): void {
   };
 }
 
+/** The gib branch most 3.21 monsters share: udeath, two bones, four meat, then the head. */
+export function gibOrganic321(self: Entity, damage: number, sys: EntitySystem, attenuation = 1): void {
+  sys.sound(self, 2, 'misc/udeath.wav', 1, attenuation, 0); // CHAN_VOICE, ATTN_NORM
+  for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_NONE, sys);
+  for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+  ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, GIB_NONE, sys);
+  self.deadflag = DeadFlag.Dead;
+}
+
 /**
  * ThrowGib (3.21 g_misc.c): a gib of `gibname` from the thrower's box. Organic gibs (type 0) toss at half the
  * push, anything else bounces. Draws, in order: three crandoms (origin), VelocityForDamage's three, three
@@ -819,4 +863,91 @@ export function BossExplode321(self: Entity, sys: EntitySystem): void {
   const org: Vec3 = { x: orgX, y: orgY, z: orgZ };
   sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, org);
   self.nextthink = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+}
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+
+/** An mframe_t table: one ai call throughout, a distance per frame and the frame functions by index. */
+export function mframes(
+  ai: ((self: Entity, dist: number, sys: EntitySystem) => void) | null,
+  dists: number | readonly number[],
+  thinks: Record<number, Think> = {},
+  count = typeof dists === 'number' ? 0 : dists.length,
+): MonsterFrame[] {
+  return Array.from({ length: count }, (_, i) => ({ ai, dist: typeof dists === 'number' ? dists : dists[i]!, think: thinks[i] ?? null }) as MonsterFrame);
+}
+
+/** An mmove_t; the table must have a frame for every frame number. */
+export function mmove(firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+}
+
+/**
+ * The checkattack 3.21 gives its bosses (Boss2_CheckAttack, Makron_CheckAttack): a clear shot, then
+ * a roll by range. Only the chances at near and mid range differ between them.
+ */
+export function bossCheckAttack321(self: Entity, sys: EntitySystem, nearChance: number, midChance: number): boolean {
+  const f = Math.fround;
+  const enemy = self.enemy;
+  if (!enemy) return false;
+  const mi = self.monsterinfo;
+
+  if (enemy.health > 0) {
+    const spot1 = { ...self.origin, z: f(self.origin.z + self.viewheight) };
+    const spot2 = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+    const mask = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA;
+    if (sys.trace(spot1, null, null, spot2, self, mask).ent !== enemy) return false;
+  }
+
+  const diff = fsub(enemy.origin, self.origin);
+  const dist = flength(diff);
+  self.ideal_yaw = vectoyaw(diff, true);
+
+  if (dist < MELEE_DISTANCE_321) {
+    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
+    return true;
+  }
+
+  if (!mi.attack) return false;
+  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
+  if (dist >= 1000) return false;
+
+  const chance = mi.aiflags & AIFlags.StandGround ? 0.4 : dist < 500 ? nearChance : midChance;
+  if (sys.rng.frandom() < chance) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = sys.timeSeconds + 2 * sys.rng.frandom();
+    return true;
+  }
+
+  if (self.flags & EntityFlags.Fly) mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
+  return false;
+}
+
+/** The rerelease's BossExplode (g_rogue_newai.cpp): a helper entity that sets off explosions over the dying boss. */
+export function BossExplode(self: Entity, sys: EntitySystem): void {
+  if (self.spawnflags & (1 << 16)) return; // SPAWNFLAG_MONSTER_DEAD: no blowy on deady
+  const exploder = sys.spawn();
+  exploder.owner = self;
+  exploder.count = self.spawn_count;
+  exploder.style = self.modelindex;
+  let explosions = 0;
+  const think: Think = (e) => {
+    const owner = e.owner;
+    if (!owner || !owner.inUse || owner.modelindex !== e.style || e.count !== owner.spawn_count) {
+      sys.free(e);
+      return;
+    }
+    const f = Math.fround;
+    const base = fadd(owner.origin, owner.mins);
+    const x = f(base.x + f(sys.rng.frandom() * owner.size.x));
+    const y = f(base.y + f(sys.rng.frandom() * owner.size.y));
+    const z = f(base.z + f(sys.rng.frandom() * owner.size.z));
+    const org = { x, y, z };
+    sys.multicast(org, MulticastType.Pvs, ServerCommand.temp_entity, explosions % 3 ? TempEntity.EXPLOSION1_NL : TempEntity.EXPLOSION1, org);
+    explosions++;
+    e.nextthink = sys.timeSeconds + randomTime(sys, 50, 200);
+  };
+  exploder.think = think;
+  exploder.nextthink = sys.timeSeconds + randomTime(sys, 75, 250);
 }

@@ -42,10 +42,10 @@ describe('v3.21 misc monster and player parity', () => {
       expect(frandomSpy).not.toHaveBeenCalled();
     });
 
-    it('non-crucified insane calls walkmonster_start and draws irandom(3) for skin in v321', () => {
+    it('non-crucified insane calls walkmonster_start and draws rand()%3 for skin in v321', () => {
       const ctx = createTestContext();
       setRuleset(ctx.entities, 'v321');
-      const irandomSpy = vi.spyOn(ctx.entities.rng, 'irandom').mockReturnValue(2);
+      const irandomSpy = vi.spyOn(ctx.entities.rng, 'irandomUint32').mockReturnValue(2);
 
       const ent = ctx.entities.spawn();
       ent.classname = 'misc_insane';
@@ -54,8 +54,8 @@ describe('v3.21 misc monster and player parity', () => {
 
       expect(ent.flags & EntityFlags.Fly).toBe(0);
       expect(ent.flags & EntityFlags.NoKnockback).toBe(0);
-      expect(irandomSpy).toHaveBeenCalledTimes(1);
-      expect(irandomSpy).toHaveBeenCalledWith(3);
+      // one rand() for monster_start's frame goes through irandomRange, one is the skin's
+      expect(irandomSpy).toHaveBeenLastCalledWith();
       expect(ent.skin).toBe(2);
     });
 
@@ -77,7 +77,7 @@ describe('v3.21 misc monster and player parity', () => {
       ent.monsterinfo.attack_finished = ctx.entities.timeSeconds + 99;
 
       const soundSpy = vi.spyOn(ctx.entities, 'sound');
-      const irandomSpy = vi.spyOn(ctx.entities.rng, 'irandom');
+      const irandomSpy = vi.spyOn(ctx.entities.rng, 'irandomUint32');
       const frandomSpy = vi.spyOn(ctx.entities.rng, 'frandom');
 
       moanThink(ent, ctx.entities);
@@ -100,7 +100,6 @@ describe('v3.21 misc monster and player parity', () => {
       screamThink(ent, ctx.entities);
 
       expect(irandomSpy).toHaveBeenCalledTimes(1);
-      expect(irandomSpy).toHaveBeenCalledWith(8);
       expect(frandomSpy).not.toHaveBeenCalled();
       expect(soundSpy).toHaveBeenCalledWith(ent, 2, 'insane/insane4.wav', 1, 2, 0);
     });

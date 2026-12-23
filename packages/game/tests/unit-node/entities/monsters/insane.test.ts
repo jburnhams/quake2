@@ -70,13 +70,10 @@ describe('monster_insane', () => {
     entity.health = -60;
     const die = entity.die!;
 
-    // Mock throwGibs indirectly via sound or just check result
-    // Mocking imports is hard here without full mock setup,
-    // but we can check if it tries to free itself
-    const freeSpy = vi.spyOn(system, 'free');
-
     die(entity, null, null, 10, {x:0,y:0,z:0} as any, 0 as any);
 
-    expect(freeSpy).toHaveBeenCalledWith(entity);
+    // m_insane.cpp ThrowGibs: the head gib is the insane's own edict, so it is not freed
+    expect(entity.deadflag).toBe(DeadFlag.Dead);
+    expect(entity.model).toBe('models/objects/gibs/head2/tris.md2');
   });
 });

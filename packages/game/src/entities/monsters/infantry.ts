@@ -30,6 +30,9 @@ import {
   M_CheckClearShot,
   M_CheckGib,
   M_MonsterDodge,
+  duck_down321,
+  duck_hold321,
+  duck_up321,
   M_ProjectFlashSource,
   M_SetAnimation,
   M_ShouldReactToPain,
@@ -276,7 +279,8 @@ function InfantryMachineGun(self: Entity, sys: EntitySystem): void {
 }
 
 function infantry_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
-  sys.sound(self, CHAN_VOICE, brandom(sys) ? sound.sight : sound.search, 1, ATTN_NORM, 0);
+  // 3.21's infantry_sight plays one sound and draws nothing
+  sys.sound(self, CHAN_VOICE, sys.ruleset !== 'v321' && !brandom(sys) ? sound.search : sound.sight, 1, ATTN_NORM, 0);
 }
 
 function infantry_dead(self: Entity, sys: EntitySystem): void {
@@ -295,6 +299,8 @@ function infantry_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function infantry_shrink(self: Entity, sys: EntitySystem): void {
+  // a rerelease addition: 3.21 corpses keep their box until the death move ends
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: 0 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);
@@ -349,7 +355,7 @@ const infantry_move_death3 = move(
 
 export function infantry_die(self: Entity, inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     if (sys.ruleset === 'v321') {
       for (let n = 0; n < 2; n++) ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, 0, sys);
@@ -420,6 +426,20 @@ const infantry_move_duck = move(
   [fr(ai_move, -2, monster_duck_down), fr(ai_move, -5, monster_duck_hold), fr(ai_move, 3), fr(ai_move, 4, monster_duck_up), fr(ai_move)],
   runEnd,
 );
+
+const infantry_move_duck321 = move(
+  FRAME.duck01,
+  FRAME.duck05,
+  [fr(ai_move, -2, duck_down321), fr(ai_move, -5, duck_hold321), fr(ai_move, 3), fr(ai_move, 4, duck_up321), fr(ai_move)],
+  runEnd,
+);
+
+/** 3.21 m_infantry.c infantry_dodge. */
+function infantry_dodge321(self: Entity, attacker: Entity | null, sys: EntitySystem): void {
+  if (sys.rng.frandom() > 0.25) return;
+  if (!self.enemy) self.enemy = attacker;
+  M_SetAnimation(self, infantry_move_duck321, sys);
+}
 
 function infantry_set_firetime(self: Entity, sys: EntitySystem): void {
   self.monsterinfo.fire_wait = sys.timeSeconds + randomTime(sys, 700, 2000);
@@ -577,12 +597,13 @@ const infantry_move_attack4: MonsterMove = move(
 function infantry_cock_gun_321(self: Entity, sys: EntitySystem): void {
   sys.sound(self, CHAN_WEAPON, sound.weapon_cock, 1, ATTN_NORM, 0);
   const n = (sys.rng.irandomUint32() & 15) + 10;
-  self.monsterinfo.pausetime = Math.round((sys.timeSeconds + n * 0.1) * 1000) / 1000;
+  // level.time + n * FRAMETIME, stored in a float
+  self.monsterinfo.pausetime = Math.fround(Math.fround(sys.timeSeconds) + n * 0.1);
 }
 
 function infantry_fire_321(self: Entity, sys: EntitySystem): void {
   InfantryMachineGun(self, sys);
-  if (sys.timeSeconds >= self.monsterinfo.pausetime) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  if (Math.fround(sys.timeSeconds) >= self.monsterinfo.pausetime) self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
   else self.monsterinfo.aiflags |= AIFlags.HoldFrame;
 }
 
@@ -741,7 +762,7 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
   self.maxs = { x: 16, y: 16, z: 32 };
 
   self.health = 100 * context.health_multiplier;
-  self.gib_health = -65;
+  self.gib_health = context.entities.ruleset === 'v321' ? -40 : -65;
   self.mass = 200;
 
   self.pain = (s, other, kick, damage, mod) => infantry_pain(s, other, kick, damage, mod, sys);
@@ -752,13 +773,17 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
   mi.stand = (s) => infantry_stand(s, sys);
   mi.walk = (s) => infantry_walk(s, sys);
   mi.run = (s) => infantry_run(s, sys);
-  // pmm
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s, eta) => infantry_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => infantry_sidestep(s, sys);
-  mi.blocked = (s, dist) => infantry_blocked(s, dist, sys);
-  // pmm
+  if (sys.ruleset === 'v321') {
+    mi.dodge = (s, attacker) => infantry_dodge321(s, attacker, sys);
+  } else {
+    // pmm
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.duck = (s, eta) => infantry_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.sidestep = (s) => infantry_sidestep(s, sys);
+    mi.blocked = (s, dist) => infantry_blocked(s, dist, sys);
+    // pmm
+  }
   mi.attack = (s) => infantry_attack(s, sys);
   mi.melee = undefined;
   mi.sight = (s, other) => infantry_sight(s, other, sys);

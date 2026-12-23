@@ -28,6 +28,9 @@ import {
   M_AllowSpawn,
   M_CheckGib,
   M_MonsterDodge,
+  duck_down321,
+  duck_hold321,
+  duck_up321,
   M_ProjectFlashSource,
   M_SetAnimation,
   M_ShouldReactToPain,
@@ -38,8 +41,7 @@ import {
   monster_duck_hold,
   monster_duck_up,
   monster_footstep,
-  timeAfter,
-} from './support.js';
+  timeAfter, gibOrganic321 } from './support.js';
 
 /** m_brain.h: the frames this file names. */
 const FRAME = {
@@ -162,6 +164,29 @@ const brain_move_duck = move(
   ],
   runEnd,
 );
+
+/** 3.21 m_brain.c brain_duck_down: the one duck_down that leaves pausetime as the dodge set it. */
+function brain_duck_down321(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.aiflags & AIFlags.Ducked) return;
+  const pausetime = self.monsterinfo.pausetime;
+  duck_down321(self, sys);
+  self.monsterinfo.pausetime = pausetime;
+}
+
+const brain_move_duck321 = move(
+  FRAME.duck01,
+  FRAME.duck08,
+  ofDists(ai_move, [0, -2, 17, -3, -1, -5, -6, -6], { 1: brain_duck_down321, 2: duck_hold321, 4: duck_up321 }),
+  runEnd,
+);
+
+/** 3.21 m_brain.c brain_dodge. */
+function brain_dodge321(self: Entity, attacker: Entity | null, eta: number, sys: EntitySystem): void {
+  if (sys.rng.frandom() > 0.25) return;
+  if (!self.enemy) self.enemy = attacker;
+  self.monsterinfo.pausetime = Math.fround(Math.fround(Math.fround(sys.timeSeconds) + Math.fround(eta)) + 0.5);
+  M_SetAnimation(self, brain_move_duck321, sys);
+}
 
 function brain_shrink(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset === 'v321') return;
@@ -459,7 +484,8 @@ function brain_pain(self: Entity, _other: Entity | null, _kick: number, _damage:
   else M_SetAnimation(self, brain_move_pain3, sys);
 
   // PMM - clear duck flag
-  if (self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+  // 3.21's pain leaves a ducked brain ducked
+  if (sys.ruleset !== 'v321' && self.monsterinfo.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
 }
 
 function brain_setskin(self: Entity): void {
@@ -477,7 +503,11 @@ function brain_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | 
   self.monsterinfo.power_armor_type = ItemId.IT_NULL;
 
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    if (sys.ruleset === 'v321') {
+      gibOrganic321(self, damage, sys);
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
 
     self.skin = Math.trunc(self.skin / 2);
@@ -564,11 +594,15 @@ export function SP_monster_brain(self: Entity, context: SpawnContext): void {
   mi.stand = (s) => brain_stand(s, sys);
   mi.walk = (s) => brain_walk(s, sys);
   mi.run = (s) => brain_run(s, sys);
-  // PMM
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s, eta) => brain_duck(s, eta, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  // pmm
+  if (sys.ruleset === 'v321') {
+    mi.dodge = (s, attacker, eta) => brain_dodge321(s, attacker, eta, sys);
+  } else {
+    // PMM
+    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.duck = (s, eta) => brain_duck(s, eta, sys);
+    mi.unduck = (s) => monster_duck_up(s, sys);
+    // pmm
+  }
   // RAFAEL
   if (sys.ruleset !== 'v321') {
     mi.attack = (s) => brain_attack(s, sys);

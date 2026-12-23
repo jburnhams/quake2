@@ -1,893 +1,442 @@
+/**
+ * The Makron, ported whole from m_boss32.c (3.21) and m_boss32.cpp (rerelease): the rising entrance,
+ * BFG, hyperblaster and railgun, pain, the death that leaves his torso behind. Every move, frame
+ * function and random draw is the C's, in the C's order. jorg.ts throws him out.
+ */
 import { walkmonster_start } from '../../ai/monsterStart.js';
+import { M_CheckAttack_Base, ai_charge, ai_move, ai_run, ai_stand } from '../../ai/g_ai.js';
+import { AIFlags } from '../../ai/constants.js';
+import { DamageMod } from '../../combat/damageMods.js';
+import { fAngleVectors, fadd, fnormalized, fscale, fsub, fvectoangles, vectoangles321 } from '../../fvec.js';
+import { EntityEffects, type Vec3 } from '@quake2ts/shared';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { MZ2, monster_flash_offset } from './flash.js';
 import {
-  AIFlags,
-  AttackState,
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import { vectoyaw } from '../../ai/m_move.js';
-import {
-  DeadFlag,
-  Entity,
-  EntityFlags,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  ServerFlags,
-  Solid,
-  PainCallback
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import { monster_fire_blaster, monster_fire_railgun, monster_fire_bfg } from './attack.js';
-import { MZ2 as MZ2_321, monster_flash_offset as monster_flash_offset321 } from './flash321.js';
-import {
+  GIB_HEAD,
   GIB_METALLIC,
   GIB_NONE,
+  M_AllowSpawn,
+  M_CheckGib,
   M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGib,
   ThrowGib321,
+  ThrowGibs,
   ThrowHead321,
-  monster_fire_bfg as monster_fire_bfg_support,
-  monster_fire_blaster as monster_fire_blaster_support,
-  monster_fire_railgun as monster_fire_railgun_support,
+  bossCheckAttack321,
+  mframes,
+  mmove,
+  monster_dead,
+  monster_fire_bfg,
+  monster_fire_blaster,
+  monster_fire_railgun,
   timeAfter,
 } from './support.js';
-import {
-  ATTN_NONE,
-  ATTN_NORM,
-  CONTENTS_LAVA,
-  CONTENTS_MONSTER,
-  CONTENTS_PLAYER,
-  CONTENTS_SLIME,
-  CONTENTS_SOLID,
-  EntityEffects,
-  SoundChannel,
-  normalizeVec3,
-  subtractVec3,
-  Vec3,
-  scaleVec3,
-  addVec3,
-  ZERO_VEC3,
-  lengthVec3,
-  vectorToAngles,
-} from '@quake2ts/shared';
-import { DamageMod } from '../../combat/damageMods.js';
-import { visible, rangeTo } from '../../ai/perception.js';
-import { EntitySystem } from '../system.js';
-import { fAngleVectors, fnormalized, fsub, fvectoangles, vectoangles321 } from '../../fvec.js';
 
-const MONSTER_TICK = 0.1;
-const V321_RANGE_MELEE = 80;
-const V321_RANGE_NEAR = 500;
-const V321_RANGE_MID = 1000;
-const MAKRON_VIEWHEIGHT_V321 = 25;
-const MAKRON_GIB_HEALTH = -2000;
+const f = Math.fround;
 
-// m_boss32.h frame indices for classic v3.21
-const FRAME_active01 = 188;
-const FRAME_active13 = 200;
-const FRAME_attak301 = 201;
-const FRAME_attak308 = 208;
-const FRAME_attak401 = 209;
-const FRAME_attak405 = 213;
-const FRAME_attak413 = 221;
-const FRAME_attak421 = 229;
-const FRAME_attak426 = 234;
-const FRAME_attak501 = 235;
-const FRAME_attak516 = 250;
-const FRAME_death201 = 251;
-const FRAME_death295 = 345;
-const FRAME_pain401 = 379;
-const FRAME_pain404 = 382;
-const FRAME_pain501 = 383;
-const FRAME_pain504 = 386;
-const FRAME_pain601 = 387;
-const FRAME_pain627 = 413;
-const FRAME_stand201 = 414;
-const FRAME_stand260 = 473;
-const FRAME_walk204 = 477;
-const FRAME_walk213 = 486;
+/** m_boss32.h: the frames this file names. */
+const FRAME = {
+  active01: 188, active13: 200, attak301: 201, attak308: 208, attak401: 209, attak405: 213, attak413: 221, attak421: 229, attak426: 234,
+  attak501: 235, attak516: 250, death201: 251, death295: 345, death320: 365, pain401: 379, pain404: 382, pain501: 383, pain504: 386,
+  pain601: 387, pain627: 413, stand201: 414, stand260: 473, walk204: 477, walk213: 486,
+} as const;
 
-// Offsets
-const MAKRON_BFG_OFFSET: Vec3 = { x: 30, y: 28, z: 24 };
-const MAKRON_BLASTER_OFFSET_1: Vec3 = { x: 26, y: 16, z: 24 }; // And others, calculated dynamically in C
-const MAKRON_RAILGUN_OFFSET: Vec3 = { x: 26, y: -14, z: 24 };
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const CHAN_BODY = 4;
+const ATTN_NONE = 0;
+const ATTN_NORM = 1;
 
-// Wrappers
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
-}
+const RIDER = 'models/monsters/boss3/rider/tris.md2';
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
-}
+/** In the order MakronPrecache indexes them; id's names are crossed, pain4 is pain3.wav. */
+const sound = {
+  pain4: 'makron/pain3.wav',
+  pain5: 'makron/pain2.wav',
+  pain6: 'makron/pain1.wav',
+  death: 'makron/death.wav',
+  stepLeft: 'makron/step1.wav',
+  stepRight: 'makron/step2.wav',
+  bfg: 'makron/bfg_fire.wav',
+  brainsplorch: 'makron/brain1.wav',
+  prerailgun: 'makron/rail_up.wav',
+  popup: 'makron/popup.wav',
+  taunt1: 'makron/voice4.wav',
+  taunt2: 'makron/voice3.wav',
+  taunt3: 'makron/voice.wav',
+  hit: 'makron/bhit.wav',
+};
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_bfg_move: MonsterMove;
-let attack_hyperblaster_move: MonsterMove;
-let attack_railgun_move: MonsterMove;
-let pain4_move: MonsterMove;
-let pain5_move: MonsterMove;
-let pain6_move: MonsterMove;
-let death_move: MonsterMove;
-let sight_move: MonsterMove;
-
-// Classic v3.21 moves (m_boss32.c)
-let stand_move_v321: MonsterMove;
-let walk_move_v321: MonsterMove;
-let run_move_v321: MonsterMove;
-let attack3_move_v321: MonsterMove;
-let attack4_move_v321: MonsterMove;
-let attack5_move_v321: MonsterMove;
-let pain4_move_v321: MonsterMove;
-let pain5_move_v321: MonsterMove;
-let pain6_move_v321: MonsterMove;
-let death2_move_v321: MonsterMove;
-let sight_move_v321: MonsterMove;
-
-/** MakronPrecache (3.21 m_boss32.c:808-826). */
 export function MakronPrecache(sys: EntitySystem): void {
-  sys.soundIndex('makron/pain3.wav');
-  sys.soundIndex('makron/pain2.wav');
-  sys.soundIndex('makron/pain1.wav');
-  sys.soundIndex('makron/death.wav');
-  sys.soundIndex('makron/step1.wav');
-  sys.soundIndex('makron/step2.wav');
-  sys.soundIndex('makron/bfg_fire.wav');
-  sys.soundIndex('makron/brain1.wav');
-  sys.soundIndex('makron/rail_up.wav');
-  sys.soundIndex('makron/popup.wav');
-  sys.soundIndex('makron/voice4.wav');
-  sys.soundIndex('makron/voice3.wav');
-  sys.soundIndex('makron/voice.wav');
-  sys.soundIndex('makron/bhit.wav');
-  sys.modelIndex('models/monsters/boss3/rider/tris.md2');
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+  sys.modelIndex(RIDER);
 }
 
-function makron_taunt_v321(self: Entity, sys: EntitySystem): void {
+const say = (channel: number, name: string, attenuation: number) => (self: Entity, sys: EntitySystem) =>
+  sys.sound(self, channel, name, 1, attenuation, 0);
+
+const makron_hit = say(CHAN_AUTO, sound.hit, ATTN_NONE);
+const makron_popup = say(CHAN_BODY, sound.popup, ATTN_NONE);
+const makron_step_left = say(CHAN_BODY, sound.stepLeft, ATTN_NORM);
+const makron_step_right = say(CHAN_BODY, sound.stepRight, ATTN_NORM);
+const makron_brainsplorch = say(CHAN_VOICE, sound.brainsplorch, ATTN_NORM);
+const makron_prerailgun = say(CHAN_WEAPON, sound.prerailgun, ATTN_NORM);
+
+function makron_taunt(self: Entity, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
   const r = sys.rng.frandom();
-  const snd = r <= 0.3 ? 'makron/voice4.wav' : r <= 0.6 ? 'makron/voice3.wav' : 'makron/voice.wav';
-  sys.sound(self, SoundChannel.Auto, snd, 1, ATTN_NONE, 0);
+  const name = r <= (old ? 0.3 : f(0.3)) ? sound.taunt1 : r <= (old ? 0.6 : f(0.6)) ? sound.taunt2 : sound.taunt3;
+  sys.sound(self, CHAN_AUTO, name, 1, ATTN_NONE, 0);
 }
 
-function makron_hit_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Auto, 'makron/bhit.wav', 1, ATTN_NONE, 0);
+//
+// stand, walk, run
+//
+
+const makron_move_stand = mmove(FRAME.stand201, FRAME.stand260, mframes(ai_stand, 0, {}, 60), null);
+
+function makron_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, makron_move_stand, sys);
 }
 
-function makron_popup_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Body, 'makron/popup.wav', 1, ATTN_NONE, 0);
+// id's walk move points at the run table, so walking is ai_run too
+const makron_move_run = mmove(
+  FRAME.walk204,
+  FRAME.walk213,
+  mframes(ai_run, [3, 12, 8, 8, 8, 6, 12, 9, 6, 12], { 0: makron_step_left, 4: makron_step_right }),
+  null,
+);
+
+function makron_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, makron_move_run, sys);
 }
 
-function makron_step_left_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Body, 'makron/step1.wav', 1, ATTN_NORM, 0);
+function makron_run(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, self.monsterinfo.aiflags & AIFlags.StandGround ? makron_move_stand : makron_move_run, sys);
 }
 
-function makron_step_right_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Body, 'makron/step2.wav', 1, ATTN_NORM, 0);
+const runEnd = (self: Entity, sys: EntitySystem) => makron_run(self, sys);
+
+const makron_move_sight = mmove(FRAME.active01, FRAME.active13, mframes(ai_move, 0, {}, 13), runEnd);
+
+function makron_sight(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, makron_move_sight, sys);
 }
 
-function makron_brainsplorch_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Voice, 'makron/brain1.wav', 1, ATTN_NORM, 0);
-}
+//
+// attacks
+//
 
-function makron_prerailgun_v321(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, SoundChannel.Weapon, 'makron/rail_up.wav', 1, ATTN_NORM, 0);
-}
-
-function makron_stand_v321(self: Entity): void {
-  self.monsterinfo.current_move = stand_move_v321;
-}
-
-function makron_walk_v321(self: Entity): void {
-  self.monsterinfo.current_move = walk_move_v321;
-}
-
-function makron_run_v321(self: Entity): void {
-  self.monsterinfo.current_move = (self.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move_v321 : run_move_v321;
-}
-
-function makron_attack_v321(self: Entity, sys: EntitySystem): void {
-  if (!self.enemy) return;
-  const r = sys.rng.frandom();
-  if (r <= 0.3) self.monsterinfo.current_move = attack3_move_v321;
-  else if (r <= 0.6) self.monsterinfo.current_move = attack4_move_v321;
-  else self.monsterinfo.current_move = attack5_move_v321;
-}
-
-function makron_bfg_v321(self: Entity, sys: EntitySystem): void {
-  if (!self.enemy) return;
+function flashSource(self: Entity, id: number, sys: EntitySystem): Vec3 {
   const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset321[MZ2_321.MAKRON_BFG]!, forward, right, sys);
-  const vec: Vec3 = {
-    x: self.enemy.origin.x,
-    y: self.enemy.origin.y,
-    z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
-  };
-  const dir = fnormalized(fsub(vec, start));
-  sys.sound(self, SoundChannel.Voice, 'makron/bfg_fire.wav', 1, ATTN_NORM, 0);
-  monster_fire_bfg_support(self, start, dir, 50, 300, 100, 300, MZ2_321.MAKRON_BFG, sys);
+  return M_ProjectFlashSource(self, monster_flash_offset[id]!, forward, right, sys);
 }
 
-function makron_saveloc_v321(self: Entity): void {
+const eyesOf = (e: Entity): Vec3 => ({ ...e.origin, z: f(e.origin.z + e.viewheight) });
+
+function makronBFG(self: Entity, sys: EntitySystem): void {
   if (!self.enemy) return;
-  self.pos1 = {
-    x: self.enemy.origin.x,
-    y: self.enemy.origin.y,
-    z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
-  };
+  const start = flashSource(self, MZ2.MAKRON_BFG, sys);
+  const dir = fnormalized(fsub(eyesOf(self.enemy), start));
+  sys.sound(self, CHAN_VOICE, sound.bfg, 1, ATTN_NORM, 0);
+  monster_fire_bfg(self, start, dir, 50, 300, 100, 300, MZ2.MAKRON_BFG, sys);
 }
 
-function makron_railgun_v321(self: Entity, sys: EntitySystem): void {
-  if (!self.pos1) return;
-  const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, monster_flash_offset321[MZ2_321.MAKRON_RAILGUN_1]!, forward, right, sys);
-  const dir = fnormalized(fsub(self.pos1, start));
-  monster_fire_railgun_support(self, start, dir, 50, 100, MZ2_321.MAKRON_RAILGUN_1, sys);
+function MakronSaveloc(self: Entity): void {
+  if (self.enemy) self.pos1 = eyesOf(self.enemy);
 }
 
-function makron_hyperblaster_v321(self: Entity, sys: EntitySystem): void {
-  const f = Math.fround;
-  const flashNumber = MZ2_321.MAKRON_BLASTER_1 + (self.frame - FRAME_attak405);
-  const offset = monster_flash_offset321[flashNumber] ?? monster_flash_offset321[MZ2_321.MAKRON_BLASTER_1]!;
-  const { forward, right } = fAngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, offset, forward, right, sys);
+function MakronRailgun(self: Entity, sys: EntitySystem): void {
+  const start = flashSource(self, MZ2.MAKRON_RAILGUN_1, sys);
+  monster_fire_railgun(self, start, fnormalized(fsub(self.pos1, start)), 50, 100, MZ2.MAKRON_RAILGUN_1, sys);
+}
 
-  let dirX = 0;
+function MakronHyperblaster(self: Entity, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  const flash = MZ2.MAKRON_BLASTER_1 + (self.frame - FRAME.attak405);
+  const start = flashSource(self, flash, sys);
+
+  let pitch = 0;
   if (self.enemy) {
-    const target: Vec3 = {
-      x: self.enemy.origin.x,
-      y: self.enemy.origin.y,
-      z: f(self.enemy.origin.z + self.enemy.viewheight),
-    };
-    dirX = vectoangles321(fsub(target, start)).x;
+    const vec = fsub(eyesOf(self.enemy), start);
+    pitch = (old ? vectoangles321(vec) : fvectoangles(vec)).x;
   }
-  const dirY = self.frame <= FRAME_attak413
-    ? f(self.angles.y - 10 * (self.frame - FRAME_attak413))
-    : f(self.angles.y + 10 * (self.frame - FRAME_attak421));
+  const yaw = self.frame <= FRAME.attak413
+    ? f(self.angles.y - 10 * (self.frame - FRAME.attak413))
+    : f(self.angles.y + 10 * (self.frame - FRAME.attak421));
 
-  const fireDir = fAngleVectors({ x: dirX, y: dirY, z: 0 }).forward;
-  // m_boss32.c:588 passes MZ2_MAKRON_BLASTER_1 as flashtype regardless of frame
-  monster_fire_blaster_support(self, start, fireDir, 15, 1000, MZ2_321.MAKRON_BLASTER_1, EntityEffects.Blaster, sys);
+  const { forward } = fAngleVectors({ x: pitch, y: yaw, z: 0 });
+  // 3.21 flashes barrel 1 whatever the frame
+  monster_fire_blaster(self, start, forward, 15, 1000, old ? MZ2.MAKRON_BLASTER_1 : flash, EntityEffects.Blaster, sys);
 }
 
-function makron_pain_v321(self: Entity, _other: Entity | null, _kick: number, damage: number, sys: EntitySystem): void {
-  if (self.health < Math.trunc(self.max_health / 2)) {
-    self.skin = 1;
+// ai_charge for the first `charging` frames, then ai_move
+const attackFrames = (count: number, charging: number, thinks: Parameters<typeof mframes>[2]) =>
+  mframes(null, 0, thinks, count).map((frame, i) => ({ ...frame, ai: i < charging ? ai_charge : ai_move }));
+
+const makron_move_attack3 = mmove(FRAME.attak301, FRAME.attak308, attackFrames(8, 4, { 3: makronBFG }), runEnd);
+const makron_move_attack4 = mmove(
+  FRAME.attak401,
+  FRAME.attak426,
+  attackFrames(26, 4, Object.fromEntries(Array.from({ length: 17 }, (_, i) => [i + 4, MakronHyperblaster]))),
+  runEnd,
+);
+const makron_move_attack5 = mmove(
+  FRAME.attak501,
+  FRAME.attak516,
+  attackFrames(16, 8, { 0: makron_prerailgun, 7: MakronSaveloc, 8: MakronRailgun }),
+  runEnd,
+);
+
+function makron_attack(self: Entity, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  const r = sys.rng.frandom();
+  const move = r <= (old ? 0.3 : f(0.3)) ? makron_move_attack3 : r <= (old ? 0.6 : f(0.6)) ? makron_move_attack4 : makron_move_attack5;
+  M_SetAnimation(self, move, sys);
+}
+
+//
+// pain
+//
+
+const makron_move_pain4 = mmove(FRAME.pain401, FRAME.pain404, mframes(ai_move, 0, {}, 4), runEnd);
+const makron_move_pain5 = mmove(FRAME.pain501, FRAME.pain504, mframes(ai_move, 0, {}, 4), runEnd);
+const makron_move_pain6 = mmove(FRAME.pain601, FRAME.pain627, mframes(ai_move, 0, { 15: makron_popup, 23: makron_taunt }, 27), runEnd);
+
+function makron_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  if (old) {
+    if (self.health < Math.trunc(self.max_health / 2)) self.skin = 1;
+  } else if (self.monsterinfo.current_move === makron_move_sight) {
+    return;
   }
 
   if (sys.timeSeconds < self.pain_debounce_time) return;
 
-  if (damage <= 25 && sys.rng.frandom() < 0.2) return;
+  // lessen the chance of him going into his pain frames
+  if ((old || mod !== DamageMod.CHAINFIST) && damage <= 25 && sys.rng.frandom() < (old ? 0.2 : f(0.2))) return;
 
-  self.pain_debounce_time = timeAfter(sys, 3000);
-  if (sys.skill === 3) return;
+  self.pain_debounce_time = old ? sys.timeSeconds + 3 : timeAfter(sys, 3000);
+  if (old && sys.skill === 3) return; // no pain anims in nightmare
 
-  if (damage <= 40) {
-    sys.sound(self, SoundChannel.Voice, 'makron/pain3.wav', 1, ATTN_NONE, 0);
-    self.monsterinfo.current_move = pain4_move_v321;
-  } else if (damage <= 110) {
-    sys.sound(self, SoundChannel.Voice, 'makron/pain2.wav', 1, ATTN_NONE, 0);
-    self.monsterinfo.current_move = pain5_move_v321;
-  } else if (damage <= 150) {
-    // Classic dangling else from m_boss32.c:624-635:
-    // else binds to `if (random() <= 0.45)`, so damage > 150 does nothing.
-    if (sys.rng.frandom() <= 0.45) {
-      sys.sound(self, SoundChannel.Voice, 'makron/pain1.wav', 1, ATTN_NONE, 0);
-      self.monsterinfo.current_move = pain6_move_v321;
-    } else if (sys.rng.frandom() <= 0.35) {
-      sys.sound(self, SoundChannel.Voice, 'makron/pain1.wav', 1, ATTN_NONE, 0);
-      self.monsterinfo.current_move = pain6_move_v321;
+  let pain6 = false;
+  if (damage <= 40) sys.sound(self, CHAN_VOICE, sound.pain4, 1, ATTN_NONE, 0);
+  else if (damage <= 110) sys.sound(self, CHAN_VOICE, sound.pain5, 1, ATTN_NONE, 0);
+  else {
+    if (old) {
+      // 3.21's dangling else: the second roll is the failed first one's, and over 150 nothing rolls
+      pain6 = damage <= 150 && (sys.rng.frandom() <= 0.45 || sys.rng.frandom() <= 0.35);
+    } else {
+      pain6 = sys.rng.frandom() <= (damage <= 150 ? f(0.45) : f(0.35));
     }
+    if (pain6) sys.sound(self, CHAN_VOICE, sound.pain6, 1, ATTN_NONE, 0);
   }
+
+  if (!old && !M_ShouldReactToPain(self, mod, sys)) return;
+
+  if (damage <= 40) M_SetAnimation(self, makron_move_pain4, sys);
+  else if (damage <= 110) M_SetAnimation(self, makron_move_pain5, sys);
+  else if (pain6) M_SetAnimation(self, makron_move_pain6, sys);
 }
 
-function makron_torso_think_v321(self: Entity, sys: EntitySystem): void {
-  if (++self.frame < 365) {
-    self.nextthink = timeAfter(sys, 100);
-  } else {
-    self.frame = 346;
-    self.nextthink = timeAfter(sys, 100);
-  }
+function makron_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
-function makron_torso_v321(ent: Entity, sys: EntitySystem): void {
-  ent.movetype = MoveType.None;
-  ent.solid = Solid.Not;
-  ent.mins = { x: -8, y: -8, z: 0 };
-  ent.maxs = { x: 8, y: 8, z: 8 };
+//
+// the torso left behind
+//
+
+function makron_torso_think(self: Entity, sys: EntitySystem): void {
+  if (++self.frame >= FRAME.death320) self.frame = 346;
+  self.nextthink = timeAfter(sys, 100);
+  if (sys.ruleset !== 'v321' && self.angles.x > 0) self.angles = { ...self.angles, x: Math.max(0, f(self.angles.x - 15)) };
+}
+
+function makron_torso(ent: Entity, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  if (old) {
+    ent.movetype = MoveType.None;
+    ent.solid = Solid.Not;
+    ent.mins = { x: -8, y: -8, z: 0 };
+    ent.maxs = { x: 8, y: 8, z: 8 };
+  }
   ent.frame = 346;
-  ent.model = 'models/monsters/boss3/rider/tris.md2';
-  ent.modelindex = sys.modelIndex('models/monsters/boss3/rider/tris.md2');
-  ent.think = (e, s) => makron_torso_think_v321(e, s ?? sys);
-  ent.nextthink = timeAfter(sys, 200);
+  ent.model = RIDER;
+  ent.modelindex = sys.modelIndex(RIDER);
+  ent.think = (e) => makron_torso_think(e, sys);
+  ent.nextthink = timeAfter(sys, old ? 200 : 100);
   ent.sound = sys.soundIndex('makron/spine.wav');
+  if (!old) {
+    ent.skin = 1;
+    ent.movetype = MoveType.Toss;
+    ent.effects = EntityEffects.Gib;
+    const { forward, up } = fAngleVectors(ent.angles);
+    ent.velocity = fadd(fadd(ent.velocity, fscale(up, 120)), fscale(forward, -120));
+    ent.origin = fadd(ent.origin, fscale(forward, -10));
+    ent.angles = { ...ent.angles, x: 90 };
+    ent.avelocity = { x: 0, y: 0, z: 0 };
+  }
   sys.linkentity(ent);
 }
 
-function makron_dead_v321(self: Entity, sys: EntitySystem): void {
-  self.mins = { x: -60, y: -60, z: 0 };
-  self.maxs = { x: 60, y: 60, z: 72 };
-  self.movetype = MoveType.Toss;
-  self.svflags |= ServerFlags.DeadMonster;
-  self.nextthink = 0;
-  sys.linkentity(self);
+function makron_spawn_torso(self: Entity, sys: EntitySystem): void {
+  const torso = ThrowGib(self, RIDER, 0, GIB_NONE, self.scale, sys);
+  if (!torso) return;
+  torso.origin = { ...self.origin };
+  torso.angles = { ...self.angles };
+  self.maxs = { ...self.maxs, z: f(self.maxs.z - torso.maxs.z) };
+  torso.origin = { ...torso.origin, z: f(torso.origin.z + f(self.maxs.z - 15)) };
+  makron_torso(torso, sys);
 }
 
-function makron_die_v321(self: Entity, damage: number, sys: EntitySystem): void {
+//
+// death
+//
+
+function makron_dead(self: Entity, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
+  self.mins = { x: -60, y: -60, z: 0 };
+  self.maxs = { x: 60, y: 60, z: old ? 72 : 24 };
+  self.movetype = MoveType.Toss;
+  self.svflags |= ServerFlags.DeadMonster;
+  if (old) self.nextthink = 0;
+  sys.linkentity(self);
+  if (!old) monster_dead(self, sys);
+}
+
+const DEATH2_DISTS = [
+  -15, 3, -12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 12, 11, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 7, 6, 0, 0, -1, 2,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -6, -4, -6, -4, -4, 0, 0,
+  0, 0, -2, -5, -3, -8, -3, -7, -4, -4, -6, -7, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, -2, 0, 0, 2, 0, 27, 26, 0, 0, 0,
+];
+
+const makron_move_death2 = mmove(
+  FRAME.death201,
+  FRAME.death295,
+  mframes(ai_move, DEATH2_DISTS, {
+    3: makron_step_left,
+    17: makron_step_right,
+    35: makron_step_left,
+    55: makron_step_right,
+    57: makron_step_left,
+    64: makron_step_right,
+    66: makron_step_left,
+    69: makron_step_right,
+    72: makron_step_left,
+    90: makron_hit,
+    92: makron_brainsplorch,
+  }),
+  makron_dead,
+);
+
+function makron_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  const old = sys.ruleset === 'v321';
   self.sound = 0;
-  if (self.health <= (self.gib_health ?? MAKRON_GIB_HEALTH)) {
-    sys.sound(self, SoundChannel.Voice, 'misc/udeath.wav', 1, ATTN_NORM, 0);
-    ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
-    for (let n = 0; n < 4; n++) {
-      ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', damage, GIB_METALLIC, sys);
+
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    const meat = 'models/objects/gibs/sm_meat/tris.md2';
+    const metal = 'models/objects/gibs/sm_metal/tris.md2';
+    const gear = 'models/objects/gibs/gear/tris.md2';
+    if (old) {
+      ThrowGib321(self, meat, damage, GIB_NONE, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, metal, damage, GIB_METALLIC, sys);
+      ThrowHead321(self, gear, damage, GIB_METALLIC, sys);
+    } else {
+      ThrowGibs(self, damage, [{ name: meat }, { count: 4, name: metal, type: GIB_METALLIC }, { name: gear, type: GIB_METALLIC | GIB_HEAD }], sys);
     }
-    ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', damage, GIB_METALLIC, sys);
     self.deadflag = DeadFlag.Dead;
     return;
   }
 
-  if (self.deadflag === DeadFlag.Dead) return;
+  if (self.deadflag) return;
 
-  sys.sound(self, SoundChannel.Voice, 'makron/death.wav', 1, ATTN_NONE, 0);
+  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NONE, 0);
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
 
-  const tempent = sys.spawn();
-  tempent.origin = { x: self.origin.x, y: Math.fround(self.origin.y - 84), z: self.origin.z };
-  tempent.angles = { ...self.angles };
-  makron_torso_v321(tempent, sys);
-
-  self.monsterinfo.current_move = death2_move_v321;
-}
-
-/** Makron_CheckAttack (3.21 m_boss32.c:716-799). */
-function Makron_CheckAttack_v321(self: Entity, sys: EntitySystem): boolean {
-  const enemy = self.enemy;
-  if (!enemy) return false;
-  const mi = self.monsterinfo;
-
-  if (enemy.health > 0) {
-    const spot1: Vec3 = { x: self.origin.x, y: self.origin.y, z: self.origin.z + self.viewheight };
-    const spot2: Vec3 = { x: enemy.origin.x, y: enemy.origin.y, z: enemy.origin.z + enemy.viewheight };
-    const tr = sys.trace(
-      spot1,
-      null,
-      null,
-      spot2,
-      self,
-      CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_PLAYER | CONTENTS_SLIME | CONTENTS_LAVA,
-    );
-    if (tr.ent !== enemy) return false;
-  }
-
-  const diff = fsub(enemy.origin, self.origin);
-  const dist = lengthVec3(diff);
-  const isMelee = dist < V321_RANGE_MELEE;
-  const isNear = !isMelee && dist < V321_RANGE_NEAR;
-  const isMid = !isMelee && !isNear && dist < V321_RANGE_MID;
-
-  self.ideal_yaw = vectoyaw(diff, true);
-
-  if (isMelee) {
-    mi.attack_state = mi.melee ? AttackState.Melee : AttackState.Missile;
-    return true;
-  }
-
-  if (!mi.attack) return false;
-  if (sys.timeSeconds < (mi.attack_finished ?? 0)) return false;
-  if (!isNear && !isMid) return false;
-
-  let chance: number;
-  if (mi.aiflags & AIFlags.StandGround) chance = 0.4;
-  else if (isNear) chance = 0.4;
-  else chance = 0.2;
-
-  if (sys.rng.frandom() < chance) {
-    mi.attack_state = AttackState.Missile;
-    mi.attack_finished = sys.timeSeconds + 2 * sys.rng.frandom();
-    return true;
-  }
-
-  if (self.flags & EntityFlags.Fly) {
-    mi.attack_state = sys.rng.frandom() < 0.3 ? AttackState.Sliding : AttackState.Straight;
-  }
-
-  return false;
-}
-
-function makron_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
-
-function makron_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
-}
-
-function makron_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function makron_attack(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    // Attack 3: BFG
-    // Attack 4: Hyperblaster
-    // Attack 5: Railgun
-
-    const r = context.rng.frandom();
-
-    if (r <= 0.3) {
-        self.monsterinfo.current_move = attack_bfg_move;
-    } else if (r <= 0.6) {
-        self.monsterinfo.current_move = attack_hyperblaster_move;
-    } else {
-        self.monsterinfo.current_move = attack_railgun_move;
-    }
-}
-
-function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = fAngleVectors(self.angles);
-    const start = { ...self.origin };
-
-    const x = scaleVec3(forward, offset.x);
-    const y = scaleVec3(right, offset.y);
-    const z = scaleVec3(up, offset.z);
-
-    return addVec3(addVec3(addVec3(start, x), y), z);
-}
-
-function makron_fire_bfg(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    context.engine.sound?.(self, 0, 'makron/bfg_fire.wav', 1, 1, 0);
-
-    const start = getProjectedOffset(self, MAKRON_BFG_OFFSET);
-    const target = { ...self.enemy.origin };
-    target.z += (self.enemy.viewheight || 0);
-    const dir = normalizeVec3(subtractVec3(target, start));
-
-    monster_fire_bfg(self, start, dir, 50, 300, 100, 300, 0, context);
-}
-
-function makron_fire_railgun(self: Entity, context: any): void {
-    if (!self.pos1) return; // Need saved aim pos
-
-    context.engine.sound?.(self, 0, 'makron/rail_fire.wav', 1, 1, 0);
-
-    const start = getProjectedOffset(self, MAKRON_RAILGUN_OFFSET);
-    const dir = normalizeVec3(subtractVec3(self.pos1, start));
-
-    monster_fire_railgun(self, start, dir, 50, 100, 0, context);
-}
-
-function makron_save_loc(self: Entity): void {
-    if (!self.enemy) return;
-    // Save target position for railgun aim
-    self.pos1 = { ...self.enemy.origin };
-    // Fix: Assign z properly to pos1
-    self.pos1 = { ...self.pos1, z: self.pos1.z + (self.enemy.viewheight || 0) };
-}
-
-function makron_fire_hyperblaster(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'makron/blaster.wav', 1, 1, 0);
-
-    const start = getProjectedOffset(self, MAKRON_BLASTER_OFFSET_1);
-
-    const relFrame = (self.monsterinfo.nextframe || 0) - attack_hyperblaster_move.firstframe;
-
-    // C Logic Mapping for sweep:
-    // 4 to 12: sweep left
-    // 13 to 20: sweep right
-
-    let yawDelta = 0;
-    // if (relFrame <= 13) { // Not used for now, just commented logic
-    //     yawDelta = -10 * (relFrame - 4);
-    // } else {
-    //     yawDelta = -90 + 10 * (relFrame - 13);
-    // }
-
-    let dir: Vec3;
-    if (self.enemy) {
-        const target = { ...self.enemy.origin };
-        target.z += (self.enemy.viewheight || 0);
-        const vec = subtractVec3(target, start);
-        const baseAngles = fvectoangles(vec);
-
-        // Create a mutable copy
-        const enemyAngles = { ...baseAngles };
-
-        // Apply sweep to yaw
-        if (relFrame <= 12) {
-             enemyAngles.y -= 5 * (relFrame - 4);
-        } else {
-             enemyAngles.y -= 40 - 5 * (relFrame - 12);
-        }
-
-        const forward = fAngleVectors(enemyAngles).forward;
-        dir = forward;
-    } else {
-        const { forward } = fAngleVectors(self.angles);
-        dir = forward;
-    }
-
-    monster_fire_blaster(self, start, dir, 15, 1000, 0, 0, context, DamageMod.BLASTER);
-}
-
-
-function makron_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-    if (self.health < (Math.trunc(self.max_health / 2))) {
-      self.skin = 1;
-    }
-
-    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
-
-    if (damage <= 25 && context.rng.frandom() < 0.2) return;
-
-    self.pain_finished_time = context.timeSeconds + 3.0;
-
-    if (damage <= 40) {
-        context.engine.sound?.(self, 0, 'makron/pain1.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain4_move;
-    } else if (damage <= 110) {
-        context.engine.sound?.(self, 0, 'makron/pain2.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain5_move;
-    } else {
-        if (context.rng.frandom() <= 0.45) {
-             context.engine.sound?.(self, 0, 'makron/pain3.wav', 1, 1, 0);
-             self.monsterinfo.current_move = pain6_move;
-        }
-    }
-}
-
-function makron_torso_think(self: Entity, context: any): void {
-    if (++self.frame >= 365)
-        self.frame = 346;
-
-    self.nextthink = context.timeSeconds + 0.1;
-
-    // Spin
-    // if (self->s.angles[0] > 0) self->s.angles[0] = max(0.f, self->s.angles[0] - 15);
-    if (self.angles.x > 0)
-        self.angles = { ...self.angles, x: Math.max(0, self.angles.x - 15) };
-}
-
-function makron_torso(ent: Entity, context: any): void {
-    ent.frame = 346;
-    ent.model = 'models/monsters/boss3/rider/tris.md2';
-    ent.skin = 1;
-    ent.think = makron_torso_think;
-    ent.nextthink = context.timeSeconds + 0.1;
-    context.sound(ent, 0, 'makron/spine.wav', 1, 1, 0);
-    ent.movetype = MoveType.Toss;
-    // ent.effects = EF_GIB;
-
-    const { forward, up } = fAngleVectors(ent.angles);
-
-    // ent->velocity += (up * 120);
-    // ent->velocity += (forward * -120);
-    // ent->s.origin += (forward * -10);
-
-    const vUp = scaleVec3(up, 120);
-    const vFwd = scaleVec3(forward, -120);
-    ent.velocity = addVec3(addVec3(ent.velocity, vUp), vFwd);
-    ent.origin = addVec3(ent.origin, scaleVec3(forward, -10));
-
-    ent.angles = { ...ent.angles, x: 90 };
-    ent.avelocity = ZERO_VEC3;
-
-    context.linkentity(ent);
-}
-
-function makron_spawn_torso(self: Entity, context: any): void {
-    // Mimic ThrowGib logic but for specific entity
-    // In original it calls ThrowGib then modifies.
-    // We'll spawn a new entity.
-
-    const tempent = context.spawn();
-    // Configure basic gib properties if needed, but makron_torso overwrites most.
-    tempent.classname = 'makron_torso'; // or gib?
-    tempent.origin = { ...self.origin };
-    tempent.angles = { ...self.angles };
-
-    // self->maxs[2] -= tempent->maxs[2]; // adjustments
-    // tempent->s.origin[2] += self->maxs[2] - 15;
-    // Assume standard gib sizes or torso sizes?
-    // In jorg/makron models, we might need to adjust origin.
-    // Original: self->maxs[2] -= tempent->maxs[2]; tempent->s.origin[2] += self->maxs[2] - 15;
-
-    // For now simple offset
-    tempent.origin.z += self.maxs.z - 15;
-
-    makron_torso(tempent, context);
-}
-
-function makron_die(self: Entity, context: any): void {
-    context.engine.sound?.(self, 0, 'makron/death.wav', 1, 1, 0);
-
-    makron_spawn_torso(self, context);
-
-    self.monsterinfo.current_move = death_move;
-
-    // Resize bounding box
-    // self->mins = { -60, -60, 0 }; self->maxs = { 60, 60, 48 };
-    self.mins = { x: -60, y: -60, z: 0 };
-    self.maxs = { x: 60, y: 60, z: 48 };
-}
-
-function makron_dead(self: Entity): void {
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-}
-
-// Frames
-// Stand: 60 frames
-const stand_frames: MonsterFrame[] = Array.from({ length: 60 }, () => ({ ai: monster_ai_stand, dist: 0 }));
-stand_move = { firstframe: 0, lastframe: 59, frames: stand_frames, endfunc: makron_stand };
-
-// Walk: 10 frames
-const walk_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({ ai: monster_ai_walk, dist: 8 }));
-walk_move = { firstframe: 60, lastframe: 69, frames: walk_frames, endfunc: makron_walk };
-
-// Run: 10 frames
-const run_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({ ai: monster_ai_run, dist: 8 }));
-run_move = { firstframe: 60, lastframe: 69, frames: run_frames, endfunc: makron_run };
-
-// Attack BFG: 8 frames
-const attack_bfg_frames: MonsterFrame[] = Array.from({ length: 8 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 3) ? makron_fire_bfg : null
-}));
-attack_bfg_move = { firstframe: 70, lastframe: 77, frames: attack_bfg_frames, endfunc: makron_run };
-
-// Attack Hyperblaster: 26 frames
-const attack_hyperblaster_frames: MonsterFrame[] = Array.from({ length: 26 }, (_, i) => ({
-    ai: monster_ai_move,
-    dist: 0,
-    think: (i >= 4 && i <= 20) ? makron_fire_hyperblaster : null
-}));
-attack_hyperblaster_move = { firstframe: 78, lastframe: 103, frames: attack_hyperblaster_frames, endfunc: makron_run };
-
-// Attack Railgun: 16 frames
-const attack_railgun_frames: MonsterFrame[] = Array.from({ length: 16 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 7) ? makron_save_loc : ((i === 8) ? makron_fire_railgun : null)
-}));
-attack_railgun_move = { firstframe: 104, lastframe: 119, frames: attack_railgun_frames, endfunc: makron_run };
-
-// Pain 4: 4 frames
-const pain4_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain4_move = { firstframe: 120, lastframe: 123, frames: pain4_frames, endfunc: makron_run };
-
-// Pain 5: 4 frames
-const pain5_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain5_move = { firstframe: 124, lastframe: 127, frames: pain5_frames, endfunc: makron_run };
-
-// Pain 6: 27 frames
-const pain6_frames: MonsterFrame[] = Array.from({ length: 27 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain6_move = { firstframe: 128, lastframe: 154, frames: pain6_frames, endfunc: makron_run };
-
-// Death: 95 frames
-const death_frames: MonsterFrame[] = Array.from({ length: 95 }, () => ({ ai: monster_ai_move, dist: 0 }));
-death_move = { firstframe: 155, lastframe: 249, frames: death_frames, endfunc: makron_dead };
-
-// Sight: 13 frames
-const sight_frames: MonsterFrame[] = Array.from({ length: 13 }, () => ({ ai: monster_ai_move, dist: 0 }));
-sight_move = { firstframe: 250, lastframe: 262, frames: sight_frames, endfunc: makron_run };
-
-// Classic v3.21 frame tables (m_boss32.c / m_boss32.h)
-const stand_frames_v321: MonsterFrame[] = Array.from({ length: 60 }, () => ({ ai: monster_ai_stand, dist: 0 }));
-stand_move_v321 = { firstframe: FRAME_stand201, lastframe: FRAME_stand260, frames: stand_frames_v321, endfunc: null };
-
-const run_frames_v321: MonsterFrame[] = [
-  { ai: monster_ai_run, dist: 3, think: makron_step_left_v321 },
-  { ai: monster_ai_run, dist: 12 },
-  { ai: monster_ai_run, dist: 8 },
-  { ai: monster_ai_run, dist: 8 },
-  { ai: monster_ai_run, dist: 8, think: makron_step_right_v321 },
-  { ai: monster_ai_run, dist: 6 },
-  { ai: monster_ai_run, dist: 12 },
-  { ai: monster_ai_run, dist: 9 },
-  { ai: monster_ai_run, dist: 6 },
-  { ai: monster_ai_run, dist: 12 },
-];
-run_move_v321 = { firstframe: FRAME_walk204, lastframe: FRAME_walk213, frames: run_frames_v321, endfunc: null };
-// m_boss32.c:198: makron_move_walk intentionally references makron_frames_run (ai_run)
-walk_move_v321 = { firstframe: FRAME_walk204, lastframe: FRAME_walk213, frames: run_frames_v321, endfunc: null };
-
-const pain6_frames_v321: MonsterFrame[] = Array.from({ length: 27 }, (_, i) => ({
-  ai: monster_ai_move,
-  dist: 0,
-  think: i === 15 ? makron_popup_v321 : i === 23 ? makron_taunt_v321 : null,
-}));
-pain6_move_v321 = { firstframe: FRAME_pain601, lastframe: FRAME_pain627, frames: pain6_frames_v321, endfunc: makron_run_v321 };
-
-const pain5_frames_v321: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain5_move_v321 = { firstframe: FRAME_pain501, lastframe: FRAME_pain504, frames: pain5_frames_v321, endfunc: makron_run_v321 };
-
-const pain4_frames_v321: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain4_move_v321 = { firstframe: FRAME_pain401, lastframe: FRAME_pain404, frames: pain4_frames_v321, endfunc: makron_run_v321 };
-
-const death2_dists_v321: readonly number[] = [
-  -15, 3, -12, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 11, 12, 11, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 5, 7, 6, 0, 0, -1, 2,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, -6, -4, -6, -4, -4, 0, 0,
-  0, 0, -2, -5, -3, -8, -3, -7, -4, -4,
-  -6, -7, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, -2, 0, 0, 2, 0,
-  27, 26, 0, 0, 0,
-];
-const death2_thinks_v321: Readonly<Record<number, (self: Entity, sys: EntitySystem) => void>> = {
-  3: makron_step_left_v321,
-  17: makron_step_right_v321,
-  35: makron_step_left_v321,
-  55: makron_step_right_v321,
-  57: makron_step_left_v321,
-  64: makron_step_right_v321,
-  66: makron_step_left_v321,
-  69: makron_step_right_v321,
-  72: makron_step_left_v321,
-  90: makron_hit_v321,
-  92: makron_brainsplorch_v321,
-};
-const death2_frames_v321: MonsterFrame[] = death2_dists_v321.map((dist, i) => ({
-  ai: monster_ai_move,
-  dist,
-  think: death2_thinks_v321[i] ?? null,
-}));
-death2_move_v321 = { firstframe: FRAME_death201, lastframe: FRAME_death295, frames: death2_frames_v321, endfunc: makron_dead_v321 };
-
-const sight_frames_v321: MonsterFrame[] = Array.from({ length: 13 }, () => ({ ai: monster_ai_move, dist: 0 }));
-sight_move_v321 = { firstframe: FRAME_active01, lastframe: FRAME_active13, frames: sight_frames_v321, endfunc: makron_run_v321 };
-
-const attack3_frames_v321: MonsterFrame[] = Array.from({ length: 8 }, (_, i) => ({
-  ai: i < 4 ? monster_ai_charge : monster_ai_move,
-  dist: 0,
-  think: i === 3 ? makron_bfg_v321 : null,
-}));
-attack3_move_v321 = { firstframe: FRAME_attak301, lastframe: FRAME_attak308, frames: attack3_frames_v321, endfunc: makron_run_v321 };
-
-const attack4_frames_v321: MonsterFrame[] = Array.from({ length: 26 }, (_, i) => ({
-  ai: i < 4 ? monster_ai_charge : monster_ai_move,
-  dist: 0,
-  think: i >= 4 && i <= 20 ? makron_hyperblaster_v321 : null,
-}));
-attack4_move_v321 = { firstframe: FRAME_attak401, lastframe: FRAME_attak426, frames: attack4_frames_v321, endfunc: makron_run_v321 };
-
-const attack5_frames_v321: MonsterFrame[] = Array.from({ length: 16 }, (_, i) => ({
-  ai: i < 8 ? monster_ai_charge : monster_ai_move,
-  dist: 0,
-  think: i === 0 ? makron_prerailgun_v321 : i === 7 ? makron_saveloc_v321 : i === 8 ? makron_railgun_v321 : null,
-}));
-attack5_move_v321 = { firstframe: FRAME_attak501, lastframe: FRAME_attak516, frames: attack5_frames_v321, endfunc: makron_run_v321 };
-
-
-export function SP_monster_makron(self: Entity, context: SpawnContext): void {
-  const sys = context.entities;
-  if (sys.ruleset === 'v321') {
-    if (sys.deathmatch) {
-      context.free(self);
-      return;
-    }
-
-    MakronPrecache(sys);
-
-    self.movetype = MoveType.Step;
-    self.solid = Solid.BoundingBox;
-    self.model = 'models/monsters/boss3/rider/tris.md2';
-    self.modelindex = sys.modelIndex('models/monsters/boss3/rider/tris.md2');
-    self.mins = { x: -30, y: -30, z: 0 };
-    self.maxs = { x: 30, y: 30, z: 90 };
-
-    self.health = context.health_multiplier ? 3000 * context.health_multiplier : 3000;
-    self.max_health = self.health;
-    self.gib_health = MAKRON_GIB_HEALTH;
-    self.mass = 500;
-    self.takedamage = true;
-    self.viewheight = MAKRON_VIEWHEIGHT_V321;
-
-    self.pain = (ent, other, kick, dmg) => makron_pain_v321(ent, other, kick, dmg, sys);
-    self.die = (ent, _inflictor, _attacker, damage) => makron_die_v321(ent, damage, sys);
-    self.monsterinfo.stand = makron_stand_v321;
-    self.monsterinfo.walk = makron_walk_v321;
-    self.monsterinfo.run = makron_run_v321;
-    self.monsterinfo.dodge = undefined;
-    self.monsterinfo.attack = (ent) => makron_attack_v321(ent, sys);
-    self.monsterinfo.melee = undefined;
-    self.monsterinfo.sight = (ent) => {
-      ent.monsterinfo.current_move = sight_move_v321;
-    };
-    self.monsterinfo.checkattack = Makron_CheckAttack_v321;
-
-    sys.linkentity(self);
-
-    self.monsterinfo.current_move = sight_move_v321;
-    self.monsterinfo.scale = 1.0;
-
-    walkmonster_start(self, sys);
+  if (old) {
+    const torso = sys.spawn();
+    torso.origin = { ...self.origin, y: f(self.origin.y - 84) };
+    torso.angles = { ...self.angles };
+    makron_torso(torso, sys);
+    M_SetAnimation(self, makron_move_death2, sys);
     return;
   }
 
-  self.classname = 'monster_makron';
-  self.model = 'models/monsters/boss3/rider/tris.md2';
+  self.svflags |= ServerFlags.DeadMonster;
+  M_SetAnimation(self, makron_move_death2, sys);
+  makron_spawn_torso(self, sys);
+  self.mins = { x: -60, y: -60, z: 0 };
+  self.maxs = { x: 60, y: 60, z: 48 };
+}
 
-  // Gibs
-  // context.precacheModel('models/objects/gibs/sm_meat/tris.md2');
-  // ... remove precacheModel ...
+/** QUAKED monster_makron (1 .5 0) (-30 -30 0) (30 30 90) Ambush Trigger_Spawn Sight */
+export function SP_monster_makron(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  const old = sys.ruleset === 'v321';
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
 
-  self.mins = { x: -30, y: -30, z: 0 };
-  self.maxs = { x: 30, y: 30, z: 90 };
+  // 3.21's SP_monster_makron names nothing: the one jorg throws out stays "noclass"
+  if (!old) self.classname = 'monster_makron';
+  MakronPrecache(sys);
+
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  if (context.health_multiplier) {
-    self.health = 3000 * context.health_multiplier;
-  } else {
-    self.health = 3000;
-  }
+  self.model = RIDER;
+  self.modelindex = sys.modelIndex(RIDER);
+  self.mins = { x: -30, y: -30, z: 0 };
+  self.maxs = { x: 30, y: 30, z: 90 };
+
+  self.health = Math.trunc(3000 * context.health_multiplier);
   self.max_health = self.health;
+  self.gib_health = -2000;
   self.mass = 500;
   self.takedamage = true;
-  self.viewheight = 90; // Guess? C code uses viewheight for aiming
 
-  self.pain = (ent, other, kick, dmg) => makron_pain(ent, other, kick, dmg, context.entities);
-  self.die = (self, inflictor, attacker, damage, point) => {
-    // Check for gib
-    if (self.health <= -2000) {
-        throwGibs(context.entities, self.origin, damage);
-        context.entities.free(self);
-        return;
-    }
+  self.pain = (s, _other, _kick, damage, mod) => makron_pain(s, damage, mod, sys);
+  self.die = (s, _inflictor, _attacker, damage, _point, mod) => makron_die(s, damage, mod, sys);
 
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-    makron_die(self, context.entities);
-  };
+  const mi = self.monsterinfo;
+  mi.stand = makron_stand;
+  mi.walk = makron_walk;
+  mi.run = makron_run;
+  mi.dodge = undefined;
+  mi.attack = makron_attack;
+  mi.melee = undefined;
+  mi.sight = (s) => makron_sight(s, sys);
+  mi.checkattack = old
+    ? (s, system) => bossCheckAttack321(s, system, 0.4, 0.2)
+    : (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0);
+  if (!old) mi.setskin = makron_setskin;
 
-  self.monsterinfo.stand = makron_stand;
-  self.monsterinfo.walk = makron_walk;
-  self.monsterinfo.run = makron_run;
-  self.monsterinfo.attack = (ent) => makron_attack(ent, context.entities);
-  self.monsterinfo.sight = (self, other) => {
-      context.entities.sound?.(self, 0, 'makron/sight.wav', 1, 1, 0);
-      self.monsterinfo.current_move = sight_move;
-  };
+  sys.linkentity(self);
 
-  walkmonster_start(self, context.entities);
+  M_SetAnimation(self, makron_move_sight, sys);
+  mi.scale = 1;
 
-  // Initial state logic
-  // C code uses sight frame first?
-  self.monsterinfo.current_move = sight_move;
+  walkmonster_start(self, sys);
 
-  self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
+  if (!old) mi.aiflags |= AIFlags.IgnoreShots;
 }
 
 export function registerMakronSpawns(registry: SpawnRegistry): void {
-  registry.register('monster_makron', SP_monster_makron);
+  // 3.21's spawn table (g_spawn.c) has no monster_makron: a map that places one gets nothing, and
+  // only jorg's MakronToss makes him. The rerelease lists him.
+  registry.register('monster_makron', (self, context) => {
+    if (context.entities.ruleset !== 'v321') return SP_monster_makron(self, context);
+    context.warn("monster_makron doesn't have a spawn function");
+    context.entities.free(self);
+  });
 }

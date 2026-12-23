@@ -39,8 +39,7 @@ import {
   monster_fire_bullet,
   monster_fire_rocket,
   randomTime,
-  timeAfter,
-} from './support.js';
+  timeAfter, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
 
 /** m_tank.h: the frames this file names. */
 const FRAME = {
@@ -170,9 +169,11 @@ function tank_pain(self: Entity, _other: Entity | null, _kick: number, damage: n
   if (mod !== DamageMod.CHAINFIST) {
     if (damage <= 30) if (sys.rng.frandom() > Math.fround(0.2)) return;
 
-    // don't go into pain while attacking
-    if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak330) return;
-    if (self.frame >= FRAME.attak101 && self.frame <= FRAME.attak116) return;
+    // don't go into pain while attacking (3.21 only on hard and nightmare)
+    if (sys.ruleset !== 'v321' || sys.skill >= 2) {
+      if (self.frame >= FRAME.attak301 && self.frame <= FRAME.attak330) return;
+      if (self.frame >= FRAME.attak101 && self.frame <= FRAME.attak116) return;
+    }
   }
 
   self.pain_debounce_time = timeAfter(sys, 3000);
@@ -368,7 +369,7 @@ function tank_reattack_blaster(self: Entity, sys: EntitySystem): void {
     M_SetAnimation(self, tank_move_attack_post_blast, sys);
     return;
   }
-  if (visible(self, self.enemy!, sys) && self.enemy!.health > 0 && sys.rng.frandom() <= Math.fround(0.6)) {
+  if ((sys.ruleset !== 'v321' || sys.skill >= 2) && visible(self, self.enemy!, sys) && self.enemy!.health > 0 && sys.rng.frandom() <= Math.fround(0.6)) {
     M_SetAnimation(self, tank_move_reattack_blast, sys);
     return;
   }
@@ -426,7 +427,8 @@ function tank_refire_rocket(self: Entity, sys: EntitySystem): void {
     return;
   }
   // pmm
-  if (self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= Math.fround(0.4)) {
+  // 3.21 refires only on hard or nightmare
+  if ((sys.ruleset !== 'v321' || sys.skill >= 2) && self.enemy!.health > 0 && visible(self, self.enemy!, sys) && sys.rng.frandom() <= Math.fround(0.4)) {
     M_SetAnimation(self, tank_move_attack_fire_rocket, sys);
     return;
   }
@@ -555,6 +557,8 @@ function tank_dead(self: Entity, sys: EntitySystem): void {
 }
 
 function tank_shrink(self: Entity, sys: EntitySystem): void {
+  // a rerelease addition: 3.21 corpses keep their box until the death move ends
+  if (sys.ruleset === 'v321') return;
   self.maxs = { ...self.maxs, z: 0 };
   self.svflags |= ServerFlags.DeadMonster;
   sys.linkentity(self);
@@ -574,7 +578,17 @@ const tank_move_death = move(
 function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | null, damage: number, _point: Vec3, mod: DamageMod, sys: EntitySystem): void {
   const f = Math.fround;
   // check for gib
-  if (M_CheckGib(self, mod)) {
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    if (sys.ruleset === 'v321') {
+      // 3.21 m_tank.c tank_die
+      sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_NONE, sys);
+      for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_metal/tris.md2', damage, GIB_METALLIC, sys);
+      ThrowGib321(self, 'models/objects/gibs/chest/tris.md2', damage, GIB_NONE, sys);
+      ThrowHead321(self, 'models/objects/gibs/gear/tris.md2', damage, GIB_METALLIC, sys);
+      self.deadflag = DeadFlag.Dead;
+      return;
+    }
     sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
     self.skin = Math.trunc(self.skin / 2);
     ThrowGibs(self, damage, [
@@ -594,7 +608,7 @@ function tank_die(self: Entity, _inflictor: Entity | null, _attacker: Entity | n
   if (self.deadflag) return;
 
   // [Paril-KEX] dropped arm
-  if (!self.style) {
+  if (!self.style && sys.ruleset !== 'v321') {
     self.style = 1;
     const { right: rgt, up } = fAngleVectors(self.angles);
     const arm_gib = ThrowGib(self, 'models/monsters/tank/gibs/barm.md2', damage, GIB_SKINNED | GIB_UPRIGHT, self.scale, sys);
