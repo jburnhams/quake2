@@ -225,7 +225,6 @@ export class EntitySystem {
   private hostTimeSeconds = 0;
   private currentDeltaSeconds = 0;
   private frameNumber = 0;
-  private spawnCount = 0;
 
   private spatialGrid: SpatialGrid;
   private spatialGridInUse = false;
@@ -528,16 +527,12 @@ export class EntitySystem {
   spawnClient(): Entity {
     const ent = this.pool.spawnClient();
     if (!ent) return this.spawn();
-    this.spawnCount++;
-    ent.spawn_count = this.spawnCount;
     this.scriptHooks?.onEntitySpawn?.(ent);
     return ent;
   }
 
   spawn(): Entity {
     const ent = this.pool.spawn();
-    this.spawnCount++;
-    ent.spawn_count = this.spawnCount;
     this.scriptHooks?.onEntitySpawn?.(ent);
     return ent;
   }

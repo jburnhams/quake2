@@ -52,7 +52,7 @@ describe('v3.21 campaign monsters', () => {
     }
 
     // (the rerelease mutant, supertank and boss2 set their stand move before monster_start, so they roll too)
-    const rereleaseRolls: Record<string, number> = { supertank: 1, jorg: 0, boss2: 1, mutant: 1, chick: 1 };
+    const rereleaseRolls: Record<string, number> = { supertank: 1, jorg: 1, boss2: 1, mutant: 1, chick: 1 };
     for (const [name, spawn] of cases) {
       const rr = createRulesetContext('rerelease');
       const spy = vi.spyOn(rr.entities.rng, 'irandomRange');
@@ -106,9 +106,9 @@ describe('v3.21 campaign monsters', () => {
     const rr = createRulesetContext('rerelease');
     const rrJorg = rr.entities.spawn();
     SP_monster_jorg(rrJorg, rr);
-    expect(rrJorg.monsterinfo.current_move?.frames.every((f) => f.dist === 0)).toBe(true);
-    rrJorg.monsterinfo.walk?.(rrJorg);
-    expect(rrJorg.monsterinfo.current_move?.frames.every((f) => f.dist === 10)).toBe(true);
+    expect(rrJorg.monsterinfo.current_move?.frames.map((f) => f.dist)).toEqual(expectedStand);
+    rrJorg.monsterinfo.walk?.(rrJorg, rr.entities);
+    expect(rrJorg.monsterinfo.current_move?.frames.map((f) => f.dist)).toEqual(expectedWalkRun);
   });
 
   it('gives boss2 ai_run dist 8, attack dist 1, and fires 4 rockets in v321', () => {

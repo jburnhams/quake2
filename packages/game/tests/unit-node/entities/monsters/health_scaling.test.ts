@@ -67,7 +67,7 @@ describe('Monster Health Scaling', () => {
     { name: 'flipper', sp: SP_monster_flipper, baseHealth: 50 },
     { name: 'floater', sp: SP_monster_floater, baseHealth: 200 },
     { name: 'icarus', sp: SP_monster_icarus, baseHealth: 240 },
-    { name: 'jorg', sp: SP_monster_jorg, baseHealth: 3000 },
+    { name: 'jorg', sp: SP_monster_jorg, baseHealth: 8000 },
     { name: 'makron', sp: SP_monster_makron, baseHealth: 3000 },
     { name: 'boss2', sp: SP_monster_boss2, baseHealth: 2000 },
     { name: 'arachnid', sp: SP_monster_arachnid, baseHealth: 1000 },
