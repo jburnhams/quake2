@@ -17,6 +17,7 @@ import {
   Solid,
   FL_NOTARGET
 } from './entity.js';
+import { setClassicAngles } from '../fvec.js';
 import { EntityPool, type EntityPoolSnapshot } from './pool.js';
 import type { ThinkScheduleEntry } from './thinkScheduler.js';
 import { getClipMask, physicsPusher } from '../physics/pusher.js';
@@ -362,6 +363,7 @@ export class EntitySystem {
     this.skill = skill ?? 1; // Default to medium
     this.ruleset = ruleset;
     this.pool.classic321 = ruleset === 'v321';
+    setClassicAngles(ruleset === 'v321');
     if (ruleset === 'v321') {
       // 3.21 g_ai.c infront(): dot > 0.3 for all monsters (no ambush special-case, no -0.3 shoulder vision)
       this.aiSenses = { ...ID_AI_SENSES, frontDot: 0.3, ambushFrontDot: 0.3 };
@@ -743,6 +745,7 @@ export class EntitySystem {
   }
 
   beginFrame(timeSeconds: number): void {
+    setClassicAngles(this.ruleset === 'v321');
     // id's frame time is a gtime_t: whole milliseconds. The raw difference of two float seconds is
     // 0.02500000000000213 at some times, which made M_MonsterDodge's `eta < FRAME_TIME_MS` true for a 25 ms eta.
     this.currentDeltaSeconds = Math.round((timeSeconds - this.hostTimeSeconds) * 1000) / 1000;

@@ -295,7 +295,8 @@ export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
 /** ai_charge: turns towards the enemy and advances. A distance of 0 replaces ai_face. */
 export function ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
   const mi = self.monsterinfo;
-  if (!self.enemy || !self.enemy.inUse) return;
+  // 3.21 ai_charge has no inuse check: a freed enemy sits at the world origin and the monster turns to it
+  if (!self.enemy || (!self.enemy.inUse && sys.ruleset !== 'v321')) return;
 
   if (visible(self, self.enemy, sys)) {
     mi.blind_fire_target = fadd(self.enemy.origin, fscale(self.enemy.velocity, Math.fround(-0.1)));
