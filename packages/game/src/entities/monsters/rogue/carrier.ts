@@ -1,1120 +1,723 @@
+/**
+ * The carrier, ported whole from the rerelease m_rogue_carrier.cpp: the flying boss with twin
+ * machineguns, a grenade launcher, rockets out the back and below, a railgun and a bay that puts
+ * out flyers and kamikazes. Every move, frame function and random draw is the C's, in the C's order.
+ */
+import { MASK_SOLID, ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
+import { FoundTarget, M_CheckAttack_Base, ai_charge, ai_move, ai_run, ai_stand, ai_walk, infront, visible } from '../../../ai/g_ai.js';
+import { AIFlags, AttackState } from '../../../ai/constants.js';
+import { anglemodf, vectoyaw } from '../../../ai/m_move.js';
+import { flymonster_start } from '../../../ai/monsterStart.js';
+import { PredictAim } from '../../../ai/rogue.js';
+import { createFlyMonster, findSpawnPoint } from '../../../ai/spawn_utils.js';
+import { DamageMod } from '../../../combat/damageMods.js';
+import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub } from '../../../fvec.js';
+import { MulticastType } from '../../../imports.js';
+import { DeadFlag, Entity, EntityFlags, MoveType, Solid } from '../../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../../spawn.js';
+import { SpawnGrow_Spawn } from '../../spawngro.js';
+import type { EntitySystem } from '../../system.js';
+import { MZ2, monster_flash_offset } from '../flash.js';
+import { flyer_move_attack3, flyer_move_kamikaze } from '../flyer.js';
+import { M_PickReinforcements, M_SetupReinforcements } from '../medic.js';
 import {
-  angleVectors as AngleVectors,
-  Vec3,
-  angleMod as anglemod,
-  copyVec3,
-  lengthVec3,
-  scaleVec3,
-  subtractVec3,
-  vectorToYaw as vectoyaw,
-  addVec3,
-  SoundChannel,
-  ServerCommand,
-  normalizeVec3,
-  dotVec3 as dotProduct,
-  radToDeg as toDegrees,
-  degToRad as toRadians,
-  ZERO_VEC3,
-  MASK_SHOT,
-} from '@quake2ts/shared';
-
-// Local types
-type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
-
-// Helpers if missing
-const M_PI = Math.PI;
-function setMovedir(ent: Entity) {
-  if (ent.movetype === MoveType.None) return;
-  const angles = ent.angles;
-  const rad = toRadians(angles.y);
-  ent.movedir = {
-    x: Math.cos(rad),
-    y: Math.sin(rad),
-    z: 0
-  };
-}
-
-import {
+  BossExplode,
+  DEFAULT_BULLET_HSPREAD,
+  DEFAULT_BULLET_VSPREAD,
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
   M_AllowSpawn,
   M_ProjectFlashSource,
   M_SetAnimation,
   M_ShouldReactToPain,
-  flymonster_start, // Imported from common.js
-} from '../common.js';
-import {
-  Entity,
-  EntityFlags,
-  ModId,
-  Mod,
-  DamageFlags,
-  GibType,
-  SpawnFlag,
-  EntityState,
-  AiFlags,
-  DeadFlag,
-  MuzzleFlash,
-  MoveType,
-  Solid,
-  AIAction,
-  MonsterMove,
-} from '../../entity.js';
-import { throwGibs } from '../../gibs.js';
-import { EntitySystem } from '../../system.js';
-import { monster_fire_rocket } from '../attack.js';
-import {
+  ThrowGibs,
+  mframes,
+  mmove,
   monster_fire_bullet,
   monster_fire_grenade,
   monster_fire_railgun,
-} from '../attack.js';
-import { ai_run, ai_stand, ai_walk, ai_charge, ai_move } from '../../../ai/index.js';
-import { findSpawnPoint } from '../../../ai/spawn_utils.js';
+  monster_fire_rocket,
+  randomTime,
+  timeAfter,
+} from '../support.js';
 
-import { createFlyer } from '../flyer.js';
-import { M_SetupReinforcementsWithContext, M_PickReinforcements, M_SlotsLeft } from './common.js';
-import { T_Damage as damage } from '../../../combat/damage.js';
-import { M_CheckAttack_Base } from '../../../ai/monster.js';
-import { visible, infront } from '../../../ai/perception.js';
-import { PredictAim } from '../../../ai/rogue.js';
-import { SpawnContext, SpawnRegistry } from '../../spawn.js';
-import { MulticastType } from '../../../imports.js';
+/** m_rogue_carrier.h: the frames this file names. */
+const FRAME = {
+  search01: 0, search09: 8, search13: 12, firea01: 13, firea08: 20, firea09: 21, firea11: 23, firea12: 24, firea15: 27, fireb01: 28,
+  fireb06: 33, fireb07: 34, fireb10: 37, fireb11: 38, fireb16: 43, spawn01: 44, spawn04: 47, spawn08: 51, spawn18: 61, death01: 62,
+  death10: 71, death16: 77,
+} as const;
 
-// Wrappers for AI functions to match AIAction signature (self, dist, context)
-const MONSTER_TICK = 0.1;
+const MODEL_SCALE = 1;
 
-function monster_ai_stand(self: Entity, dist: number, context: EntitySystem): void {
-  ai_stand(self, dist, context);
-}
-
-function monster_ai_walk(self: Entity, dist: number, context: EntitySystem): void {
-  ai_walk(self, dist, context);
-}
-
-function monster_ai_run(self: Entity, dist: number, context: EntitySystem): void {
-  ai_run(self, dist, context);
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: EntitySystem): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: EntitySystem): void {
-  ai_move(self, dist, context);
-}
-
-// Constants fallback
-const ATTN_NONE = 0;
-const ATTN_NORM = 1;
-const CHAN_BODY = 0;
 const CHAN_WEAPON = 1;
 const CHAN_VOICE = 2;
-const PRINT_HIGH = 0;
-const PRINT_MEDIUM = 1;
+const CHAN_BODY = 4;
+const ATTN_NONE = 0;
+const ATTN_NORM = 1;
 
-function below(self: Entity, other: Entity): boolean {
-    return other.origin.z < self.origin.z;
-}
+// nb: specifying flyer multiple times so it has a higher chance
+const default_reinforcements = 'monster_flyer 1;monster_flyer 1;monster_flyer 1;monster_kamikaze 1';
+const default_monster_slots_base = 3;
 
-function inback(self: Entity, other: Entity): boolean {
-    return !infront(self, other);
-}
-
-// Constants
-const MODEL_SCALE = 1.0;
-const CARRIER_ROCKET_TIME = 2.0;
+const CARRIER_ROCKET_TIME_MS = 2000;
 const CARRIER_ROCKET_SPEED = 750;
-const RAIL_FIRE_TIME = 3.0;
-const DEFAULT_MONSTER_SLOTS_BASE = 3;
-const DEFAULT_REINFORCEMENTS = "monster_flyer 1;monster_flyer 1;monster_flyer 1;monster_kamikaze 1";
+const RAIL_FIRE_TIME_MS = 3000;
+/** orig_yaw_speed: always the 15 the spawn sets. */
+const ORIG_YAW_SPEED = 15;
 
-// Frames
-const FRAME_search01 = 0;
-const FRAME_search09 = 8;
-const FRAME_search13 = 12;
-
-const FRAME_firea01 = 13;
-const FRAME_firea08 = 20;
-const FRAME_firea09 = 21;
-const FRAME_firea11 = 23;
-const FRAME_firea12 = 24;
-const FRAME_firea15 = 27;
-
-const FRAME_fireb01 = 28;
-const FRAME_fireb06 = 33;
-const FRAME_fireb07 = 34;
-const FRAME_fireb10 = 37;
-const FRAME_fireb11 = 38;
-const FRAME_fireb16 = 43;
-
-const FRAME_spawn01 = 44;
-const FRAME_spawn04 = 47;
-const FRAME_spawn08 = 51;
-const FRAME_spawn18 = 61;
-
-const FRAME_death01 = 62;
-const FRAME_death10 = 71;
-const FRAME_death16 = 77;
-
-// Sounds
-let sound_pain1: number;
-let sound_pain2: number;
-let sound_pain3: number;
-let sound_death: number;
-let sound_sight: number;
-let sound_rail: number;
-let sound_spawn: number;
-let sound_cg_down: number;
-let sound_cg_loop: number;
-let sound_cg_up: number;
-
-const carrier_flash_offset = {
-  MZ2_CARRIER_MACHINEGUN_L1: {x: 29.6, y: 56.7, z: -18.7},
-  MZ2_CARRIER_MACHINEGUN_R1: {x: 29.6, y: -56.7, z: -18.7},
-  MZ2_CARRIER_GRENADE: {x: 11.0, y: 10.6, z: -26.0},
-  MZ2_CARRIER_ROCKET_1: {x: 16.5, y: 11.2, z: 57.6},
-  MZ2_CARRIER_ROCKET_2: {x: 16.5, y: 3.8, z: 57.6},
-  MZ2_CARRIER_ROCKET_3: {x: 16.5, y: -3.8, z: 57.6},
-  MZ2_CARRIER_ROCKET_4: {x: 16.5, y: -11.2, z: 57.6},
-  MZ2_CARRIER_RAILGUN: {x: 25.1, y: 8.5, z: -7.5},
-  MZ2_CARRIER_MACHINEGUN_L2: {x: 29.6, y: 56.7, z: -18.7},
-  MZ2_CARRIER_MACHINEGUN_R2: {x: 29.6, y: -56.7, z: -18.7},
+const sound = {
+  pain1: 'carrier/pain_md.wav',
+  pain2: 'carrier/pain_lg.wav',
+  pain3: 'carrier/pain_sm.wav',
+  death: 'carrier/death.wav',
+  rail: 'gladiator/railgun.wav',
+  sight: 'carrier/sight.wav',
+  spawn: 'medic_commander/monsterspawn1.wav',
+  cg_down: 'weapons/chngnd1a.wav',
+  cg_loop: 'weapons/chngnl1a.wav',
+  cg_up: 'weapons/chngnu1a.wav',
 };
 
-function CarrierCoopCheck(self: Entity, context: EntitySystem): void {
-  if (!self.monsterinfo.fire_wait) self.monsterinfo.fire_wait = 0;
-  if (self.monsterinfo.fire_wait > context.timeSeconds) return;
+const f = Math.fround;
+
+const M_SlotsLeft = (self: Entity) => (self.monsterinfo.monster_slots ?? 0) - (self.monsterinfo.monster_used ?? 0);
+
+/** inback */
+function inback(self: Entity, other: Entity): boolean {
+  const vec = fnormalized(fsub(other.origin, self.origin));
+  return fdot(vec, fAngleVectors(self.angles).forward) < f(-0.3);
+}
+
+/** below: within an 18 degree arc straight down */
+function below(self: Entity, other: Entity): boolean {
+  const vec = fnormalized(fsub(other.origin, self.origin));
+  return fdot(vec, { x: 0, y: 0, z: -1 }) > f(0.95);
+}
+
+const project = (self: Entity, flash: number, forward: Vec3, right: Vec3) =>
+  M_ProjectFlashSource(self, monster_flash_offset[flash]!, forward, right);
+
+/** this is the smarts for the rocket launcher: shoot a player who is behind or below */
+function CarrierCoopCheck(self: Entity, sys: EntitySystem): void {
+  // if we are, and we have recently fired, bail
+  if ((self.monsterinfo.fire_wait ?? 0) > sys.timeSeconds) return;
 
   const targets: Entity[] = [];
-
-  context.game.clients.forEach((client: any) => {
-    const ent = client.ent;
-    if (!ent || !ent.inUse) return;
+  sys.forEachEntity((ent) => {
+    if (!ent.client) return;
     if (inback(self, ent) || below(self, ent)) {
-      const tr = context.trace(self.origin, ZERO_VEC3, ZERO_VEC3, ent.origin, self, MASK_SHOT);
-      if (tr.fraction === 1.0) {
-        targets.push(ent);
-      }
+      const tr = sys.trace(self.origin, null, null, ent.origin, self, MASK_SOLID);
+      if (tr.fraction === 1) targets.push(ent);
     }
   });
 
-  if (targets.length === 0) return;
+  if (!targets.length) return;
 
-  const target = targets[context.rng.irandomRange(0, targets.length)]; // irandomRange takes maxExclusive
+  const target = sys.rng.irandom(targets.length);
 
-  self.monsterinfo.fire_wait = context.timeSeconds + CARRIER_ROCKET_TIME;
+  // make sure to prevent rapid fire rockets
+  self.monsterinfo.fire_wait = timeAfter(sys, CARRIER_ROCKET_TIME_MS);
 
-  const oldEnemy = self.enemy;
-  self.enemy = target;
-  CarrierRocket(self, context);
-  self.enemy = oldEnemy;
+  // save off the real enemy, set the new guy as temporary enemy
+  const enemy = self.enemy;
+  self.enemy = targets[target]!;
+  CarrierRocket(self, sys);
+  self.enemy = enemy;
 }
 
-function CarrierGrenade(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
+function CarrierGrenade(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
 
-  if (!self.enemy) return;
+  const enemy = self.enemy;
+  if (!enemy) return;
 
-  const direction = context.rng.frandom() < 0.5 ? -1.0 : 1.0;
+  const direction = sys.rng.frandom() < 0.5 ? -1 : 1;
 
-  if (!self.timestamp) self.timestamp = 0;
-  const mytime = Math.floor((context.timeSeconds - self.timestamp) / 0.4);
+  // (level.time - timestamp) / 0.4f is a gtime, cut to the millisecond; its whole seconds
+  const elapsed = Math.round((sys.timeSeconds - self.timestamp) * 1000);
+  const mytime = Math.trunc(Math.trunc(f(elapsed / f(0.4))) / 1000);
 
   let spreadR = 0;
   let spreadU = 0;
-
   if (mytime === 0) {
-    spreadR = 0.15 * direction;
-    spreadU = 0.1 - 0.1 * direction;
+    spreadR = f(f(0.15) * direction);
+    spreadU = f(f(0.1) - f(f(0.1) * direction));
   } else if (mytime === 1) {
-    spreadR = 0;
-    spreadU = 0.1;
+    spreadU = f(0.1);
   } else if (mytime === 2) {
-    spreadR = -0.15 * direction;
-    spreadU = 0.1 - -0.1 * direction;
+    spreadR = f(f(-0.15) * direction);
+    spreadU = f(f(0.1) - f(f(-0.1) * direction));
   } else if (mytime === 3) {
-    spreadR = 0;
-    spreadU = 0.1;
-  } else {
-    spreadR = 0;
-    spreadU = 0;
+    spreadU = f(0.1);
   }
 
-  const { forward, right, up } = AngleVectors(self.angles);
+  const { forward, right, up } = fAngleVectors(self.angles);
+  const start = project(self, MZ2.CARRIER_GRENADE, forward, right);
 
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_GRENADE, forward, right, context);
+  let aim = fnormalized(fsub(enemy.origin, start));
+  aim = fadd(aim, fscale(right, spreadR));
+  aim = fadd(aim, fscale(up, spreadU));
 
-  const aim = subtractVec3(self.enemy.origin, start);
-  const dist = lengthVec3(aim);
-  const normalizedAim = normalizeVec3(aim);
+  if (aim.z > f(0.15)) aim = { ...aim, z: f(0.15) };
+  else if (aim.z < -0.5) aim = { ...aim, z: -0.5 };
 
-  const rightSpread = scaleVec3(right, spreadR);
-  const upSpread = scaleVec3(up, spreadU);
-
-  const finalAim = addVec3(addVec3(normalizedAim, rightSpread), upSpread) as MutableVec3;
-
-  if (finalAim.z > 0.15) finalAim.z = 0.15;
-  else if (finalAim.z < -0.5) finalAim.z = -0.5;
-
-  const flash_number = MuzzleFlash.GunnerGrenade1;
-  monster_fire_grenade(self, start, finalAim, 50, 600, flash_number, context);
+  // g++ evaluates a call's arguments right to left, so id's draws the up adjust first
+  const up_adjust = f(200 + f(sys.rng.crandomOpen() * 10));
+  const right_adjust = f(sys.rng.crandomOpen() * 10);
+  monster_fire_grenade(self, start, aim, 50, 600, MZ2.GUNNER_GRENADE_1, right_adjust, up_adjust, sys);
 }
 
-function CarrierPredictiveRocket(self: Entity, context: EntitySystem): void {
-  const { forward, right } = AngleVectors(self.angles);
+const rockets = [MZ2.CARRIER_ROCKET_1, MZ2.CARRIER_ROCKET_2, MZ2.CARRIER_ROCKET_3, MZ2.CARRIER_ROCKET_4];
 
-  const offsets = [
-    { offset: carrier_flash_offset.MZ2_CARRIER_ROCKET_1, flash: MuzzleFlash.CarrierRocket1, scale: -0.3 },
-    { offset: carrier_flash_offset.MZ2_CARRIER_ROCKET_2, flash: MuzzleFlash.CarrierRocket2, scale: -0.15 },
-    { offset: carrier_flash_offset.MZ2_CARRIER_ROCKET_3, flash: MuzzleFlash.CarrierRocket3, scale: 0 },
-    { offset: carrier_flash_offset.MZ2_CARRIER_ROCKET_4, flash: MuzzleFlash.CarrierRocket4, scale: 0.15 }
-  ];
-
-  for (const item of offsets) {
-    const start = M_ProjectFlashSource(self, item.offset, forward, right, context);
-    // Destructure result from rogue.ts PredictAim
-    const { aimdir } = PredictAim(context, self, self.enemy!, start, CARRIER_ROCKET_SPEED, false, item.scale);
-    monster_fire_rocket(self, start, aimdir, 50, CARRIER_ROCKET_SPEED, item.flash, context);
-  }
+function CarrierPredictiveRocket(self: Entity, sys: EntitySystem): void {
+  const { forward, right } = fAngleVectors(self.angles);
+  const leads = [f(-0.3), f(-0.15), 0, f(0.15)];
+  rockets.forEach((flash, i) => {
+    const start = project(self, flash, forward, right);
+    const { aimdir } = PredictAim(sys, self, self.enemy!, start, CARRIER_ROCKET_SPEED, false, leads[i]!);
+    monster_fire_rocket(self, start, aimdir, 50, CARRIER_ROCKET_SPEED, flash, sys);
+  });
 }
 
-function CarrierRocket(self: Entity, context: EntitySystem): void {
-  if (self.enemy) {
-    if (self.enemy.client && context.rng.frandom() < 0.5) {
-      CarrierPredictiveRocket(self, context);
-      return;
-    }
-  } else {
+function CarrierRocket(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  if (enemy.client && sys.rng.frandom() < 0.5) {
+    CarrierPredictiveRocket(self, sys);
     return;
   }
 
-  const { forward, right } = AngleVectors(self.angles);
-
-  const fire = (offset: Vec3, zAdjust: number, rightScale: number, flash: number) => {
-    const start = M_ProjectFlashSource(self, offset, forward, right, context);
-    const vec = copyVec3(self.enemy!.origin) as MutableVec3;
-    vec.z -= zAdjust;
-    const dir = subtractVec3(vec, start);
-    const normalizedDir = normalizeVec3(dir);
-    const rightVec = scaleVec3(right, rightScale);
-    const finalDir = normalizeVec3(addVec3(normalizedDir, rightVec));
-    monster_fire_rocket(self, start, finalDir, 50, 500, flash, context);
-  };
-
-  fire(carrier_flash_offset.MZ2_CARRIER_ROCKET_1, 15, 0.4, MuzzleFlash.CarrierRocket1);
-  fire(carrier_flash_offset.MZ2_CARRIER_ROCKET_2, 0, 0.025, MuzzleFlash.CarrierRocket2);
-  fire(carrier_flash_offset.MZ2_CARRIER_ROCKET_3, 0, -0.025, MuzzleFlash.CarrierRocket3);
-  fire(carrier_flash_offset.MZ2_CARRIER_ROCKET_4, 15, -0.4, MuzzleFlash.CarrierRocket4);
+  const { forward, right } = fAngleVectors(self.angles);
+  // drop toward the feet, and the spread to the right
+  const shots: [number, number][] = [[15, f(0.4)], [0, f(0.025)], [0, f(-0.025)], [15, f(-0.4)]];
+  rockets.forEach((flash, i) => {
+    const [dropZ, spread] = shots[i]!;
+    const start = project(self, flash, forward, right);
+    const vec = { ...self.enemy!.origin, z: f(self.enemy!.origin.z - dropZ) };
+    let dir = fnormalized(fsub(vec, start));
+    dir = fnormalized(fadd(dir, fscale(right, spread)));
+    monster_fire_rocket(self, start, dir, 50, 500, flash, sys);
+  });
 }
 
-function carrier_firebullet_right(self: Entity, context: EntitySystem): void {
-  let flashnum: number;
-
-  if (self.monsterinfo.aiflags & AiFlags.ManualSteering) {
-    flashnum = MuzzleFlash.CarrierMachineGunR2;
-  } else {
-    flashnum = MuzzleFlash.CarrierMachineGunR1;
-  }
-
-  const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_R1, forward, right, context);
-
-  const { aimdir } = PredictAim(context, self, self.enemy!, start, 0, true, -0.3);
-  monster_fire_bullet(self, start, aimdir, 6, 4, 0, 0, flashnum, context);
+function carrier_firebullet(self: Entity, low: number, high: number, sys: EntitySystem): void {
+  // if we're in manual steering mode, it means we're leaning down .. use the lower shot
+  const flash = self.monsterinfo.aiflags & AIFlags.ManualSteering ? low : high;
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = project(self, flash, forward, right);
+  const { aimdir } = PredictAim(sys, self, self.enemy!, start, 0, true, f(-0.3));
+  monster_fire_bullet(self, start, aimdir, 6, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash, sys);
 }
 
-function carrier_firebullet_left(self: Entity, context: EntitySystem): void {
-  let flashnum: number;
-
-  if (self.monsterinfo.aiflags & AiFlags.ManualSteering) {
-    flashnum = MuzzleFlash.CarrierMachineGunL2;
-  } else {
-    flashnum = MuzzleFlash.CarrierMachineGunL1;
-  }
-
-  const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_MACHINEGUN_L1, forward, right, context);
-  const { aimdir } = PredictAim(context, self, self.enemy!, start, 0, true, -0.3);
-  monster_fire_bullet(self, start, aimdir, 6, 4, 0, 0, flashnum, context);
+function CarrierMachineGun(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  if (self.enemy) carrier_firebullet(self, MZ2.CARRIER_MACHINEGUN_L2, MZ2.CARRIER_MACHINEGUN_L1, sys);
+  if (self.enemy) carrier_firebullet(self, MZ2.CARRIER_MACHINEGUN_R2, MZ2.CARRIER_MACHINEGUN_R1, sys);
 }
 
-function CarrierMachineGun(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  if (self.enemy) carrier_firebullet_left(self, context);
-  if (self.enemy) carrier_firebullet_right(self, context);
+const SPAWN_OFFSET = { x: 105, y: 0, z: -58 };
+
+function spawnStart(self: Entity): Vec3 {
+  const { forward, right } = fAngleVectors(self.angles);
+  return M_ProjectFlashSource(self, SPAWN_OFFSET, forward, right);
 }
 
-import { findSpawnPoint as _findSpawnPoint } from '../../../ai/spawn_utils.js';
+function CarrierSpawn(self: Entity, sys: EntitySystem): void {
+  const startpoint = spawnStart(self);
 
-function CarrierSpawn(self: Entity, context: EntitySystem): void {
-  const { forward: f, right: r } = AngleVectors(self.angles);
-  const offset = { x: 105, y: 0, z: -58 };
+  const chosen = self.monsterinfo.chosen_reinforcements?.[0] ?? 0;
+  if (chosen === 255) return;
+  const reinforcement = self.monsterinfo.reinforcements?.[chosen];
+  if (!reinforcement) return;
 
-  const startpoint = M_ProjectFlashSource(self, offset, f, r, context);
+  const spawnpoint = findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, sys, false);
+  if (!spawnpoint) return;
 
-  if (!self.monsterinfo.chosen_reinforcements) return;
-  if (self.monsterinfo.chosen_reinforcements[0] === 255) return;
+  const ent = createFlyMonster(spawnpoint, self.angles, reinforcement.mins, reinforcement.maxs, reinforcement.classname, sys);
+  if (!ent) return;
 
-  const reinforcement = self.monsterinfo.reinforcements![self.monsterinfo.chosen_reinforcements[0]];
+  sys.sound(self, CHAN_BODY, sound.spawn, 1, ATTN_NONE, 0);
 
-  const spawnpoint = { x: 0, y: 0, z: 0 } as MutableVec3;
+  ent.nextthink = sys.timeSeconds;
+  ent.think?.(ent, sys);
 
-  if (_findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, context)) {
-    let ent: Entity | null = null;
+  ent.monsterinfo.aiflags |= AIFlags.SpawnedCarrier | AIFlags.DoNotCount | AIFlags.IgnoreShots;
+  ent.monsterinfo.commander = self;
+  ent.monsterinfo.monster_slots = reinforcement.strength;
+  self.monsterinfo.monster_used = (self.monsterinfo.monster_used ?? 0) + reinforcement.strength;
 
-    ent = context.spawn();
-    ent.classname = reinforcement.classname;
-    ent.origin = copyVec3(spawnpoint);
-    ent.angles = copyVec3(self.angles);
+  const enemy = self.enemy!;
+  if (enemy.inUse && enemy.health > 0) {
+    ent.enemy = enemy;
+    FoundTarget(ent, sys);
 
-    if (ent.classname === 'monster_flyer') {
-       createFlyer(ent, context);
-    } else if (ent.classname === 'monster_kamikaze') {
-       // createKamikaze(ent, context);
-       console.warn('monster_kamikaze not implemented yet');
-       context.free(ent);
-       return;
-    } else {
-       console.warn(`Carrier tried to spawn unknown monster: ${ent.classname}`);
-       context.free(ent);
-       return;
-    }
-
-    if (!ent.inUse) return;
-
-    context.sound(self, SoundChannel.Body, 'medic_commander/monsterspawn1.wav', 1, ATTN_NONE, 0);
-
-    ent.nextthink = context.timeSeconds;
-    if (ent.think) ent.think(ent, context);
-
-    ent.monsterinfo.aiflags |= AiFlags.SpawnedCarrier | AiFlags.DoNotCount | AiFlags.IgnoreShots;
-    ent.monsterinfo.commander = self;
-    ent.monsterinfo.monster_slots = reinforcement.strength;
-
-    if (!self.monsterinfo.monster_used) self.monsterinfo.monster_used = 0;
-    self.monsterinfo.monster_used += reinforcement.strength;
-
-    if (self.enemy && self.enemy.inUse && self.enemy.health > 0) {
-      ent.enemy = self.enemy;
+    if (ent.classname === 'monster_kamikaze') {
+      ent.monsterinfo.lefty = 0;
+      ent.monsterinfo.attack_state = AttackState.Straight;
+      M_SetAnimation(ent, flyer_move_kamikaze, sys);
+      ent.monsterinfo.aiflags |= AIFlags.Charging;
+      ent.owner = self;
+    } else if (ent.classname === 'monster_flyer') {
+      ent.monsterinfo.lefty = sys.rng.irandom(2) === 0 ? 0 : 1;
+      ent.monsterinfo.attack_state = AttackState.Sliding;
+      M_SetAnimation(ent, flyer_move_attack3, sys);
     }
   }
 }
 
-function carrier_prep_spawn(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  self.monsterinfo.aiflags |= AiFlags.ManualSteering;
-  self.timestamp = context.timeSeconds;
+function carrier_prep_spawn(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  self.monsterinfo.aiflags |= AIFlags.ManualSteering;
+  self.timestamp = sys.timeSeconds;
   self.yaw_speed = 10;
 }
 
-function carrier_spawn_check(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  CarrierSpawn(self, context);
+function carrier_spawn_check(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  CarrierSpawn(self, sys);
 
-  if (context.timeSeconds > self.timestamp + 2.0) {
-    self.monsterinfo.aiflags &= ~AiFlags.ManualSteering;
-    self.yaw_speed = self.monsterinfo.orig_yaw_speed!;
-  } else {
-    self.monsterinfo.nextframe = FRAME_spawn08;
-  }
+  if (Math.round(sys.timeSeconds * 1000) > Math.round(self.timestamp * 1000) + 2000) {
+    // 0.5 seconds per flyer.  this gets three
+    self.monsterinfo.aiflags &= ~AIFlags.ManualSteering;
+    self.yaw_speed = ORIG_YAW_SPEED;
+  } else self.monsterinfo.nextframe = FRAME.spawn08;
 }
 
-function carrier_ready_spawn(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
+function carrier_ready_spawn(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
 
-  const current_yaw = anglemod(self.angles.y);
-  if (Math.abs(current_yaw - self.ideal_yaw) > 0.1) {
-    self.monsterinfo.aiflags |= AiFlags.HoldFrame;
-    self.timestamp += 0.1;
+  const current_yaw = anglemodf(self.angles.y);
+
+  if (Math.abs(f(current_yaw - self.ideal_yaw)) > f(0.1)) {
+    self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+    self.timestamp = Math.round((self.timestamp + sys.frameTimeSeconds) * 1000) / 1000;
     return;
   }
 
-  self.monsterinfo.aiflags &= ~AiFlags.HoldFrame;
+  self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
 
-  // Pick reinforcements
-  const result = M_PickReinforcements(self, context.rng, 1);
-  self.monsterinfo.chosen_reinforcements = result.chosen;
-  const num_summoned = result.count;
+  const chosen = M_PickReinforcements(self, sys, 1);
+  self.monsterinfo.chosen_reinforcements = chosen;
+  if (chosen[0] === 255) return;
 
-  if (!num_summoned) return;
+  const reinforcement = self.monsterinfo.reinforcements![chosen[0]!]!;
 
-  const reinforcement = self.monsterinfo.reinforcements![self.monsterinfo.chosen_reinforcements[0]];
-
-  const offset = { x: 105, y: 0, z: -58 };
-  const { forward: f, right: r } = AngleVectors(self.angles);
-  const startpoint = M_ProjectFlashSource(self, offset, f, r, context);
-  const spawnpoint = { x: 0, y: 0, z: 0 };
-
-  if (_findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, context)) {
-     // SpawnGrow_Spawn
+  const spawnpoint = findSpawnPoint(spawnStart(self), reinforcement.mins, reinforcement.maxs, sys, false);
+  if (spawnpoint) {
+    const radius = f(flength(fsub(reinforcement.maxs, reinforcement.mins)) * 0.5);
+    SpawnGrow_Spawn(sys, fadd(spawnpoint, fadd(reinforcement.mins, reinforcement.maxs)), radius, f(radius * 2));
   }
 }
 
-function carrier_start_spawn(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  if (!self.monsterinfo.orig_yaw_speed) {
-    self.monsterinfo.orig_yaw_speed = self.yaw_speed;
-  }
+function carrier_start_spawn(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
 
   if (!self.enemy) return;
 
-  const mytime = Math.floor((context.timeSeconds - self.timestamp) / 0.5);
+  const elapsed = Math.round((sys.timeSeconds - self.timestamp) * 1000);
+  const mytime = Math.trunc(Math.trunc(elapsed / 0.5) / 1000);
 
-  const temp = subtractVec3(self.enemy.origin, self.origin);
-  const enemy_yaw = vectoyaw(temp);
+  const enemy_yaw = vectoyaw(fsub(self.enemy.origin, self.origin));
 
-  if (mytime === 0) {
-    self.ideal_yaw = anglemod(enemy_yaw - 30);
-  } else if (mytime === 1) {
-    self.ideal_yaw = anglemod(enemy_yaw);
-  } else if (mytime === 2) {
-    self.ideal_yaw = anglemod(enemy_yaw + 30);
+  // note that the offsets are based on a forward of 105 from the end angle
+  if (mytime === 0) self.ideal_yaw = anglemodf(f(enemy_yaw - 30));
+  else if (mytime === 1) self.ideal_yaw = anglemodf(enemy_yaw);
+  else if (mytime === 2) self.ideal_yaw = anglemodf(f(enemy_yaw + 30));
+}
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+const each = (think: Think, count: number, extra: Record<number, Think> = {}) => ({
+  ...Object.fromEntries(Array.from({ length: count }, (_, i) => [i, think])),
+  ...extra,
+});
+
+const carrier_move_stand = mmove(FRAME.search01, FRAME.search13, mframes(ai_stand, 0, {}, 13), null);
+const carrier_move_walk = mmove(FRAME.search01, FRAME.search13, mframes(ai_walk, 4, {}, 13), null);
+const carrier_move_run = mmove(FRAME.search01, FRAME.search13, mframes(ai_run, 6, each(CarrierCoopCheck, 13), 13), null);
+
+function CarrierSpool(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  sys.sound(self, CHAN_BODY, sound.cg_up, 1, 0.5, 0);
+  self.monsterinfo.weapon_sound = sys.soundIndex(sound.cg_loop);
+}
+
+const carrier_move_attack_pre_mg = mmove(
+  FRAME.firea01, FRAME.firea08, mframes(ai_charge, 4, each(CarrierCoopCheck, 8, { 0: CarrierSpool, 7: carrier_attack_mg }), 8), null,
+);
+// Loop this
+const carrier_move_attack_mg = mmove(
+  FRAME.firea09, FRAME.firea11, mframes(ai_charge, -2, { 0: CarrierMachineGun, 1: CarrierMachineGun, 2: carrier_reattack_mg }, 3), null,
+);
+const carrier_move_attack_post_mg = mmove(FRAME.firea12, FRAME.firea15, mframes(ai_charge, 4, each(CarrierCoopCheck, 4), 4), carrier_run);
+const carrier_move_attack_pre_gren = mmove(
+  FRAME.fireb01, FRAME.fireb06, mframes(ai_charge, 4, each(CarrierCoopCheck, 6, { 5: carrier_attack_gren }), 6), null,
+);
+const carrier_move_attack_gren = mmove(
+  FRAME.fireb07, FRAME.fireb10,
+  mframes(ai_charge, [-15, 4, 4, 4], { 0: CarrierGrenade, 1: CarrierCoopCheck, 2: CarrierCoopCheck, 3: carrier_reattack_gren }),
+  null,
+);
+const carrier_move_attack_post_gren = mmove(FRAME.fireb11, FRAME.fireb16, mframes(ai_charge, 4, each(CarrierCoopCheck, 6), 6), carrier_run);
+const carrier_move_attack_rocket = mmove(FRAME.fireb01, FRAME.fireb01, mframes(ai_charge, 15, { 0: CarrierRocket }, 1), carrier_run);
+
+function CarrierRail(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = project(self, MZ2.CARRIER_RAILGUN, forward, right);
+
+  // calc direction to where we targeted
+  const dir = fnormalized(fsub(self.pos1, start));
+
+  monster_fire_railgun(self, start, dir, 50, 100, MZ2.CARRIER_RAILGUN, sys);
+  self.monsterinfo.attack_finished = timeAfter(sys, RAIL_FIRE_TIME_MS);
+}
+
+/** save for aiming the shot */
+function carrier_aim_at_enemy(self: Entity): void {
+  const enemy = self.enemy!;
+  self.pos1 = { ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) };
+}
+
+function CarrierSaveLoc(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  if (self.enemy) carrier_aim_at_enemy(self);
+}
+
+const carrier_move_attack_rail = mmove(
+  FRAME.search01, FRAME.search09,
+  mframes(ai_charge, [2, 2, 2, -20, 2, 2, 2, 2, 2], each(CarrierCoopCheck, 9, { 1: CarrierSaveLoc, 3: CarrierRail })),
+  carrier_run,
+);
+
+const carrier_move_spawn = mmove(
+  FRAME.spawn01, FRAME.spawn18,
+  mframes(ai_charge, [-2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -10, -2, -2, -2, -2, -2, -2], {
+    6: carrier_prep_spawn, // end of wind down
+    7: carrier_start_spawn, // start of spawn
+    8: carrier_ready_spawn,
+    11: carrier_spawn_check, // actual spawn
+  }),
+  carrier_run,
+);
+
+const carrier_move_pain_heavy = mmove(FRAME.death01, FRAME.death10, mframes(ai_move, 0, {}, 10), carrier_run);
+const carrier_move_pain_light = mmove(FRAME.spawn01, FRAME.spawn04, mframes(ai_move, 0, {}, 4), carrier_run);
+const carrier_move_death = mmove(FRAME.death01, FRAME.death16, mframes(ai_move, 0, { 0: BossExplode }, 16), carrier_dead);
+
+function carrier_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, carrier_move_stand, sys);
+}
+
+function carrier_run(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+  M_SetAnimation(self, self.monsterinfo.aiflags & AIFlags.StandGround ? carrier_move_stand : carrier_move_run, sys);
+}
+
+function carrier_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, carrier_move_walk, sys);
+}
+
+function carrier_rail(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, sound.rail, 1, ATTN_NORM, 0);
+  M_SetAnimation(self, carrier_move_attack_rail, sys);
+}
+
+function carrier_attack(self: Entity, sys: EntitySystem): void {
+  self.monsterinfo.aiflags &= ~AIFlags.HoldFrame;
+
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return;
+
+  const enemy_inback = inback(self, enemy);
+  const enemy_infront = infront(self, enemy);
+  const enemy_below = below(self, enemy);
+  const use = (m: typeof carrier_move_spawn) => M_SetAnimation(self, m, sys);
+  const waiting = () => sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0);
+  const roll = () => sys.rng.frandom();
+
+  // (the bad_area branch is for tesla danger zones, which the port's M_walkmove does not set)
+
+  if (self.monsterinfo.attack_state === AttackState.Blind) {
+    use(carrier_move_spawn);
+    return;
+  }
+
+  if (!enemy_inback && !enemy_infront && !enemy_below) {
+    // to side and not under
+    if (roll() < f(0.1) || waiting()) use(carrier_move_attack_pre_mg);
+    else carrier_rail(self, sys);
+    return;
+  }
+
+  if (enemy_infront) {
+    const range = flength(fsub(enemy.origin, self.origin));
+    if (range <= 125) {
+      if (roll() < f(0.8) || waiting()) use(carrier_move_attack_pre_mg);
+      else carrier_rail(self, sys);
+    } else if (range < 600) {
+      const luck = roll();
+      if (M_SlotsLeft(self) > 2) {
+        if (luck <= f(0.2)) use(carrier_move_attack_pre_mg);
+        else if (luck <= f(0.4)) use(carrier_move_attack_pre_gren);
+        else if (luck <= f(0.7) && !waiting()) carrier_rail(self, sys);
+        else use(carrier_move_spawn);
+      } else {
+        if (luck <= f(0.3)) use(carrier_move_attack_pre_mg);
+        else if (luck <= f(0.65)) use(carrier_move_attack_pre_gren);
+        else if (!waiting()) carrier_rail(self, sys);
+        else use(carrier_move_attack_pre_mg);
+      }
+    } else {
+      // won't use grenades at this range
+      const luck = roll();
+      if (M_SlotsLeft(self) > 2) {
+        if (luck < f(0.3)) use(carrier_move_attack_pre_mg);
+        else if (luck < f(0.65) && !waiting()) {
+          sys.sound(self, CHAN_WEAPON, sound.rail, 1, ATTN_NORM, 0);
+          carrier_aim_at_enemy(self);
+          use(carrier_move_attack_rail);
+        } else use(carrier_move_spawn);
+      } else {
+        if (luck < f(0.45) || waiting()) use(carrier_move_attack_pre_mg);
+        else carrier_rail(self, sys);
+      }
+    }
+  } else if (enemy_below || enemy_inback) {
+    use(carrier_move_attack_rocket);
   }
 }
 
-function carrier_run(self: Entity, context: EntitySystem): void {
-  self.monsterinfo.aiflags &= ~AiFlags.HoldFrame;
-  if (self.monsterinfo.aiflags & AiFlags.StandGround) {
-    M_SetAnimation(self, carrier_move_stand, context);
-  } else {
-    M_SetAnimation(self, carrier_move_run, context);
-  }
+function carrier_attack_mg(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  M_SetAnimation(self, carrier_move_attack_mg, sys);
+  self.monsterinfo.melee_debounce_time = timeAfter(sys, randomTime(sys, 1200, 2000) * 1000);
 }
 
-function carrier_dead(self: Entity, context: EntitySystem): void {
-  // Explosion effect
-  context.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, 1, self.origin); // 1 = TE_EXPLOSION1, placeholder
+function carrier_reattack_mg(self: Entity, sys: EntitySystem): void {
+  CarrierMachineGun(self, sys);
 
-  self.skin = Math.floor(self.skin / 2);
-  if (!self.gravityVector) self.gravityVector = { x: 0, y: 0, z: 0 } as MutableVec3;
-  (self.gravityVector as MutableVec3).z = -1.0;
-
-  throwGibs(context, self.origin, 500, GibType.Metallic, ModId.UNKNOWN);
-}
-
-function CarrierSpool(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  context.sound(self, SoundChannel.Body, 'weapons/chngnu1a.wav', 1, 0.5, 0);
-  self.monsterinfo.weapon_sound = sound_cg_loop;
-}
-
-function carrier_attack_mg_start(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  M_SetAnimation(self, carrier_move_attack_mg, context);
-  self.monsterinfo.melee_debounce_time = context.timeSeconds + context.rng.frandomRange(1.2, 2.0);
-}
-
-function carrier_reattack_mg(self: Entity, context: EntitySystem): void {
-  CarrierMachineGun(self, context);
-  CarrierCoopCheck(self, context);
-
-  if (visible(self, self.enemy!, context.trace) && infront(self, self.enemy!)) {
-    if (context.rng.frandom() < 0.6) {
-      if (!self.monsterinfo.melee_debounce_time) self.monsterinfo.melee_debounce_time = 0;
-      self.monsterinfo.melee_debounce_time += context.rng.frandomRange(0.25, 0.5);
-      M_SetAnimation(self, carrier_move_attack_mg, context);
+  CarrierCoopCheck(self, sys);
+  if (self.enemy && visible(self, self.enemy, sys) && infront(self, self.enemy)) {
+    if (sys.rng.frandom() < f(0.6)) {
+      self.monsterinfo.melee_debounce_time =
+        Math.round(((self.monsterinfo.melee_debounce_time ?? 0) + randomTime(sys, 250, 500)) * 1000) / 1000;
+      M_SetAnimation(self, carrier_move_attack_mg, sys);
       return;
-    } else if (self.monsterinfo.melee_debounce_time && self.monsterinfo.melee_debounce_time > context.timeSeconds) {
-       M_SetAnimation(self, carrier_move_attack_mg, context);
-       return;
+    } else if ((self.monsterinfo.melee_debounce_time ?? 0) > sys.timeSeconds) {
+      M_SetAnimation(self, carrier_move_attack_mg, sys);
+      return;
     }
   }
 
-  M_SetAnimation(self, carrier_move_attack_post_mg, context);
+  M_SetAnimation(self, carrier_move_attack_post_mg, sys);
   self.monsterinfo.weapon_sound = 0;
-  context.sound(self, SoundChannel.Body, 'weapons/chngnd1a.wav', 1, 0.5, 0);
+  sys.sound(self, CHAN_BODY, sound.cg_down, 1, 0.5, 0);
 }
 
-function carrier_attack_gren(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  self.timestamp = context.timeSeconds;
-  M_SetAnimation(self, carrier_move_attack_gren, context);
+function carrier_attack_gren(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  self.timestamp = sys.timeSeconds;
+  M_SetAnimation(self, carrier_move_attack_gren, sys);
 }
 
-function carrier_reattack_gren(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  if (infront(self, self.enemy!)) {
-    if (self.timestamp + 1.3 > context.timeSeconds) {
-      M_SetAnimation(self, carrier_move_attack_gren, context);
+function carrier_reattack_gren(self: Entity, sys: EntitySystem): void {
+  CarrierCoopCheck(self, sys);
+  if (self.enemy && infront(self, self.enemy)) {
+    // four grenades
+    if (Math.round(self.timestamp * 1000) + 1300 > Math.round(sys.timeSeconds * 1000)) {
+      M_SetAnimation(self, carrier_move_attack_gren, sys);
       return;
     }
   }
-  M_SetAnimation(self, carrier_move_attack_post_gren, context);
+  M_SetAnimation(self, carrier_move_attack_post_gren, sys);
 }
 
-function CarrierRail(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  const { forward, right } = AngleVectors(self.angles);
-  const start = M_ProjectFlashSource(self, carrier_flash_offset.MZ2_CARRIER_RAILGUN, forward, right, context);
+function carrier_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
 
-  const dir = subtractVec3(self.pos1, start);
-  const normalizedDir = normalizeVec3(dir);
+  self.pain_debounce_time = timeAfter(sys, 5000);
 
-  monster_fire_railgun(self, start, normalizedDir, 50, 100, MuzzleFlash.CarrierRailgun, context);
-  self.monsterinfo.attack_finished = context.timeSeconds + RAIL_FIRE_TIME;
-}
+  const pain = damage < 10 ? sound.pain3 : damage < 30 ? sound.pain1 : sound.pain2;
+  sys.sound(self, CHAN_VOICE, pain, 1, ATTN_NONE, 0);
 
-function CarrierSaveLoc(self: Entity, context: EntitySystem): void {
-  CarrierCoopCheck(self, context);
-  self.pos1 = copyVec3(self.enemy!.origin);
-  (self.pos1 as MutableVec3).z += self.enemy!.viewheight;
-}
-
-// Animation definitions
-
-const carrier_frames_stand = [
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 },
-  { think: monster_ai_stand, dist: 0 }
-];
-
-const carrier_move_stand: MonsterMove = {
-  firstframe: FRAME_search01,
-  lastframe: FRAME_search13,
-  frames: carrier_frames_stand as any,
-  endfunc: null
-};
-
-const carrier_frames_walk = [
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 },
-  { think: monster_ai_walk, dist: 4 }
-];
-
-const carrier_move_walk: MonsterMove = {
-  firstframe: FRAME_search01,
-  lastframe: FRAME_search13,
-  frames: carrier_frames_walk as any,
-  endfunc: null
-};
-
-const carrier_frames_run = [
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck }, // Using think prop for action for now if mapped
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck },
-  { think: monster_ai_run, dist: 6, action: CarrierCoopCheck }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_run: MonsterMove = {
-  firstframe: FRAME_search01,
-  lastframe: FRAME_search13,
-  frames: carrier_frames_run,
-  endfunc: null
-};
-
-const carrier_frames_attack_pre_mg = [
-  { think: monster_ai_charge, dist: 4, action: CarrierSpool },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: carrier_attack_mg_start }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_pre_mg: MonsterMove = {
-  firstframe: FRAME_firea01,
-  lastframe: FRAME_firea08,
-  frames: carrier_frames_attack_pre_mg,
-  endfunc: null
-};
-
-const carrier_frames_attack_mg = [
-  { think: monster_ai_charge, dist: -2, action: CarrierMachineGun },
-  { think: monster_ai_charge, dist: -2, action: CarrierMachineGun },
-  { think: monster_ai_charge, dist: -2, action: carrier_reattack_mg }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_mg: MonsterMove = {
-  firstframe: FRAME_firea09,
-  lastframe: FRAME_firea11,
-  frames: carrier_frames_attack_mg,
-  endfunc: null
-};
-
-const carrier_frames_attack_post_mg = [
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_post_mg: MonsterMove = {
-  firstframe: FRAME_firea12,
-  lastframe: FRAME_firea15,
-  frames: carrier_frames_attack_post_mg,
-  endfunc: carrier_run
-};
-
-const carrier_frames_attack_pre_gren = [
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: carrier_attack_gren }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_pre_gren: MonsterMove = {
-  firstframe: FRAME_fireb01,
-  lastframe: FRAME_fireb06,
-  frames: carrier_frames_attack_pre_gren,
-  endfunc: null
-};
-
-const carrier_frames_attack_gren = [
-  { think: monster_ai_charge, dist: -15, action: CarrierGrenade },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: carrier_reattack_gren }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_gren: MonsterMove = {
-  firstframe: FRAME_fireb07,
-  lastframe: FRAME_fireb10,
-  frames: carrier_frames_attack_gren,
-  endfunc: null
-};
-
-const carrier_frames_attack_post_gren = [
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 4, action: CarrierCoopCheck }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_post_gren: MonsterMove = {
-  firstframe: FRAME_fireb11,
-  lastframe: FRAME_fireb16,
-  frames: carrier_frames_attack_post_gren,
-  endfunc: carrier_run
-};
-
-const carrier_frames_attack_rocket = [
-  { think: monster_ai_charge, dist: 15, action: CarrierRocket }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_rocket: MonsterMove = {
-  firstframe: FRAME_fireb01,
-  lastframe: FRAME_fireb01,
-  frames: carrier_frames_attack_rocket,
-  endfunc: carrier_run
-};
-
-const carrier_frames_attack_rail = [
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 2, action: CarrierSaveLoc },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: -20, action: CarrierRail },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck },
-  { think: monster_ai_charge, dist: 2, action: CarrierCoopCheck }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_attack_rail: MonsterMove = {
-  firstframe: FRAME_search01,
-  lastframe: FRAME_search09,
-  frames: carrier_frames_attack_rail,
-  endfunc: carrier_run
-};
-
-const carrier_frames_spawn = [
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2, action: carrier_prep_spawn },
-  { think: monster_ai_charge, dist: -2, action: carrier_start_spawn },
-  { think: monster_ai_charge, dist: -2, action: carrier_ready_spawn },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -10, action: carrier_spawn_check },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 },
-  { think: monster_ai_charge, dist: -2 }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_spawn: MonsterMove = {
-  firstframe: FRAME_spawn01,
-  lastframe: FRAME_spawn18,
-  frames: carrier_frames_spawn,
-  endfunc: carrier_run
-};
-
-const carrier_frames_pain_heavy = [
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 }
-].map(f => ({ ai: f.think, dist: f.dist, think: undefined }));
-
-const carrier_move_pain_heavy: MonsterMove = {
-  firstframe: FRAME_death01,
-  lastframe: FRAME_death10,
-  frames: carrier_frames_pain_heavy,
-  endfunc: carrier_run
-};
-
-const carrier_frames_pain_light = [
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 }
-].map(f => ({ ai: f.think, dist: f.dist, think: undefined }));
-
-const carrier_move_pain_light: MonsterMove = {
-  firstframe: FRAME_spawn01,
-  lastframe: FRAME_spawn04,
-  frames: carrier_frames_pain_light,
-  endfunc: carrier_run
-};
-
-const carrier_frames_death = [
-  { think: monster_ai_move, dist: 0, action: carrier_dead }, // Using carrier_dead as BossExplode equivalent logic inside
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 },
-  { think: monster_ai_move, dist: 0 }
-].map(f => ({ ai: f.think, dist: f.dist, think: f.action }));
-
-const carrier_move_death: MonsterMove = {
-  firstframe: FRAME_death01,
-  lastframe: FRAME_death16,
-  frames: carrier_frames_death,
-  endfunc: carrier_dead // Actually invalid, usually death anim stays on last frame or removes.
-  // Code uses carrier_dead as endfunc but carrier_dead throws gibs.
-  // The animation frames loop from death01 to death16.
-  // The first frame calls BossExplode.
-  // The last frame calls carrier_dead.
-};
-
-function carrier_pain(self: Entity, other: Entity | null, kick: number, damage: number): void {
-  const context = (self as any).context || (self.monsterinfo.commander as any)?.context; // Hack to get context or pass it in signatures
-  // Actually pain signature doesn't pass context. EntitySystem needs to be available or bound.
-  // For now assuming we can't access context easily here unless we bind it.
-  // Skipping sound/logic requiring context for a moment to fix build.
-
-  // Actually we can't do much without context.
-  // The port usually passes context or binds it.
-  // I will assume context is available via a global game instance or similar if standard pattern.
-  // But standard pattern is usually closures.
-
-  // self.pain = (ent, other, kick, damage) => carrier_pain(ent, other, kick, damage, context);
-  // This is how I will set it in createCarrier.
-}
-
-function carrier_pain_with_context(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-  if (context.timeSeconds < self.pain_debounce_time) return;
-
-  self.pain_debounce_time = context.timeSeconds + 5.0;
-
-  if (damage < 10) context.sound(self, SoundChannel.Voice, 'carrier/pain_sm.wav', 1, ATTN_NONE, 0);
-  else if (damage < 30) context.sound(self, SoundChannel.Voice, 'carrier/pain_md.wav', 1, ATTN_NONE, 0);
-  else context.sound(self, SoundChannel.Voice, 'carrier/pain_lg.wav', 1, ATTN_NONE, 0);
-
-  if (!M_ShouldReactToPain(self, context)) return;
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
 
   self.monsterinfo.weapon_sound = 0;
 
   let changed = false;
   if (damage >= 10) {
     if (damage < 30) {
-      if (context.rng.frandom() < 0.5) { // MOD check removed for simplicity
+      if (mod === DamageMod.CHAINFIST || sys.rng.frandom() < 0.5) {
         changed = true;
-        M_SetAnimation(self, carrier_move_pain_light, context);
+        M_SetAnimation(self, carrier_move_pain_light, sys);
       }
     } else {
-      M_SetAnimation(self, carrier_move_pain_heavy, context);
+      M_SetAnimation(self, carrier_move_pain_heavy, sys);
       changed = true;
     }
   }
 
+  // if we changed frames, clean up our little messes
   if (changed) {
-    self.monsterinfo.aiflags &= ~AiFlags.HoldFrame;
-    self.monsterinfo.aiflags &= ~AiFlags.ManualSteering;
-    self.yaw_speed = self.monsterinfo.orig_yaw_speed!;
-  }
-}
-
-function carrier_die_with_context(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, mod: Mod, context: EntitySystem): void {
-  context.sound(self, SoundChannel.Voice, 'carrier/death.wav', 1, ATTN_NONE, 0);
-  self.deadflag = DeadFlag.Dead;
-  self.takedamage = false;
-  self.count = 0;
-  M_SetAnimation(self, carrier_move_death, context);
-  self.velocity = { x: 0, y: 0, z: 0 };
-  if (!self.gravityVector) self.gravityVector = { x: 0, y: 0, z: 0 };
-  (self.gravityVector as MutableVec3).z *= 0.01;
-  self.monsterinfo.weapon_sound = 0;
-}
-
-function carrier_checkattack(self: Entity, context: EntitySystem): boolean {
-  const enemy_infront = infront(self, self.enemy!);
-  const enemy_inback = inback(self, self.enemy!);
-  const enemy_below = below(self, self.enemy!);
-
-  if (enemy_inback || (!enemy_infront && enemy_below)) {
-    if (!self.monsterinfo.fire_wait) self.monsterinfo.fire_wait = 0;
-    if (context.timeSeconds >= self.monsterinfo.fire_wait) {
-      self.monsterinfo.fire_wait = context.timeSeconds + CARRIER_ROCKET_TIME;
-      self.monsterinfo.attack!(self, context);
-      if (context.rng.frandom() < 0.6) {
-        // AS_SLIDING - Not fully implemented in TS port usually, but we can set it.
-      } else {
-        // AS_STRAIGHT
-      }
-      return true;
-    }
-  }
-
-  return M_CheckAttack_Base(self, context, 0.4, 0.8, 0.8, 0.8, 0.5, 0);
-}
-
-function carrier_attack_with_context(self: Entity, context: EntitySystem): void {
-  self.monsterinfo.aiflags &= ~AiFlags.HoldFrame;
-
-  if (!self.enemy || !self.enemy.inUse) return;
-
-  const enemy_inback = inback(self, self.enemy);
-  const enemy_infront = infront(self, self.enemy);
-  const enemy_below = below(self, self.enemy);
-
-  // Helper to handle probability logic
-  const maybe = (prob: number) => context.rng.frandom() < prob;
-  const attackReady = () => context.timeSeconds < (self.monsterinfo.attack_finished || 0);
-
-  // bad_area check skipped for now as property not on Entity yet?
-  // if (self.bad_area) ...
-
-  // AS_BLIND check omitted (assuming not used or different in TS)
-
-  if (!enemy_inback && !enemy_infront && !enemy_below) {
-    if (maybe(0.1) || attackReady()) {
-      M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-    } else {
-      context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-      M_SetAnimation(self, carrier_move_attack_rail, context);
-    }
-    return;
-  }
-
-  if (enemy_infront) {
-    const vec = subtractVec3(self.enemy.origin, self.origin);
-    const range = lengthVec3(vec);
-
-    if (range <= 125) {
-      if (maybe(0.8) || attackReady()) {
-        M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-      } else {
-        context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-        M_SetAnimation(self, carrier_move_attack_rail, context);
-      }
-    } else if (range < 600) {
-      const luck = context.rng.frandom();
-      if (M_SlotsLeft(self) > 2) {
-        if (luck <= 0.20) M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-        else if (luck <= 0.40) M_SetAnimation(self, carrier_move_attack_pre_gren, context);
-        else if (luck <= 0.7 && !attackReady()) {
-          context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-          M_SetAnimation(self, carrier_move_attack_rail, context);
-        } else {
-          M_SetAnimation(self, carrier_move_spawn, context);
-        }
-      } else {
-        if (luck <= 0.30) M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-        else if (luck <= 0.65) M_SetAnimation(self, carrier_move_attack_pre_gren, context);
-        else if (context.timeSeconds >= (self.monsterinfo.attack_finished || 0)) {
-           context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-           M_SetAnimation(self, carrier_move_attack_rail, context);
-        } else {
-           M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-        }
-      }
-    } else {
-      const luck = context.rng.frandom();
-      if (M_SlotsLeft(self) > 2) {
-        if (luck < 0.3) M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-        else if (luck < 0.65 && !attackReady()) {
-          context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-          self.pos1 = copyVec3(self.enemy.origin);
-          (self.pos1 as MutableVec3).z += self.enemy.viewheight;
-          M_SetAnimation(self, carrier_move_attack_rail, context);
-        } else {
-          M_SetAnimation(self, carrier_move_spawn, context);
-        }
-      } else {
-        if (luck < 0.45 || attackReady()) {
-          M_SetAnimation(self, carrier_move_attack_pre_mg, context);
-        } else {
-          context.sound(self, SoundChannel.Weapon, 'gladiator/railgun.wav', 1, ATTN_NORM, 0);
-          M_SetAnimation(self, carrier_move_attack_rail, context);
-        }
-      }
-    }
-  } else if (enemy_below || enemy_inback) {
-    M_SetAnimation(self, carrier_move_attack_rocket, context);
+    self.monsterinfo.aiflags &= ~(AIFlags.HoldFrame | AIFlags.ManualSteering);
+    self.yaw_speed = ORIG_YAW_SPEED;
   }
 }
 
 function carrier_setskin(self: Entity): void {
-  if (self.health < (Math.trunc(self.max_health / 2))) {
-    self.skin = 1;
-  } else {
-    self.skin = 0;
-  }
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
-export function createCarrier(self: Entity, context: SpawnContext): void {
-  // Use context.entities to access entity system features
-  const sys = context.entities;
+function carrier_dead(self: Entity, sys: EntitySystem): void {
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1_BIG, self.origin);
 
+  self.sound = 0;
+  self.skin = Math.trunc(self.skin / 2);
+
+  self.gravityVector = { ...self.gravityVector, z: -1 };
+
+  const gib = (name: string, type: number, count?: number) => ({ name: `models/monsters/carrier/gibs/${name}.md2`, type, count });
+  ThrowGibs(self, 500, [
+    { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+    { count: 3, name: 'models/objects/gibs/sm_metal/tris.md2', type: GIB_METALLIC },
+    gib('base', GIB_SKINNED),
+    gib('chest', GIB_SKINNED | GIB_UPRIGHT),
+    gib('gl', GIB_SKINNED),
+    gib('lcg', GIB_SKINNED | GIB_UPRIGHT),
+    gib('lwing', GIB_SKINNED | GIB_UPRIGHT),
+    gib('rcg', GIB_SKINNED | GIB_UPRIGHT),
+    gib('rwing', GIB_SKINNED | GIB_UPRIGHT),
+    gib('spawner', GIB_SKINNED, 2),
+    gib('thigh', GIB_SKINNED, 2),
+    gib('head', GIB_SKINNED | GIB_METALLIC | GIB_HEAD),
+  ], sys);
+}
+
+function carrier_die(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NONE, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = false;
+  self.count = 0;
+  M_SetAnimation(self, carrier_move_death, sys);
+  self.velocity = { x: 0, y: 0, z: 0 };
+  self.gravityVector = { ...self.gravityVector, z: f(self.gravityVector.z * f(0.01)) };
+  self.monsterinfo.weapon_sound = 0;
+}
+
+function Carrier_CheckAttack(self: Entity, sys: EntitySystem): boolean {
+  const enemy = self.enemy!;
+  const enemy_infront = infront(self, enemy);
+  const enemy_inback = inback(self, enemy);
+  const enemy_below = below(self, enemy);
+
+  // PMM - shoot out the back if appropriate
+  if (enemy_inback || (!enemy_infront && enemy_below)) {
+    // this is using wait because the attack is supposed to be independent
+    if (sys.timeSeconds >= (self.monsterinfo.fire_wait ?? 0)) {
+      self.monsterinfo.fire_wait = timeAfter(sys, CARRIER_ROCKET_TIME_MS);
+      self.monsterinfo.attack?.(self, sys);
+      self.monsterinfo.attack_state = sys.rng.frandom() < f(0.6) ? AttackState.Sliding : AttackState.Straight;
+      return true;
+    }
+  }
+
+  return M_CheckAttack_Base(self, sys, f(0.4), f(0.8), f(0.8), f(0.8), 0.5, 0);
+}
+
+function CarrierPrecache(sys: EntitySystem): void {
+  for (const s of [
+    'flyer/flysght1.wav', 'flyer/flysrch1.wav', 'flyer/flypain1.wav', 'flyer/flypain2.wav', 'flyer/flyatck2.wav', 'flyer/flyatck1.wav',
+    'flyer/flydeth1.wav', 'flyer/flyatck3.wav', 'flyer/flyidle1.wav', 'weapons/rockfly.wav', 'infantry/infatck1.wav',
+    'gunner/gunatck3.wav', 'weapons/grenlb1b.wav', 'tank/rocket.wav',
+  ]) sys.soundIndex(s);
+
+  for (const m of [
+    'models/monsters/flyer/tris.md2', 'models/objects/rocket/tris.md2', 'models/objects/debris2/tris.md2',
+    'models/objects/grenade/tris.md2', 'models/items/spawngro3/tris.md2', 'models/objects/gibs/sm_metal/tris.md2',
+    'models/objects/gibs/gear/tris.md2',
+  ]) sys.modelIndex(m);
+}
+
+/** QUAKED monster_carrier (1 .5 0) (-56 -56 -44) (56 56 44) Ambush Trigger_Spawn Sight */
+export function SP_monster_carrier(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
   if (!M_AllowSpawn(self, sys)) {
     sys.free(self);
     return;
   }
 
-  // Precache sounds
-  sound_pain1 = sys.soundIndex('carrier/pain_md.wav');
-  sound_pain2 = sys.soundIndex('carrier/pain_lg.wav');
-  sound_pain3 = sys.soundIndex('carrier/pain_sm.wav');
-  sound_death = sys.soundIndex('carrier/death.wav');
-  sound_rail = sys.soundIndex('gladiator/railgun.wav');
-  sound_sight = sys.soundIndex('carrier/sight.wav');
-  sound_spawn = sys.soundIndex('medic_commander/monsterspawn1.wav');
-
-  sound_cg_down = sys.soundIndex('weapons/chngnd1a.wav');
-  sound_cg_loop = sys.soundIndex('weapons/chngnl1a.wav');
-  sound_cg_up = sys.soundIndex('weapons/chngnu1a.wav');
+  for (const s of Object.values(sound)) sys.soundIndex(s);
 
   self.monsterinfo.engine_sound = sys.soundIndex('bosshovr/bhvengn1.wav');
 
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.modelindex = sys.modelIndex('models/monsters/carrier/tris.md2');
+  self.model = 'models/monsters/carrier/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
 
-  // Precache gibs
-  sys.modelIndex('models/monsters/carrier/gibs/base.md2');
-  sys.modelIndex('models/monsters/carrier/gibs/chest.md2');
-  // ... others
+  for (const gib of ['base', 'chest', 'gl', 'head', 'lcg', 'lwing', 'rcg', 'rwing', 'spawner', 'thigh']) {
+    sys.modelIndex(`models/monsters/carrier/gibs/${gib}.md2`);
+  }
 
   self.mins = { x: -56, y: -56, z: -44 };
   self.maxs = { x: 56, y: 56, z: 44 };
 
-  // Health
-  const skill = sys.skill; // Using sys.skill
-  self.health = Math.max(2000, 2000 + 1000 * (skill - 1));
-  self.health *= context.health_multiplier;
+  // 2000 - 4000 health
+  self.health = Math.trunc(f(Math.max(2000, 2000 + 1000 * (sys.skill - 1)) * context.health_multiplier));
+  // add health in coop (500 * skill)
+  if (sys.coop) self.health += 500 * sys.skill;
 
-  if (sys.deathmatch) { // coop check usually
-     // self.health += 500 * skill;
-  }
-
-  // self.gib_health = -200; // Not on entity type yet
+  self.gib_health = -200;
   self.mass = 1000;
 
-  self.yaw_speed = 15;
-  self.monsterinfo.orig_yaw_speed = self.yaw_speed;
+  self.yaw_speed = ORIG_YAW_SPEED;
 
   self.flags |= EntityFlags.ImmuneLaser;
-  self.monsterinfo.aiflags |= AiFlags.IgnoreShots;
+  const mi = self.monsterinfo;
+  mi.aiflags |= AIFlags.IgnoreShots;
 
-  self.pain = (ent, other, kick, damage) => carrier_pain_with_context(ent, other, kick, damage, sys);
-  self.die = (ent, infl, att, dmg, pt, mod) => carrier_die_with_context(ent, infl, att, dmg, pt, mod, sys);
+  self.pain = (s, _other, _kick, damage, mod) => carrier_pain(s, damage, mod, sys);
+  self.die = (s) => carrier_die(s, sys);
 
-  self.monsterinfo.stand = (ent, ctx) => M_SetAnimation(ent, carrier_move_stand, ctx);
-  self.monsterinfo.walk = (ent, ctx) => M_SetAnimation(ent, carrier_move_walk, ctx);
-  self.monsterinfo.run = (ent, ctx) => carrier_run(ent, ctx);
-  self.monsterinfo.attack = (ent, ctx) => carrier_attack_with_context(ent, ctx);
-  self.monsterinfo.sight = (ent, other) => sys.sound(ent, SoundChannel.Voice, 'carrier/sight.wav', 1, ATTN_NORM, 0);
-  self.monsterinfo.checkattack = carrier_checkattack;
-  self.monsterinfo.setskin = carrier_setskin;
-
+  mi.melee = undefined;
+  mi.stand = (s) => carrier_stand(s, sys);
+  mi.walk = (s) => carrier_walk(s, sys);
+  mi.run = (s) => carrier_run(s, sys);
+  mi.attack = (s) => carrier_attack(s, sys);
+  mi.sight = (s) => sys.sound(s, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
+  mi.checkattack = (s) => Carrier_CheckAttack(s, sys);
+  mi.setskin = carrier_setskin;
   sys.linkentity(self);
 
   M_SetAnimation(self, carrier_move_stand, sys);
-  self.monsterinfo.scale = MODEL_SCALE;
+  mi.scale = MODEL_SCALE;
+
+  CarrierPrecache(sys);
 
   flymonster_start(self, sys);
 
-  self.monsterinfo.attack_finished = 0;
+  mi.attack_finished = 0;
 
-  // Reinforcements
-  let reinforcements = DEFAULT_REINFORCEMENTS;
-  // if (!self.monsterinfo.monster_slots) {
-    self.monsterinfo.monster_slots = DEFAULT_MONSTER_SLOTS_BASE;
-  // }
+  const keys = context.keyValues;
+  const reinforcements = keys['reinforcements'] ?? default_reinforcements;
+  mi.monster_slots = keys['monster_slots'] === undefined ? default_monster_slots_base : parseInt(keys['monster_slots'], 10) || 0;
 
-  if (self.monsterinfo.monster_slots && reinforcements) {
-    if (skill > 0) {
-      self.monsterinfo.monster_slots += Math.floor(self.monsterinfo.monster_slots * (skill / 2.0));
-    }
-    // M_SetupReinforcements(reinforcements, self.monsterinfo.reinforcements!);
-    self.monsterinfo.reinforcements = [];
-    M_SetupReinforcementsWithContext(reinforcements, self.monsterinfo.reinforcements, sys);
+  if (mi.monster_slots && reinforcements) {
+    if (sys.skill) mi.monster_slots += Math.floor(f(mi.monster_slots * f(sys.skill / 2)));
+    mi.reinforcements = M_SetupReinforcements(reinforcements, sys);
   }
 
-  self.monsterinfo.aiflags |= AiFlags.AlternateFly;
-  self.monsterinfo.fly_acceleration = 5;
-  self.monsterinfo.fly_speed = 50;
-  self.monsterinfo.fly_above = true;
-  self.monsterinfo.fly_min_distance = 1000;
-  self.monsterinfo.fly_max_distance = 1000;
+  mi.aiflags |= AIFlags.AlternateFly;
+  mi.fly_acceleration = 5;
+  mi.fly_speed = 50;
+  mi.fly_above = true;
+  mi.fly_min_distance = 1000;
+  mi.fly_max_distance = 1000;
 }
 
-export function registerCarrier(registry: SpawnRegistry): void {
-  registry.register('monster_carrier', createCarrier);
+export function registerCarrierSpawns(registry: SpawnRegistry): void {
+  registry.register('monster_carrier', SP_monster_carrier);
 }

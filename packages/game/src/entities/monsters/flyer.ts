@@ -87,7 +87,7 @@ const runEnd: Think = (s, sys) => flyer_run(s, sys);
 const flyer_move_stand = move(FRAME.stand01, FRAME.stand45, all(ai_stand, 45), null);
 const flyer_move_walk = move(FRAME.stand01, FRAME.stand45, all(ai_walk, 45, 5), null);
 const flyer_move_run = move(FRAME.stand01, FRAME.stand45, all(ai_run, 45, 10), null);
-const flyer_move_kamikaze = move(FRAME.rollr02, FRAME.rollr06, all(ai_charge, 5, 40, (s, sys) => flyer_kamikaze_check(s, sys)), (s, sys) => flyer_kamikaze(s, sys));
+export const flyer_move_kamikaze = move(FRAME.rollr02, FRAME.rollr06, all(ai_charge, 5, 40, (s, sys) => flyer_kamikaze_check(s, sys)), (s, sys) => flyer_kamikaze(s, sys));
 
 function flyer_run(self: Entity, sys: EntitySystem): void {
   if (self.mass > 50) M_SetAnimation(self, flyer_move_kamikaze, sys);
@@ -157,8 +157,7 @@ const flyer_fireright: Think = (s, sys) => flyer_fire(s, MZ2.FLYER_BLASTER_2, sy
 const guns = { 3: flyer_fireleft, 4: flyer_fireright, 5: flyer_fireleft, 6: flyer_fireright, 7: flyer_fireleft, 8: flyer_fireright, 9: flyer_fireleft, 10: flyer_fireright };
 const flyer_move_attack2 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charge, [0, 0, 0, -10, -10, -10, -10, -10, -10, -10, -10, 0, 0, 0, 0, 0, 0], guns), runEnd);
 // PMM circle strafe frames
-const flyer_move_attack3 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charge, new Array<number>(17).fill(10), guns), runEnd);
-void flyer_move_attack3;
+export const flyer_move_attack3 = move(FRAME.attak201, FRAME.attak217, ofDists(ai_charge, new Array<number>(17).fill(10), guns), runEnd);
 
 function flyer_slash_left(self: Entity, sys: EntitySystem): void {
   const aim = { x: sys.ruleset === 'v321' ? MELEE_DISTANCE_321 : MELEE_DISTANCE, y: self.mins.x, z: 0 };

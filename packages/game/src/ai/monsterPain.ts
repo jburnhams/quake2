@@ -36,6 +36,24 @@ export function G_MonsterKilled(self: Entity, sys: EntitySystem): void {
   }
 }
 
+/** ROGUE: a carrier's or widow's monster gives its slot back as it dies. */
+function freeSpawnedSlots(e: Entity): void {
+  const mi = e.monsterinfo;
+  if (mi.aiflags & AIFlags.SpawnedCarrier) {
+    const commander = mi.commander;
+    if (commander?.inUse && commander.classname === 'monster_carrier')
+      commander.monsterinfo.monster_slots = (commander.monsterinfo.monster_slots ?? 0) + 1;
+    mi.commander = undefined;
+  }
+  if (mi.aiflags & AIFlags.SpawnedWidow) {
+    const commander = mi.commander;
+    if (commander?.inUse && commander.classname.startsWith('monster_widow')) {
+      if ((commander.monsterinfo.monster_used ?? 0) > 0) commander.monsterinfo.monster_used!--;
+      mi.commander = undefined;
+    }
+  }
+}
+
 /** monster_death_use: what a dying monster triggers. */
 export function monster_death_use(self: Entity, sys: EntitySystem): void {
   const t = self as Entity & DeathTargets;
@@ -86,6 +104,7 @@ export function M_ProcessPain(e: Entity, sys: EntitySystem): void {
 
     if (!e.deadflag) {
       e.enemy = attacker;
+      if (sys.ruleset !== 'v321') freeSpawnedSlots(e);
       if (!(mi.aiflags & AIFlags.DoNotCount) && !(e.spawnflags & SPAWNFLAG_MONSTER_DEAD)) G_MonsterKilled(e, sys);
       e.touch = undefined;
       monster_death_use(e, sys);
