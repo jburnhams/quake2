@@ -825,78 +825,43 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('target_healthbar', (entity, { entities, warn, free }) => {
-      // Logic for target_healthbar use
-      // needs to: pick target, verify it matches spawn_count (health), set in level.health_bar_entities
-      entity.use = (self) => {
-          const target = entities.pickTarget(self.target);
-          if (!target || self.health !== target.spawn_count) {
-              if (target) {
-                  warn(`${self.classname}: target ${target.classname} changed from what it used to be`);
-              } else {
-                  warn(`${self.classname}: no target`);
-              }
-              entities.free(self);
-              return;
-          }
+    if (entities.deathmatch || !entity.target || !entity.message) {
+      if (!entities.deathmatch) warn(`${entity.classname}: missing ${entity.target ? 'message' : 'target'}`);
+      free(entity);
+      return;
+    }
 
-          const level = entities.level;
-          // Note: health_bar_entities initialized in EntitySystem
+    entity.use = (self) => {
+      const target = entities.pickTarget(self.target);
+      if (!target || self.health !== target.spawn_count) {
+        warn(target ? `${self.classname}: target ${target.classname} changed from what it used to be` : `${self.classname}: no target`);
+        entities.free(self);
+        return;
+      }
+      const bars = entities.level.health_bar_entities;
+      // MAX_HEALTH_BARS
+      for (let i = 0; i < 2; i++) {
+        if (bars[i]) continue;
+        self.enemy = target;
+        bars[i] = self;
+        entities.imports.configstring(ConfigStringIndex.HealthBarName, self.message || '');
+        return;
+      }
+      warn(`${self.classname}: too many health bars`);
+      entities.free(self);
+    };
 
-          let found = false;
-          for (let i = 0; i < 4; i++) {
-              if (!level.health_bar_entities[i]) {
-                  self.enemy = target;
-                  level.health_bar_entities[i] = self;
-                  entities.imports.configstring(ConfigStringIndex.HealthBarName, self.message || "");
-                  found = true;
-                  break;
-              }
-          }
-
-          if (!found) {
-              warn(`${self.classname}: too many health bars`);
-              entities.free(self);
-          }
-      };
-
-      // Think to check validity periodically
-      entity.think = (self) => {
-          const target = entities.pickTarget(self.target);
-          if (!target || !(target.svflags & ServerFlags.Monster)) {
-               if (target) {
-                   warn(`${self.classname}: target ${target.classname} does not appear to be a monster`);
-               }
-               entities.free(self);
-               return;
-          }
-
-          // Re-register if needed (e.g. after load)
-          const level = entities.level;
-          if (level.health_bar_entities) {
-              let registered = false;
-              for (let i = 0; i < 4; i++) {
-                  if (level.health_bar_entities[i] === self) {
-                      registered = true;
-                      break;
-                  }
-              }
-              if (!registered) {
-                  for (let i = 0; i < 4; i++) {
-                      if (!level.health_bar_entities[i]) {
-                          level.health_bar_entities[i] = self;
-                          entities.imports.configstring(ConfigStringIndex.HealthBarName, self.message || "");
-                          break;
-                      }
-                  }
-              }
-          }
-
-          self.health = target.spawn_count; // sync spawn count?
-          self.nextthink = entities.timeSeconds + 0.1;
-      };
-
-      // Delay think start like Rerelease
-      entity.nextthink = entities.timeSeconds + 0.1;
+    // once: note which incarnation of the target this is
+    entity.think = (self) => {
+      const target = entities.pickTarget(self.target);
+      if (!target || !(target.svflags & ServerFlags.Monster)) {
+        if (target) warn(`${self.classname}: target ${target.classname} does not appear to be a monster`);
+        entities.free(self);
+        return;
+      }
+      self.health = target.spawn_count;
+    };
+    entities.scheduleThink(entity, entities.timeSeconds + 0.025);
   });
 
   registry.register('target_gravity', (entity, context) => {

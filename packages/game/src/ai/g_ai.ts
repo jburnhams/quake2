@@ -164,6 +164,21 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
   return visiblePlayers[sys.rng.irandom(visiblePlayers.length)];
 }
 
+/** PickCoopTarget: in coop, a random player `self` can see; otherwise null. */
+export function PickCoopTarget(self: Entity, sys: EntitySystem): Entity | null {
+  if (!sys.coop) return null;
+  const targets = activePlayers(sys).filter((player) => visible(self, player, sys));
+  return targets.length ? targets[sys.rng.irandom(targets.length)]! : null;
+}
+
+/** Whom a freshly spawned helper goes after in coop: a player it sees, preferably not its maker's enemy. */
+export function coopSpawnTarget(spawned: Entity, enemy: Entity | null, sys: EntitySystem): Entity | null {
+  let target = PickCoopTarget(spawned, sys);
+  if (!target) return enemy;
+  if (target === enemy) target = PickCoopTarget(spawned, sys) ?? enemy;
+  return target;
+}
+
 /** ai_move: move the distance at the current facing. */
 export function ai_move(self: Entity, dist: number, sys: EntitySystem): void {
   M_walkmove(self, self.angles.y, dist, sys);
@@ -972,7 +987,10 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   } else if (mi.aiflags & AIFlags.Medic) {
     if (!self.enemy.inUse || self.enemy.health > 0) hesDeadJim = true;
   } else {
-    if (!(mi.aiflags & AIFlags.Brutal) && self.enemy.health <= 0) hesDeadJim = true;
+    // 3.21 g_ai.c: a brutal monster keeps at its enemy until it is down to -80; the rerelease never lets go
+    if (mi.aiflags & AIFlags.Brutal) {
+      if (sys.ruleset === 'v321' && self.enemy.health <= -80) hesDeadJim = true;
+    } else if (self.enemy.health <= 0) hesDeadJim = true;
     // [Paril-KEX] if our enemy was invisible, lose sight now
     const ec = self.enemy.client;
     if (ec && (ec.invisible_time ?? 0) > now && (ec.invisibility_fade_time ?? 0) <= now && mi.aiflags & AIFlags.PursueNext) {

@@ -303,6 +303,11 @@ export class EntitySystem {
     return this.imports.pointcontents;
   }
 
+  /** gi.inPVS, or true when the engine gives none. */
+  inPVS(p1: Vec3, p2: Vec3): boolean {
+    return this.imports.inPVS ? this.imports.inPVS(p1, p2) : true;
+  }
+
   /** gi.inPHS, or true when the engine gives none. */
   inPHS(p1: Vec3, p2: Vec3): boolean {
     return this.imports.inPHS ? this.imports.inPHS(p1, p2) : true;

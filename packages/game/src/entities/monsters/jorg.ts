@@ -839,6 +839,7 @@ function SP_monster_jorg_rerelease(self: Entity, context: SpawnContext): void {
 
   walkmonster_start(self, sys);
   mi.aiflags |= AIFlags.IgnoreShots;
+  mi.double_trouble = true;
 }
 
 export function SP_monster_jorg(self: Entity, context: SpawnContext): void {

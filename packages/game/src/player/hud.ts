@@ -423,8 +423,37 @@ export function G_SetStats(ent: Entity, sys: EntitySystem): void {
 
   stats[STAT_SPECTATOR] = 0;
 
-  // health bars (no level health bars are ported: target_healthbar is slice 4's)
-  for (let i = 0; i < MAX_HEALTH_BARS; i++) setCompressedInteger(stats, STAT_HEALTH_BARS, 8, i, 0);
+  for (let i = 0; i < MAX_HEALTH_BARS; i++) setCompressedInteger(stats, STAT_HEALTH_BARS, 8, i, healthBarByte(ent, i, sys));
+}
+
+const HEALTH_BAR_ON = 0x80;
+const SPAWNFLAG_HEALTHBAR_PVS_ONLY = 1;
+
+/** G_SetStats' health bars: bit 7 shows the bar, the rest is the share of health left in 127ths. */
+function healthBarByte(ent: Entity, i: number, sys: EntitySystem): number {
+  const bars = sys.level?.health_bar_entities;
+  const bar = bars?.[i];
+  if (!bar) return 0;
+  if (bar.timestamp) {
+    if (bar.timestamp < sys.timeSeconds) {
+      bars![i] = null;
+      return 0;
+    }
+    return HEALTH_BAR_ON;
+  }
+  const monster = bar.enemy!;
+  if (!monster.inUse || monster.health <= 0) {
+    // hack for Makron
+    if (monster.monsterinfo.double_trouble) return HEALTH_BAR_ON;
+    if (bar.delay) {
+      bar.timestamp = sys.timeSeconds + bar.delay;
+      return HEALTH_BAR_ON;
+    }
+    bars![i] = null;
+    return 0;
+  }
+  if (bar.spawnflags & SPAWNFLAG_HEALTHBAR_PVS_ONLY && !sys.inPVS(ent.origin, monster.origin)) return 0;
+  return Math.trunc(Math.fround(Math.fround(monster.health / monster.max_health) * 127)) | HEALTH_BAR_ON;
 }
 
 /** G_CheckInfiniteAmmo: only with g_infinite_ammo, which the port does not have. */

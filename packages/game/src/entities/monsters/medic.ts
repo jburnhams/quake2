@@ -5,7 +5,7 @@
  * order. 3.21's medic is in medic321.ts.
  */
 import { MASK_MONSTERSOLID, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
-import { FindTarget, FoundTarget, HuntTarget, M_CheckAttack, ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
+import { FindTarget, FoundTarget, HuntTarget, M_CheckAttack, ai_charge, coopSpawnTarget, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
 import { AIFlags, AttackState, RANGE_MELEE } from '../../ai/constants.js';
 import { M_SetEffects, cleanupHealTarget, monsterThinkFor } from '../../ai/monster.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
@@ -805,8 +805,8 @@ function medic_finish_spawn(self: Entity, sys: EntitySystem): void {
     ent.monsterinfo.monster_slots = rein.strength;
     self.monsterinfo.monster_used = (self.monsterinfo.monster_used ?? 0) + rein.strength;
 
-    // (the C's coop branch, PickCoopTarget, is not ported)
-    const target = self.monsterinfo.aiflags & AIFlags.Medic ? self.oldenemy : self.enemy;
+    let target = self.monsterinfo.aiflags & AIFlags.Medic ? self.oldenemy : self.enemy;
+    if (sys.coop) target = coopSpawnTarget(ent, self.enemy, sys);
     if (target && target.inUse && target.health > 0) {
       ent.enemy = target;
       FoundTarget(ent, sys);
