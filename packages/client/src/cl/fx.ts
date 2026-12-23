@@ -1599,6 +1599,10 @@ export class ClientEffects {
         this.blasterParticles(pos, pos2);
         break;
 
+      case t.TE_BLUEHYPERBLASTER_KEX: // blue blaster hitting wall
+        this.blasterParticles(pos, dir);
+        break;
+
       case t.TE_BLASTER: // blaster hitting wall
         this.blasterParticles(pos, dir);
         ex = this.allocExplosion();

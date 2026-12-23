@@ -307,6 +307,8 @@ export const TE_WIDOWSPLASH = 52;
 export const TE_EXPLOSION1_BIG = 53;
 export const TE_EXPLOSION1_NP = 54;
 export const TE_FLECHETTE = 55;
+/** The rerelease's blue blaster impact: a position and a direction, unlike 3.21's TE_BLUEHYPERBLASTER. */
+export const TE_BLUEHYPERBLASTER_KEX = 56;
 
 /** monster_flash_offset: forward, right and up from the monster, by MZ2_ number. */
 export const monsterFlashOffset: readonly Vec3[] = [
