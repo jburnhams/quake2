@@ -1,352 +1,208 @@
+/**
+ * The barracuda (monster_flipper), ported whole from the rerelease m_flipper.cpp: every move,
+ * frame function, sound and random draw in the C's order. 3.21's is in flipper321.ts.
+ */
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk } from '../../ai/g_ai.js';
+import { AIFlags } from '../../ai/constants.js';
 import { swimmonster_start } from '../../ai/monsterStart.js';
+import type { DamageMod } from '../../combat/damageMods.js';
+import { DeadFlag, Entity, MoveType, ServerFlags, Solid } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { SP_monster_flipper321 } from './flipper321.js';
 import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  AIFlags,
-  monster_think,
-} from '../../ai/index.js';
-import { M_ShouldReactToPain } from './common.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-  EntityFlags,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { GIB_ORGANIC, throwGibs } from '../gibs.js';
-import { ThrowGib321, ThrowHead321 } from './support.js';
-import { Vec3, normalizeVec3, subtractVec3, addVec3, scaleVec3, ZERO_VEC3 } from '@quake2ts/shared';
-import { DamageMod } from '../../combat/damageMods.js';
-import { EntitySystem } from '../system.js';
-import { T_Damage, Damageable } from '../../combat/damage.js';
-import { monster_fire_hit } from './attack.js';
+  GIB_HEAD,
+  MELEE_DISTANCE,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  brandom,
+  fire_hit,
+  mframes,
+  mmove,
+  monster_dead,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
-const MELEE_DISTANCE = 80;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+
+/** m_flipper.h: the frames this file names. */
+const FRAME = {
+  flpbit01: 0, flpbit20: 19, flphor01: 41, flphor05: 45, flphor24: 64, flpver01: 65, flpver06: 70, flpver29: 93,
+  flppn101: 94, flppn105: 98, flppn201: 99, flppn205: 103, flpdth01: 104, flpdth56: 159,
+} as const;
+
 const FLIPPER_RUN_SPEED = 24;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const flipper_move_stand = mmove(FRAME.flphor01, FRAME.flphor01, mframes(ai_stand, 0, {}, 1), null);
+
+function flipper_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_stand, sys);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+const flipper_move_run_loop = mmove(FRAME.flpver06, FRAME.flpver29, mframes(ai_run, FLIPPER_RUN_SPEED, {}, 24), null);
+
+function flipper_run_loop(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_run_loop, sys);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
+const flipper_move_run_start = mmove(FRAME.flpver01, FRAME.flpver06, mframes(ai_run, 8, {}, 6), flipper_run_loop);
+
+function flipper_run(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_run_start, sys);
 }
 
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
+/* Standard Swimming */
+const flipper_move_walk = mmove(FRAME.flphor01, FRAME.flphor24, mframes(ai_walk, 4, {}, 24), null);
+
+function flipper_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_walk, sys);
 }
 
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
+const flipper_move_start_run = mmove(FRAME.flphor01, FRAME.flphor05, mframes(ai_run, [0, 0, 0, 0, 8], { 4: flipper_run }), null);
+
+function flipper_start_run(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_start_run, sys);
 }
 
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let start_run_move: MonsterMove;
-let run_start_move: MonsterMove;
-let run_loop_move: MonsterMove;
-let attack_move: MonsterMove;
-let pain1_move: MonsterMove;
-let pain2_move: MonsterMove;
-let death_move: MonsterMove;
+const flipper_move_pain2 = mmove(FRAME.flppn101, FRAME.flppn105, mframes(ai_move, 0, {}, 5), flipper_run);
+const flipper_move_pain1 = mmove(FRAME.flppn201, FRAME.flppn205, mframes(ai_move, 0, {}, 5), flipper_run);
 
-function flipper_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
+function flipper_bite(self: Entity, sys: EntitySystem): void {
+  fire_hit(self, { x: MELEE_DISTANCE, y: 0, z: 0 }, 5, 0, sys);
 }
 
-function flipper_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
+function flipper_preattack(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, 'flipper/flpatck1.wav', 1, ATTN_NORM, 0);
 }
 
-function flipper_run_loop(self: Entity): void {
-  self.monsterinfo.current_move = run_loop_move;
+const flipper_move_attack = mmove(
+  FRAME.flpbit01,
+  FRAME.flpbit20,
+  mframes(ai_charge, 0, { 0: flipper_preattack, 13: flipper_bite, 18: flipper_bite }, 20),
+  flipper_run,
+);
+
+function flipper_melee(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, flipper_move_attack, sys);
 }
 
-function flipper_run(self: Entity): void {
-  self.monsterinfo.current_move = run_start_move;
+function flipper_pain(self: Entity, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+  const n = brandom(sys);
+
+  sys.sound(self, CHAN_VOICE, n ? 'flipper/flppain2.wav' : 'flipper/flppain1.wav', 1, ATTN_NORM, 0);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  M_SetAnimation(self, n ? flipper_move_pain2 : flipper_move_pain1, sys);
 }
 
-function flipper_start_run(self: Entity): void {
-  self.monsterinfo.current_move = run_start_move; // Reusing run_start logic
+function flipper_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
 }
 
-function flipper_bite(self: Entity, context: any): void {
-  const aim = { x: MELEE_DISTANCE, y: 0, z: 0 };
-  monster_fire_hit(self, aim, 5, 0, context);
+function flipper_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -8 };
+  self.maxs = { x: 16, y: 16, z: 8 };
+  monster_dead(self, sys);
 }
 
-function flipper_preattack(self: Entity, context: any): void {
-  context.engine.sound?.(self, 0, 'flipper/flpatck1.wav', 1, 1, 0);
+const flipper_move_death = mmove(FRAME.flpdth01, FRAME.flpdth56, mframes(ai_move, 0, {}, 56), flipper_dead);
+
+function flipper_sight(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, 'flipper/flpsght1.wav', 1, ATTN_NORM, 0);
 }
 
-function flipper_melee(self: Entity): void {
-  self.monsterinfo.current_move = attack_move;
-}
-
-// Frames
-
-// STAND
-const stand_frames: MonsterFrame[] = [
-  { ai: monster_ai_stand, dist: 0 }
-];
-stand_move = {
-  firstframe: 41,
-  lastframe: 41,
-  frames: stand_frames,
-  endfunc: null
-};
-
-// RUN
-const run_loop_frames: MonsterFrame[] = Array.from({ length: 24 }, () => ({
-  ai: monster_ai_run,
-  dist: FLIPPER_RUN_SPEED
-}));
-run_loop_move = {
-  firstframe: 70,
-  lastframe: 93,
-  frames: run_loop_frames,
-  endfunc: null // loops
-};
-
-const run_start_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-  ai: monster_ai_run,
-  dist: 8
-}));
-run_start_move = {
-  firstframe: 65,
-  lastframe: 70,
-  frames: run_start_frames,
-  endfunc: flipper_run_loop
-};
-
-// WALK
-const walk_frames: MonsterFrame[] = Array.from({ length: 24 }, () => ({
-  ai: monster_ai_walk,
-  dist: 4
-}));
-walk_move = {
-  firstframe: 41,
-  lastframe: 64,
-  frames: walk_frames,
-  endfunc: null
-};
-
-// v3.21 start_run matching m_flipper.c:141-155 (FRAME_flphor01=41..FRAME_flphor05=45)
-const start_run_frames: MonsterFrame[] = Array.from({ length: 5 }, (_, i) => ({
-  ai: monster_ai_run,
-  dist: 8,
-  think: i === 4 ? flipper_run : null,
-}));
-start_run_move = {
-  firstframe: 41,
-  lastframe: 45,
-  frames: start_run_frames,
-  endfunc: null
-};
-
-// PAIN
-const pain1_frames: MonsterFrame[] = Array.from({ length: 5 }, () => ({
-  ai: monster_ai_move,
-  dist: 0
-}));
-pain1_move = {
-  firstframe: 99,
-  lastframe: 103,
-  frames: pain1_frames,
-  endfunc: flipper_run
-};
-
-const pain2_frames: MonsterFrame[] = Array.from({ length: 5 }, () => ({
-  ai: monster_ai_move,
-  dist: 0
-}));
-pain2_move = {
-  firstframe: 94,
-  lastframe: 98,
-  frames: pain2_frames,
-  endfunc: flipper_run
-};
-
-function flipper_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any): void {
-  if (self.health < (Math.trunc(self.max_health / 2))) {
-    self.skin = 1;
-  }
-
-  if (context.timeSeconds < (self.pain_debounce_time || 0)) {
+function flipper_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  // check for gib
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    ThrowGibs(
+      self,
+      damage,
+      [
+        { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+        { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
+      ],
+      sys,
+    );
+    self.deadflag = DeadFlag.Dead;
     return;
   }
 
-  self.pain_debounce_time = context.timeSeconds + 3;
+  if (self.deadflag) return;
 
-  if (context.rng.frandom() < 0.5) {
-    context.engine.sound?.(self, 0, 'flipper/flppain1.wav', 1, 1, 0);
-  } else {
-    context.engine.sound?.(self, 0, 'flipper/flppain2.wav', 1, 1, 0);
-  }
-
-  if (!M_ShouldReactToPain(self, context)) {
-    return;
-  }
-
-  if (context.rng.frandom() < 0.5) {
-    self.monsterinfo.current_move = pain1_move;
-  } else {
-    self.monsterinfo.current_move = pain2_move;
-  }
-}
-
-// ATTACK
-const attack_frames: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 0, think: flipper_preattack },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: flipper_bite },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0 },
-  { ai: monster_ai_charge, dist: 0, think: flipper_bite },
-  { ai: monster_ai_charge, dist: 0 },
-];
-attack_move = {
-  firstframe: 0,
-  lastframe: 19,
-  frames: attack_frames,
-  endfunc: flipper_run
-};
-
-// DEATH
-function flipper_dead(self: Entity): void {
-  self.mins = { x: -16, y: -16, z: -24 };
-  self.maxs = { x: 16, y: 16, z: -8 };
-  self.movetype = MoveType.Toss;
-  self.nextthink = -1;
-}
-
-const death_frames: MonsterFrame[] = Array.from({ length: 56 }, () => ({
-  ai: monster_ai_move,
-  dist: 0
-}));
-death_move = {
-  firstframe: 104,
-  lastframe: 159,
-  frames: death_frames,
-  endfunc: flipper_dead
-};
-
-function flipper_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, context: EntitySystem): void {
-  if (self.health <= -30) { // gib_health
-    if (context.ruleset === 'v321') {
-      // m_flipper.c:337-347
-      context.sound(self, 2, 'misc/udeath.wav', 1, 1, 0);
-      for (let n = 0; n < 2; n++) {
-        ThrowGib321(self, 'models/objects/gibs/bone/tris.md2', damage, GIB_ORGANIC, context);
-      }
-      for (let n = 0; n < 2; n++) {
-        ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_ORGANIC, context);
-      }
-      ThrowHead321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, GIB_ORGANIC, context);
-      self.deadflag = DeadFlag.Dead;
-      return;
-    }
-    context.engine.sound?.(self, 0, 'misc/udeath.wav', 1, 1, 0);
-    throwGibs(context, self.origin, damage);
-    context.free(self);
-    return;
-  }
-
-  if (self.deadflag === DeadFlag.Dead) return;
-
-  context.engine.sound?.(self, 0, 'flipper/flpdeth1.wav', 1, 1, 0);
+  // regular death
+  sys.sound(self, CHAN_VOICE, 'flipper/flpdeth1.wav', 1, ATTN_NORM, 0);
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
-  self.monsterinfo.current_move = death_move;
+  self.svflags |= ServerFlags.DeadMonster;
+  M_SetAnimation(self, flipper_move_death, sys);
 }
 
 function flipper_set_fly_parameters(self: Entity): void {
-    self.monsterinfo.fly_thrusters = false;
-    self.monsterinfo.fly_acceleration = 30;
-    self.monsterinfo.fly_speed = 110;
-    self.monsterinfo.fly_min_distance = 10;
-    self.monsterinfo.fly_max_distance = 10;
+  self.monsterinfo.fly_thrusters = false;
+  self.monsterinfo.fly_acceleration = 30;
+  self.monsterinfo.fly_speed = 110;
+  // only melee, so get in close
+  self.monsterinfo.fly_min_distance = 10;
+  self.monsterinfo.fly_max_distance = 10;
 }
-
 
 export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
+  if (sys.ruleset === 'v321') {
+    SP_monster_flipper321(self, context);
+    return;
+  }
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
   self.classname = 'monster_flipper';
 
-  sys.soundIndex('flipper/flppain1.wav');
-  sys.soundIndex('flipper/flppain2.wav');
-  sys.soundIndex('flipper/flpdeth1.wav');
-  sys.soundIndex('flipper/flpatck1.wav');
-  sys.soundIndex('flipper/flpatck2.wav');
-  sys.soundIndex('flipper/flpidle1.wav');
-  sys.soundIndex('flipper/flpsrch1.wav');
-  sys.soundIndex('flipper/flpsght1.wav');
-
-  self.model = 'models/monsters/flipper/tris.md2';
-  sys.setModel(self, self.model);
-  if (sys.ruleset === 'v321') {
-    // g_monster.c's generic -8/+20 hull is rerelease-only; m_flipper.c uses 0/+32.
-    self.mins = { x: -16, y: -16, z: 0 };
-    self.maxs = { x: 16, y: 16, z: 32 };
-  } else {
-    self.mins = { x: -16, y: -16, z: -8 };
-    self.maxs = { x: 16, y: 16, z: 20 };
+  for (const name of ['flppain1', 'flppain2', 'flpdeth1', 'flpatck1', 'flpatck2', 'flpidle1', 'flpsrch1', 'flpsght1']) {
+    sys.soundIndex(`flipper/${name}.wav`);
   }
+
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
-  self.health = 50 * context.health_multiplier;
+  self.model = 'models/monsters/flipper/tris.md2';
+  sys.setModel(self, self.model);
+  self.mins = { x: -16, y: -16, z: -8 };
+  self.maxs = { x: 16, y: 16, z: 20 };
+
+  self.health = Math.trunc(Math.fround(50 * context.health_multiplier));
   self.max_health = self.health;
+  self.takedamage = true;
   self.gib_health = -30;
   self.mass = 100;
-  self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => flipper_pain(ent, other, kick, dmg, sys);
-  self.die = (ent, infl, att, dmg, pt) => flipper_die(ent, infl, att, dmg, pt, sys);
+  self.pain = (s, _other, _kick, _damage, mod) => flipper_pain(s, mod, sys);
+  self.die = (s, _inflictor, _attacker, damage, _point, mod) => flipper_die(s, damage, mod, sys);
 
-  self.monsterinfo.stand = flipper_stand;
-  self.monsterinfo.walk = flipper_walk;
-  self.monsterinfo.run = sys.ruleset === 'v321'
-    ? (ent) => { ent.monsterinfo.current_move = start_run_move; }
-    : flipper_start_run;
-  self.monsterinfo.melee = flipper_melee;
-  self.monsterinfo.sight = (s, o) => {
-      sys.sound?.(s, 2, 'flipper/flpsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.setskin = (s) => {
-      if (s.health < Math.trunc(s.max_health / 2)) s.skin = 1;
-      else s.skin = 0;
-  };
+  const mi = self.monsterinfo;
+  mi.stand = (s) => flipper_stand(s, sys);
+  mi.walk = (s) => flipper_walk(s, sys);
+  mi.run = (s) => flipper_start_run(s, sys);
+  mi.melee = (s) => flipper_melee(s, sys);
+  mi.sight = (s) => flipper_sight(s, sys);
+  mi.setskin = flipper_setskin;
 
   sys.linkentity(self);
 
-  flipper_stand(self);
-  if (sys.ruleset !== 'v321') self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  M_SetAnimation(self, flipper_move_stand, sys);
+  mi.scale = 1;
+
+  mi.aiflags |= AIFlags.AlternateFly;
   flipper_set_fly_parameters(self);
 
   swimmonster_start(self, sys);

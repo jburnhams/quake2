@@ -172,20 +172,19 @@ describe('v3.21 Wave 2: gladiator and medic parity', () => {
       expect(glad.monsterinfo.current_move?.lastframe).toBe(89);
     });
 
-    it('preserves rerelease pain gating and frames (112..117)', () => {
+    it('plays the rerelease pain (FRAME_pain2..5) at any health, and pain_air when knocked up', () => {
       const ctx = createTestContext();
       const glad = ctx.entities.spawn();
       SP_monster_gladiator(glad, ctx);
 
-      glad.health = glad.max_health;
       glad.pain!(glad, ctx.entities.world, 0, 10);
-      expect(glad.monsterinfo.current_move?.firstframe).toBe(0);
+      expect(glad.monsterinfo.current_move?.firstframe).toBe(56);
+      expect(glad.monsterinfo.current_move?.lastframe).toBe(59);
 
-      glad.health = 100;
+      glad.velocity = { x: 0, y: 0, z: 200 };
       glad.pain!(glad, ctx.entities.world, 0, 10);
-      expect(glad.skin).toBe(0);
-      expect(glad.monsterinfo.current_move?.firstframe).toBe(112);
-      expect(glad.monsterinfo.current_move?.lastframe).toBe(117);
+      expect(glad.monsterinfo.current_move?.firstframe).toBe(84);
+      expect(glad.monsterinfo.current_move?.lastframe).toBe(88);
     });
   });
 

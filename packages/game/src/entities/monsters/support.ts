@@ -135,6 +135,8 @@ export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage
 export function monster_fire_railgun(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, flashtype: number, sys: EntitySystem,
 ): void {
+  // the rerelease does not fire a rail that would start inside a wall
+  if (sys.ruleset !== 'v321' && sys.pointcontents(start) & MASK_SOLID) return;
   fire_rail(self, start, aimdir, damage, kick, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }

@@ -338,17 +338,16 @@ describe('v3.21 Wave-2 flyer/hover/floater/tank parity', () => {
       expect(freeCallsAfter - freeCallsBefore).toBe(0);
     });
 
-    it('gibs cleanly with throwGibs and frees self in rerelease', () => {
+    it('gibs into a head and stays dead in rerelease', () => {
       const ctx = createRulesetContext('rerelease');
       const flipper = ctx.entities.spawn();
       SP_monster_flipper(flipper, ctx);
-      const freeCallsBefore = (ctx.entities.free as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
 
       flipper.health = -40;
-      expect(() => flipper.die!(flipper, null, null, 50, flipper.origin)).not.toThrow();
+      flipper.die!(flipper, null, null, 50, flipper.origin);
 
-      const freeCallsAfter = (ctx.entities.free as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
-      expect(freeCallsAfter - freeCallsBefore).toBe(1);
+      expect(flipper.deadflag).toBeTruthy();
+      expect(flipper.model).toBe('models/objects/gibs/head2/tris.md2');
     });
   });
 });
