@@ -434,6 +434,11 @@ function healthBarByte(ent: Entity, i: number, sys: EntitySystem): number {
   const bars = sys.level?.health_bar_entities;
   const bar = bars?.[i];
   if (!bar) return 0;
+  // a killtarget freed the target_healthbar itself: id would read through its cleared enemy
+  if (!bar.inUse || (!bar.timestamp && !bar.enemy)) {
+    bars![i] = null;
+    return 0;
+  }
   if (bar.timestamp) {
     if (bar.timestamp < sys.timeSeconds) {
       bars![i] = null;
