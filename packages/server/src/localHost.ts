@@ -220,6 +220,7 @@ export class LocalHost {
       },
       pointcontents: (p) => world.pointContents(p),
       inPHS: (p1, p2) => inPHS(p1, p2, model),
+      inPVS: (p1, p2) => inPVS(p1, p2, model),
       areasConnected: (p1, p2) => areasConnectedPoints(p1, p2, model),
       linkentity: (ent) => world.link(ent),
       unlinkentity: (ent) => world.unlink(ent),

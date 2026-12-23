@@ -248,6 +248,8 @@ export interface MonsterInfo {
   last_hint_time?: number;
   /** AI_FORGET_ENEMY and AI_REACHED_HOLD_COMBAT, which do not fit in the 32-bit aiflags. */
   forget_enemy?: boolean;
+  /** AI_DOUBLE_TROUBLE (Jorg only): its health bar stays up, empty, for the Makron. */
+  double_trouble?: boolean;
   reached_hold_combat?: boolean;
   /** AI_HIGH_TICK_RATE: not limited to 10 Hz frames. */
   high_tick_rate?: boolean;

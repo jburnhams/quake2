@@ -409,6 +409,7 @@ export class DedicatedServer implements GameEngine {
             unicast: (ent, reliable, event, ...args) => this.unicast(ent, reliable, event, ...args),
             configstring: (index, value) => this.SV_SetConfigString(index, value),
             serverCommand: (cmd) => { console.log(`Server command: ${cmd}`); },
+            inPVS: (p1, p2) => (this.sv.collisionModel ? inPVS(p1, p2, this.sv.collisionModel) : true),
             areasConnected: (p1, p2) => (this.sv.collisionModel ? areasConnectedPoints(p1, p2, this.sv.collisionModel) : true),
             setLagCompensation: (active, client, lagMs) => this.setLagCompensation(active, client, lagMs)
         };

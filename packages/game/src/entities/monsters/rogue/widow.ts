@@ -4,7 +4,7 @@
  * leaves her legs behind. Every move, frame function and random draw is the C's, in the C's order.
  */
 import { ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
-import { FoundTarget, M_CheckAttack_Base, ai_charge, ai_move, ai_run, ai_stand, ai_walk } from '../../../ai/g_ai.js';
+import { FoundTarget, M_CheckAttack_Base, ai_charge, ai_move, ai_run, ai_stand, ai_walk, coopSpawnTarget } from '../../../ai/g_ai.js';
 import { AIFlags, AttackState } from '../../../ai/constants.js';
 import { anglemodf, vectoyaw } from '../../../ai/m_move.js';
 import { walkmonster_start } from '../../../ai/monsterStart.js';
@@ -205,8 +205,7 @@ export function widowSpawnStalkers(self: Entity, points: Vec3[], sys: EntitySyst
 
     ent.monsterinfo.aiflags |= AIFlags.SpawnedWidow | AIFlags.DoNotCount | AIFlags.IgnoreShots;
 
-    // (the C's coop branch, PickCoopTarget, is not ported)
-    const enemy = self.enemy;
+    const enemy = sys.coop ? coopSpawnTarget(ent, self.enemy, sys) : self.enemy;
     if (enemy && enemy.inUse && enemy.health > 0) {
       ent.enemy = enemy;
       FoundTarget(ent, sys);
