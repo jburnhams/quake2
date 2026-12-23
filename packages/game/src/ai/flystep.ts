@@ -27,7 +27,7 @@ function normalizedLen(v: Vec3): { dir: Vec3; len: number } {
 }
 
 /** q_vec3.h slerp, in float with the double acos and sins. */
-function slerp(from: Vec3, to: Vec3, t: number): Vec3 {
+export function slerp(from: Vec3, to: Vec3, t: number): Vec3 {
   const dot = fdot(from, to);
   let a: number;
   let b: number;

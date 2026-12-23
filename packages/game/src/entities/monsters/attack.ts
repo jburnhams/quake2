@@ -4,7 +4,8 @@ import { T_Damage, Damageable, DamageApplicationResult } from '../../combat/dama
 import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
 import type { EntitySystem } from '../system.js';
-import { createBlasterBolt, createGrenade, createRocket, createBfgBall, createIonRipper, createBlueBlaster, createFlechette, createHeatSeekingMissile } from '../projectiles.js';
+import { createBlasterBolt, createGrenade, createRocket, createBfgBall, createIonRipper, createBlueBlaster, createFlechette, fire_heat } from '../projectiles.js';
+import { monster_muzzleflash } from './support.js';
 import { MulticastType } from '../../imports.js';
 import { PierceArgs, pierce_trace } from '../../combat/lead.js';
 import { EntityFlags } from '../enums.js';
@@ -289,7 +290,8 @@ export function monster_fire_heat(
   turn_fraction: number,
   context: EntitySystem
 ): void {
-  createHeatSeekingMissile(context, self, start, dir, adjustDamage(self, damage, context), speed, flashtype, turn_fraction);
+  fire_heat(self, start, dir, damage, speed, damage, damage, turn_fraction, context);
+  monster_muzzleflash(self, start, flashtype, context);
 }
 
 // RAFAEL: the "dabeam" eye and arm lasers (xatrix g_xatrix_monster.cpp), a beam entity re-aimed
