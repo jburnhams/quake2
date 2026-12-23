@@ -493,6 +493,37 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
   };
 }
 
+/** stationarymonster_triggered_start and _spawn: no lift off the floor, no movement. */
+function stationarymonster_triggered_start(self: Entity, sys: EntitySystem): void {
+  self.solid = Solid.Not;
+  self.movetype = MoveType.None;
+  self.svflags |= ServerFlags.NoClient;
+  self.nextthink = 0;
+  self.use = (s, _other, activator) => {
+    // a one frame delay so we don't telefrag whoever activated us
+    s.think = (e) => stationarymonster_triggered_spawn(e, sys);
+    s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
+    if (activator?.client) s.enemy = activator;
+    s.use = (e, other, act) => monster_use(e, other, act ?? null, sys);
+  };
+}
+
+function stationarymonster_triggered_spawn(self: Entity, sys: EntitySystem): void {
+  self.solid = Solid.BoundingBox;
+  self.movetype = MoveType.None;
+  self.svflags &= ~ServerFlags.NoClient;
+  self.air_finished = Math.round((sys.timeSeconds + 12) * 1000) / 1000;
+  sys.linkentity(self);
+  KillBox(self, sys);
+  self.spawnflags &= ~SPAWNFLAG_MONSTER_TRIGGER_SPAWN;
+  stationarymonster_start_go(self, sys);
+
+  if (self.enemy && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && !(self.enemy.flags & EntityFlags.NoTarget)) {
+    if (!(self.enemy.flags & EntityFlags.Disguised)) foundTarget(self, sys.targetAwareness, sys);
+    else self.enemy = null;
+  } else self.enemy = null;
+}
+
 function startGo(kind: 'walk' | 'fly' | 'swim' | 'stationary', defaultYawSpeed: number, v321ViewHeight?: number, v321YawSpeed = defaultYawSpeed) {
   return (self: Entity, sys: EntitySystem) => {
     if (sys.ruleset === 'v321') {
@@ -512,7 +543,11 @@ function startGo(kind: 'walk' | 'fly' | 'swim' | 'stationary', defaultYawSpeed: 
       if (isTriggerSpawn) monster_triggered_start(self, sys);
     } else {
       if (!self.yaw_speed) self.yaw_speed = defaultYawSpeed;
-      if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
+      if (kind === 'stationary') {
+        // stationarymonster_start_go (rogue g_rogue_monster.cpp) starts it first, then hides it
+        monster_start_go(self, sys);
+        if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) stationarymonster_triggered_start(self, sys);
+      } else if (self.spawnflags & SPAWNFLAG_MONSTER_TRIGGER_SPAWN) monster_triggered_start(self, sys);
       else monster_start_go(self, sys);
     }
   };
