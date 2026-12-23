@@ -304,7 +304,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
                 { hooks: sys.scriptHooks, sys }
             );
         } else {
-            const impact = self.style !== DamageMod.BLUEBLASTER ? TempEntity.BLASTER : TempEntity.BLUEHYPERBLASTER;
+            const impact = self.style !== DamageMod.BLUEBLASTER ? TempEntity.BLASTER : isV321 ? TempEntity.BLUEHYPERBLASTER : TempEntity.BLUEHYPERBLASTER_KEX;
             sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, impact, self.origin, plane ? plane.normal : ZERO_VEC3);
         }
         sys.free(self);

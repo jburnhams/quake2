@@ -321,6 +321,7 @@ export class ClientEffectSystem {
                  break;
 
              case TempEntity.BLUEHYPERBLASTER:
+             case TempEntity.BLUEHYPERBLASTER_KEX:
                  if (particleSystem) {
                      spawnBlasterImpact({
                          system: particleSystem,
