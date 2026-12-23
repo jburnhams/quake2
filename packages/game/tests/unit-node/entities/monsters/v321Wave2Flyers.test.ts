@@ -79,25 +79,18 @@ describe('v3.21 Wave-2 flyer/hover/floater/tank parity', () => {
       expect(floater.monsterinfo.current_move?.frames.every((f) => f.dist === 0)).toBe(true);
     });
 
-    it('keeps rerelease floater_run behavior', () => {
+    it('runs the stand1 range, or stands its ground, in the rerelease', () => {
       const ctx = createRulesetContext('rerelease');
       const floater = ctx.entities.spawn();
       SP_monster_floater(floater, ctx);
 
-      const noise = ctx.entities.spawn();
-      noise.classname = 'player_noise';
-      noise.health = 0;
-      floater.enemy = noise;
       floater.monsterinfo.run?.(floater);
       expect(floater.monsterinfo.current_move?.firstframe).toBe(144);
-      expect(floater.monsterinfo.current_move?.frames.every((f) => f.dist === 0)).toBe(true);
+      expect(floater.monsterinfo.current_move?.frames.every((f) => f.dist === 13)).toBe(true);
 
-      const enemy = ctx.entities.spawn();
-      enemy.health = 100;
-      floater.enemy = enemy;
+      floater.monsterinfo.aiflags |= AIFlags.StandGround;
       floater.monsterinfo.run?.(floater);
-      expect(floater.monsterinfo.current_move?.firstframe).toBe(0);
-      expect(floater.monsterinfo.current_move?.lastframe).toBe(45);
+      expect(floater.monsterinfo.current_move?.frames.every((f) => f.dist === 0)).toBe(true);
     });
 
     it('uses pain1/pain2 moves, skin threshold, debounce, and skill===3 guard in v321', () => {
@@ -223,7 +216,7 @@ describe('v3.21 Wave-2 flyer/hover/floater/tank parity', () => {
       expect(floater.monsterinfo.current_move?.frames.every((f) => f.dist === 13)).toBe(true);
     });
 
-    it('keeps rerelease floater attack_move and pain behavior', () => {
+    it('attacks with the blaster moves and picks a pain animation in the rerelease', () => {
       const ctx = createRulesetContext('rerelease');
       const soundSpy = vi.spyOn(ctx.entities, 'sound');
       const floater = ctx.entities.spawn();
@@ -231,23 +224,13 @@ describe('v3.21 Wave-2 flyer/hover/floater/tank parity', () => {
 
       floater.monsterinfo.attack?.(floater, ctx.entities);
       const move = floater.monsterinfo.current_move!;
-      expect(move.firstframe).toBe(46);
-      expect(move.lastframe).toBe(65);
-      expect(move.frames).toHaveLength(20);
-      expect(move.frames.filter((f) => f.think)).toHaveLength(1);
-      expect(Boolean(move.frames[10]!.think)).toBe(true);
+      expect([move.firstframe, move.lastframe]).toEqual([31, 44]);
+      expect(move.frames.filter((f) => f.think)).toHaveLength(7);
 
-      floater.health = 150;
       floater.monsterinfo.current_move = undefined;
       floater.pain!(floater, null, 0, 5);
-      expect(floater.monsterinfo.current_move).toBeUndefined();
+      expect([117, 124]).toContain((floater.monsterinfo.current_move as { firstframe: number } | undefined)?.firstframe);
       expect(soundSpy).toHaveBeenCalledTimes(1);
-      expect(soundSpy.mock.calls[0]![1]).toBe(0);
-
-      floater.health = 50;
-      floater.pain!(floater, null, 0, 5);
-      expect(floater.monsterinfo.current_move?.firstframe).toBe(66);
-      expect(floater.monsterinfo.current_move?.lastframe).toBe(71);
     });
   });
 

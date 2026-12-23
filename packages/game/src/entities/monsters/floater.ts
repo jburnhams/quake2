@@ -1,509 +1,263 @@
+/**
+ * The floater (technician), ported whole from the rerelease m_float.cpp: an AI_ALTERNATE_FLY
+ * monster that closes to its enemy, fires a blaster (straight or circle strafing), and has a claw
+ * and a shock in melee. It can start disguised. Every move, frame function and random draw is the
+ * C's, in the C's order. 3.21's floater is in floater321.ts.
+ */
+import { ServerCommand, TempEntity, ZERO_VEC3, type Vec3 } from '@quake2ts/shared';
+import { ai_charge, ai_move, ai_run, ai_stand, ai_walk } from '../../ai/g_ai.js';
+import { AIFlags, AttackState } from '../../ai/constants.js';
 import { flymonster_start } from '../../ai/monsterStart.js';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import { M_ShouldReactToPain } from './common.js';
-import { AIFlags } from '../../ai/constants.js';
-import {
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Solid,
-  EntityFlags
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import { monster_fire_blaster } from './attack.js';
-import { MZ2, monster_flash_offset } from './flash.js';
-import { fire_hit, M_ProjectFlashSource, MELEE_DISTANCE_321, monster_fire_blaster as monster_fire_blaster_support } from './support.js';
-import { MulticastType } from '../../imports.js';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
-import { EntityEffects, normalizeVec3, ServerCommand, subtractVec3, TempEntity, Vec3, ZERO_VEC3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
-import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
+import { fadd, fAngleVectors, fnormalized, fsub } from '../../fvec.js';
+import { MulticastType } from '../../imports.js';
+import { Entity, EntityEffects, MoveType, Solid, type MonsterFrame, type MonsterMove } from '../entity.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import { SP_monster_floater321 } from './floater321.js';
+import {
+  GIB_HEAD,
+  GIB_SKINNED,
+  M_AllowSpawn,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  MELEE_DISTANCE,
+  ThrowGibs,
+  fire_hit,
+  monster_fire_blaster,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
+/** m_float.h: the frames this file names. */
+const FRAME = {
+  actvat01: 0, actvat05: 4, actvat31: 30, attak101: 31, attak114: 44, attak201: 45, attak225: 69, attak301: 70, attak334: 103,
+  pain101: 117, pain107: 123, pain201: 124, pain208: 131, stand101: 144, stand152: 195, stand201: 196, stand252: 247,
+} as const;
 
-// Wrappers
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
+const MODEL_SCALE = 1;
+const SPAWNFLAG_FLOATER_DISGUISE = 8;
+const SPLASH_SPARKS = 1;
+
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+const sound = {
+  attack2: 'floater/fltatck2.wav',
+  attack3: 'floater/fltatck3.wav',
+  death1: 'floater/fltdeth1.wav',
+  idle: 'floater/fltidle1.wav',
+  pain1: 'floater/fltpain1.wav',
+  pain2: 'floater/fltpain2.wav',
+  sight: 'floater/fltsght1.wav',
+};
+
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai | null, dist = 0, think: Think | null = null): MonsterFrame => ({ ai, dist, think });
+const all = (ai: Ai | null, n: number, dist = 0, thinks: Record<number, Think> = {}) => Array.from({ length: n }, (_, i) => fr(ai, dist, thinks[i] ?? null));
+const move = (firstframe: number, lastframe: number, f: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (f.length !== lastframe - firstframe + 1) throw new Error(`floater move ${firstframe}-${lastframe} has ${f.length} frames`);
+  return { firstframe, lastframe, frames: f, endfunc };
+};
+
+const runEnd: Think = (s, sys) => floater_run(s, sys);
+
+function floater_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
 }
 
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
+function floater_idle(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.idle, 1, ATTN_IDLE, 0);
 }
 
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  ai_run(self, dist, context);
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let stand_move: MonsterMove;
-let stand2_move: MonsterMove;
-let disguise_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_move: MonsterMove;
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-
-function floater_stand(self: Entity, context?: any): void {
-  if (self.monsterinfo.current_move === disguise_move) {
-    self.monsterinfo.current_move = disguise_move;
-  } else if (context?.rng ? context.rng.frandom() <= 0.5 : true) {
-    self.monsterinfo.current_move = stand_move;
-  } else {
-    self.monsterinfo.current_move = stand2_move;
-  }
-}
-
-function floater_walk(self: Entity, context?: EntitySystem): void {
-  if (context?.ruleset === 'v321') {
-    self.monsterinfo.current_move = walk_move_v321;
-  } else {
-    self.monsterinfo.current_move = walk_move;
-  }
-}
-
-function floater_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function floater_attack(self: Entity): void {
-  self.monsterinfo.current_move = attack_move;
-}
-
-function floater_attack_v321(self: Entity): void {
-  self.monsterinfo.current_move = attack1_move_v321;
-}
-
-function floater_fire_blaster_v321(self: Entity, sys: EntitySystem): void {
-  if (!self.enemy) return;
-
-  const effect = self.frame === 34 || self.frame === 37 ? EntityEffects.HyperBlaster : 0;
+function floater_fire_blaster(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse) return; // PGM
   const { forward, right } = fAngleVectors(self.angles);
   const start = M_ProjectFlashSource(self, monster_flash_offset[MZ2.FLOAT_BLASTER_1]!, forward, right, sys);
-  const end: Vec3 = {
-    x: self.enemy.origin.x,
-    y: self.enemy.origin.y,
-    z: Math.fround(self.enemy.origin.z + self.enemy.viewheight),
-  };
+  const end = fadd(enemy.origin, { x: 0, y: 0, z: enemy.viewheight });
   const dir = fnormalized(fsub(end, start));
-
-  monster_fire_blaster_support(self, start, dir, 1, 1000, MZ2.FLOAT_BLASTER_1, effect, sys);
+  monster_fire_blaster(self, start, dir, 1, 1000, MZ2.FLOAT_BLASTER_1, self.frame % 4 ? 0 : EntityEffects.HyperBlaster, sys);
 }
 
-function floater_fire(self: Entity, context: any): void {
-    if (!self.enemy) return;
-
-    // Fire blaster
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight,
-    };
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    // Floater fires slightly stronger blaster? Or same. Using same for now.
-    monster_fire_blaster(self, start, forward, 5, 1000, 0, 0, context, DamageMod.BLASTER);
+function floater_wham(self: Entity, sys: EntitySystem): void {
+  const aim: Vec3 = { x: MELEE_DISTANCE, y: 0, z: 0 };
+  sys.sound(self, CHAN_WEAPON, sound.attack3, 1, ATTN_NORM, 0);
+  if (!fire_hit(self, aim, sys.rng.irandomRange(5, 11), -50, sys)) self.monsterinfo.melee_debounce_time = timeAfter(sys, 3000);
 }
 
-function floater_pain(self: Entity): void {
-  self.monsterinfo.current_move = pain_move;
-}
-
-function floater_die(self: Entity): void {
-  self.monsterinfo.current_move = death_move;
-}
-
-function floater_dead(self: Entity): void {
-  self.monsterinfo.nextframe = death_move.lastframe;
-  self.nextthink = -1;
-}
-
-// Frames
-// Stand (FRAME_stand101..FRAME_stand152 = 144..195, FRAME_stand201..FRAME_stand252 = 196..247)
-const stand_frames: MonsterFrame[] = Array.from({ length: 52 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0,
-}));
-
-stand_move = {
-  firstframe: 144,
-  lastframe: 195,
-  frames: stand_frames,
-  endfunc: null,
-};
-
-const stand2_frames: MonsterFrame[] = Array.from({ length: 52 }, () => ({
-  ai: monster_ai_stand,
-  dist: 0,
-}));
-
-stand2_move = {
-  firstframe: 196,
-  lastframe: 247,
-  frames: stand2_frames,
-  endfunc: null,
-};
-
-const disguise_frames: MonsterFrame[] = [
-  { ai: monster_ai_stand, dist: 0 },
-];
-
-disguise_move = {
-  firstframe: 0,
-  lastframe: 0,
-  frames: disguise_frames,
-  endfunc: null,
-};
-
-// Walk
-const walk_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
-  ai: monster_ai_walk,
-  dist: 5,
-}));
-
-walk_move = {
-  firstframe: 0,
-  lastframe: 45,
-  frames: walk_frames,
-  endfunc: floater_walk,
-};
-
-// Run
-const run_frames: MonsterFrame[] = Array.from({ length: 46 }, () => ({
-  ai: monster_ai_run,
-  dist: 10,
-}));
-
-run_move = {
-  firstframe: 0,
-  lastframe: 45,
-  frames: run_frames,
-  endfunc: floater_run,
-};
-
-// v3.21 m_float.c has separate walk/run tables, both sharing the stand1
-// animation range. They must not fall back to the generic animation-zero move
-// when this floater acquires a path-corner target.
-const walk_move_v321: MonsterMove = {
-  firstframe: 144,
-  lastframe: 195,
-  frames: Array.from({ length: 52 }, () => ({ ai: monster_ai_walk, dist: 5 })),
-  endfunc: null,
-};
-
-const run_move_v321: MonsterMove = {
-  firstframe: 144,
-  lastframe: 195,
-  frames: Array.from({ length: 52 }, () => ({ ai: monster_ai_run, dist: 13 })),
-  endfunc: null,
-};
-
-function floater_run321(self: Entity, context: EntitySystem): void {
-  if (context.ruleset !== 'v321') {
-    floater_run(self);
-    return;
-  }
-  if (self.monsterinfo.aiflags & AIFlags.StandGround) {
-    self.monsterinfo.current_move = stand_move;
-  } else {
-    self.monsterinfo.current_move = run_move_v321;
-  }
-}
-
-// Attack
-const attack_frames: MonsterFrame[] = Array.from({ length: 20 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 10) ? floater_fire : null
-}));
-
-attack_move = {
-    firstframe: 46,
-    lastframe: 65,
-    frames: attack_frames,
-    endfunc: floater_run
-};
-
-// v3.21 m_float.c:240-256 (FRAME_attak101..FRAME_attak114)
-const attack1_frames_v321: MonsterFrame[] = Array.from({ length: 14 }, (_, i) => ({
-  ai: monster_ai_charge,
-  dist: 0,
-  think: i >= 3 && i <= 9 ? floater_fire_blaster_v321 : null,
-}));
-
-const attack1_move_v321: MonsterMove = {
-  firstframe: 31,
-  lastframe: 44,
-  frames: attack1_frames_v321,
-  endfunc: floater_run321,
-};
-
-// v3.21 m_float.c:516-564 (floater_wham, floater_zap, floater_melee)
-function floater_wham_v321(self: Entity, sys: EntitySystem): void {
-  const aim: Vec3 = { x: MELEE_DISTANCE_321, y: 0, z: 0 };
-  sys.sound?.(self, 1, 'floater/fltatck3.wav', 1, 1, 0);
-  fire_hit(self, aim, 5 + (sys.rng.irandomUint32() % 6), -50, sys);
-}
-
-function floater_zap_v321(self: Entity, sys: EntitySystem): void {
-  if (!self.enemy) return;
-
-  const dir = fsub(self.enemy.origin, self.origin);
+function floater_zap(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const dir = fsub(enemy.origin, self.origin);
   const { forward, right } = fAngleVectors(self.angles);
-  const offset: Vec3 = { x: Math.fround(18.5), y: Math.fround(-0.9), z: 10 };
+  // FIXME use a flash and replace these two lines with the commented one
+  const offset: Vec3 = { x: 18.5, y: Math.fround(-0.9), z: 10 };
   const origin = M_ProjectFlashSource(self, offset, forward, right, sys);
 
-  sys.sound?.(self, 1, 'floater/fltatck2.wav', 1, 1, 0);
-  sys.multicast(origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 32, origin, dir, 1);
+  sys.sound(self, CHAN_WEAPON, sound.attack2, 1, ATTN_NORM, 0);
 
-  T_Damage(
-    self.enemy as unknown as Damageable,
-    self as unknown as Damageable,
-    self as unknown as Damageable,
-    dir,
-    self.enemy.origin,
-    ZERO_VEC3,
-    5 + (sys.rng.irandomUint32() % 6),
-    -10,
-    DamageFlags.ENERGY,
-    DamageMod.UNKNOWN,
-    sys.timeSeconds,
-    sys.multicast.bind(sys),
-    undefined,
-    sys,
-  );
+  // FIXME use the flash, Luke
+  sys.multicast(origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPLASH, 32, origin, dir, SPLASH_SPARKS);
+
+  T_Damage(enemy as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, dir, enemy.origin, ZERO_VEC3,
+    sys.rng.irandomRange(5, 11), -10, DamageFlags.ENERGY, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys);
 }
 
-// v3.21 m_float.c:258-323 (FRAME_attak201..225, FRAME_attak301..334)
-const attack2_frames_v321: MonsterFrame[] = Array.from({ length: 25 }, (_, i) => ({
-  ai: monster_ai_charge,
-  dist: 0,
-  think: i === 11 ? floater_wham_v321 : null,
-}));
+const floater_move_stand1 = move(FRAME.stand101, FRAME.stand152, all(ai_stand, 52), null);
+const floater_move_stand2 = move(FRAME.stand201, FRAME.stand252, all(ai_stand, 52), null);
+const floater_move_pop = move(FRAME.actvat05, FRAME.actvat31, all(null, 27), runEnd);
+const floater_move_disguise = move(FRAME.actvat01, FRAME.actvat01, all(ai_stand, 1), null);
 
-const attack2_move_v321: MonsterMove = {
-  firstframe: 45,
-  lastframe: 69,
-  frames: attack2_frames_v321,
-  endfunc: floater_run321,
-};
+function floater_stand(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.current_move === floater_move_disguise) M_SetAnimation(self, floater_move_disguise, sys);
+  else if (sys.rng.frandom() <= 0.5) M_SetAnimation(self, floater_move_stand1, sys);
+  else M_SetAnimation(self, floater_move_stand2, sys);
+}
 
-const attack3_frames_v321: MonsterFrame[] = Array.from({ length: 34 }, (_, i) => ({
-  ai: monster_ai_charge,
-  dist: 0,
-  think: i === 8 ? floater_zap_v321 : null,
-}));
+const blasts = { 3: floater_fire_blaster, 4: floater_fire_blaster, 5: floater_fire_blaster, 6: floater_fire_blaster, 7: floater_fire_blaster, 8: floater_fire_blaster, 9: floater_fire_blaster };
+const floater_move_attack1 = move(FRAME.attak101, FRAME.attak114, all(ai_charge, 14, 0, blasts), runEnd);
+// PMM - circle strafe frames
+const floater_move_attack1a = move(FRAME.attak101, FRAME.attak114, all(ai_charge, 14, 10, blasts), runEnd);
+const floater_move_attack2 = move(FRAME.attak201, FRAME.attak225, all(ai_charge, 25, 0, { 11: floater_wham }), runEnd);
+const floater_move_attack3 = move(FRAME.attak301, FRAME.attak334, all(ai_charge, 34, 0, { 8: floater_zap }), runEnd);
+const floater_move_pain1 = move(FRAME.pain101, FRAME.pain107, all(ai_move, 7), runEnd);
+const floater_move_pain2 = move(FRAME.pain201, FRAME.pain208, all(ai_move, 8), runEnd);
+const floater_move_walk = move(FRAME.stand101, FRAME.stand152, all(ai_walk, 52, 5), null);
+const floater_move_run = move(FRAME.stand101, FRAME.stand152, all(ai_run, 52, 13), null);
 
-const attack3_move_v321: MonsterMove = {
-  firstframe: 70,
-  lastframe: 103,
-  frames: attack3_frames_v321,
-  endfunc: floater_run321,
-};
+function floater_run(self: Entity, sys: EntitySystem): void {
+  if (self.monsterinfo.current_move === floater_move_disguise) M_SetAnimation(self, floater_move_pop, sys);
+  else if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, floater_move_stand1, sys);
+  else M_SetAnimation(self, floater_move_run, sys);
+}
 
-function floater_melee_v321(self: Entity, sys: EntitySystem): void {
-  if (sys.rng.frandom() < 0.5) {
-    self.monsterinfo.current_move = attack3_move_v321;
+function floater_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, floater_move_walk, sys);
+}
+
+function floater_attack(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  if (sys.rng.frandom() > 0.5) {
+    mi.attack_state = AttackState.Straight;
+    M_SetAnimation(self, floater_move_attack1, sys);
   } else {
-    self.monsterinfo.current_move = attack2_move_v321;
+    // circle strafe
+    if (sys.rng.frandom() <= 0.5) mi.lefty = mi.lefty ? 0 : 1; // switch directions
+    mi.attack_state = AttackState.Sliding;
+    M_SetAnimation(self, floater_move_attack1a, sys);
   }
 }
 
-// Pain
-const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-    ai: monster_ai_move,
-    dist: 0
-}));
-
-pain_move = {
-    firstframe: 66,
-    lastframe: 71,
-    frames: pain_frames,
-    endfunc: floater_run
+function floater_melee(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) M_SetAnimation(self, floater_move_attack3, sys);
+  else M_SetAnimation(self, floater_move_attack2, sys);
 }
 
-// v3.21 m_float.c:346-369 (FRAME_pain101..FRAME_pain107, FRAME_pain201..FRAME_pain208)
-const pain1_move_v321: MonsterMove = {
-  firstframe: 117,
-  lastframe: 123,
-  frames: Array.from({ length: 7 }, () => ({ ai: monster_ai_move, dist: 0 })),
-  endfunc: floater_run321,
-};
+function floater_pain(self: Entity, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
 
-const pain2_move_v321: MonsterMove = {
-  firstframe: 124,
-  lastframe: 131,
-  frames: Array.from({ length: 8 }, () => ({ ai: monster_ai_move, dist: 0 })),
-  endfunc: floater_run321,
-};
+  // no pain anims if poppin'
+  if (self.monsterinfo.current_move === floater_move_disguise || self.monsterinfo.current_move === floater_move_pop) return;
 
-// Death
-const death_frames: MonsterFrame[] = Array.from({ length: 10 }, () => ({
-    ai: monster_ai_move,
-    dist: 0
-}));
+  const n = sys.rng.irandom(3);
+  sys.sound(self, CHAN_VOICE, n === 0 ? sound.pain1 : sound.pain2, 1, ATTN_NORM, 0);
 
-death_move = {
-    firstframe: 84,
-    lastframe: 93,
-    frames: death_frames,
-    endfunc: floater_dead
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  M_SetAnimation(self, n === 0 ? floater_move_pain1 : floater_move_pain2, sys);
 }
 
+function floater_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
+}
 
+function floater_die(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, sound.death1, 1, ATTN_NORM, 0);
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+  self.skin = Math.trunc(self.skin / 2);
+  ThrowGibs(self, 55, [
+    { count: 2, name: 'models/objects/gibs/sm_metal/tris.md2' },
+    { count: 3, name: 'models/objects/gibs/sm_meat/tris.md2' },
+    { name: 'models/monsters/float/gibs/piece.md2', type: GIB_SKINNED },
+    { name: 'models/monsters/float/gibs/gun.md2', type: GIB_SKINNED },
+    { name: 'models/monsters/float/gibs/base.md2', type: GIB_SKINNED },
+    { name: 'models/monsters/float/gibs/jar.md2', type: GIB_SKINNED | GIB_HEAD },
+  ], sys);
+}
+
+/** QUAKED monster_floater (1 .5 0) (-16 -16 -24) (16 16 32) Ambush Trigger_Spawn Sight Disguise */
 export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
-  self.classname = 'monster_floater';
-
-  sys.soundIndex('floater/fltatck2.wav');
-  sys.soundIndex('floater/fltatck3.wav');
-  sys.soundIndex('floater/fltdeth1.wav');
-  sys.soundIndex('floater/fltidle1.wav');
-  sys.soundIndex('floater/fltpain1.wav');
-  sys.soundIndex('floater/fltpain2.wav');
-  sys.soundIndex('floater/fltsght1.wav');
-  sys.soundIndex('floater/fltatck1.wav');
-
-  self.monsterinfo.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
-  if (sys.ruleset !== 'v321') {
-    self.monsterinfo.fly_thrusters = false;
-    self.monsterinfo.fly_acceleration = 10;
-    self.monsterinfo.fly_speed = 100;
-    self.monsterinfo.fly_min_distance = 20;
-    self.monsterinfo.fly_max_distance = 200;
-    self.monsterinfo.aiflags |= AIFlags.AlternateFly;
+  if (sys.ruleset === 'v321') {
+    SP_monster_floater321(self, context);
+    return;
+  }
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
   }
 
+  for (const name of Object.values(sound)) sys.soundIndex(name);
+  sys.soundIndex('floater/fltatck1.wav');
+
+  const mi = self.monsterinfo;
+  mi.engine_sound = sys.soundIndex('floater/fltsrch1.wav');
+
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
   self.model = 'models/monsters/float/tris.md2';
-  sys.setModel(self, self.model);
+  self.modelindex = sys.modelIndex(self.model);
+
   sys.modelIndex('models/monsters/float/gibs/base.md2');
   sys.modelIndex('models/monsters/float/gibs/gun.md2');
   sys.modelIndex('models/monsters/float/gibs/jar.md2');
   sys.modelIndex('models/monsters/float/gibs/piece.md2');
 
   self.mins = { x: -24, y: -24, z: -24 };
-  self.maxs = context.entities.ruleset === 'v321'
-    ? { x: 24, y: 24, z: 32 }
-    : { x: 24, y: 24, z: 48 };
-  self.movetype = MoveType.Step;
-  self.solid = Solid.BoundingBox;
+  self.maxs = { x: 24, y: 24, z: 48 };
+
   self.health = 200 * context.health_multiplier;
-  self.max_health = self.health;
   self.gib_health = -80;
   self.mass = 300;
-  self.takedamage = true;
-  self.flags |= EntityFlags.Fly;
-  self.viewheight = 18;
 
-  self.pain = (self, other, kick, damage) => {
-    if (sys.ruleset === 'v321') {
-      if (self.health < Math.trunc(self.max_health / 2)) {
-        self.skin = 1;
-      }
+  self.pain = (s, _other, _kick, _damage, mod) => floater_pain(s, mod, sys);
+  self.die = (s) => floater_die(s, sys);
 
-      if (sys.timeSeconds < (self.pain_debounce_time ?? 0)) {
-        return;
-      }
+  mi.stand = (s) => floater_stand(s, sys);
+  mi.walk = (s) => floater_walk(s, sys);
+  mi.run = (s) => floater_run(s, sys);
+  mi.attack = (s) => floater_attack(s, sys);
+  mi.melee = (s) => floater_melee(s, sys);
+  mi.sight = (s, other) => floater_sight(s, other, sys);
+  mi.idle = (s) => floater_idle(s, sys);
+  mi.setskin = floater_setskin;
 
-      self.pain_debounce_time = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
-      if (sys.skill === 3) {
-        return;
-      }
+  sys.linkentity(self);
 
-      const n = ((sys.rng.irandomUint32() + 1) >>> 0) % 3;
-      if (n === 0) {
-        sys.sound?.(self, 2, 'floater/fltpain1.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain1_move_v321;
-      } else {
-        sys.sound?.(self, 2, 'floater/fltpain2.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain2_move_v321;
-      }
-      return;
-    }
+  if (self.spawnflags & SPAWNFLAG_FLOATER_DISGUISE) M_SetAnimation(self, floater_move_disguise, sys);
+  else if (sys.rng.frandom() <= 0.5) M_SetAnimation(self, floater_move_stand1, sys);
+  else M_SetAnimation(self, floater_move_stand2, sys);
 
-    if (!M_ShouldReactToPain(self, context.entities)) {
-        return;
-    }
+  mi.scale = MODEL_SCALE;
 
-    if (self.health < (self.max_health / 2)) {
-      self.monsterinfo.current_move = pain_move;
-    }
+  mi.aiflags |= AIFlags.AlternateFly;
+  mi.fly_thrusters = false;
+  mi.fly_acceleration = 10;
+  mi.fly_speed = 100;
+  // Technician gets in closer because he has two melee attacks
+  mi.fly_min_distance = 20;
+  mi.fly_max_distance = 200;
 
-    if (context.entities.rng.frandom() < 0.5) {
-       context.entities.sound?.(self, 0, 'floater/fltpain1.wav', 1, 1, 0);
-    } else {
-       context.entities.sound?.(self, 0, 'floater/fltpain2.wav', 1, 1, 0);
-    }
-  };
-
-  self.die = (self, inflictor, attacker, damage, point) => {
-    if (sys.ruleset === 'v321') {
-      // m_float.c:602-606
-      sys.sound?.(self, 2, 'floater/fltdeth1.wav', 1, 1, 0);
-      sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
-      sys.free(self);
-      return;
-    }
-
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-
-    if (self.health < -40) {
-        throwGibs(context.entities, self.origin, damage);
-        context.entities.free(self);
-        return;
-    }
-
-    context.entities.sound?.(self, 0, 'floater/fltdeth1.wav', 1, 1, 0);
-    floater_die(self);
-  };
-
-  self.monsterinfo.stand = (ent) => floater_stand(ent, sys);
-  self.monsterinfo.walk = (ent) => floater_walk(ent, sys);
-  self.monsterinfo.run = (ent) => floater_run321(ent, sys);
-  self.monsterinfo.attack = sys.ruleset === 'v321' ? floater_attack_v321 : floater_attack;
-  if (sys.ruleset === 'v321') {
-    self.monsterinfo.melee = (ent) => floater_melee_v321(ent, sys);
-  }
-  self.monsterinfo.sight = (ent) => {
-    sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.idle = (ent) => {
-    sys.sound?.(ent, 2, 'floater/fltidle1.wav', 1, 2, 0);
-  };
-
-  // Match C++ SP_monster_floater initial stand animation
-  if (self.spawnflags & 8) {
-    self.monsterinfo.current_move = disguise_move;
-  } else if (sys.rng.frandom() <= 0.5) {
-    self.monsterinfo.current_move = stand_move;
-  } else {
-    self.monsterinfo.current_move = stand2_move;
-  }
   flymonster_start(self, sys);
 }
 
