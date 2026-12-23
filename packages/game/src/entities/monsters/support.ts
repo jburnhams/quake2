@@ -135,6 +135,8 @@ export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage
 export function monster_fire_railgun(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, flashtype: number, sys: EntitySystem,
 ): void {
+  // the rerelease does not fire a rail that would start inside a wall
+  if (sys.ruleset !== 'v321' && sys.pointcontents(start) & MASK_SOLID) return;
   fire_rail(self, start, aimdir, damage, kick, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
@@ -304,7 +306,7 @@ export function M_MonsterDodge(
     if (!ducker || !tr || tr.endpos.z <= height || mi.aiflags & AIFlags.Ducked) {
       // on Easy & Normal, don't sidestep as often (25% on Easy, 50% on Normal)
       if (!G_SkillCheck([0.25, 0.5, 1, 1], sys)) {
-        mi.dodge_time = sys.timeSeconds + randomTime(sys, 800, 1400);
+        mi.dodge_time = timeAfter(sys, randomTime(sys, 800, 1400) * 1000);
         return;
       }
       if (tr) {
@@ -321,7 +323,7 @@ export function M_MonsterDodge(
         if (ducker && mi.aiflags & AIFlags.Ducked) mi.unduck!(self);
         mi.aiflags |= AIFlags.Dodging;
         mi.attack_state = AttackState.Sliding;
-        mi.dodge_time = sys.timeSeconds + randomTime(sys, 400, 2000);
+        mi.dodge_time = timeAfter(sys, randomTime(sys, 400, 2000) * 1000);
       }
       return;
     }
@@ -333,13 +335,13 @@ export function M_MonsterDodge(
     monster_done_dodge(self);
     if (mi.duck!(self, eta)) {
       // if duck didn't set us yet, do it now
-      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.duck_wait_time = sys.timeSeconds + eta;
+      if ((mi.duck_wait_time ?? 0) < sys.timeSeconds) mi.duck_wait_time = timeAfter(sys, eta * 1000);
       monster_duck_down(self, sys);
       // on Easy & Normal mode, duck longer
-      if (sys.skill === 0) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 500, 1000);
-      else if (sys.skill === 1) mi.duck_wait_time = (mi.duck_wait_time ?? 0) + randomTime(sys, 100, 350);
+      if (sys.skill === 0) mi.duck_wait_time = Math.round(((mi.duck_wait_time ?? 0) + randomTime(sys, 500, 1000)) * 1000) / 1000;
+      else if (sys.skill === 1) mi.duck_wait_time = Math.round(((mi.duck_wait_time ?? 0) + randomTime(sys, 100, 350)) * 1000) / 1000;
     }
-    mi.dodge_time = sys.timeSeconds + randomTime(sys, 200, 700);
+    mi.dodge_time = timeAfter(sys, randomTime(sys, 200, 700) * 1000);
   }
 }
 
@@ -389,6 +391,17 @@ export function monster_dead_think(self: Entity, sys: EntitySystem): void {
   self.nextthink = timeAfter(sys, 100);
 }
 
+const deadThinks = new WeakMap<EntitySystem, (self: Entity) => void>();
+/** The one monster_dead_think closure per entity system, so the medic can test for it as the C does. */
+export function monster_dead_think_for(sys: EntitySystem): (self: Entity) => void {
+  let think = deadThinks.get(sys);
+  if (!think) {
+    think = (s: Entity) => monster_dead_think(s, sys);
+    deadThinks.set(sys, think);
+  }
+  return think;
+}
+
 /** monster_dead */
 export function monster_dead(self: Entity, sys: EntitySystem): void {
   // 3.21's *_dead functions stop thinking altogether, which is also what lets a medic revive the corpse
@@ -399,7 +412,7 @@ export function monster_dead(self: Entity, sys: EntitySystem): void {
     sys.linkentity(self);
     return;
   }
-  self.think = (s) => monster_dead_think(s, sys);
+  self.think = monster_dead_think_for(sys);
   self.nextthink = timeAfter(sys, 100);
   self.movetype = MoveType.Toss;
   self.svflags |= ServerFlags.DeadMonster;
@@ -570,8 +583,9 @@ export function ThrowGibs(self: Entity, damage: number, gibs: GibDef[], sys: Ent
 
 /** fire_hit (g_weapon.cpp / 3.21 g_weapon.c): a melee blow at the enemy, if it is in reach. */
 export function fire_hit(self: Entity, aimIn: Vec3, damage: number, kick: number, sys: EntitySystem): boolean {
+  // id reads self->enemy unchecked; a gib kill with no attacker can clear it mid-swing
+  if (!self.enemy) return false;
   if (sys.ruleset === 'v321') {
-    if (!self.enemy) return false;
     const f = Math.fround;
     const dir = fsub(self.enemy.origin, self.origin);
     let range = flength(dir);

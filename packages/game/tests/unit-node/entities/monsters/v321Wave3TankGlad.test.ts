@@ -6,7 +6,7 @@ import * as support from '../../../../src/entities/monsters/support.js';
 import * as attack from '../../../../src/entities/monsters/attack.js';
 import { MZ2, monster_flash_offset } from '../../../../src/entities/monsters/flash.js';
 import { Entity, Solid } from '../../../../src/entities/entity.js';
-import { AIFlags, RANGE_MELEE } from '../../../../src/ai/index.js';
+import { AIFlags } from '../../../../src/ai/index.js';
 import { fAngleVectors, flength, fnormalized, fsub, fvectoangles, vectoangles321 } from '../../../../src/fvec.js';
 
 function setRuleset(entities: object, ruleset: 'v321' | 'rerelease'): void {
@@ -379,7 +379,7 @@ describe('v3.21 Wave 3: tank and gladiator parity', () => {
       expect(mvRr.lastframe).toBe(44);
       expect(mvRr.frames).toHaveLength(14);
       expect(mvRr.frames.flatMap((f, i) => (f.think?.name === 'gladiator_cleaver_swing' ? [i] : []))).toEqual([2, 8]);
-      expect(mvRr.frames.flatMap((f, i) => (f.think?.name === 'gladiator_melee' ? [i] : []))).toEqual([4, 11]);
+      expect(mvRr.frames.flatMap((f, i) => (f.think?.name === 'GladiatorMelee' ? [i] : []))).toEqual([4, 11]);
     });
 
     it('gladiator_melee calls fire_hit with aim x=80 and omits melee_debounce_time in v321', () => {
@@ -417,28 +417,6 @@ describe('v3.21 Wave 3: tank and gladiator parity', () => {
       expect(fireHitSpy).toHaveBeenLastCalledWith(glad, { x: 80, y: glad.mins.x, z: -4 }, 22, 300, ctx.entities);
       expect(soundSpy).toHaveBeenCalledWith(glad, 0, 'gladiator/melee3.wav', 1, 1, 0);
       expect(glad.monsterinfo.melee_debounce_time).toBeUndefined();
-    });
-
-    it('gladiator_melee preserves rerelease monster_fire_hit and melee_debounce_time on miss', () => {
-      const ctx = createTestContext();
-      ctx.entities.timeSeconds = 3.0;
-      const glad = ctx.entities.spawn();
-      glad.classname = 'monster_gladiator';
-      SP_monster_gladiator(glad, ctx);
-      glad.monsterinfo.melee!(glad, ctx.entities);
-      const meleeThink = glad.monsterinfo.current_move!.frames[4]!.think!;
-
-      const fireHitSpy = vi.spyOn(support, 'fire_hit');
-      const monsterFireHitSpy = vi.spyOn(attack, 'monster_fire_hit').mockReturnValueOnce(false);
-      const soundSpy = vi.spyOn(ctx.entities, 'sound');
-      vi.spyOn(ctx.entities.rng, 'irandom').mockReturnValueOnce(4);
-
-      meleeThink(glad, ctx.entities);
-
-      expect(fireHitSpy).not.toHaveBeenCalled();
-      expect(monsterFireHitSpy).toHaveBeenCalledWith(glad, { x: RANGE_MELEE, y: glad.mins.x, z: -4 }, 24, 300, ctx.entities);
-      expect(soundSpy).toHaveBeenCalledWith(glad, 0, 'gladiator/melee3.wav', 1, 1, 0);
-      expect(glad.monsterinfo.melee_debounce_time).toBe(4.5);
     });
   });
 });

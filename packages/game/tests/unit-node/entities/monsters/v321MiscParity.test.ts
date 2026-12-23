@@ -127,7 +127,7 @@ describe('v3.21 misc monster and player parity', () => {
       expect(ent.monsterinfo.current_move?.firstframe).toBe(0);
     });
 
-    it('keeps rerelease enemy health check in gladiator_run', () => {
+    it('keeps running in the rerelease whatever the enemy health, unless standing ground', () => {
       const ctx = createTestContext();
       const ent = ctx.entities.spawn();
       ent.classname = 'monster_gladiator';
@@ -139,7 +139,7 @@ describe('v3.21 misc monster and player parity', () => {
       ent.enemy = noise;
 
       ent.monsterinfo.run!(ent, ctx.entities);
-      expect(ent.monsterinfo.current_move?.firstframe).toBe(0);
+      expect(ent.monsterinfo.current_move?.firstframe).toBe(23);
     });
   });
 

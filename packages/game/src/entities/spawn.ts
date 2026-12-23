@@ -393,7 +393,11 @@ export function spawnEntityFromDictionary(dictionary: ParsedEntity, options: Spa
   const spawnFunc = classname ? options.registry.get(classname) : undefined;
   if (!spawnFunc) {
     warn(classname ? `${classname} doesn't have a spawn function` : 'ED_CallSpawn: nullptr classname');
-    if (!isWorld) options.entities.freeImmediate(entity);
+    if (!isWorld) {
+      options.entities.freeImmediate(entity);
+      // SpawnEntities marks it for IR goggles all the same, and the next to take the slot keeps that
+      entity.renderfx |= RenderFx.IrVisible;
+    }
     return null;
   }
 

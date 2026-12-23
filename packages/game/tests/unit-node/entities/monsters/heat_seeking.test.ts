@@ -35,20 +35,16 @@ describe('Heat-Seeking Missiles', () => {
         const start: Vec3 = { x: 0, y: 0, z: 0 };
         const dir: Vec3 = { x: 1, y: 0, z: 0 };
 
-        // We can't easily capture the return value since monster_fire_heat returns void.
-        // But we can spy on spawn/finalizeSpawn to capture the created entity.
+        // monster_fire_heat returns void: capture the missile as it is spawned
         let createdRocket: Entity | undefined;
-        const originalFinalize = context.finalizeSpawn;
-        context.finalizeSpawn = vi.fn((ent) => {
-            createdRocket = ent;
-            if (originalFinalize) originalFinalize(ent);
-        });
+        const originalSpawn = context.spawn.bind(context);
+        context.spawn = vi.fn(() => (createdRocket = originalSpawn()));
 
         monster_fire_heat(monster, start, dir, 50, 600, 0, 0.5, context); // increased turn rate for test
 
         expect(createdRocket).toBeDefined();
         expect(createdRocket?.think).toBeDefined();
-        expect(createdRocket?.classname).toBe('heat_seeking_missile');
+        expect(createdRocket?.movedir).toEqual(dir);
 
         const rocket = createdRocket!;
         const initialVel = { ...rocket.velocity };

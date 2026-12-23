@@ -253,6 +253,9 @@ export function fixStuckObjectGeneric(params: FixStuckParams): FixStuckOutcome {
     return { result: 'no-good-position', origin: { ...origin } };
   }
 
-  candidates.sort((a, b) => a.distance - b.distance);
+  // id's std::sort(&good_positions[0], &good_positions[num_good_positions - 1]) takes a past-the-end
+  // pointer at the last candidate, so that one is never sorted in: the nearest of the others wins.
+  const sorted = candidates.slice(0, -1).sort((a, b) => a.distance - b.distance);
+  candidates.splice(0, sorted.length, ...sorted);
   return { result: 'fixed', origin: { ...candidates[0].origin } };
 }

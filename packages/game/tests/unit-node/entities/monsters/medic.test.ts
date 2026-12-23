@@ -1,156 +1,98 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SP_monster_medic } from '../../../../src/entities/monsters/medic.js';
-import { Entity, DeadFlag, Solid } from '../../../../src/entities/entity.js';
-import { EntitySystem } from '../../../../src/entities/system.js';
-import { TempEntity, ServerCommand } from '@quake2ts/shared';
+import { describe, it, expect, vi } from 'vitest';
+import { createTestGame } from '@quake2ts/test-utils';
+import { ServerCommand, TempEntity } from '@quake2ts/shared';
+import { SP_monster_medic, SP_monster_medic_commander } from '../../../../src/entities/monsters/medic.js';
+import { AIFlags } from '../../../../src/ai/constants.js';
+import { DeadFlag, Entity, ServerFlags, Solid } from '../../../../src/entities/entity.js';
+import type { EntitySystem } from '../../../../src/entities/system.js';
 import { MulticastType } from '../../../../src/imports.js';
-import { createTestContext, createMonsterEntityFactory, createEntityFactory, TestContext } from '@quake2ts/test-utils';
+
+// m_medic.cpp: walk 0, wait 12, run 102, attack3 179, attack33 209, attack37 213, attack42 218
+
+function spawn(classname: 'monster_medic' | 'monster_medic_commander', keyValues: Record<string, string> = {}) {
+  const sys = createTestGame().game.entities;
+  const self = sys.spawn();
+  self.classname = classname;
+  const make = classname === 'monster_medic' ? SP_monster_medic : SP_monster_medic_commander;
+  make(self, { entities: sys, keyValues, health_multiplier: 1, warn: () => {}, free: (e) => sys.free(e) });
+  return { sys, self };
+}
+
+function patient(sys: EntitySystem, medic: Entity): Entity {
+  const ent = sys.spawn();
+  ent.classname = 'monster_soldier';
+  ent.svflags = ServerFlags.Monster;
+  ent.solid = Solid.BoundingBox;
+  ent.deadflag = DeadFlag.Dead;
+  ent.health = 0;
+  ent.origin = { x: 100, y: 0, z: 0 };
+  medic.enemy = ent;
+  medic.monsterinfo.aiflags |= AIFlags.Medic;
+  return ent;
+}
+
+const think = (self: Entity, sys: EntitySystem, frame: number) => {
+  const move = self.monsterinfo.current_move!;
+  self.frame = frame;
+  move.frames[frame - move.firstframe]!.think!(self, sys);
+};
 
 describe('monster_medic', () => {
-  let context: EntitySystem;
-  let testCtx: TestContext;
-  let medic: Entity;
-  let deadMonster: Entity;
-  let spawnFunction: any;
-
-  beforeEach(() => {
-    spawnFunction = vi.fn();
-    testCtx = createTestContext();
-    context = testCtx.entities;
-
-    // Add specific mocks to the EntitySystem
-    context.getSpawnFunction = vi.fn().mockReturnValue(spawnFunction);
-
-    // Setup entities
-    medic = context.spawn();
-    Object.assign(medic, createMonsterEntityFactory('monster_medic', {
-        origin: { x: 0, y: 0, z: 0 },
-        health: 300,
-        max_health: 300,
-        viewheight: 32,
-        spawnflags: 0,
-        velocity: { x: 0, y: 0, z: 0 },
-        enemy: null,
-    }));
-
-    deadMonster = context.spawn();
-    Object.assign(deadMonster, createEntityFactory({
-      origin: { x: 50, y: 0, z: 0 },
-      classname: 'monster_infantry',
-      deadflag: DeadFlag.Dead,
-      health: 0,
-      max_health: 100,
-      solid: Solid.Not,
-      monsterinfo: {
-        stand: vi.fn(),
-      } as any,
-      mins: { x: -16, y: -16, z: -24 },
-      maxs: { x: 16, y: 16, z: 32 },
-    }));
+  it('has the rerelease medic’s health, mass and stand move', () => {
+    const { self } = spawn('monster_medic');
+    expect([self.health, self.mass, self.gib_health, self.skin]).toEqual([300, 400, -130, 0]);
+    expect(self.monsterinfo.current_move).toMatchObject({ firstframe: 12, lastframe: 101 });
   });
 
-  it('should start cable attack sequence when close to dead monster', () => {
-    SP_monster_medic(medic, testCtx);
+  it('answers a patient with the cable and draws the beam from the frame’s own offset', () => {
+    const { sys, self } = spawn('monster_medic');
+    const dead = patient(sys, self);
+    self.monsterinfo.attack!(self, sys);
+    expect(self.monsterinfo.current_move).toMatchObject({ firstframe: 213, lastframe: 231 });
 
-    medic.enemy = deadMonster;
-
-    // Trigger attack logic
-    if (medic.monsterinfo?.attack) {
-        medic.monsterinfo.attack(medic, context);
-    }
-
-    expect(medic.monsterinfo?.current_move?.firstframe).toBe(106);
-  });
-
-  it('should emit MEDIC_CABLE_ATTACK temp entity during cable attack frames', () => {
-    SP_monster_medic(medic, testCtx);
-    medic.enemy = deadMonster;
-
-    if (medic.monsterinfo?.attack) {
-        medic.monsterinfo.attack(medic, context);
-    }
-    const move = medic.monsterinfo?.current_move;
-    expect(move).toBeDefined();
-
-    // Frame 1 (index 1 in frames array) has medic_cable_attack
-    const frame = move?.frames[1];
-    expect(frame?.think).toBeDefined();
-
-    frame?.think?.(medic, context);
-
-    expect(context.multicast).toHaveBeenCalledWith(
-        medic.origin,
-        MulticastType.Pvs,
-        ServerCommand.temp_entity,
-        TempEntity.MEDIC_CABLE_ATTACK,
-        medic.index,
-        deadMonster.index,
-        24, 0, 6, // Start coordinates
-        50, 0, 0  // End coordinates
+    const multicast = vi.spyOn(sys, 'multicast');
+    think(self, sys, 221);
+    // medic_cable_offsets[3], with start pushed 8 units forward
+    expect(multicast).toHaveBeenCalledWith(
+      self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.MEDIC_CABLE_ATTACK, self,
+      { x: expect.closeTo(55.3, 3), y: expect.closeTo(9.3, 3), z: expect.closeTo(14.3, 3) },
+      { x: 100, y: 0, z: expect.any(Number) },
     );
+    expect(dead.monsterinfo.healer).toBeUndefined();
   });
 
-  it('should resurrect the monster using 9-frame cable animation', () => {
-      SP_monster_medic(medic, testCtx);
+  it('lets go of a patient that is alive again', () => {
+    const { sys, self } = spawn('monster_medic');
+    const dead = patient(sys, self);
+    self.monsterinfo.attack!(self, sys);
+    dead.health = 10;
+    dead.monsterinfo.healer = self;
+    think(self, sys, 221);
+    expect(dead.monsterinfo.healer).toBeUndefined();
+    expect(self.monsterinfo.aiflags & AIFlags.Medic).toBe(0);
+  });
+});
 
-      medic.enemy = deadMonster;
-      if (medic.monsterinfo?.attack) {
-          medic.monsterinfo.attack(medic, context);
-      }
-
-      const move = medic.monsterinfo?.current_move;
-      // attack_cable_move frames: 106 to 114 inclusive.
-      expect(move?.frames.length).toBe(9);
-
-      const lastFrame = move?.frames[move.frames.length - 1];
-      expect(lastFrame?.think?.name).toBe('medic_hook_retract');
-
-      // Execute the resurrection
-      lastFrame?.think?.(medic, context);
-
-      // Verify resurrection happened
-      expect(context.getSpawnFunction).toHaveBeenCalledWith('monster_infantry');
-      expect(spawnFunction).toHaveBeenCalled();
-      expect(context.finalizeSpawn).toHaveBeenCalledWith(deadMonster);
-      expect(deadMonster.deadflag).toBe(DeadFlag.Alive);
+describe('monster_medic_commander', () => {
+  it('parses its reinforcements and scales its slots with skill', () => {
+    const { sys, self } = spawn('monster_medic_commander', { reinforcements: 'monster_soldier 2; monster_gunner 4', monster_slots: '5' });
+    expect([self.health, self.mass, self.skin, self.yaw_speed]).toEqual([600, 600, 2, 40]);
+    expect(self.monsterinfo.monster_slots).toBe(5 + Math.floor(5 * (sys.skill / 2)));
+    expect(self.monsterinfo.reinforcements?.map((r) => [r.classname, r.strength])).toEqual([['monster_soldier', 2], ['monster_gunner', 4]]);
   });
 
-  it('should respawn the monster at the end of the sequence', () => {
-    SP_monster_medic(medic, testCtx);
-    medic.enemy = deadMonster;
-
-    if (medic.monsterinfo?.attack) {
-        medic.monsterinfo.attack(medic, context);
-    }
-    const move = medic.monsterinfo?.current_move;
-
-    const lastFrameIndex = move?.frames.length ? move.frames.length - 1 : 0;
-    const frame = move?.frames[lastFrameIndex];
-
-    frame?.think?.(medic, context);
-
-    expect(context.getSpawnFunction).toHaveBeenCalledWith('monster_infantry');
-    expect(spawnFunction).toHaveBeenCalled();
-    expect(context.finalizeSpawn).toHaveBeenCalledWith(deadMonster);
-    expect(deadMonster.deadflag).toBe(DeadFlag.Alive);
-    expect(medic.enemy).toBeNull();
-  });
-
-  it('should stop healing if distance is too great', () => {
-    SP_monster_medic(medic, testCtx);
-    medic.enemy = deadMonster;
-
-    deadMonster.origin.x = 1000;
-
-    if (medic.monsterinfo?.attack) {
-        medic.monsterinfo.attack(medic, context);
-    }
-    const move = medic.monsterinfo?.current_move;
-    const frame = move?.frames[1];
-
-    frame?.think?.(medic, context);
-
-    expect(context.multicast).not.toHaveBeenCalled();
-    expect(medic.monsterinfo.current_move?.firstframe).toBe(70);
+  it('spawns when checkattack has set AI_BLOCKED, and clears the flag', () => {
+    const { sys, self } = spawn('monster_medic_commander');
+    const enemy = sys.spawn();
+    enemy.health = 100;
+    enemy.origin = { x: 500, y: 0, z: 0 };
+    self.enemy = enemy;
+    self.monsterinfo.aiflags |= AIFlags.Blocked;
+    // above the 0.2 the second roll needs to fail, so AI_BLOCKED's move would be overridden by it
+    vi.spyOn(sys.rng, 'frandom').mockReturnValue(0.1);
+    self.monsterinfo.attack!(self, sys);
+    expect(self.monsterinfo.aiflags & AIFlags.Blocked).toBe(0);
+    // the C goes on to choose again: the roll is too low to spawn, so the blaster wins
+    expect(self.monsterinfo.current_move).toMatchObject({ firstframe: 179 });
   });
 });

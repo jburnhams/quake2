@@ -93,7 +93,7 @@ function impact(e1: Entity, tr: GameTraceResult): void {
 }
 
 /** M_CheckBottom_Fast_Generic: every corner under the box is solid world. */
-function checkBottomFast(absmins: Vec3, absmaxs: Vec3, ceiling: boolean, sys: EntitySystem): boolean {
+export function checkBottomFast(absmins: Vec3, absmaxs: Vec3, ceiling: boolean, sys: EntitySystem): boolean {
   const z = ceiling ? absmaxs.z + 1 : absmins.z - 1;
   for (let x = 0; x <= 1; x++)
     for (let y = 0; y <= 1; y++) {
@@ -104,7 +104,7 @@ function checkBottomFast(absmins: Vec3, absmaxs: Vec3, ceiling: boolean, sys: En
 }
 
 /** M_CheckBottom_Slow_Generic: the corners of the floor are within a step of its middle. */
-function checkBottomSlow(
+export function checkBottomSlow(
   origin: Vec3,
   mins: Vec3,
   maxs: Vec3,

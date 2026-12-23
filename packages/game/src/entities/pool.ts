@@ -174,7 +174,10 @@ export class EntityPool implements Iterable<Entity> {
     if (!entity.inUse) {
       return;
     }
+    // spawn_count is the slot's: how many times it has been freed (G_FreeEdict)
+    const spawnCount = entity.spawn_count + 1;
     entity.reset();
+    entity.spawn_count = spawnCount;
     entity.classname = 'freed';
     entity.freetime = this.now;
   }

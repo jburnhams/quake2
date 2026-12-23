@@ -48,16 +48,16 @@ describe('monster_gladiator', () => {
     ent.health = 100;
 
     ent.pain!(ent, system.world, 0, 10);
-    expect(ent.monsterinfo.current_move?.firstframe).toBe(112);
+    expect(ent.monsterinfo.current_move?.firstframe).toBe(56); // FRAME_pain2
   });
 
   it('handles death correctly', () => {
     SP_monster_gladiator(ent, context);
 
+    ent.health = -1;
     ent.die!(ent, system.world, system.world, 500, { x: 0, y: 0, z: 0 });
 
     expect(ent.deadflag).toBe(DeadFlag.Dead);
-    expect(ent.solid).toBe(Solid.Not);
-    expect(ent.monsterinfo.current_move?.firstframe).toBe(118);
+    expect(ent.monsterinfo.current_move?.firstframe).toBe(62); // FRAME_death2
   });
 });

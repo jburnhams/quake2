@@ -50,7 +50,7 @@ describe('official expansion entities (Rogue & Xatrix)', () => {
 
       // Pain below half health preserves Daedalus skin bit (2 -> 3)
       ent.health = 100;
-      ent.pain!(ent, null, 0, 50);
+      ent.monsterinfo.setskin!(ent);
       expect(ent.skin).toBe(3);
     });
   });

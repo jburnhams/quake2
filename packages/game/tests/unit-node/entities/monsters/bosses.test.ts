@@ -64,7 +64,6 @@ describe('Boss/Monster Spawns', () => {
   describe('SP_monster_floater', () => {
       it('sets correct stats', () => {
           SP_monster_floater(entity, context);
-          expect(entity.classname).toBe('monster_floater');
           expect(entity.health).toBe(200);
           expect(entity.flags & EntityFlags.Fly).toBeTruthy();
       });

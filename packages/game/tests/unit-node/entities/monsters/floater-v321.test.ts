@@ -39,7 +39,7 @@ describe('v3.21 floater movement tables and bounds', () => {
     floater.enemy = context.entities.spawn();
     floater.enemy.health = 100;
     floater.monsterinfo.run?.(floater);
-    expect(floater.monsterinfo.current_move?.firstframe).toBe(0);
-    expect(floater.monsterinfo.current_move?.lastframe).toBe(45);
+    expect(floater.monsterinfo.current_move?.firstframe).toBe(144);
+    expect(floater.monsterinfo.current_move?.lastframe).toBe(195);
   });
 });

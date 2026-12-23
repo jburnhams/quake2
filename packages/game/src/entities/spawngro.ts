@@ -1,132 +1,103 @@
-import { Entity, MoveType, Solid, RenderFx } from './entity.js';
-import { EntitySystem } from './system.js';
+/** SpawnGrow (rogue/g_rogue_spawn.cpp): the growing ball and its laser where a monster is about to appear. */
+import { RenderFx, type Vec3 } from '@quake2ts/shared';
+import { Entity, MoveType, Solid } from './entity.js';
+import type { EntitySystem } from './system.js';
 
-const SPAWNGROW_LIFESPAN = 1.0;
+const f = Math.fround;
+const SPAWNGROW_LIFESPAN_MS = 1000;
+const MODELINDEX_WORLD = 1;
+/** RF_NO_ORIGIN_LERP */
+const RF_NO_ORIGIN_LERP = 1 << 6;
 
-function clamp(val: number, min: number, max: number): number {
-    return Math.min(Math.max(val, min), max);
-}
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+const lerp = (a: number, b: number, t: number) => f(f(a * f(1 - t)) + f(b * t));
+const after = (seconds: number, ms: number) => Math.round(seconds * 1000 + ms) / 1000;
 
-function lerp(a: number, b: number, t: number): number {
-    return a + (b - a) * t;
-}
-
-function spawngrow_think(self: Entity, context: EntitySystem): void {
-  if (context.timeSeconds >= self.timestamp) {
-    if (self.target_ent) {
-      context.free(self.target_ent);
-    }
-    context.free(self);
+function spawngrow_think(self: Entity, sys: EntitySystem): void {
+  if (sys.timeSeconds >= self.timestamp) {
+    if (self.target_ent) sys.free(self.target_ent);
+    sys.free(self);
     return;
   }
 
-  // Rotate
-  const dt = 0.1; // Default tick
-
+  const dt = f(sys.frameTimeSeconds);
   self.angles = {
-      x: self.angles.x + self.avelocity.x * dt,
-      y: self.angles.y + self.avelocity.y * dt,
-      z: self.angles.z + self.avelocity.z * dt
+    x: f(self.angles.x + f(self.avelocity.x * dt)),
+    y: f(self.angles.y + f(self.avelocity.y * dt)),
+    z: f(self.angles.z + f(self.avelocity.z * dt)),
   };
 
-  const elapsed = context.timeSeconds - (self as any).teleport_time;
-  const t = 1.0 - (elapsed / self.wait);
+  const t = f(1 - f(f(sys.timeSeconds - self.teleport_time) / self.wait));
+  self.scale = clamp(f(lerp(self.decel, self.accel, t) / 16), f(0.001), 16);
+  self.alpha = f(t * t);
 
-  const scaledSize = lerp(self.decel, self.accel, t);
-  const scale = clamp(scaledSize / 16.0, 0.001, 8.0);
-
-  self.monsterinfo.scale = scale;
-  self.alpha = t * t;
-
-  self.nextthink = context.timeSeconds + 0.1;
+  self.nextthink = after(self.nextthink, sys.frameTimeSeconds * 1000);
 }
 
-function SpawnGro_laser_pos(ent: Entity, context: EntitySystem): any {
-    const theta = context.rng.frandom() * 2 * Math.PI;
-    const phi = Math.acos((context.rng.frandom() * 2) - 1);
-
-    const dx = Math.sin(phi) * Math.cos(theta);
-    const dy = Math.sin(phi) * Math.sin(theta);
-    const dz = Math.cos(phi);
-
-    const scale = ent.owner?.monsterinfo.scale || 1.0;
-
-    return {
-        x: ent.origin.x + dx * scale * 9.0,
-        y: ent.origin.y + dy * scale * 9.0,
-        z: ent.origin.z + dz * scale * 9.0
-    };
+function SpawnGro_laser_pos(ent: Entity, sys: EntitySystem): Vec3 {
+  // pick random direction
+  const theta = sys.rng.frandomMax(f(2 * Math.PI));
+  const phi = f(Math.acos(sys.rng.crandom()));
+  const sinPhi = f(Math.sin(phi));
+  const d = { x: f(sinPhi * f(Math.cos(theta))), y: f(sinPhi * f(Math.sin(theta))), z: f(Math.cos(phi)) };
+  const scale = ent.owner!.scale;
+  const step = (o: number, v: number) => f(o + f(f(v * scale) * 9));
+  return { x: step(ent.origin.x, d.x), y: step(ent.origin.y, d.y), z: step(ent.origin.z, d.z) };
 }
 
-function SpawnGro_laser_think(self: Entity, context: EntitySystem): void {
-    if (!self.owner) {
-        context.free(self);
-        return;
-    }
-    self.old_origin = SpawnGro_laser_pos(self, context);
-    context.linkentity(self);
-    self.nextthink = context.timeSeconds + 0.001; // 1ms
+function SpawnGro_laser_think(self: Entity, sys: EntitySystem): void {
+  self.old_origin = SpawnGro_laser_pos(self, sys);
+  sys.linkentity(self);
+  self.nextthink = after(sys.timeSeconds, 1);
 }
 
-export function SpawnGrow_Spawn(context: EntitySystem, startpos: any, start_size: number, end_size: number): void {
-  const ent = context.spawn();
+export function SpawnGrow_Spawn(sys: EntitySystem, startpos: Vec3, start_size: number, end_size: number): void {
+  const ent = sys.spawn();
   ent.origin = { ...startpos };
 
-  ent.angles = {
-      x: context.rng.frandom() * 360,
-      y: context.rng.frandom() * 360,
-      z: context.rng.frandom() * 360
-  };
+  const ax = sys.rng.irandom(360);
+  const ay = sys.rng.irandom(360);
+  const az = sys.rng.irandom(360);
+  ent.angles = { x: ax, y: ay, z: az };
 
-  ent.avelocity = {
-      x: (context.rng.frandom() * 80 + 280) * 2,
-      y: (context.rng.frandom() * 80 + 280) * 2,
-      z: (context.rng.frandom() * 80 + 280) * 2
-  };
+  const vx = f(sys.rng.frandomRange(280, 360) * 2);
+  const vy = f(sys.rng.frandomRange(280, 360) * 2);
+  const vz = f(sys.rng.frandomRange(280, 360) * 2);
+  ent.avelocity = { x: vx, y: vy, z: vz };
 
   ent.solid = Solid.Not;
   ent.renderfx |= RenderFx.IrVisible;
   ent.movetype = MoveType.None;
   ent.classname = 'spawngro';
 
-  // Use optional chaining for modelIndex if it might be missing from engine mock
-  ent.modelindex = context.engine.modelIndex ? context.engine.modelIndex('models/items/spawngro3/tris.md2') : 0;
+  ent.modelindex = sys.modelIndex('models/items/spawngro3/tris.md2');
   ent.skin = 1;
 
   ent.accel = start_size;
   ent.decel = end_size;
   ent.think = spawngrow_think;
 
-  const initialScale = clamp(start_size / 16.0, 0.001, 8.0);
-  ent.monsterinfo.scale = initialScale;
+  ent.scale = clamp(f(start_size / 16), f(0.001), 8);
 
-  (ent as any).teleport_time = context.timeSeconds;
-  ent.wait = SPAWNGROW_LIFESPAN;
-  ent.timestamp = context.timeSeconds + SPAWNGROW_LIFESPAN;
+  ent.teleport_time = sys.timeSeconds;
+  ent.wait = SPAWNGROW_LIFESPAN_MS / 1000;
+  ent.timestamp = after(sys.timeSeconds, SPAWNGROW_LIFESPAN_MS);
 
-  ent.nextthink = context.timeSeconds + 0.1;
+  ent.nextthink = after(sys.timeSeconds, sys.frameTimeSeconds * 1000);
+  sys.linkentity(ent);
 
-  context.linkentity(ent);
-
-  // Beam
-  const beam = context.spawn();
+  // [Paril-KEX]
+  const beam = sys.spawn();
   ent.target_ent = beam;
-
-  beam.modelindex = 0;
-  beam.renderfx = RenderFx.BeamLightning;
-
+  beam.modelindex = MODELINDEX_WORLD;
+  beam.renderfx = RenderFx.Beam | RenderFx.Glow | RF_NO_ORIGIN_LERP;
   beam.frame = 1;
   beam.skin = 0x30303030;
   beam.classname = 'spawngro_beam';
-
-  // beam.angle = end_size. Stash in angles.y
-  beam.angles = { ...beam.angles, y: end_size };
-
   beam.owner = ent;
   beam.origin = { ...ent.origin };
   beam.think = SpawnGro_laser_think;
-  beam.nextthink = context.timeSeconds + 0.001;
-  beam.old_origin = SpawnGro_laser_pos(beam, context);
-
-  context.linkentity(beam);
+  beam.nextthink = after(sys.timeSeconds, 1);
+  beam.old_origin = SpawnGro_laser_pos(beam, sys);
+  sys.linkentity(beam);
 }

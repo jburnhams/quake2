@@ -802,10 +802,12 @@ describe('v3.21 Boss3 (Jorg & Makron), support helpers, and attack.ts trace orde
       SP_monster_jorg(jorg, ctx);
       const frandomSpy = vi.spyOn(sys.rng, 'frandom').mockReturnValue(0.0);
       jorg.enemy = sys.spawn();
-      jorg.monsterinfo.attack!(jorg);
-      expect(jorg.monsterinfo.current_move!.firstframe).toBe(73);
+      jorg.monsterinfo.attack!(jorg, sys);
+      expect(jorg.monsterinfo.current_move!.firstframe).toBe(0);
       jorg.die!(jorg, sys.world, sys.world, 100, ZERO_VEC3);
-      expect(jorg.solid).toBe(Solid.Not);
+      // m_boss31.cpp jorg_die leaves the box solid; jorg_dead gibs it
+      expect(jorg.solid).toBe(Solid.BoundingBox);
+      expect(jorg.monsterinfo.current_move!.firstframe).toBe(31);
 
       const makron = sys.spawn();
       SP_monster_makron(makron, ctx);

@@ -1,3 +1,7 @@
+/**
+ * Jorg, ported from m_boss31.c (3.21) and m_boss31.cpp (rerelease). The two rulesets keep separate
+ * moves and frame functions; his death throws the makron (makron.ts).
+ */
 import { walkmonster_start } from '../../ai/monsterStart.js';
 import {
   ai_charge,
@@ -7,30 +11,36 @@ import {
   ai_walk,
   AIFlags,
   AttackState,
-  monster_think,
 } from '../../ai/index.js';
 import {
   DeadFlag,
   Entity,
-  MonsterFrame,
   MonsterMove,
   MoveType,
   ServerFlags,
   Solid,
   EntityFlags,
-  PainCallback,
-  MonsterAction,
 } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { throwGibs } from '../gibs.js';
-import { monster_fire_bullet_v2, monster_fire_bfg } from './attack.js';
-import { MZ2 as MZ2_321, monster_flash_offset as monster_flash_offset321 } from './flash321.js';
+import { monster_flash_offset as monster_flash_offset321, MZ2 as MZ2_321 } from './flash321.js';
+import { MZ2, monster_flash_offset } from './flash.js';
 import {
+  BossExplode,
   BossExplode321,
   DEFAULT_BULLET_HSPREAD,
   DEFAULT_BULLET_VSPREAD,
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
   M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  mframes,
+  mmove,
   monster_fire_bfg as monster_fire_bfg_support,
   monster_fire_bullet as monster_fire_bullet_support,
   timeAfter,
@@ -43,27 +53,20 @@ import {
   CONTENTS_PLAYER,
   CONTENTS_SLIME,
   CONTENTS_SOLID,
+  ServerCommand,
   SoundChannel,
-  normalizeVec3,
-  subtractVec3,
+  TempEntity,
   Vec3,
-  scaleVec3,
-  addVec3,
-  ZERO_VEC3,
   lengthVec3,
-  vectorToYaw,
 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
-import { visible as visible_ai } from '../../ai/g_ai.js';
+import { MulticastType } from '../../imports.js';
+import { AI_GetSightClient, FoundTarget, M_CheckAttack_Base, visible as visible_ai } from '../../ai/g_ai.js';
 import { vectoyaw } from '../../ai/m_move.js';
-import { visible, rangeTo } from '../../ai/perception.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { fAngleVectors, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
-
-const MONSTER_TICK = 0.1;
-
 // Constants - Source: game/m_boss31.c
-const JORG_HEALTH = 3000;
+const JORG_HEALTH = 3000; // 3.21
 const JORG_MASS = 1000;
 const JORG_GIB_HEALTH = -2000;
 const JORG_VIEWHEIGHT = 25; // Source: full/game/g_monster.c:walkmonster_start_go
@@ -72,13 +75,10 @@ const JORG_REFIRE_CHANCE = 0.9;
 const JORG_PAIN_DAMAGE_THRESHOLD_1 = 50;
 const JORG_PAIN_DAMAGE_THRESHOLD_2 = 100;
 const JORG_PAIN_CHANCE_LOW = 0.6;
-const JORG_PAIN_CHANCE_ATTACK = 0.005;
 const JORG_PAIN_CHANCE_HIGH = 0.3;
 
 const JORG_MACHINEGUN_DAMAGE = 6;
 const JORG_MACHINEGUN_KICK = 4;
-const JORG_MACHINEGUN_HSPREAD = 0.05;
-const JORG_MACHINEGUN_VSPREAD = 0.05;
 
 const JORG_BFG_DAMAGE = 50;
 const JORG_BFG_SPEED = 300;
@@ -87,14 +87,10 @@ const JORG_BFG_RADIUS = 200;
 
 const MAKRON_TOSS_SPEED = 400;
 const MAKRON_TOSS_Z = 200;
+const MAKRON_FRAME_active01 = 188; // m_boss32.h
 const V321_RANGE_MELEE = 80;
 const V321_RANGE_NEAR = 500;
 const V321_RANGE_MID = 1000;
-
-// Offsets
-const JORG_MACHINEGUN_R1_OFFSET: Vec3 = { x: 40, y: -20, z: 20 }; // Approx
-const JORG_MACHINEGUN_L1_OFFSET: Vec3 = { x: 40, y: 20, z: 20 };
-const JORG_BFG_OFFSET: Vec3 = { x: 30, y: 0, z: 40 };
 
 // Wrappers
 function monster_ai_stand(self: Entity, dist: number, context: EntitySystem): void {
@@ -116,18 +112,6 @@ function monster_ai_charge(self: Entity, dist: number, context: EntitySystem): v
 function monster_ai_move(self: Entity, dist: number, context: EntitySystem): void {
   ai_move(self, dist, context);
 }
-
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack1_move: MonsterMove;
-let attack1_end_move: MonsterMove;
-let attack2_move: MonsterMove;
-let pain1_move: MonsterMove;
-let pain2_move: MonsterMove;
-let pain3_move: MonsterMove;
-let death_move: MonsterMove;
 
 // Classic v3.21 moves (m_boss31.c)
 let stand_move_v321: MonsterMove;
@@ -399,185 +383,6 @@ function MakronToss_v321(self: Entity, sys: EntitySystem): void {
   ent.origin = { ...self.origin };
 }
 
-function jorg_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
-
-function jorg_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
-}
-
-function jorg_run(self: Entity): void {
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function jorg_attack(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    // Attack 1: Dual Machineguns
-    // Attack 2: BFG
-
-    if (context.rng.frandom() <= JORG_ATTACK_CHANCE_1) {
-        // Attack 1
-        context.sound(self, 0, 'boss3/bs3atck1.wav', 1, 1, 0);
-        self.monsterinfo.current_move = attack1_move; // Using start_attack1 logic from C
-    } else {
-        // Attack 2
-        context.sound(self, 0, 'boss3/bs3atck2.wav', 1, 1, 0);
-        self.monsterinfo.current_move = attack2_move;
-    }
-}
-
-function jorg_reattack1(self: Entity, context: EntitySystem): void {
-    const traceFn = (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, ignore: Entity | null, mask: number) => {
-        const tr = context.trace(start, mins, maxs, end, ignore, mask);
-        return { fraction: tr.fraction, ent: tr.ent };
-    };
-
-    if (self.enemy && visible(self, self.enemy, traceFn)) {
-        if (context.rng.frandom() < JORG_REFIRE_CHANCE) {
-            self.monsterinfo.current_move = attack1_move; // Re-loop attack1
-        } else {
-            self.monsterinfo.current_move = attack1_end_move;
-        }
-    } else {
-        self.monsterinfo.current_move = attack1_end_move;
-    }
-}
-
-function getProjectedOffset(self: Entity, offset: Vec3): Vec3 {
-    const { forward, right, up } = fAngleVectors(self.angles);
-    const start = { ...self.origin };
-
-    const x = scaleVec3(forward, offset.x);
-    const y = scaleVec3(right, offset.y);
-    const z = scaleVec3(up, offset.z);
-
-    return addVec3(addVec3(addVec3(start, x), y), z);
-}
-
-function jorg_fire_bullet(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    // Fire left
-    const startL = getProjectedOffset(self, JORG_MACHINEGUN_L1_OFFSET);
-    const { aimdir: dirL } = PredictAim(context, self, self.enemy, startL, 0, false, 0.2);
-    monster_fire_bullet_v2(self, startL, dirL, JORG_MACHINEGUN_DAMAGE, JORG_MACHINEGUN_KICK, JORG_MACHINEGUN_HSPREAD, JORG_MACHINEGUN_VSPREAD, 0, context, DamageMod.MACHINEGUN);
-
-    // Fire right
-    const startR = getProjectedOffset(self, JORG_MACHINEGUN_R1_OFFSET);
-    const { aimdir: dirR } = PredictAim(context, self, self.enemy, startR, 0, false, -0.2);
-    monster_fire_bullet_v2(self, startR, dirR, JORG_MACHINEGUN_DAMAGE, JORG_MACHINEGUN_KICK, JORG_MACHINEGUN_HSPREAD, JORG_MACHINEGUN_VSPREAD, 0, context, DamageMod.MACHINEGUN);
-}
-
-function jorg_fire_bfg(self: Entity, context: EntitySystem): void {
-    if (!self.enemy) return;
-
-    const start = getProjectedOffset(self, JORG_BFG_OFFSET);
-    const target = { ...self.enemy.origin };
-    target.z += (self.enemy.viewheight || 0);
-    const dir = normalizeVec3(subtractVec3(target, start));
-
-    monster_fire_bfg(self, start, dir, JORG_BFG_DAMAGE, JORG_BFG_SPEED, JORG_BFG_KICK, JORG_BFG_RADIUS, 0, context);
-}
-
-function jorg_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: EntitySystem): void {
-    if (self.health < (Math.trunc(self.max_health / 2))) {
-      self.skin = 1;
-    }
-
-    if (context.timeSeconds < (self.pain_finished_time || 0)) return;
-
-    if (damage <= 40 && context.rng.frandom() <= JORG_PAIN_CHANCE_LOW) return;
-
-    // Lessen chance if attacking
-    // Simplified: just check if in attack move
-    if (self.monsterinfo.current_move === attack1_move || self.monsterinfo.current_move === attack2_move) {
-        if (context.rng.frandom() > JORG_PAIN_CHANCE_ATTACK) return;
-    }
-
-    self.pain_finished_time = context.timeSeconds + 3.0;
-
-    if (damage <= JORG_PAIN_DAMAGE_THRESHOLD_1) {
-        context.engine.sound?.(self, 0, 'boss3/bs3pain1.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain1_move;
-    } else if (damage <= JORG_PAIN_DAMAGE_THRESHOLD_2) {
-        context.engine.sound?.(self, 0, 'boss3/bs3pain2.wav', 1, 1, 0);
-        self.monsterinfo.current_move = pain2_move;
-    } else {
-        if (context.rng.frandom() <= JORG_PAIN_CHANCE_HIGH) {
-            context.engine.sound?.(self, 0, 'boss3/bs3pain3.wav', 1, 1, 0);
-            self.monsterinfo.current_move = pain3_move;
-        }
-    }
-}
-
-function jorg_die(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'boss3/bs3deth1.wav', 1, 1, 0);
-  self.monsterinfo.current_move = death_move;
-}
-
-function jorg_dead(self: Entity): void {
-    // Spawn Makron?
-    // In original, MakronToss spawns Makron.
-    // For now, just mark dead.
-    self.monsterinfo.nextframe = death_move.lastframe;
-    self.nextthink = -1;
-}
-
-function makron_toss(self: Entity, context: EntitySystem): void {
-    const makron = context.spawn();
-    makron.classname = 'monster_makron';
-    makron.origin = { ...self.origin };
-    makron.target = self.target;
-    makron.enemy = self.enemy;
-
-    // Use SP_monster_makron to initialize
-    const spawnContext: SpawnContext = {
-      keyValues: {},
-      entities: context,
-      health_multiplier: 1,
-      warn: () => {},
-      free: (e) => context.free(e)
-    };
-
-    SP_monster_makron(makron, spawnContext);
-
-    // Jump at player
-    if (makron.enemy && makron.enemy.health > 0) {
-        const vec = subtractVec3(makron.enemy.origin, makron.origin);
-        makron.angles = { ...makron.angles, y: vectorToYaw(vec) };
-        const dir = normalizeVec3(vec);
-        // We cannot assign directly to readonly properties of Vec3
-        const vel = scaleVec3(dir, MAKRON_TOSS_SPEED);
-        makron.velocity = { x: vel.x, y: vel.y, z: MAKRON_TOSS_Z };
-        // For physics to update, we need to ensure velocity is used
-        // Typically gravity/physics runs every frame.
-        // Also ensure groundentity is cleared
-        makron.groundentity = null;
-
-        if (makron.monsterinfo.sight) {
-            makron.monsterinfo.sight(makron, makron.enemy);
-        }
-        // Force frame to active01 if needed, or rely on sight logic
-        // self->s.frame = self->monsterinfo.nextframe = FRAME_active01;
-        // We'll let standard sight logic handle animation transition if possible,
-        // or force it if needed. SP_monster_makron sets sight_move as current.
-    }
-}
-
-// Use local type to break inference loop or type check confusion
-type LocalMonsterAction = (self: Entity, context: EntitySystem) => void;
-
-// Frames
-// Stand: 51 frames
-const stand_frames: MonsterFrame[] = Array.from({ length: 51 }, () => ({ ai: monster_ai_stand, dist: 0 }));
-stand_move = { firstframe: 0, lastframe: 50, frames: stand_frames, endfunc: jorg_stand };
-
 // v3.21 stand/walk/run/attack/pain/death tables matching m_boss31.c
 const stand_dists_v321 = [
   ...new Array<number>(33).fill(0),
@@ -597,14 +402,6 @@ stand_move_v321 = {
   endfunc: null,
 };
 
-// Walk: 14 frames
-const walk_frames: MonsterFrame[] = Array.from({ length: 14 }, () => ({ ai: monster_ai_walk, dist: 10 }));
-walk_move = { firstframe: 51, lastframe: 64, frames: walk_frames, endfunc: jorg_walk };
-
-// Run: 14 frames (same as walk basically)
-const run_frames: MonsterFrame[] = Array.from({ length: 14 }, () => ({ ai: monster_ai_run, dist: 10 }));
-run_move = { firstframe: 51, lastframe: 64, frames: run_frames, endfunc: jorg_run };
-
 const walk_run_dists_v321 = [17, 0, 0, 0, 12, 8, 10, 33, 0, 0, 0, 9, 9, 9];
 walk_move_v321 = {
   firstframe: 168,
@@ -622,54 +419,6 @@ run_move_v321 = {
   })),
   endfunc: null,
 };
-
-const finishToRun = (self: Entity, context: EntitySystem): void => {
-  (self.monsterinfo.run ?? jorg_run)(self, context);
-};
-
-// Attack 1 Start: 8 frames
-const attack1_start_frames: MonsterFrame[] = Array.from({ length: 8 }, () => ({ ai: monster_ai_charge, dist: 0 }));
-const attack1_start_move: MonsterMove = { firstframe: 65, lastframe: 72, frames: attack1_start_frames, endfunc: null }; // Chains to attack1
-
-// Attack 1 Loop: 6 frames
-const attack1_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({ ai: monster_ai_charge, dist: 0, think: jorg_fire_bullet }));
-attack1_move = { firstframe: 73, lastframe: 78, frames: attack1_frames, endfunc: jorg_reattack1 };
-// Link start to loop manually in logic or via 'endfunc' trick if needed.
-// C code: jorg_attack sets currentmove to start_attack1. start_attack1 endfunc calls jorg_attack1.
-attack1_start_move.endfunc = (self) => { self.monsterinfo.current_move = attack1_move; };
-
-
-// Attack 1 End: 4 frames
-const attack1_end_frames: MonsterFrame[] = Array.from({ length: 4 }, () => ({ ai: monster_ai_move, dist: 0 }));
-attack1_end_move = { firstframe: 79, lastframe: 82, frames: attack1_end_frames, endfunc: finishToRun };
-
-// Attack 2 (BFG): 13 frames
-const attack2_frames: MonsterFrame[] = Array.from({ length: 13 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i === 6) ? jorg_fire_bfg : null
-}));
-attack2_move = { firstframe: 83, lastframe: 95, frames: attack2_frames, endfunc: finishToRun };
-
-// Pain 1: 3 frames
-const pain1_frames: MonsterFrame[] = Array.from({ length: 3 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain1_move = { firstframe: 96, lastframe: 98, frames: pain1_frames, endfunc: finishToRun };
-
-// Pain 2: 3 frames
-const pain2_frames: MonsterFrame[] = Array.from({ length: 3 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain2_move = { firstframe: 99, lastframe: 101, frames: pain2_frames, endfunc: finishToRun };
-
-// Pain 3: 25 frames
-const pain3_frames: MonsterFrame[] = Array.from({ length: 25 }, () => ({ ai: monster_ai_move, dist: 0 }));
-pain3_move = { firstframe: 102, lastframe: 126, frames: pain3_frames, endfunc: finishToRun };
-
-// Death: 50 frames
-const death_frames: MonsterFrame[] = Array.from({ length: 50 }, (_, i) => ({
-    ai: monster_ai_move,
-    dist: 0,
-    think: ((i === 49) ? ((self: Entity, ctx: EntitySystem) => { /* BossExplode? */ }) : ((i === 48) ? makron_toss : null)) as LocalMonsterAction | null
-}));
-death_move = { firstframe: 127, lastframe: 176, frames: death_frames, endfunc: jorg_dead };
 
 // Classic v3.21 attack, pain, and death moves (m_boss31.c / m_boss31.h)
 attack1_start_move_v321 = {
@@ -748,6 +497,350 @@ death_move_v321 = {
 };
 
 
+//
+// The rerelease (m_boss31.cpp). Every move, frame function and random draw is the C's, in the C's order.
+//
+
+const f = Math.fround;
+
+/** m_boss31.h: the frames this file names. */
+const FRAME = {
+  attak101: 0, attak108: 7, attak109: 8, attak114: 13, attak115: 14, attak118: 17, attak201: 18, attak208: 25, attak213: 30,
+  death01: 31, death50: 80, pain101: 81, pain103: 83, pain201: 84, pain203: 86, pain301: 87, pain325: 111, stand01: 112, stand51: 162,
+  walk06: 168, walk19: 181,
+} as const;
+
+/** In SP_monster_jorg's order of assignment. */
+const sound = {
+  pain1: 'boss3/bs3pain1.wav',
+  pain2: 'boss3/bs3pain2.wav',
+  pain3: 'boss3/bs3pain3.wav',
+  death: 'boss3/bs3deth1.wav',
+  attack1: 'boss3/bs3atck1.wav',
+  attack1Loop: 'boss3/bs3atck1_loop.wav',
+  attack1End: 'boss3/bs3atck1_end.wav',
+  attack2: 'boss3/bs3atck2.wav',
+  search1: 'boss3/bs3srch1.wav',
+  search2: 'boss3/bs3srch2.wav',
+  search3: 'boss3/bs3srch3.wav',
+  idle: 'boss3/bs3idle1.wav',
+  stepLeft: 'boss3/step1.wav',
+  stepRight: 'boss3/step2.wav',
+  firegun: 'boss3/xfire.wav',
+  deathHit: 'boss3/d_hit.wav',
+  bfg: 'makron/bfg_fire.wav',
+};
+
+const GIB_MODELS = ['chest', 'foot', 'gun', 'head', 'spike', 'spine', 'thigh', 'tube'];
+const gibModel = (name: string) => `models/monsters/boss3/jorg/gibs/${name}.md2`;
+
+const say = (channel: SoundChannel, name: string) => (self: Entity, sys: EntitySystem) =>
+  sys.sound(self, channel, name, 1, ATTN_NORM, 0);
+
+const jorg_idle = say(SoundChannel.Voice, sound.idle);
+const jorg_death_hit = say(SoundChannel.Body, sound.deathHit);
+const jorg_step_left = say(SoundChannel.Body, sound.stepLeft);
+const jorg_step_right = say(SoundChannel.Body, sound.stepRight);
+
+function jorg_attack1_end_sound(self: Entity, sys: EntitySystem): void {
+  if (!self.monsterinfo.weapon_sound) return;
+  sys.sound(self, SoundChannel.Weapon, sound.attack1End, 1, ATTN_NORM, 0);
+  self.monsterinfo.weapon_sound = 0;
+}
+
+function jorg_search(self: Entity, sys: EntitySystem): void {
+  const r = sys.rng.frandom();
+  const name = r <= f(0.3) ? sound.search1 : r <= f(0.6) ? sound.search2 : sound.search3;
+  sys.sound(self, SoundChannel.Voice, name, 1, ATTN_NORM, 0);
+}
+
+const STAND_DISTS = [
+  ...new Array<number>(33).fill(0),
+  19, 11, 0, 0, 6, 9, 0, 0, 0, 0, 0, 0, 0, -2, -17, 0, -12, -14,
+];
+const WALK_RUN_DISTS = [17, 0, 0, 0, 12, 8, 10, 33, 0, 0, 0, 9, 9, 9];
+
+const jorg_move_stand = mmove(
+  FRAME.stand01,
+  FRAME.stand51,
+  mframes(ai_stand, STAND_DISTS, { 0: jorg_idle, 34: jorg_step_left, 38: jorg_step_right, 47: jorg_step_left, 50: jorg_step_right }),
+  null,
+);
+const jorg_move_run = mmove(FRAME.walk06, FRAME.walk19, mframes(ai_run, WALK_RUN_DISTS, { 0: jorg_step_left, 7: jorg_step_right }), null);
+const jorg_move_walk = mmove(FRAME.walk06, FRAME.walk19, mframes(ai_walk, WALK_RUN_DISTS), null);
+
+function jorg_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, jorg_move_stand, sys);
+  jorg_attack1_end_sound(self, sys);
+}
+
+function jorg_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, jorg_move_walk, sys);
+}
+
+function jorg_run(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, self.monsterinfo.aiflags & AIFlags.StandGround ? jorg_move_stand : jorg_move_run, sys);
+  jorg_attack1_end_sound(self, sys);
+}
+
+const runEnd = (self: Entity, sys: EntitySystem) => jorg_run(self, sys);
+
+const jorg_move_pain3 = mmove(
+  FRAME.pain301,
+  FRAME.pain325,
+  mframes(
+    ai_move,
+    [-28, -6, -3, -9, 0, 0, 0, 0, -7, 1, -11, -4, 0, 0, 10, 11, 0, 10, 3, 10, 7, 17, 0, 0, 0],
+    { 2: jorg_step_left, 4: jorg_step_right, 20: jorg_step_left, 24: jorg_step_right },
+  ),
+  runEnd,
+);
+const jorg_move_pain2 = mmove(FRAME.pain201, FRAME.pain203, mframes(ai_move, 0, {}, 3), runEnd);
+const jorg_move_pain1 = mmove(FRAME.pain101, FRAME.pain103, mframes(ai_move, 0, {}, 3), runEnd);
+
+const DEATH_DISTS = [
+  0, 0, 0, 0, 0, -2, -5, -8, -15, 0, 0, 0, 0, 0, 0, -11, -25, -10, 0, 0,
+  0, 0, 0, 0, -21, -10, -16, 0, 0, 0, 0, 0, 22, 33, 0, 0, 28, 28, 0, 0,
+  0, 0, 0, 0, 0, 0, -19, 0, 0, 0,
+];
+const jorg_move_death = mmove(
+  FRAME.death01,
+  FRAME.death50,
+  mframes(ai_move, DEATH_DISTS, {
+    0: BossExplode,
+    8: jorg_step_left,
+    17: jorg_step_right,
+    26: jorg_step_left,
+    33: jorg_step_left,
+    37: jorg_step_right,
+    47: jorg_death_hit,
+  }),
+  jorg_dead,
+);
+
+const jorg_move_attack2 = mmove(
+  FRAME.attak201,
+  FRAME.attak213,
+  mframes(null, 0, { 6: jorgBFG }, 13).map((frame, i) => ({ ...frame, ai: i < 7 ? ai_charge : ai_move })),
+  runEnd,
+);
+const jorg_move_start_attack1 = mmove(FRAME.attak101, FRAME.attak108, mframes(ai_charge, 0, {}, 8), jorg_attack1);
+const jorg_move_attack1 = mmove(
+  FRAME.attak109,
+  FRAME.attak114,
+  mframes(ai_charge, 0, Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [i, jorg_firebullet])), 6),
+  jorg_reattack1,
+);
+const jorg_move_end_attack1 = mmove(FRAME.attak115, FRAME.attak118, mframes(ai_move, 0, {}, 4), runEnd);
+
+function jorg_reattack1(self: Entity, sys: EntitySystem): void {
+  if (self.enemy && visible_ai(self, self.enemy, sys) && sys.rng.frandom() < f(0.9)) {
+    M_SetAnimation(self, jorg_move_attack1, sys);
+    return;
+  }
+  M_SetAnimation(self, jorg_move_end_attack1, sys);
+  jorg_attack1_end_sound(self, sys);
+}
+
+function jorg_attack1(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, jorg_move_attack1, sys);
+}
+
+function jorg_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+
+  // Lessen the chance of him going into his pain frames if he takes little damage
+  if (mod !== DamageMod.CHAINFIST) {
+    if (damage <= 40 && sys.rng.frandom() <= f(0.6)) return;
+
+    // less likely still while entering or using attack1, or in the BFG wind-up
+    const within = (first: number, last: number) => self.frame >= first && self.frame <= last;
+    if (within(FRAME.attak101, FRAME.attak108) && sys.rng.frandom() <= f(0.005)) return;
+    if (within(FRAME.attak109, FRAME.attak114) && sys.rng.frandom() <= f(0.00005)) return;
+    if (within(FRAME.attak201, FRAME.attak208) && sys.rng.frandom() <= f(0.005)) return;
+  }
+
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  let doPain3 = false;
+  if (damage > 50) {
+    if (damage <= 100) {
+      sys.sound(self, SoundChannel.Voice, sound.pain2, 1, ATTN_NORM, 0);
+    } else if (sys.rng.frandom() <= f(0.3)) {
+      doPain3 = true;
+      sys.sound(self, SoundChannel.Voice, sound.pain3, 1, ATTN_NORM, 0);
+    }
+  }
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  jorg_attack1_end_sound(self, sys);
+
+  if (damage <= 50) M_SetAnimation(self, jorg_move_pain1, sys);
+  else if (damage <= 100) M_SetAnimation(self, jorg_move_pain2, sys);
+  else if (doPain3) M_SetAnimation(self, jorg_move_pain3, sys);
+}
+
+function jorg_setskin(self: Entity): void {
+  self.skin = self.health < Math.trunc(self.max_health / 2) ? 1 : 0;
+}
+
+function flashSource(self: Entity, id: number, forward: Vec3, right: Vec3, sys: EntitySystem): Vec3 {
+  return M_ProjectFlashSource(self, monster_flash_offset[id]!, forward, right, sys);
+}
+
+function jorgBFG(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy) return;
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = flashSource(self, MZ2.JORG_BFG_1, forward, right, sys);
+  const dir = fnormalized(fsub({ ...enemy.origin, z: f(enemy.origin.z + enemy.viewheight) }, start));
+  sys.sound(self, SoundChannel.Weapon, sound.bfg, 1, ATTN_NORM, 0);
+  monster_fire_bfg_support(self, start, dir, JORG_BFG_DAMAGE, JORG_BFG_SPEED, JORG_BFG_KICK, JORG_BFG_RADIUS, MZ2.JORG_BFG_1, sys);
+}
+
+function jorg_fire_gun(self: Entity, flash: number, offset: number, sys: EntitySystem): void {
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = flashSource(self, flash, forward, right, sys);
+  // PredictAim leaves the direction alone when there is nothing to aim at
+  const enemy = self.enemy;
+  const dir = enemy && enemy.inUse ? PredictAim(sys, self, enemy, start, 0, false, offset).aimdir : forward;
+  monster_fire_bullet_support(
+    self, start, dir, JORG_MACHINEGUN_DAMAGE, JORG_MACHINEGUN_KICK, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, flash, sys,
+  );
+}
+
+function jorg_firebullet(self: Entity, sys: EntitySystem): void {
+  jorg_fire_gun(self, MZ2.JORG_MACHINEGUN_L1, f(0.2), sys);
+  jorg_fire_gun(self, MZ2.JORG_MACHINEGUN_R1, f(-0.2), sys);
+}
+
+function jorg_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() <= f(0.75)) {
+    sys.sound(self, SoundChannel.Weapon, sound.attack1, 1, ATTN_NORM, 0);
+    self.monsterinfo.weapon_sound = sys.soundIndex('boss3/w_loop.wav');
+    M_SetAnimation(self, jorg_move_start_attack1, sys);
+  } else {
+    sys.sound(self, SoundChannel.Voice, sound.attack2, 1, ATTN_NORM, 0);
+    M_SetAnimation(self, jorg_move_attack2, sys);
+  }
+}
+
+/** MakronSpawn (m_boss32.cpp): the thrown rider spawns, starts at once and jumps at a player. */
+function MakronSpawn(self: Entity, sys: EntitySystem): void {
+  SP_monster_makron(self, { keyValues: {}, entities: sys, health_multiplier: 1, warn: () => {}, free: (e) => sys.free(e) });
+  if (!self.inUse) return;
+  self.think?.(self, sys);
+
+  const player = self.enemy && self.enemy.inUse && self.enemy.health > 0 ? self.enemy : AI_GetSightClient(self, sys);
+  if (!player) return;
+
+  const vec = fsub(player.origin, self.origin);
+  self.angles = { ...self.angles, y: vectoyaw(vec) };
+  const vel = fscale(fnormalized(vec), MAKRON_TOSS_SPEED);
+  self.velocity = { x: vel.x, y: vel.y, z: MAKRON_TOSS_Z };
+  self.groundentity = null;
+  self.enemy = player;
+  FoundTarget(self, sys);
+  self.monsterinfo.sight?.(self, player);
+  self.frame = self.monsterinfo.nextframe = MAKRON_FRAME_active01;
+}
+
+/** MakronToss: jorg is just about dead, so launch the makron out. */
+function MakronToss(self: Entity, sys: EntitySystem): void {
+  const ent = sys.spawn();
+  ent.classname = 'monster_makron';
+  ent.target = self.target;
+  ent.origin = { ...self.origin };
+  ent.enemy = self.enemy;
+
+  MakronSpawn(ent, sys);
+
+  // [Paril-KEX] set health bar over to Makron when we throw him out
+  for (const bar of sys.level.health_bar_entities ?? []) if (bar && bar.enemy === self) bar.enemy = ent;
+}
+
+function jorg_dead(self: Entity, sys: EntitySystem): void {
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1_BIG, self.origin);
+  self.sound = 0;
+  self.skin = Math.trunc(self.skin / 2);
+
+  ThrowGibs(self, 500, [
+    { count: 2, name: 'models/objects/gibs/sm_meat/tris.md2' },
+    { count: 2, name: 'models/objects/gibs/sm_metal/tris.md2', type: GIB_METALLIC },
+    { name: gibModel('chest'), type: GIB_SKINNED },
+    { count: 2, name: gibModel('foot'), type: GIB_SKINNED },
+    { count: 2, name: gibModel('gun'), type: GIB_SKINNED | GIB_UPRIGHT },
+    { count: 2, name: gibModel('thigh'), type: GIB_SKINNED | GIB_UPRIGHT },
+    { name: gibModel('spine'), type: GIB_SKINNED | GIB_UPRIGHT },
+    { count: 4, name: gibModel('tube'), type: GIB_SKINNED },
+    { count: 6, name: gibModel('spike'), type: GIB_SKINNED },
+    { name: gibModel('head'), type: GIB_SKINNED | GIB_METALLIC | GIB_HEAD },
+  ], sys);
+
+  MakronToss(self, sys);
+}
+
+function jorg_die(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, SoundChannel.Voice, sound.death, 1, ATTN_NORM, 0);
+  jorg_attack1_end_sound(self, sys);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = false;
+  self.count = 0;
+  M_SetAnimation(self, jorg_move_death, sys);
+}
+
+function SP_monster_jorg_rerelease(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+
+  self.classname = 'monster_jorg';
+  for (const s of Object.values(sound)) sys.soundIndex(s);
+  MakronPrecache(sys);
+
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
+  self.model = 'models/monsters/boss3/jorg/tris.md2';
+  self.modelindex = sys.modelIndex(self.model);
+  self.modelindex2 = sys.modelIndex('models/monsters/boss3/rider/tris.md2');
+  for (const g of GIB_MODELS) sys.modelIndex(gibModel(g));
+
+  self.mins = { x: -80, y: -80, z: 0 };
+  self.maxs = { x: 80, y: 80, z: 140 };
+
+  self.health = Math.trunc(f(8000 * f(context.health_multiplier || 1)));
+  self.max_health = self.health;
+  self.gib_health = JORG_GIB_HEALTH;
+  self.mass = JORG_MASS;
+  self.takedamage = true;
+
+  self.pain = (s, _other, _kick, damage, mod) => jorg_pain(s, damage, mod, sys);
+  self.die = (s) => jorg_die(s, sys);
+
+  const mi = self.monsterinfo;
+  mi.stand = jorg_stand;
+  mi.walk = jorg_walk;
+  mi.run = jorg_run;
+  mi.dodge = undefined;
+  mi.attack = jorg_attack;
+  mi.search = jorg_search;
+  mi.melee = undefined;
+  mi.sight = undefined;
+  mi.checkattack = (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0);
+  mi.setskin = jorg_setskin;
+
+  sys.linkentity(self);
+
+  M_SetAnimation(self, jorg_move_stand, sys);
+  mi.scale = 1;
+
+  walkmonster_start(self, sys);
+  mi.aiflags |= AIFlags.IgnoreShots;
+}
+
 export function SP_monster_jorg(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
   if (sys.ruleset === 'v321') {
@@ -813,68 +906,7 @@ export function SP_monster_jorg(self: Entity, context: SpawnContext): void {
     return;
   }
 
-  self.classname = 'monster_jorg';
-  // Jorg is the mech, Rider is the attachment. Main entity uses Mech model?
-  // C code: self->s.modelindex = gi.modelindex ("models/monsters/boss3/jorg/tris.md2");
-  self.model = 'models/monsters/boss3/jorg/tris.md2';
-  // self.model2 = 'models/monsters/boss3/rider/tris.md2'; // The rider
-
-  // context.precacheModel('models/monsters/boss3/jorg/tris.md2');
-  // ... remove precacheModel ...
-
-  self.mins = { x: -80, y: -80, z: 0 };
-  self.maxs = { x: 80, y: 80, z: 140 };
-  self.movetype = MoveType.Step;
-  self.solid = Solid.BoundingBox;
-  if (context.health_multiplier) {
-    self.health = JORG_HEALTH * context.health_multiplier;
-  } else {
-    self.health = JORG_HEALTH;
-  }
-  self.max_health = self.health;
-  self.mass = JORG_MASS;
-  self.takedamage = true;
-  self.viewheight = JORG_VIEWHEIGHT;
-
-  self.pain = (ent, other, kick, dmg) => jorg_pain(ent, other, kick, dmg, context.entities);
-  self.die = (self, inflictor, attacker, damage, point) => {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-
-    // Check for gibs? C code allows gibbing (-2000 health)
-    if (self.health < JORG_GIB_HEALTH) {
-        throwGibs(context.entities, self.origin, damage);
-        context.entities.free(self);
-        return;
-    }
-
-    jorg_die(self, context.entities);
-  };
-
-  self.monsterinfo.attack = (ent) => jorg_attack(ent, context.entities);
-  self.monsterinfo.sight = (self, other) => {
-      context.entities.sound?.(self, 0, 'boss3/sight1.wav', 1, 1, 0);
-  };
-
-  if (context.entities.ruleset === 'v321') {
-    self.monsterinfo.stand = (ent) => {
-      ent.monsterinfo.current_move = stand_move_v321;
-    };
-    self.monsterinfo.walk = (ent) => {
-      ent.monsterinfo.current_move = walk_move_v321;
-    };
-    self.monsterinfo.run = (ent) => {
-      ent.monsterinfo.current_move = (ent.monsterinfo.aiflags & AIFlags.StandGround) ? stand_move_v321 : run_move_v321;
-    };
-    self.monsterinfo.stand(self, context.entities);
-    walkmonster_start(self, context.entities);
-  } else {
-    self.monsterinfo.stand = jorg_stand;
-    self.monsterinfo.walk = jorg_walk;
-    self.monsterinfo.run = jorg_run;
-    walkmonster_start(self, context.entities);
-    jorg_stand(self);
-  }
+  SP_monster_jorg_rerelease(self, context);
 }
 
 export function registerJorgSpawns(registry: SpawnRegistry): void {

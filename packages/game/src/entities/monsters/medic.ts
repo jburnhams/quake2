@@ -1,746 +1,938 @@
+/**
+ * The medic and medic commander, ported whole from the rerelease m_medic.cpp: finding and reviving
+ * corpses with the cable, the blaster and hyperblaster attacks, ducks and sidesteps, and the
+ * commander's reinforcements. Every move, frame function and random draw is the C's, in the C's
+ * order. 3.21's medic is in medic321.ts.
+ */
+import { MASK_MONSTERSOLID, MASK_PROJECTILE, MASK_SOLID, MASK_WATER, ServerCommand, TempEntity, type Vec3 } from '@quake2ts/shared';
+import { FindTarget, FoundTarget, HuntTarget, M_CheckAttack, ai_charge, ai_move, ai_run, ai_stand, ai_walk, range_to, visible } from '../../ai/g_ai.js';
+import { AIFlags, AttackState, RANGE_MELEE } from '../../ai/constants.js';
+import { M_SetEffects, cleanupHealTarget, monsterThinkFor } from '../../ai/monster.js';
 import { walkmonster_start } from '../../ai/monsterStart.js';
-import { normalizeVec3, subtractVec3, Vec3, TempEntity, ServerCommand, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
-import {
-  ai_charge,
-  ai_move,
-  ai_run,
-  ai_stand,
-  ai_walk,
-  monster_think,
-} from '../../ai/index.js';
-import {
-  AiFlags,
-  DeadFlag,
-  Entity,
-  MonsterFrame,
-  MonsterMove,
-  MoveType,
-  Reinforcement,
-  ServerFlags,
-  Solid,
-} from '../entity.js';
-import { SpawnContext, SpawnRegistry } from '../spawn.js';
-import { T_Damage } from '../../combat/damage.js';
+import { anglemodf } from '../../ai/m_move.js';
+import { blocked_checkplat } from '../../ai/rogue.js';
+import { checkGroundSpawnPoint, checkSpawnPoint, createGroundMonster, findSpawnPoint } from '../../ai/spawn_utils.js';
+import { T_Damage, type Damageable } from '../../combat/damage.js';
+import { DamageFlags } from '../../combat/damageFlags.js';
 import { DamageMod } from '../../combat/damageMods.js';
-import { throwGibs, GIB_METALLIC } from '../gibs.js';
-import { monster_footstep } from './support.js';
-import { SP_monster_medic321 } from './medic321.js';
-import { rangeTo, RangeCategory, infront, visible, TraceResult } from '../../ai/perception.js';
-import { checkGroundSpawnPoint, findSpawnPoint } from '../../ai/spawn_utils.js';
-import { monster_fire_blaster } from './attack.js';
-import { EntitySystem } from '../system.js';
 import { MulticastType } from '../../imports.js';
-import { CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_DEADMONSTER } from '@quake2ts/shared';
+import { fAngleVectors, fadd, flength, fnormalized, fscale, fsub } from '../../fvec.js';
+import { DeadFlag, Entity, EntityEffects, MoveType, ServerFlags, Solid, type MonsterFrame, type MonsterMove, type Reinforcement } from '../entity.js';
+import { fire_blaster2 } from '../projectiles.js';
 import { SpawnGrow_Spawn } from '../spawngro.js';
-import { fAngleVectors } from '../../fvec.js';
+import type { SpawnContext, SpawnRegistry } from '../spawn.js';
+import type { EntitySystem } from '../system.js';
+import { MZ2, monster_flash_offset } from './flash.js';
+import { SP_monster_medic321 } from './medic321.js';
+import {
+  GIB_HEAD,
+  GIB_METALLIC,
+  GIB_SKINNED,
+  GIB_UPRIGHT,
+  M_AllowSpawn,
+  M_CheckGib,
+  M_MonsterDodge,
+  M_ProjectFlashSource,
+  M_SetAnimation,
+  M_ShouldReactToPain,
+  ThrowGibs,
+  monster_dead,
+  monster_dead_think_for,
+  monster_done_dodge,
+  monster_duck_down,
+  monster_duck_hold,
+  monster_duck_up,
+  monster_fire_blaster,
+  monster_footstep,
+  monster_muzzleflash,
+  timeAfter,
+} from './support.js';
 
-const MONSTER_TICK = 0.1;
-const MAX_REINFORCEMENTS = 5; // C++ constant implied by array size
+/** m_medic.h: the frames this file names. */
+const FRAME = {
+  walk1: 0, walk12: 11, wait1: 12, wait90: 101, run1: 102, run6: 107, paina2: 109, paina6: 113, painb2: 117, painb13: 128,
+  duck2: 132, duck14: 144, death2: 148, death30: 176, attack3: 179, attack9: 185, attack12: 188, attack14: 190, attack15: 191,
+  attack16: 192, attack19: 195, attack34: 210, attack33: 209, attack37: 213, attack42: 218, attack43: 219, attack44: 220,
+  attack48: 224, attack50: 226, attack52: 228, attack53: 229, attack55: 231,
+} as const;
 
-const default_reinforcements = "monster_soldier_light 1;monster_soldier 2;monster_soldier_ss 2;monster_infantry 3;monster_gunner 4;monster_medic 5;monster_gladiator 6";
+const MODEL_SCALE = 1;
+const MEDIC_MIN_DISTANCE = 32;
+const MEDIC_MAX_HEAL_DISTANCE = 400;
+const MEDIC_TRY_TIME_MS = 10000;
+const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
+
+const CHAN_AUTO = 0;
+const CHAN_WEAPON = 1;
+const CHAN_VOICE = 2;
+const ATTN_NORM = 1;
+const ATTN_IDLE = 2;
+
+const MAX_REINFORCEMENTS = 5;
+const inverse_log_slots = 2 ** MAX_REINFORCEMENTS;
+const default_reinforcements =
+  'monster_soldier_light 1;monster_soldier 2;monster_soldier_ss 2;monster_infantry 3;monster_gunner 4;monster_medic 5;monster_gladiator 6';
 const default_monster_slots_base = 3;
 
-// Wrappers for AI functions
-function monster_ai_stand(self: Entity, dist: number, context: any): void {
-  ai_stand(self, dist, context);
-}
-
-function monster_ai_walk(self: Entity, dist: number, context: any): void {
-  ai_walk(self, dist, context);
-}
-
-function monster_ai_run(self: Entity, dist: number, context: any): void {
-  if (self.classname === 'monster_medic') {
-    // Medic custom run logic to find dead monsters
-    if (medic_find_dead(self, context as EntitySystem)) {
-        self.monsterinfo.current_move = run_move;
-    } else {
-        ai_run(self, dist, context);
-    }
-  } else {
-    // Medic Commander just runs
-    ai_run(self, dist, context);
-  }
-}
-
-function monster_ai_charge(self: Entity, dist: number, context: any): void {
-  ai_charge(self, dist, context);
-}
-
-function monster_ai_move(self: Entity, dist: number, context: any): void {
-  ai_move(self, dist, context);
-}
-
-// Forward declarations
-let stand_move: MonsterMove;
-let walk_move: MonsterMove;
-let run_move: MonsterMove;
-let attack_hyper_move: MonsterMove;
-let attack_cable_move: MonsterMove; // Healing animation
-let call_reinforcements_move: MonsterMove; // Commander reinforcement spawn
-let pain_move: MonsterMove;
-let death_move: MonsterMove;
-
-function medic_stand(self: Entity): void {
-  self.monsterinfo.current_move = stand_move;
-}
-
-function medic_walk(self: Entity): void {
-  self.monsterinfo.current_move = walk_move;
-}
-
-function medic_run(self: Entity, context?: EntitySystem): void {
-  if (self.classname === 'monster_medic') {
-    // Check if we have a goalentity that is a dead monster
-    if (self.enemy && self.enemy.deadflag === DeadFlag.Dead) {
-        // We are chasing a dead monster to heal it
-        const dist = rangeTo(self, self.enemy);
-        if (dist < 80) {
-            // Close enough to heal
-            self.monsterinfo.current_move = attack_cable_move;
-            return;
-        }
-    }
-  }
-
-  if (self.enemy && self.enemy.health > 0) {
-    self.monsterinfo.current_move = run_move;
-  } else {
-    self.monsterinfo.current_move = stand_move;
-  }
-}
-
-function medic_slots_left(self: Entity): number {
-    if (!self.monsterinfo.monster_slots) return 0;
-    return self.monsterinfo.monster_slots - (self.monsterinfo.monster_used || 0);
-}
-
-function medic_attack(self: Entity, context: EntitySystem): void {
-  // If enemy is dead (and is a monster), heal it
-  if (self.classname === 'monster_medic' && self.enemy && self.enemy.deadflag === DeadFlag.Dead) {
-      self.monsterinfo.current_move = attack_cable_move;
-      return;
-  }
-
-  // Commander spawning check
-  if (self.classname === 'monster_medic_commander') {
-    const slotsLeft = medic_slots_left(self);
-    // Chance to spawn reinforcements if not already doing so
-    if (slotsLeft > 0 && context.rng.frandom() < 0.2) { // 20% chance to spawn instead of attacking
-       self.monsterinfo.current_move = call_reinforcements_move;
-       return;
-    }
-  }
-
-  self.monsterinfo.current_move = attack_hyper_move;
-}
-
-function medic_fire_blaster(self: Entity, context: any): void {
-    if (!self.enemy || self.enemy.health <= 0) return;
-
-    const start: Vec3 = {
-        x: self.origin.x,
-        y: self.origin.y,
-        z: self.origin.z + self.viewheight,
-    };
-    const forward = normalizeVec3(subtractVec3(self.enemy.origin, start));
-
-    monster_fire_blaster(self, start, forward, 2, 1000, 0, 0, context, DamageMod.HYPERBLASTER);
-}
-
-function medic_cable_attack(self: Entity, context: EntitySystem): void {
-  if (!self.enemy || self.enemy.deadflag !== DeadFlag.Dead) {
-    return;
-  }
-
-  const dist = rangeTo(self, self.enemy);
-  if (dist > 400) {
-    // Too far, stop healing
-    self.monsterinfo.current_move = run_move;
-    return;
-  }
-
-  // Calculate muzzle position (medic's weapon/hand)
-  const vectors = fAngleVectors(self.angles);
-  const f = vectors.forward;
-  const r = vectors.right;
-  const u = vectors.up;
-
-  const offset = { x: 24, y: 0, z: 6 }; // Approximate muzzle offset
-  const start = addVec3(
-      self.origin,
-      addVec3(
-          scaleVec3(f, offset.x),
-          addVec3(scaleVec3(r, offset.y), scaleVec3(u, offset.z))
-      )
-  );
-
-  const end = self.enemy.origin;
-
-  // Source: m_medic.c : medic_cable_attack
-  // "gi.WriteByte (TE_MEDIC_CABLE_ATTACK);"
-  context.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity,
-      TempEntity.MEDIC_CABLE_ATTACK,
-      self.index,
-      self.enemy.index,
-      start.x, start.y, start.z,
-      end.x, end.y, end.z
-  );
-}
-
-function medic_hook_launch(self: Entity, context: EntitySystem): void {
-  context.engine.sound?.(self, 0, 'medic/medatck2.wav', 1, 1, 0);
-  medic_cable_attack(self, context);
-}
-
-function medic_hook_retract(self: Entity, context: EntitySystem): void {
-  if (!self.enemy || self.enemy.deadflag !== DeadFlag.Dead) {
-      return;
-  }
-
-  const ent = self.enemy;
-  const spawnFunc = context.getSpawnFunction(ent.classname);
-
-  // Also check distance one last time to be sure
-  if (rangeTo(self, ent) > 400) {
-      self.enemy = null;
-      return;
-  }
-
-  if (!spawnFunc) {
-      ent.deadflag = DeadFlag.Alive;
-      ent.health = ent.max_health;
-      ent.takedamage = true;
-      ent.solid = Solid.BoundingBox;
-      ent.nextthink = context.timeSeconds + 0.1;
-      if (ent.monsterinfo && ent.monsterinfo.stand) {
-          ent.monsterinfo.stand(ent, context);
-      }
-      // If spawn fails, mark as 'bad_medic' to prevent endless retry loops.
-      (ent as any).bad_medic = self;
-  } else {
-      const spawnContext: SpawnContext = {
-          entities: context,
-          keyValues: { classname: ent.classname },
-          warn: (msg) => {},
-          free: (e) => context.free(e),
-          health_multiplier: 1.0,
-      };
-
-      const origin = { ...ent.origin };
-      const angles = { ...ent.angles };
-
-      spawnFunc(ent, spawnContext);
-
-      ent.origin = origin;
-      ent.angles = angles;
-      context.linkentity(ent);
-
-      ent.deadflag = DeadFlag.Alive;
-      ent.takedamage = true;
-      context.finalizeSpawn(ent);
-  }
-
-  // Stop chasing
-  self.enemy = null;
-}
-
-function medic_find_dead(self: Entity, context: EntitySystem): boolean {
-    if (self.enemy && self.enemy.deadflag === DeadFlag.Dead) {
-        return true;
-    }
-
-    let best: Entity | null = null;
-    let bestHealth = -Infinity;
-    const radius = (self.monsterinfo.aiflags & AiFlags.StandGround) ? 400 : 1024;
-
-    const traceWrapper = (start: Vec3, mins: Vec3 | null, maxs: Vec3 | null, end: Vec3, ignore: Entity | null, mask: number): TraceResult => {
-        const res = context.trace(start, mins, maxs, end, ignore, mask);
-        return {
-            fraction: res.fraction,
-            ent: res.ent
-        };
-    };
-
-    for (const ent of context.findByRadius(self.origin, radius)) {
-        if (ent === self) continue;
-        if (!(ent.svflags & ServerFlags.Monster)) continue;
-        if (ent.monsterinfo.aiflags & AiFlags.GoodGuy) continue;
-        if (ent.deadflag !== DeadFlag.Dead) continue;
-        if (ent.health > 0 || ent.max_health <= 0) continue;
-        if (!ent.monsterinfo) continue;
-        if (ent.classname === 'monster_medic' || ent.classname === 'monster_medic_commander') continue;
-        if ((ent as any).bad_medic === self) continue;
-        if (ent.monsterinfo.healer && ent.monsterinfo.healer.inUse && ent.monsterinfo.healer.health > 0 &&
-            ent.monsterinfo.healer.enemy === ent &&
-            (ent.monsterinfo.healer.svflags & ServerFlags.Monster) && (ent.monsterinfo.healer.monsterinfo.aiflags & AiFlags.Medic)) {
-            continue;
-        }
-        if (!visible(self, ent, traceWrapper)) continue;
-
-        if (!best || ent.max_health > bestHealth) {
-            best = ent;
-            bestHealth = ent.max_health;
-        }
-    }
-
-    if (best) {
-        self.enemy = best;
-        return true;
-    }
-
-    return false;
-}
-
-// ----------------------------------------------------------------------------
-// REINFORCEMENTS
-// ----------------------------------------------------------------------------
-
-function medic_setup_reinforcements(self: Entity, str: string, context: EntitySystem): void {
-    if (!str) return;
-
-    self.monsterinfo.reinforcements = [];
-
-    const parts = str.split(';');
-    for (const part of parts) {
-        const trimmed = part.trim();
-        if (!trimmed) continue;
-
-        const spaceIdx = trimmed.lastIndexOf(' ');
-        if (spaceIdx === -1) continue;
-
-        const classname = trimmed.substring(0, spaceIdx).trim();
-        const strength = parseInt(trimmed.substring(spaceIdx + 1).trim(), 10);
-
-        if (isNaN(strength)) continue;
-
-        // Spawn a temp entity to get mins/maxs
-        // This is a bit expensive but done only once at spawn
-        const spawnFunc = context.getSpawnFunction(classname);
-        if (!spawnFunc) {
-            continue;
-        }
-
-        const tempEnt = context.spawn();
-        tempEnt.classname = classname;
-        tempEnt.monsterinfo.aiflags |= AiFlags.DoNotCount;
-        // Suppress linking
-
-        const spawnContext: SpawnContext = {
-            entities: context,
-            keyValues: { classname },
-            warn: () => {},
-            free: (e) => context.free(e),
-            health_multiplier: 1.0,
-        };
-        spawnFunc(tempEnt, spawnContext);
-
-        self.monsterinfo.reinforcements.push({
-            classname,
-            strength,
-            mins: { ...tempEnt.mins },
-            maxs: { ...tempEnt.maxs }
-        });
-
-        context.free(tempEnt);
-    }
-}
-
-function medic_pick_reinforcements(self: Entity, context: EntitySystem): number[] {
-    const chosen: number[] = [];
-    if (!self.monsterinfo.reinforcements) return chosen;
-
-    const inverse_log_slots = Math.pow(2, MAX_REINFORCEMENTS);
-    const slots = Math.max(1, Math.floor(Math.log2(context.rng.frandom() * inverse_log_slots)));
-
-    let remaining = medic_slots_left(self);
-
-    for (let i = 0; i < slots; i++) {
-        if (remaining <= 0) break;
-
-        const available: number[] = [];
-        for (let j = 0; j < self.monsterinfo.reinforcements.length; j++) {
-            if (self.monsterinfo.reinforcements[j].strength <= remaining) {
-                available.push(j);
-            }
-        }
-
-        if (available.length === 0) break;
-
-        const pick = available[Math.floor(context.rng.frandom() * available.length)];
-        chosen.push(pick);
-        remaining -= self.monsterinfo.reinforcements[pick].strength;
-    }
-
-    return chosen;
-}
-
 const reinforcement_position: Vec3[] = [
-	{ x: 80, y: 0, z: 0 },
-	{ x: 40, y: 60, z: 0 },
-	{ x: 40, y: -60, z: 0 },
-	{ x: 0, y: 80, z: 0 },
-	{ x: 0, y: -80, z: 0 }
+  { x: 80, y: 0, z: 0 },
+  { x: 40, y: 60, z: 0 },
+  { x: 40, y: -60, z: 0 },
+  { x: 0, y: 80, z: 0 },
+  { x: 0, y: -80, z: 0 },
 ];
 
-function M_ProjectFlashSource(self: Entity, offset: Vec3, f: Vec3, r: Vec3): Vec3 {
-    // Equivalent to G_ProjectSource logic but simpler for monsters usually
-    // Assuming origin is feet
-    // return origin + offset.x*f + offset.y*r + (0,0,offset.z)
-    // Actually rerelease uses G_ProjectSource logic usually
-    // But let's assume standard vector math
-    const u = { x: 0, y: 0, z: 1 };
+const sounds = {
+  idle: 'medic/idle.wav',
+  pain1: 'medic/medpain1.wav',
+  pain2: 'medic/medpain2.wav',
+  die: 'medic/meddeth1.wav',
+  sight: 'medic/medsght1.wav',
+  search: 'medic/medsrch1.wav',
+  hook_launch: 'medic/medatck2.wav',
+  hook_hit: 'medic/medatck3.wav',
+  hook_heal: 'medic/medatck4.wav',
+  hook_retract: 'medic/medatck5.wav',
+};
+const commander_sounds = {
+  idle: 'medic_commander/medidle.wav',
+  pain1: 'medic_commander/medpain1.wav',
+  pain2: 'medic_commander/medpain2.wav',
+  die: 'medic_commander/meddeth.wav',
+  sight: 'medic_commander/medsght.wav',
+  search: 'medic_commander/medsrch.wav',
+  hook_launch: 'medic_commander/medatck2c.wav',
+  hook_hit: 'medic_commander/medatck3a.wav',
+  hook_heal: 'medic_commander/medatck4a.wav',
+  hook_retract: 'medic_commander/medatck5a.wav',
+  spawn: 'medic_commander/monsterspawn1.wav',
+};
 
-    // offset[0] * forward + offset[1] * right + offset[2] * up
-    const p1 = scaleVec3(f, offset.x);
-    const p2 = scaleVec3(r, offset.y);
-    const p3 = scaleVec3(u, offset.z); // Or use up vector if self has one, but monsters usually z-up
+/** PMM - commander sounds: chosen by mass, as the C does. */
+const voice = (self: Entity) => (self.mass === 400 ? sounds : commander_sounds);
 
-    return addVec3(self.origin, addVec3(p1, addVec3(p2, p3)));
+type Think = (self: Entity, sys: EntitySystem) => void;
+type Ai = (self: Entity, dist: number, sys: EntitySystem) => void;
+
+const fr = (ai: Ai, dist = 0, think: Think | null = null): MonsterFrame => ({ ai, dist, think });
+const ofDists = (ai: Ai, dists: number[], thinks: Record<number, Think> = {}) => dists.map((d, i) => fr(ai, d, thinks[i] ?? null));
+const zeros = (n: number) => new Array<number>(n).fill(0);
+const move = (firstframe: number, lastframe: number, frames: MonsterFrame[], endfunc: Think | null): MonsterMove => {
+  if (frames.length !== lastframe - firstframe + 1) throw new Error(`medic move ${firstframe}-${lastframe} has ${frames.length} frames`);
+  return { firstframe, lastframe, frames, endfunc };
+};
+
+const M_SlotsLeft = (self: Entity) => (self.monsterinfo.monster_slots ?? 0) - (self.monsterinfo.monster_used ?? 0);
+
+/** realrange */
+const realrange = (self: Entity, other: Entity) => flength(fsub(self.origin, other.origin));
+
+/** M_PickReinforcements */
+function M_PickReinforcements(self: Entity, sys: EntitySystem): number[] {
+  const chosen = new Array<number>(MAX_REINFORCEMENTS).fill(255);
+  // on a logarithmic scale, so we don't spawn too much too often
+  const num_slots = Math.max(1, Math.trunc(Math.fround(Math.log2(sys.rng.frandomMax(inverse_log_slots)))));
+  let remaining = M_SlotsLeft(self);
+  const list = self.monsterinfo.reinforcements ?? [];
+  for (let n = 0; n < num_slots; n++) {
+    if (!remaining) break;
+    const available: number[] = [];
+    list.forEach((r, i) => {
+      if (r.strength <= remaining) available.push(i);
+    });
+    if (!available.length) break;
+    chosen[n] = available[sys.rng.irandom(available.length)]!;
+    remaining -= list[chosen[n]!]!.strength;
+  }
+  return chosen;
 }
 
-function medic_start_spawn(self: Entity, context: EntitySystem): void {
-    context.engine.sound?.(self, 0, 'medic_commander/monsterspawn1.wav', 1, 1, 0);
-    // Next frame is set by animation system (current_move -> frames)
+/** M_SetupReinforcements: each listed monster is spawned once, to learn its box. */
+function M_SetupReinforcements(reinforcements: string, sys: EntitySystem): Reinforcement[] {
+  const count = reinforcements.split(';').length;
+  const tokens = reinforcements.split(/[;\s]+/).filter((t) => t);
+  const list: Reinforcement[] = [];
+  for (let i = 0; i < tokens.length && list.length < count; i += 2) {
+    const classname = tokens[i]!;
+    const strength = parseInt(tokens[i + 1] ?? '', 10) || 0;
+    const ent = sys.spawn();
+    ent.classname = classname;
+    ent.monsterinfo.aiflags |= AIFlags.DoNotCount;
+    ED_CallSpawn(ent, sys);
+    list.push({ classname, strength, mins: { ...ent.mins }, maxs: { ...ent.maxs } });
+    sys.freeImmediate(ent);
+  }
+  return list;
 }
 
-function medic_determine_spawn(self: Entity, context: EntitySystem): void {
-    const vectors = fAngleVectors(self.angles);
-    const f = vectors.forward;
-    const r = vectors.right;
-
-    self.monsterinfo.chosen_reinforcements = medic_pick_reinforcements(self, context);
-    const num_summoned = self.monsterinfo.chosen_reinforcements.length;
-
-    let num_success = 0;
-
-    // Helper to find spawn point
-    const findSpot = (start: Vec3, mins: Vec3, maxs: Vec3): Vec3 | null => {
-         const spawnPoint = findSpawnPoint(start, mins, maxs, context);
-         if (spawnPoint) {
-             if (checkGroundSpawnPoint(spawnPoint, mins, maxs, 256, -1, context)) {
-                 return spawnPoint;
-             }
-         }
-         return null;
-    };
-
-    // First pass
-    for (let count = 0; count < num_summoned; count++) {
-        const reinIdx = self.monsterinfo.chosen_reinforcements![count];
-        const reinforcement = self.monsterinfo.reinforcements![reinIdx];
-
-        let offset = { ...reinforcement_position[count] };
-
-        const rawStart = M_ProjectFlashSource(self, offset, f, r);
-        const startpoint = { ...rawStart, z: rawStart.z + 10 };
-
-        const spot = findSpot(startpoint, reinforcement.mins, reinforcement.maxs);
-        if (spot) {
-            num_success++;
-            break;
-        }
-    }
-
-    // Second pass: spin around check
-    if (num_success === 0) {
-        for (let count = 0; count < num_summoned; count++) {
-             const reinIdx = self.monsterinfo.chosen_reinforcements![count];
-             const reinforcement = self.monsterinfo.reinforcements![reinIdx];
-
-             let offset = { ...reinforcement_position[count] };
-             // check behind
-             offset.x *= -1.0;
-             offset.y *= -1.0;
-
-             const rawStart = M_ProjectFlashSource(self, offset, f, r);
-             const startpoint = { ...rawStart, z: rawStart.z + 10 };
-
-             const spot = findSpot(startpoint, reinforcement.mins, reinforcement.maxs);
-             if (spot) {
-                 num_success++;
-                 break;
-             }
-        }
-
-        if (num_success > 0) {
-            self.monsterinfo.aiflags |= AiFlags.ManualTarget; // AI_MANUAL_STEERING
-            self.ideal_yaw = (self.angles.y + 180) % 360;
-        }
-    }
-
-    if (num_success === 0) {
-        // Fail
-        self.monsterinfo.nextframe = 142; // FRAME_attack53 - skip spawn
-    }
+/** ED_CallSpawn on an edict the game made itself, with an empty spawn_temp_t but for `keys`. */
+function ED_CallSpawn(ent: Entity, sys: EntitySystem, keys: Record<string, string> = {}): void {
+  ent.gravityVector = { x: 0, y: 0, z: -1 };
+  const spawn = sys.getSpawnFunction(ent.classname);
+  if (!spawn) {
+    sys.freeImmediate(ent);
+    return;
+  }
+  spawn(ent, {
+    keyValues: { classname: ent.classname, ...keys },
+    entities: sys,
+    health_multiplier: 1,
+    warn: () => {},
+    free: (e) => sys.freeImmediate(e),
+  });
 }
 
-function medic_spawngrows(self: Entity, context: EntitySystem): void {
-    const vectors = fAngleVectors(self.angles);
-    const f = vectors.forward;
-    const r = vectors.right;
+function cleanupHeal(self: Entity, change_frame: boolean, sys: EntitySystem): void {
+  // clean up target, if we have one and it's legit
+  if (self.enemy && self.enemy.inUse) cleanupHealTarget(self.enemy, sys);
 
-    // Rotation logic (Manual Steering)
-    if (self.monsterinfo.aiflags & AiFlags.ManualTarget) {
-        // Simplified turn logic
-        const diff = Math.abs(self.angles.y - self.ideal_yaw);
-        if (diff > 0.1) {
-             self.monsterinfo.aiflags |= AiFlags.HoldFrame;
-             return;
-        }
-        self.monsterinfo.aiflags &= ~AiFlags.HoldFrame;
-        self.monsterinfo.aiflags &= ~AiFlags.ManualTarget;
-    }
-
-    if (!self.monsterinfo.chosen_reinforcements) return;
-
-    const num_summoned = self.monsterinfo.chosen_reinforcements.length;
-    let num_success = 0;
-
-    for (let count = 0; count < num_summoned; count++) {
-        const reinIdx = self.monsterinfo.chosen_reinforcements[count];
-        const reinforcement = self.monsterinfo.reinforcements![reinIdx];
-
-        const offset = { ...reinforcement_position[count] };
-
-        const rawStart = M_ProjectFlashSource(self, offset, f, r);
-        const startpoint = { ...rawStart, z: rawStart.z + 10 };
-
-        const spawnPoint = findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, context);
-        if (spawnPoint) {
-            if (checkGroundSpawnPoint(spawnPoint, reinforcement.mins, reinforcement.maxs, 256, -1, context)) {
-                num_success++;
-                // SpawnGrow
-                const radius = lengthVec3(subtractVec3(reinforcement.maxs, reinforcement.mins)) * 0.5;
-                const growPos = addVec3(spawnPoint, addVec3(reinforcement.mins, reinforcement.maxs));
-
-                SpawnGrow_Spawn(context, growPos, radius, radius * 2.0);
-            }
-        }
-    }
-}
-
-function medic_finish_spawn(self: Entity, context: EntitySystem): void {
-    if (!self.monsterinfo.chosen_reinforcements) return;
-
-    const vectors = fAngleVectors(self.angles);
-    const f = vectors.forward;
-    const r = vectors.right;
-
-    const num_summoned = self.monsterinfo.chosen_reinforcements.length;
-
-    for (let count = 0; count < num_summoned; count++) {
-        const reinIdx = self.monsterinfo.chosen_reinforcements[count];
-        const reinforcement = self.monsterinfo.reinforcements![reinIdx];
-
-        const offset = { ...reinforcement_position[count] };
-
-        const rawStart = M_ProjectFlashSource(self, offset, f, r);
-        const startpoint = { ...rawStart, z: rawStart.z + 10 };
-
-        const spawnPoint = findSpawnPoint(startpoint, reinforcement.mins, reinforcement.maxs, context);
-        let ent: Entity | null = null;
-
-        if (spawnPoint) {
-             // CreateGroundMonster equivalent
-             if (checkGroundSpawnPoint(spawnPoint, reinforcement.mins, reinforcement.maxs, 256, -1, context)) {
-                 const spawnFunc = context.getSpawnFunction(reinforcement.classname);
-                 if (spawnFunc) {
-                     ent = context.spawn();
-                     ent.origin = { ...spawnPoint };
-                     ent.angles = { ...self.angles };
-
-                     const spawnContext: SpawnContext = {
-                        entities: context,
-                        keyValues: { classname: reinforcement.classname },
-                        warn: () => {},
-                        free: (e) => context.free(e),
-                        health_multiplier: 1.0,
-                    };
-                    spawnFunc(ent, spawnContext);
-                 }
-             }
-        }
-
-        if (!ent) continue;
-
-        ent.monsterinfo.aiflags |= AiFlags.DoNotCount | AiFlags.SpawnedMedicC | AiFlags.IgnoreShots;
-        ent.monsterinfo.commander = self;
-        ent.monsterinfo.monster_slots = reinforcement.strength;
-
-        self.monsterinfo.monster_used = (self.monsterinfo.monster_used || 0) + reinforcement.strength;
-
-        // Target assignment logic
-        const target = self.enemy;
-        if (target && target.health > 0) {
-            ent.enemy = target;
-            if (ent.monsterinfo.run) {
-                 ent.monsterinfo.run(ent, context);
-            }
-        } else {
-             ent.enemy = null;
-             if (ent.monsterinfo.stand) ent.monsterinfo.stand(ent, context);
-        }
-    }
-}
-
-
-function medic_pain(self: Entity): void {
-  self.monsterinfo.current_move = pain_move;
-}
-
-function medic_die(self: Entity): void {
-  self.monsterinfo.current_move = death_move;
-}
-
-function medic_dead(self: Entity): void {
-  self.monsterinfo.nextframe = death_move.lastframe;
-  self.nextthink = -1;
-}
-
-
-function medic_idle(self: Entity, context: EntitySystem): void {
-  const isCommander = self.mass > 400;
-  context.sound?.(self, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
-
-  if (!self.oldenemy && medic_find_dead(self, context) && self.enemy) {
+  if (self.oldenemy && self.oldenemy.inUse && self.oldenemy.health > 0) {
+    self.enemy = self.oldenemy;
+    HuntTarget(self, sys, false);
+  } else {
+    self.enemy = self.goalentity = null;
     self.oldenemy = null;
-    self.enemy.monsterinfo.healer = self;
-    self.monsterinfo.aiflags |= AiFlags.Medic;
-    medic_run(self);
+    if (!FindTarget(self, sys)) {
+      // no valid enemy, so stop acting
+      self.monsterinfo.pausetime = HOLD_FOREVER;
+      self.monsterinfo.stand?.(self, sys);
+      return;
+    }
+  }
+
+  if (change_frame) self.monsterinfo.nextframe = FRAME.attack52;
+}
+
+function abortHeal(self: Entity, change_frame: boolean, gib: boolean, mark: boolean, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (enemy && enemy.inUse) {
+    cleanupHealTarget(enemy, sys);
+
+    // gib em!
+    if (mark) {
+      // if the first badMedic slot is filled by a medic, skip it and use the second one
+      const bad = enemy.monsterinfo.badMedic1;
+      if (bad && bad.inUse && bad.classname.startsWith('monster_medic')) enemy.monsterinfo.badMedic2 = self;
+      else enemy.monsterinfo.badMedic1 = self;
+    }
+
+    if (gib) {
+      const hurt = enemy.gib_health ? -enemy.gib_health : 500;
+      T_Damage(
+        enemy as unknown as Damageable, self as unknown as Damageable, self as unknown as Damageable, { x: 0, y: 0, z: 0 }, enemy.origin,
+        { x: 0, y: 0, z: 1 }, hurt, 0, DamageFlags.NONE, DamageMod.UNKNOWN, sys.timeSeconds, sys.multicast.bind(sys), undefined, sys,
+      );
+    }
+  }
+
+  // clean up target
+  cleanupHeal(self, change_frame, sys);
+
+  self.monsterinfo.aiflags &= ~AIFlags.Medic;
+  self.monsterinfo.medicTries = 0;
+}
+
+function medic_FindDeadMonster(self: Entity, sys: EntitySystem): Entity | null {
+  if ((self.monsterinfo.react_to_damage_time ?? 0) > sys.timeSeconds) return null;
+
+  const radius = self.monsterinfo.aiflags & AIFlags.StandGround ? MEDIC_MAX_HEAL_DISTANCE : 1024;
+  const deadThink = monster_dead_think_for(sys);
+  let best: Entity | null = null;
+
+  for (const ent of sys.findByRadius(self.origin, radius)) {
+    const mi = ent.monsterinfo;
+    if (ent === self) continue;
+    if (!(ent.svflags & ServerFlags.Monster)) continue;
+    if (mi.aiflags & AIFlags.GoodGuy) continue;
+    // check to make sure we haven't bailed on this guy already
+    if (mi.badMedic1 === self || mi.badMedic2 === self) continue;
+    // FIXME - this is correcting a bug that is somewhere else: a healer in medic mode keeps him
+    const healer = mi.healer;
+    if (healer && healer.inUse && healer.health > 0 && healer.svflags & ServerFlags.Monster && healer.monsterinfo.aiflags & AIFlags.Medic) continue;
+    if (ent.health > 0) continue;
+    if (ent.nextthink && ent.think !== deadThink) continue;
+    if (!visible(self, ent, sys)) continue;
+    if (ent.classname.startsWith('player')) continue; // stop it from trying to heal player_noise entities
+    // make sure we don't spawn people right on top of us
+    if (realrange(self, ent) <= MEDIC_MIN_DISTANCE) continue;
+    if (!best) {
+      best = ent;
+      continue;
+    }
+    if (ent.max_health <= best.max_health) continue;
+    best = ent;
+  }
+
+  if (best) self.timestamp = timeAfter(sys, MEDIC_TRY_TIME_MS);
+  return best;
+}
+
+/** Take `ent` on as a patient. */
+function startHeal(self: Entity, ent: Entity, sys: EntitySystem): void {
+  self.oldenemy = self.enemy;
+  self.enemy = ent;
+  ent.monsterinfo.healer = self;
+  self.monsterinfo.aiflags |= AIFlags.Medic;
+  FoundTarget(self, sys);
+}
+
+function lookForPatient(self: Entity, sys: EntitySystem): void {
+  if (self.oldenemy) return;
+  const ent = medic_FindDeadMonster(self, sys);
+  if (ent) startHeal(self, ent, sys);
+}
+
+function medic_idle(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, voice(self).idle, 1, ATTN_IDLE, 0);
+  lookForPatient(self, sys);
+}
+
+function medic_search(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, voice(self).search, 1, ATTN_IDLE, 0);
+  lookForPatient(self, sys);
+}
+
+function medic_sight(self: Entity, _other: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_VOICE, voice(self).sight, 1, ATTN_NORM, 0);
+}
+
+const medic_move_stand = move(FRAME.wait1, FRAME.wait90, ofDists(ai_stand, zeros(90), { 0: medic_idle }), null);
+
+function medic_stand(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, medic_move_stand, sys);
+}
+
+const medic_move_walk = move(
+  FRAME.walk1,
+  FRAME.walk12,
+  ofDists(ai_walk, [6.2, 18.1, 1, 9, 10, 9, 11, 11.6, 2, 9.9, 14, 9.3], { 1: monster_footstep, 7: monster_footstep }),
+  null,
+);
+
+function medic_walk(self: Entity, sys: EntitySystem): void {
+  M_SetAnimation(self, medic_move_walk, sys);
+}
+
+const medic_move_run = move(
+  FRAME.run1,
+  FRAME.run6,
+  ofDists(ai_run, [18, 22.5, 25.4, 23.4, 24, 35.6], { 1: monster_footstep, 2: monster_done_dodge, 3: monster_footstep }),
+  null,
+);
+
+function medic_run(self: Entity, sys: EntitySystem): void {
+  monster_done_dodge(self);
+
+  if (!(self.monsterinfo.aiflags & AIFlags.Medic)) {
+    const ent = medic_FindDeadMonster(self, sys);
+    if (ent) {
+      startHeal(self, ent, sys);
+      return;
+    }
+  }
+
+  if (self.monsterinfo.aiflags & AIFlags.StandGround) M_SetAnimation(self, medic_move_stand, sys);
+  else M_SetAnimation(self, medic_move_run, sys);
+}
+
+const runEnd: Think = (s, sys) => medic_run(s, sys);
+
+const medic_move_pain1 = move(FRAME.paina2, FRAME.paina6, ofDists(ai_move, zeros(5)), runEnd);
+const medic_move_pain2 = move(FRAME.painb2, FRAME.painb13, ofDists(ai_move, zeros(12), { 3: monster_footstep, 11: monster_footstep }), runEnd);
+
+function medic_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  monster_done_dodge(self);
+
+  if (sys.timeSeconds < self.pain_debounce_time) return;
+  self.pain_debounce_time = timeAfter(sys, 3000);
+
+  const r = sys.rng.frandom();
+
+  if (self.mass > 400) {
+    if (damage < 35) {
+      sys.sound(self, CHAN_VOICE, commander_sounds.pain1, 1, ATTN_NORM, 0);
+      if (mod !== DamageMod.CHAINFIST) return;
+    }
+    sys.sound(self, CHAN_VOICE, commander_sounds.pain2, 1, ATTN_NORM, 0);
+  } else {
+    sys.sound(self, CHAN_VOICE, r < 0.5 ? sounds.pain1 : sounds.pain2, 1, ATTN_NORM, 0);
+  }
+
+  if (!M_ShouldReactToPain(self, mod, sys)) return; // no pain anims in nightmare
+
+  // if we're healing someone, we ignore pain
+  if (mod !== DamageMod.CHAINFIST && mi.aiflags & AIFlags.Medic) return;
+
+  if (self.mass > 400) {
+    mi.aiflags &= ~(AIFlags.ManualSteering | AIFlags.HoldFrame);
+    // no more than 50% chance of big pain
+    M_SetAnimation(self, r < Math.min(Math.fround(damage * Math.fround(0.005)), 0.5) ? medic_move_pain2 : medic_move_pain1, sys);
+  } else {
+    M_SetAnimation(self, r < 0.5 ? medic_move_pain1 : medic_move_pain2, sys);
+  }
+
+  // PMM - clear duck flag
+  if (mi.aiflags & AIFlags.Ducked) monster_duck_up(self, sys);
+
+  abortHeal(self, false, false, false, sys);
+}
+
+function medic_setskin(self: Entity): void {
+  if (self.health < Math.trunc(self.max_health / 2)) self.skin |= 1;
+  else self.skin &= ~1;
+}
+
+function medic_fire_blaster(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  // paranoia checking
+  if (!(enemy && enemy.inUse)) return;
+
+  let effect: number;
+  let damage = 2;
+  let mz: number;
+  if (self.frame === FRAME.attack9 || self.frame === FRAME.attack12) {
+    effect = EntityEffects.Blaster;
+    damage = 6;
+    mz = self.mass > 400 ? MZ2.MEDIC_BLASTER_2 : MZ2.MEDIC_BLASTER_1;
+  } else {
+    effect = self.frame % 4 ? 0 : EntityEffects.HyperBlaster;
+    mz = (self.mass > 400 ? MZ2.MEDIC_HYPERBLASTER2_1 : MZ2.MEDIC_HYPERBLASTER1_1) + (self.frame - FRAME.attack19);
+  }
+
+  const { forward, right } = fAngleVectors(self.angles);
+  const start = M_ProjectFlashSource(self, monster_flash_offset[mz]!, forward, right, sys);
+  const end = fadd(enemy.origin, { x: 0, y: 0, z: enemy.viewheight });
+  const dir = fnormalized(fsub(end, start));
+
+  if (enemy.classname === 'tesla_mine') damage = 3;
+
+  // medic commander shoots blaster2
+  if (self.mass > 400) {
+    fire_blaster2(sys, self, start, dir, damage, 1000, effect);
+    monster_muzzleflash(self, start, mz, sys);
+  } else {
+    monster_fire_blaster(self, start, dir, damage, 1000, mz, effect, sys);
   }
 }
 
-// Frame definitions (FRAME_wait1..FRAME_wait90 = 12..101)
-const stand_frames: MonsterFrame[] = Array.from({ length: 90 }, (_, i) => ({
-  ai: monster_ai_stand,
-  dist: 0,
-  think: i === 0 ? medic_idle : null,
-}));
+function medic_dead(self: Entity, sys: EntitySystem): void {
+  self.mins = { x: -16, y: -16, z: -24 };
+  self.maxs = { x: 16, y: 16, z: -8 };
+  monster_dead(self, sys);
+}
 
-stand_move = {
-  firstframe: 12,
-  lastframe: 101,
-  frames: stand_frames,
-  endfunc: medic_stand,
+function medic_shrink(self: Entity, sys: EntitySystem): void {
+  self.maxs = { ...self.maxs, z: -2 };
+  self.svflags |= ServerFlags.DeadMonster;
+  sys.linkentity(self);
+}
+
+const medic_move_death = move(
+  FRAME.death2,
+  FRAME.death30,
+  ofDists(ai_move, [0, 0, 0, -18, -10, -6, ...zeros(23)], { 3: monster_footstep, 4: medic_shrink, 16: monster_footstep }),
+  (s, sys) => medic_dead(s, sys),
+);
+
+function medic_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySystem): void {
+  // if we had a pending patient, he was already freed up in Killed
+
+  // check for gib
+  if (M_CheckGib(self, mod, sys.ruleset)) {
+    sys.sound(self, CHAN_VOICE, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+    self.skin = Math.trunc(self.skin / 2);
+    ThrowGibs(
+      self,
+      damage,
+      [
+        { count: 2, name: 'models/objects/gibs/bone/tris.md2' },
+        { name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { name: 'models/objects/gibs/sm_metal/tris.md2', type: GIB_METALLIC },
+        { name: 'models/monsters/medic/gibs/chest.md2', type: GIB_SKINNED },
+        { count: 2, name: 'models/monsters/medic/gibs/leg.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/medic/gibs/hook.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/medic/gibs/gun.md2', type: GIB_SKINNED | GIB_UPRIGHT },
+        { name: 'models/monsters/medic/gibs/head.md2', type: GIB_SKINNED | GIB_HEAD },
+      ],
+      sys,
+    );
+    self.deadflag = DeadFlag.Dead;
+    return;
+  }
+
+  if (self.deadflag) return;
+
+  // regular death
+  sys.sound(self, CHAN_VOICE, voice(self).die, 1, ATTN_NORM, 0);
+  self.deadflag = DeadFlag.Dead;
+  self.takedamage = true;
+
+  M_SetAnimation(self, medic_move_death, sys);
+}
+
+const medic_move_duck = move(
+  FRAME.duck2,
+  FRAME.duck14,
+  ofDists(ai_move, new Array(13).fill(-1), { 1: monster_duck_down, 2: monster_duck_hold, 12: monster_duck_up }),
+  runEnd,
+);
+
+const fire: Record<number, Think> = {};
+for (let i = 4; i <= 15; i++) fire[i] = medic_fire_blaster;
+
+// [Paril-KEX] end on 36 as intended
+const medic_move_attackHyperBlaster = move(
+  FRAME.attack15,
+  FRAME.attack34,
+  ofDists(ai_charge, [...zeros(18), 2, 3], { ...fire, 19: monster_footstep }),
+  runEnd,
+);
+
+function medic_quick_attack(self: Entity, sys: EntitySystem): void {
+  if (sys.rng.frandom() < 0.5) {
+    M_SetAnimation(self, medic_move_attackHyperBlaster, sys, false);
+    self.monsterinfo.nextframe = FRAME.attack16;
+  }
+}
+
+function medic_continue(self: Entity, sys: EntitySystem): void {
+  if (self.enemy && visible(self, self.enemy, sys))
+    if (sys.rng.frandom() <= Math.fround(0.95)) M_SetAnimation(self, medic_move_attackHyperBlaster, sys, false);
+}
+
+const medic_move_attackBlaster = move(
+  FRAME.attack3,
+  FRAME.attack14,
+  ofDists(ai_charge, [5, 3, 2, ...zeros(9)], {
+    3: medic_quick_attack,
+    4: monster_footstep,
+    6: medic_fire_blaster,
+    9: medic_fire_blaster,
+    11: medic_continue,
+  }),
+  runEnd,
+);
+
+function medic_hook_launch(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, voice(self).hook_launch, 1, ATTN_NORM, 0);
+}
+
+const medic_cable_offsets: Vec3[] = [
+  [45.0, -9.2, 15.5], [48.4, -9.7, 15.2], [47.8, -9.8, 15.8], [47.3, -9.3, 14.3], [45.4, -10.1, 13.1],
+  [41.9, -12.7, 12.0], [37.8, -15.8, 11.2], [34.3, -18.4, 10.7], [32.7, -19.7, 10.4], [32.7, -19.7, 10.4],
+].map(([x, y, z]) => ({ x: Math.fround(x!), y: Math.fround(y!), z: Math.fround(z!) }));
+
+function medic_cable_attack(self: Entity, sys: EntitySystem): void {
+  const enemy = self.enemy;
+  if (!enemy || !enemy.inUse || enemy.effects & EntityEffects.Gib) {
+    abortHeal(self, false, false, false, sys);
+    return;
+  }
+
+  // we switched back to a player; let the animation finish
+  if (enemy.client) return;
+
+  // our enemy has more than 0 health: we got switched to someone else due to damage
+  if (enemy.health > 0) {
+    abortHeal(self, false, false, false, sys);
+    return;
+  }
+
+  const { forward: f, right: r } = fAngleVectors(self.angles);
+  let start = M_ProjectFlashSource(self, medic_cable_offsets[self.frame - FRAME.attack42]!, f, r, sys);
+
+  // check for min distance (max distance is done in checkattack)
+  if (flength(fsub(start, enemy.origin)) < MEDIC_MIN_DISTANCE) {
+    abortHeal(self, true, true, false, sys);
+    return;
+  }
+
+  let tr = sys.trace(start, null, null, enemy.origin, self, MASK_SOLID);
+  if (tr.fraction !== 1 && tr.ent !== enemy) {
+    if (!tr.ent || tr.ent === sys.world) {
+      // give up on second try
+      if ((self.monsterinfo.medicTries ?? 0) > 1) {
+        abortHeal(self, true, false, true, sys);
+        return;
+      }
+      self.monsterinfo.medicTries = (self.monsterinfo.medicTries ?? 0) + 1;
+      cleanupHeal(self, true, sys);
+      return;
+    }
+    abortHeal(self, true, false, false, sys);
+    return;
+  }
+
+  if (self.frame === FRAME.attack43) {
+    sys.sound(enemy, CHAN_AUTO, voice(self).hook_hit, 1, ATTN_NORM, 0);
+    enemy.monsterinfo.aiflags |= AIFlags.Resurrecting;
+    enemy.takedamage = false;
+    M_SetEffects(enemy, sys);
+  } else if (self.frame === FRAME.attack50) {
+    enemy.spawnflags = 0;
+    // AI_STINKY is monsterinfo.stinky here
+    enemy.monsterinfo.aiflags &= AIFlags.SpawnedCarrier | AIFlags.SpawnedMedicC;
+    enemy.target = undefined;
+    enemy.targetname = undefined;
+    enemy.combattarget = undefined;
+    enemy.deathtarget = undefined;
+    enemy.healthtarget = undefined;
+    enemy.itemtarget = undefined;
+    enemy.monsterinfo.healer = self;
+
+    // compensate for the change when they die
+    const maxs = fadd(enemy.maxs, { x: 0, y: 0, z: 48 });
+    tr = sys.trace(enemy.origin, enemy.mins, maxs, enemy.origin, enemy, MASK_MONSTERSOLID);
+
+    if (tr.startsolid || tr.allsolid || (tr.ent && tr.ent !== sys.world)) {
+      abortHeal(self, true, true, false, sys);
+      return;
+    }
+    medic_resurrect(self, enemy, sys);
+    return;
+  } else if (self.frame === FRAME.attack44) {
+    sys.sound(self, CHAN_WEAPON, voice(self).hook_heal, 1, ATTN_NORM, 0);
+  }
+
+  // adjust start for beam origin being in middle of a segment
+  start = fadd(start, fscale(f, 8));
+
+  // adjust end z for end spot since the monster is currently dead
+  const end = { x: enemy.origin.x, y: enemy.origin.y, z: Math.fround(Math.fround(enemy.absmin.z + enemy.absmax.z) / 2) };
+
+  sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.MEDIC_CABLE_ATTACK, self, start, end);
+}
+
+/** The attack50 half of medic_cable_attack: the corpse gets up. */
+function medic_resurrect(self: Entity, enemy: Entity, sys: EntitySystem): void {
+  const mi = enemy.monsterinfo;
+  mi.aiflags |= AIFlags.DoNotCount;
+
+  // backup & restore health stuff, because of multipliers
+  const old_max_health = enemy.max_health;
+  const old_power_armor_type = mi.initial_power_armor_type;
+  const old_power_armor_power = mi.max_power_armor_power;
+  const old_base_health = mi.base_health;
+  const old_health_scaling = mi.health_scaling;
+  const reinforcements = mi.reinforcements;
+  const monster_slots = mi.monster_slots;
+  const monster_used = mi.monster_used;
+  const old_gib_health = enemy.gib_health;
+
+  ED_CallSpawn(enemy, sys, { reinforcements: '' });
+
+  mi.reinforcements = reinforcements;
+  mi.monster_slots = monster_slots;
+  mi.monster_used = monster_used;
+
+  enemy.gib_health = Math.trunc((old_gib_health ?? 0) / 2);
+  enemy.health = enemy.max_health = old_max_health;
+  mi.power_armor_power = mi.max_power_armor_power = old_power_armor_power;
+  mi.power_armor_type = mi.initial_power_armor_type = old_power_armor_type;
+  mi.base_health = old_base_health;
+  mi.health_scaling = old_health_scaling;
+
+  mi.setskin?.(enemy);
+
+  if (enemy.think) {
+    enemy.nextthink = sys.timeSeconds;
+    enemy.think(enemy, sys);
+  }
+  mi.aiflags &= ~AIFlags.Resurrecting;
+  mi.aiflags |= AIFlags.IgnoreShots | AIFlags.DoNotCount;
+  // turn off flies
+  enemy.effects &= ~EntityEffects.Flies;
+  mi.healer = undefined;
+
+  if (self.oldenemy && self.oldenemy.inUse && self.oldenemy.health > 0) {
+    enemy.enemy = self.oldenemy;
+    FoundTarget(enemy, sys);
+  } else {
+    enemy.enemy = null;
+    if (!FindTarget(enemy, sys)) {
+      // no valid enemy, so stop acting
+      mi.pausetime = HOLD_FOREVER;
+      mi.stand?.(enemy, sys);
+    }
+    self.enemy = null;
+    self.oldenemy = null;
+    if (!FindTarget(self, sys)) {
+      self.monsterinfo.pausetime = HOLD_FOREVER;
+      self.monsterinfo.stand?.(self, sys);
+      return;
+    }
+  }
+
+  cleanupHeal(self, false, sys);
+}
+
+function medic_hook_retract(self: Entity, sys: EntitySystem): void {
+  // (both branches of the C play the plain medic's sound)
+  sys.sound(self, CHAN_WEAPON, sounds.hook_retract, 1, ATTN_NORM, 0);
+
+  self.monsterinfo.aiflags &= ~AIFlags.Medic;
+
+  if (self.oldenemy && self.oldenemy.inUse && self.oldenemy.health > 0) {
+    self.enemy = self.oldenemy;
+    HuntTarget(self, sys, false);
+  } else {
+    self.enemy = self.goalentity = null;
+    self.oldenemy = null;
+    if (!FindTarget(self, sys)) {
+      // no valid enemy, so stop acting
+      self.monsterinfo.pausetime = HOLD_FOREVER;
+      self.monsterinfo.stand?.(self, sys);
+    }
+  }
+}
+
+const cable: Record<number, Think> = {};
+for (let i = 1; i <= 9; i++) cable[i] = medic_cable_attack;
+
+// [Paril-KEX] started on 36 as they intended
+const medic_move_attackCable = move(
+  FRAME.attack37,
+  FRAME.attack55,
+  [
+    ...ofDists(ai_charge, [-4.7, -5, -6, -4, 0], { 4: monster_footstep }),
+    ...ofDists(ai_move, [0, ...zeros(9), 0, -1.5, -1.2, -3], {
+      0: medic_hook_launch,
+      ...cable,
+      10: medic_hook_retract,
+      12: monster_footstep,
+    }),
+  ],
+  runEnd,
+);
+
+function medic_start_spawn(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_WEAPON, commander_sounds.spawn, 1, ATTN_NORM, 0);
+  self.monsterinfo.nextframe = FRAME.attack48;
+}
+
+const onGround = (start: Vec3, r: Reinforcement, sys: EntitySystem): Vec3 | null => {
+  const spot = findSpawnPoint(start, r.mins, r.maxs, sys);
+  return spot && checkGroundSpawnPoint(spot, r.mins, r.maxs, 256, -1, sys) ? spot : null;
 };
 
-// FRAME_walk1..FRAME_walk12 = 0..11
-const walk_frames: MonsterFrame[] = [
-  { ai: monster_ai_walk, dist: Math.fround(6.2) },
-  { ai: monster_ai_walk, dist: Math.fround(18.1), think: monster_footstep },
-  { ai: monster_ai_walk, dist: 1 },
-  { ai: monster_ai_walk, dist: 9 },
-  { ai: monster_ai_walk, dist: 10 },
-  { ai: monster_ai_walk, dist: 9 },
-  { ai: monster_ai_walk, dist: 11 },
-  { ai: monster_ai_walk, dist: Math.fround(11.6), think: monster_footstep },
-  { ai: monster_ai_walk, dist: 2 },
-  { ai: monster_ai_walk, dist: Math.fround(9.9) },
-  { ai: monster_ai_walk, dist: 14 },
-  { ai: monster_ai_walk, dist: Math.fround(9.3) },
-];
+const lift = (v: Vec3, dz: number): Vec3 => ({ x: v.x, y: v.y, z: Math.fround(v.z + dz) });
 
-walk_move = {
-  firstframe: 0,
-  lastframe: 11,
-  frames: walk_frames,
-  endfunc: null,
+/** The chosen reinforcements, up to the first 255. */
+function chosenList(self: Entity): Reinforcement[] {
+  const out: Reinforcement[] = [];
+  for (const i of self.monsterinfo.chosen_reinforcements ?? []) {
+    if (i === 255) break;
+    out.push(self.monsterinfo.reinforcements![i]!);
+  }
+  return out;
+}
+
+function medic_determine_spawn(self: Entity, sys: EntitySystem): void {
+  const { forward: f, right: r } = fAngleVectors(self.angles);
+  self.monsterinfo.chosen_reinforcements = M_PickReinforcements(self, sys);
+  const chosen = chosenList(self);
+  const offsetOf = (count: number) => (self.scale ? fscale(reinforcement_position[count]!, self.scale) : reinforcement_position[count]!);
+
+  let success = chosen.some((rein, count) => {
+    const start = M_ProjectFlashSource(self, offsetOf(count), f, r, sys);
+    // a little off the ground
+    return !!onGround(lift(start, Math.fround(10 * (self.scale || 1))), rein, sys);
+  });
+
+  // see if we have any success by spinning around
+  if (!success) {
+    success = chosen.some((rein, count) => {
+      const o = offsetOf(count);
+      const start = M_ProjectFlashSource(self, { x: -o.x, y: -o.y, z: o.z }, f, r, sys);
+      return !!onGround(lift(start, 10), rein, sys);
+    });
+
+    if (success) {
+      self.monsterinfo.aiflags |= AIFlags.ManualSteering;
+      self.ideal_yaw = Math.fround(anglemodf(self.angles.y) + 180);
+      if (self.ideal_yaw > 360) self.ideal_yaw = Math.fround(self.ideal_yaw - 360);
+    }
+  }
+
+  if (!success) self.monsterinfo.nextframe = FRAME.attack53;
+}
+
+function medic_spawngrows(self: Entity, sys: EntitySystem): void {
+  // if we've been directed to turn around
+  if (self.monsterinfo.aiflags & AIFlags.ManualSteering) {
+    if (Math.abs(Math.fround(anglemodf(self.angles.y) - self.ideal_yaw)) > Math.fround(0.1)) {
+      self.monsterinfo.aiflags |= AIFlags.HoldFrame;
+      return;
+    }
+    // done turning around
+    self.monsterinfo.aiflags &= ~(AIFlags.HoldFrame | AIFlags.ManualSteering);
+  }
+
+  const { forward: f, right: r } = fAngleVectors(self.angles);
+  let num_success = 0;
+
+  chosenList(self).forEach((rein, count) => {
+    const start = M_ProjectFlashSource(self, reinforcement_position[count]!, f, r, sys);
+    const spot = onGround(lift(start, Math.fround(10 * (self.scale || 1))), rein, sys);
+    if (!spot) return;
+    num_success++;
+    const radius = Math.fround(flength(fsub(rein.maxs, rein.mins)) * 0.5);
+    SpawnGrow_Spawn(sys, fadd(spot, fadd(rein.mins, rein.maxs)), radius, Math.fround(radius * 2));
+  });
+
+  if (num_success === 0) self.monsterinfo.nextframe = FRAME.attack53;
+}
+
+function medic_finish_spawn(self: Entity, sys: EntitySystem): void {
+  const { forward: f, right: r } = fAngleVectors(self.angles);
+
+  chosenList(self).forEach((rein, count) => {
+    // a little off the ground
+    const start = lift(M_ProjectFlashSource(self, reinforcement_position[count]!, f, r, sys), Math.fround(10 * (self.scale || 1)));
+    const spot = findSpawnPoint(start, rein.mins, rein.maxs, sys);
+    if (!spot || !checkSpawnPoint(spot, rein.mins, rein.maxs, sys)) return;
+    const ent = createGroundMonster(spot, self.angles, rein.mins, rein.maxs, rein.classname, 256, sys);
+    if (!ent) return;
+
+    if (ent.think) {
+      ent.nextthink = sys.timeSeconds;
+      ent.think(ent, sys);
+    }
+
+    ent.monsterinfo.aiflags |= AIFlags.IgnoreShots | AIFlags.DoNotCount | AIFlags.SpawnedMedicC;
+    ent.monsterinfo.commander = self;
+    ent.monsterinfo.monster_slots = rein.strength;
+    self.monsterinfo.monster_used = (self.monsterinfo.monster_used ?? 0) + rein.strength;
+
+    // (the C's coop branch, PickCoopTarget, is not ported)
+    const target = self.monsterinfo.aiflags & AIFlags.Medic ? self.oldenemy : self.enemy;
+    if (target && target.inUse && target.health > 0) {
+      ent.enemy = target;
+      FoundTarget(ent, sys);
+    } else {
+      ent.enemy = null;
+      ent.monsterinfo.stand?.(ent, sys);
+    }
+  });
+}
+
+// ROGUE - 33-36 now ai_charge; 43 through 47 are skipped
+const medic_move_callReinforcements = move(
+  FRAME.attack33,
+  FRAME.attack55,
+  [
+    ...ofDists(ai_charge, [2, 3, 5, 4.4, 4.7, 5, 6, 4, 0], { 8: monster_footstep }),
+    ...ofDists(ai_move, zeros(7), { 0: medic_start_spawn, 6: medic_determine_spawn }),
+    fr(ai_charge, 0, medic_spawngrows),
+    ...ofDists(ai_move, [0, 0, -15, -1.5, -1.2, -3], { 2: medic_finish_spawn, 5: monster_footstep }),
+  ],
+  runEnd,
+);
+
+function medic_attack(self: Entity, sys: EntitySystem): void {
+  const mi = self.monsterinfo;
+  monster_done_dodge(self);
+
+  const enemy_range = range_to(self, self.enemy!);
+
+  // signal from checkattack to spawn
+  if (mi.aiflags & AIFlags.Blocked) {
+    M_SetAnimation(self, medic_move_callReinforcements, sys);
+    mi.aiflags &= ~AIFlags.Blocked;
+  }
+
+  const r = sys.rng.frandom();
+  if (mi.aiflags & AIFlags.Medic) {
+    if (self.mass > 400 && r > Math.fround(0.8) && M_SlotsLeft(self)) M_SetAnimation(self, medic_move_callReinforcements, sys);
+    else M_SetAnimation(self, medic_move_attackCable, sys);
+  } else {
+    if (mi.attack_state === AttackState.Blind) {
+      M_SetAnimation(self, medic_move_callReinforcements, sys);
+      return;
+    }
+    if (self.mass > 400 && r > Math.fround(0.2) && enemy_range > RANGE_MELEE && M_SlotsLeft(self))
+      M_SetAnimation(self, medic_move_callReinforcements, sys);
+    else M_SetAnimation(self, medic_move_attackBlaster, sys);
+  }
+}
+
+function medic_checkattack(self: Entity, sys: EntitySystem): boolean {
+  const mi = self.monsterinfo;
+  if (mi.aiflags & AIFlags.Medic) {
+    // if our target went away
+    if (!self.enemy || !self.enemy.inUse) {
+      abortHeal(self, true, false, false, sys);
+      return false;
+    }
+
+    // if we ran out of time, give up
+    if (self.timestamp < sys.timeSeconds) {
+      abortHeal(self, true, false, true, sys);
+      self.timestamp = 0;
+      return false;
+    }
+
+    if (realrange(self, self.enemy) < MEDIC_MAX_HEAL_DISTANCE + 10) {
+      medic_attack(self, sys);
+      return true;
+    }
+    mi.attack_state = AttackState.Straight;
+    return false;
+  }
+
+  const enemy = self.enemy!;
+  if (enemy.client && !visible(self, enemy, sys) && M_SlotsLeft(self)) {
+    mi.attack_state = AttackState.Blind;
+    return true;
+  }
+
+  // give a LARGE bias to spawning things when we have room; AI_BLOCKED tells attack to spawn
+  if (
+    mi.monster_slots &&
+    sys.rng.frandom() < Math.fround(0.8) &&
+    M_SlotsLeft(self) > Math.fround(mi.monster_slots * Math.fround(0.8)) &&
+    realrange(self, enemy) > 150
+  ) {
+    mi.aiflags |= AIFlags.Blocked;
+    mi.attack_state = AttackState.Missile;
+    return true;
+  }
+
+  // since his idle animation looks kinda bad in combat, always attack when he's on a combat point
+  if (mi.aiflags & AIFlags.StandGround) {
+    mi.attack_state = AttackState.Missile;
+    return true;
+  }
+
+  return M_CheckAttack(self, sys);
+}
+
+const isShooting = (self: Entity) => {
+  const m = self.monsterinfo.current_move;
+  return m === medic_move_attackHyperBlaster || m === medic_move_attackCable || m === medic_move_attackBlaster || m === medic_move_callReinforcements;
 };
 
-const run_frames: MonsterFrame[] = Array.from({ length: 20 }, () => ({
-  ai: monster_ai_run,
-  dist: 12,
-}));
+function medic_duck(self: Entity, sys: EntitySystem): boolean {
+  // don't dodge if you're healing
+  if (self.monsterinfo.aiflags & AIFlags.Medic) return false;
 
-run_move = {
-  firstframe: 70,
-  lastframe: 89,
-  frames: run_frames,
-  endfunc: medic_run,
-};
+  if (isShooting(self)) {
+    // he ignores skill
+    self.monsterinfo.unduck?.(self);
+    return false;
+  }
 
-const attack_hyper_frames: MonsterFrame[] = Array.from({ length: 16 }, (_, i) => ({
-    ai: monster_ai_charge,
-    dist: 0,
-    think: (i >= 4 && i <= 13) ? medic_fire_blaster : null
-}));
+  M_SetAnimation(self, medic_move_duck, sys);
+  return true;
+}
 
-attack_hyper_move = {
-    firstframe: 90,
-    lastframe: 105,
-    frames: attack_hyper_frames,
-    endfunc: medic_run
-};
-
-const attack_cable_frames: MonsterFrame[] = [
-  { ai: monster_ai_charge, dist: 0, think: medic_hook_launch },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_cable_attack },
-  { ai: monster_ai_charge, dist: 0, think: medic_hook_retract }
-];
-
-attack_cable_move = {
-    firstframe: 106,
-    lastframe: 114,
-    frames: attack_cable_frames,
-    endfunc: medic_run
-};
-
-const pain_frames: MonsterFrame[] = Array.from({ length: 6 }, () => ({
-  ai: monster_ai_move,
-  dist: 0,
-}));
-
-pain_move = {
-  firstframe: 116,
-  lastframe: 121,
-  frames: pain_frames,
-  endfunc: medic_run,
-};
-
-// Reinforcement spawn frames (FRAME_attack33-55: 122-144)
-const call_reinforcements_frames: MonsterFrame[] = Array.from({ length: 23 }, (_, i) => {
-    let think = null;
-    if (i === 9) think = medic_start_spawn;
-    else if (i === 15) think = medic_determine_spawn;
-    else if (i === 16) think = medic_spawngrows;
-    else if (i === 19) think = medic_finish_spawn;
-
-    return {
-        ai: monster_ai_move,
-        dist: 0,
-        think
-    };
-});
-
-call_reinforcements_move = {
-    firstframe: 122,
-    lastframe: 144,
-    frames: call_reinforcements_frames,
-    endfunc: medic_run
-};
-
-// Death frames should be 161-190.
-// But we need to make sure we don't break existing medic if it relies on old frames.
-// Assuming standard model has > 161 frames.
-const death_frames: MonsterFrame[] = Array.from({ length: 30 }, () => ({
-  ai: monster_ai_move,
-  dist: 0,
-}));
-
-death_move = {
-  firstframe: 161,
-  lastframe: 190,
-  frames: death_frames,
-  endfunc: medic_dead,
-};
-
+function medic_sidestep(self: Entity, sys: EntitySystem): boolean {
+  // if we're shooting, don't dodge
+  if (isShooting(self)) return false;
+  if (self.monsterinfo.current_move !== medic_move_run) M_SetAnimation(self, medic_move_run, sys);
+  return true;
+}
 
 export function SP_monster_medic(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
@@ -750,9 +942,18 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
     SP_monster_medic321(self, context);
     return;
   }
-  self.classname = isCommander ? 'monster_medic_commander' : 'monster_medic';
+  if (!M_AllowSpawn(self, sys)) {
+    sys.free(self);
+    return;
+  }
+  if (!isCommander) self.classname = 'monster_medic';
+
+  const mi = self.monsterinfo;
+  self.movetype = MoveType.Step;
+  self.solid = Solid.BoundingBox;
   self.model = 'models/monsters/medic/tris.md2';
-  sys.setModel(self, self.model);
+  self.modelindex = sys.modelIndex(self.model);
+
   sys.modelIndex('models/monsters/medic/gibs/chest.md2');
   sys.modelIndex('models/monsters/medic/gibs/gun.md2');
   sys.modelIndex('models/monsters/medic/gibs/head.md2');
@@ -761,117 +962,67 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
 
   self.mins = { x: -24, y: -24, z: -24 };
   self.maxs = { x: 24, y: 24, z: 32 };
-  self.movetype = MoveType.Step;
-  self.solid = Solid.BoundingBox;
+
+  self.health = Math.trunc(Math.fround((isCommander ? 600 : 300) * context.health_multiplier));
+  self.gib_health = -130;
+  self.mass = isCommander ? 600 : 400;
   if (isCommander) {
-    self.health = 600 * context.health_multiplier;
-    self.gib_health = -130;
-    self.mass = 600;
-    self.yaw_speed = 40;
+    self.yaw_speed = 40; // default is 20
     sys.modelIndex('models/items/spawngro3/tris.md2');
-  } else {
-    self.health = 300 * context.health_multiplier;
-    self.gib_health = -130;
-    self.mass = 400;
   }
-  self.max_health = self.health;
-  self.takedamage = true;
 
-  self.pain = (self, other, kick, damage) => {
-    if (self.health < (self.max_health / 2)) {
-      self.monsterinfo.current_move = pain_move;
-      // Pain sound logic
-      if (context.entities.rng.frandom() < 0.5) {
-          const sound = self.classname === 'monster_medic_commander'
-              ? 'medic/medpain2.wav'
-              : 'medic/medpain1.wav';
-          context.entities.sound?.(self, 0, sound, 1, 1, 0);
-      }
-    }
-  };
+  self.pain = (s, _other, _kick, damage, mod) => medic_pain(s, damage, mod, sys);
+  self.die = (s, _inflictor, _attacker, damage, _point, mod) => medic_die(s, damage, mod, sys);
 
-  self.die = (self, inflictor, attacker, damage, point) => {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
+  mi.stand = (s) => medic_stand(s, sys);
+  mi.walk = (s) => medic_walk(s, sys);
+  mi.run = (s) => medic_run(s, sys);
+  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+  mi.duck = (s) => medic_duck(s, sys);
+  mi.unduck = (s) => monster_duck_up(s, sys);
+  mi.sidestep = (s) => medic_sidestep(s, sys);
+  mi.blocked = (s, dist) => blocked_checkplat(sys, s, dist);
+  mi.attack = (s) => medic_attack(s, sys);
+  mi.melee = undefined;
+  mi.sight = (s, other) => medic_sight(s, other, sys);
+  mi.idle = (s) => medic_idle(s, sys);
+  mi.search = (s) => medic_search(s, sys);
+  mi.checkattack = (s) => medic_checkattack(s, sys);
+  mi.setskin = medic_setskin;
 
-    if (self.health < -40) {
-        throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-        context.entities.free(self);
-        return;
-    }
+  sys.linkentity(self);
 
-    context.entities.sound?.(self, 0, 'medic/meddeth1.wav', 1, 1, 0);
-    medic_die(self);
-  };
+  M_SetAnimation(self, medic_move_stand, sys);
+  mi.scale = MODEL_SCALE;
 
-  self.monsterinfo.stand = medic_stand;
-  self.monsterinfo.walk = medic_walk;
-  self.monsterinfo.run = medic_run;
-  self.monsterinfo.attack = (ent) => medic_attack(ent, sys);
-  self.monsterinfo.idle = (ent) => {
-    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medidle.wav' : 'medic/idle.wav', 1, 2, 0);
-  };
-  self.monsterinfo.sight = (ent) => {
-    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsght.wav' : 'medic/medsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.search = (ent) => {
-    sys.sound?.(ent, 2, isCommander ? 'medic_commander/medsrch.wav' : 'medic/medsrch1.wav', 1, 2, 0);
-  };
-
-  medic_stand(self);
   walkmonster_start(self, sys);
-  self.monsterinfo.aiflags |= AiFlags.IgnoreShots;
 
-  if (isCommander) {
+  // PMM
+  mi.aiflags |= AIFlags.IgnoreShots;
+
+  if (self.mass > 400) {
     self.skin = 2;
-    sys.soundIndex('medic_commander/medidle.wav');
-    sys.soundIndex('medic_commander/medpain1.wav');
-    sys.soundIndex('medic_commander/medpain2.wav');
-    sys.soundIndex('medic_commander/meddeth.wav');
-    sys.soundIndex('medic_commander/medsght.wav');
-    sys.soundIndex('medic_commander/medsrch.wav');
-    sys.soundIndex('medic_commander/medatck2c.wav');
-    sys.soundIndex('medic_commander/medatck3a.wav');
-    sys.soundIndex('medic_commander/medatck4a.wav');
-    sys.soundIndex('medic_commander/medatck5a.wav');
-    sys.soundIndex('medic_commander/monsterspawn1.wav');
+    for (const name of Object.values(commander_sounds)) sys.soundIndex(name);
     sys.soundIndex('tank/tnkatck3.wav');
+
+    const keys = context.keyValues;
+    mi.monster_slots = keys['monster_slots'] === undefined ? default_monster_slots_base : parseInt(keys['monster_slots'], 10) || 0;
+    const reinforcements = keys['reinforcements'] ?? default_reinforcements;
+
+    if (mi.monster_slots && reinforcements) {
+      if (sys.skill) mi.monster_slots += Math.floor(mi.monster_slots * (sys.skill / 2));
+      mi.reinforcements = M_SetupReinforcements(reinforcements, sys);
+    }
   } else {
-    sys.soundIndex('medic/idle.wav');
-    sys.soundIndex('medic/medpain1.wav');
-    sys.soundIndex('medic/medpain2.wav');
-    sys.soundIndex('medic/meddeth1.wav');
-    sys.soundIndex('medic/medsght1.wav');
-    sys.soundIndex('medic/medsrch1.wav');
-    sys.soundIndex('medic/medatck2.wav');
-    sys.soundIndex('medic/medatck3.wav');
-    sys.soundIndex('medic/medatck4.wav');
-    sys.soundIndex('medic/medatck5.wav');
+    for (const name of Object.values(sounds)) sys.soundIndex(name);
     sys.soundIndex('medic/medatck1.wav');
     self.skin = 0;
   }
 }
 
 export function SP_monster_medic_commander(self: Entity, context: SpawnContext): void {
-    self.classname = 'monster_medic_commander';
-    SP_monster_medic(self, context);
-
-    // Setup reinforcements
-    let reinforcements = default_reinforcements;
-    if (context.keyValues['reinforcements']) {
-        reinforcements = context.keyValues['reinforcements'];
-    }
-
-    // Check monster_slots
-    if (context.keyValues['monster_slots']) {
-        self.monsterinfo.monster_slots = parseInt(context.keyValues['monster_slots'], 10);
-    } else {
-        self.monsterinfo.monster_slots = default_monster_slots_base;
-    }
-
-    if (self.monsterinfo.monster_slots && reinforcements) {
-        medic_setup_reinforcements(self, reinforcements, context.entities);
-    }
+  self.classname = 'monster_medic_commander';
+  SP_monster_medic(self, context);
 }
 
 export function registerMedicSpawns(registry: SpawnRegistry): void {

@@ -1,4 +1,5 @@
 import { M_CheckGround, M_droptofloor as dropToFloor } from './monsterStart.js';
+import { G_Impact } from '../physics/toss.js';
 import { getClipMask } from '../physics/pusher.js';
 import { angleMod, degToRad, addVec3, scaleVec3, lengthVec3 } from '@quake2ts/shared';
 import type { Vec3 } from '@quake2ts/shared';
@@ -289,82 +290,71 @@ export function SV_flystep(ent: Entity, move: Vec3, relink: boolean, context: En
     if (SV_alternate_flystep(ent, context)) return true;
   }
 
-  const oldOrg = { ...ent.origin };
-
+  // Everything here is float32, as the C is.
+  const f = Math.fround;
   // carrier hack
-  let minheight = 40;
-  if (ent.classname === 'monster_carrier') minheight = 104;
+  const minheight = ent.classname === 'monster_carrier' ? 104 : 40;
 
+  // try one move with vertical motion, then one without
   for (let i = 0; i < 2; i++) {
     let newMove = { ...move };
+    const half = () => {
+      newMove = { x: f(newMove.x * 0.5), y: f(newMove.y * 0.5), z: f(newMove.z * 0.5) };
+    };
+    const rise = (by: number) => {
+      newMove = { ...newMove, z: f(newMove.z + by) };
+    };
 
     if (i === 0 && ent.enemy) {
-      let goalEntity = ent.goalentity;
-      if (!goalEntity) goalEntity = ent.enemy;
+      if (!ent.goalentity) ent.goalentity = ent.enemy;
+      const goalPos = ent.monsterinfo.aiflags & AIFlags.Pathing && ent.monsterinfo.nav_path
+        ? ent.monsterinfo.nav_path.firstMovePoint
+        : ent.goalentity.origin;
 
-      // Pathing logic placeholder - simplified
-      let goalPos = goalEntity.origin;
-      if (ent.monsterinfo.aiflags & AIFlags.Pathing && ent.monsterinfo.nav_path) {
-          goalPos = ent.monsterinfo.nav_path.firstMovePoint;
-      }
+      const dz = f(ent.origin.z - goalPos.z);
+      const dist = f(Math.sqrt(f(f(f(move.x * move.x) + f(move.y * move.y)) + f(move.z * move.z))));
 
-      const dz = ent.origin.z - goalPos.z;
-      const dist = lengthVec3(move);
-
-      if (goalEntity.client) {
+      if (ent.goalentity.client) {
         if (dz > minheight) {
-          newMove = scaleVec3(newMove, 0.5);
-          newMove.z -= dist;
+          half();
+          rise(-dist);
         }
-        if (!((ent.flags & EntityFlags.Swim) && ent.waterlevel < 2)) { // WATER_WAIST = 2
-          if (dz < (minheight - 10)) {
-            newMove = scaleVec3(newMove, 0.5);
-            newMove.z += dist;
-          }
+        if (!(ent.flags & EntityFlags.Swim && ent.waterlevel < 2) && dz < minheight - 10) {
+          half();
+          rise(dist);
         }
-      } else {
-        if (ent.classname === 'monster_fixbot') {
-            // Fixbot special movement
-            // Using simplified logic from reference or just standard fallback for now as fixbot isn't fully implemented
-        } else {
-          if (dz > 0) {
-            newMove = scaleVec3(newMove, 0.5);
-            newMove.z -= Math.min(dist, dz);
-          } else if (dz < 0) {
-            newMove = scaleVec3(newMove, 0.5);
-            newMove.z += -Math.max(-dist, dz);
-          }
-        }
+      } else if (ent.classname === 'monster_fixbot') {
+        const step = ent.frame >= 105 && ent.frame <= 120 ? 1 : ent.frame >= 31 && ent.frame <= 88 ? 12 : 8;
+        if (dz > 12) rise(-step);
+        else if (dz < -12) rise(step);
+      } else if (dz > 0) {
+        half();
+        rise(-Math.min(dist, dz));
+      } else if (dz < 0) {
+        half();
+        rise(-Math.max(-dist, dz));
       }
     }
 
-    const newOrg = addVec3(ent.origin, newMove);
+    const newOrg = { x: f(ent.origin.x + newMove.x), y: f(ent.origin.y + newMove.y), z: f(ent.origin.z + newMove.z) };
     const trace = context.trace(ent.origin, ent.mins, ent.maxs, newOrg, ent, MASK_MONSTERSOLID);
+    const test = () => ({ x: trace.endpos.x, y: trace.endpos.y, z: f(f(trace.endpos.z + ent.mins.z) + 1) });
 
-    if (ent.flags & EntityFlags.Fly) {
-      if (!ent.waterlevel) {
-        const test = { x: trace.endpos.x, y: trace.endpos.y, z: trace.endpos.z + ent.mins.z + 1 };
-        if (context.pointcontents(test) & MASK_WATER) return false;
-      }
-    }
-
-    if (ent.flags & EntityFlags.Swim) {
-      if (ent.waterlevel < 2) { // WATER_WAIST
-        const test = { x: trace.endpos.x, y: trace.endpos.y, z: trace.endpos.z + ent.mins.z + 1 };
-        if (!(context.pointcontents(test) & MASK_WATER)) return false;
-      }
-    }
+    // fly monsters don't enter water voluntarily
+    if (ent.flags & EntityFlags.Fly && !ent.waterlevel && context.pointcontents(test()) & MASK_WATER) return false;
+    // swim monsters don't exit water voluntarily
+    if (ent.flags & EntityFlags.Swim && ent.waterlevel < 2 && !(context.pointcontents(test()) & MASK_WATER)) return false;
 
     if (trace.fraction === 1 && !trace.allsolid && !trace.startsolid) {
-      (ent.origin as MutableVec3).x = trace.endpos.x;
-      (ent.origin as MutableVec3).y = trace.endpos.y;
-      (ent.origin as MutableVec3).z = trace.endpos.z;
-
+      ent.origin = { ...trace.endpos };
       if (relink) {
         context.linkentity(ent);
+        context.touchTriggers(ent);
       }
       return true;
     }
+
+    G_Impact(ent, trace, context);
 
     if (!ent.enemy) break;
   }

@@ -9,10 +9,11 @@ import { T_Damage, T_RadiusDamage } from '../combat/damage.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { DamageMod } from '../combat/damageMods.js';
 import { ZERO_VEC3, lengthVec3, subtractVec3, normalizeVec3, Vec3, CollisionPlane, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SHOT, MASK_SOLID, MASK_PROJECTILE, SURF_SKY, SURF_WARP, SURF_TRANS33, SURF_TRANS66, SURF_FLOWING, vectorToAngles, angleVectors } from '@quake2ts/shared';
-import { infront } from '../ai/g_ai.js';
+import { infront, visible } from '../ai/g_ai.js';
+import { slerp } from '../ai/flystep.js';
 import { MulticastType } from '../imports.js';
 import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
-import { fadd, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
+import { fadd, fdot, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
 
@@ -330,6 +331,69 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     return bolt;
 }
 
+function blaster2_touch(sys: EntitySystem, self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
+    if (other === self.owner) return;
+    if (surf && surf.flags & SURF_SKY) {
+        sys.free(self);
+        return;
+    }
+    const owner = self.owner;
+    if (owner?.client) PlayerNoise(owner, self.origin, PNOISE_IMPACT, sys);
+    const normal = plane ? plane.normal : ZERO_VEC3;
+    const splash = (ignore: Entity | null) => {
+        if (self.dmg >= 5) radiusDamage(self, owner, self.dmg * 2, ignore, self.dmg_radius, DamageFlags.ENERGY, DamageMod.UNKNOWN, sys);
+    };
+    if (other?.takedamage) {
+        // the only time players will be firing blaster2 bolts will be from the defender sphere
+        const mod = owner?.client ? DamageMod.DEFENDER_SPHERE : DamageMod.BLASTER2;
+        const damagestat = owner?.takedamage;
+        if (owner) owner.takedamage = false;
+        splash(other);
+        T_Damage(other as any, self as any, owner as any, self.velocity, self.origin, normal, self.dmg, 1, DamageFlags.ENERGY, mod, sys.timeSeconds, sys.multicast.bind(sys), { hooks: sys.scriptHooks, sys }, sys);
+        if (owner) owner.takedamage = damagestat!;
+    } else {
+        // PMM - yeowch this will get expensive
+        splash(owner);
+        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.BLASTER2, self.origin, normal);
+    }
+    sys.free(self);
+}
+
+/** fire_blaster2 (rogue/g_rogue_newweap.cpp): the green bolt. */
+export function fire_blaster2(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, effect: number): Entity {
+    const bolt = sys.spawn();
+    bolt.origin = { ...start };
+    bolt.old_origin = { ...start };
+    bolt.angles = fvectoangles(dir);
+    bolt.velocity = fscale(dir, speed);
+    bolt.svflags |= ServerFlags.Projectile;
+    bolt.movetype = MoveType.FlyMissile;
+    bolt.clipmask = MASK_PROJECTILE;
+    bolt.flags |= EntityFlags.Dodge;
+    bolt.solid = Solid.BoundingBox;
+    bolt.effects |= effect;
+    if (effect) bolt.effects |= EntityEffects.Tracker;
+    bolt.dmg_radius = 128;
+    bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
+    bolt.skin = 2;
+    bolt.scale = 2.5;
+    bolt.touch = (self, other, plane, surf) => blaster2_touch(sys, self, other, plane, surf);
+    bolt.owner = owner;
+    bolt.think = (self: Entity) => sys.free(self);
+    sys.scheduleThink(bolt, sys.timeSeconds + 2);
+    bolt.dmg = damage;
+    bolt.classname = 'bolt';
+    sys.finalizeSpawn(bolt);
+
+    const tr = sys.trace(owner.origin, null, null, bolt.origin, bolt, bolt.clipmask);
+    if (tr.fraction < 1) {
+        const n = tr.plane?.normal ?? ZERO_VEC3;
+        bolt.origin = { x: tr.endpos.x + n.x, y: tr.endpos.y + n.y, z: tr.endpos.z + n.z };
+        bolt.touch(bolt, tr.ent as Entity | null, tr.plane, tr.surfaceFlags ? { name: '', flags: tr.surfaceFlags, value: 0 } : null, false);
+    }
+    return bolt;
+}
+
 export function createIonRipper(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number) {
     const ion = sys.spawn();
     ion.classname = 'ionripper';
@@ -468,121 +532,6 @@ export function createPhalanxBall(sys: EntitySystem, owner: Entity, start: Vec3,
     };
 
     sys.finalizeSpawn(ball);
-}
-
-// Heat-Seeking Missile Think
-function heatThink(self: Entity, sys: EntitySystem): void {
-    const start = { ...self.origin };
-    const forward = normalizeVec3(self.velocity);
-
-    // Find targets in radius
-    const radius = 1024;
-    const candidates = sys.findByRadius(start, radius);
-
-    let best: Entity | null = null;
-    let bestDist = radius;
-    let bestDot = 0.5; // Requires at least 45 degrees? Rerelease says "dot < olddot" where olddot init 1?
-
-    // C++ logic:
-    // while ((target = findradius...))
-    // if owner==target continue
-    // if !target->client continue (only clients?)
-    // if health <= 0 continue
-    // if !visible continue
-    // dot check...
-
-    for (const ent of candidates) {
-        if (ent === self.owner) continue;
-        if (!ent.client) continue; // Only track players?
-        if (ent.health <= 0) continue;
-
-        // Visibility check
-        const tr = sys.trace(self.origin, ent.origin, ZERO_VEC3, ZERO_VEC3, self, MASK_SOLID);
-        if (tr.fraction < 1.0 && tr.ent !== ent) continue;
-
-        const delta = subtractVec3(ent.origin, self.origin);
-        const dist = lengthVec3(delta);
-        const dir = normalizeVec3(delta);
-        const dot = dir.x * forward.x + dir.y * forward.y + dir.z * forward.z;
-
-        if (dot > bestDot) {
-            bestDot = dot;
-            best = ent;
-        }
-    }
-
-    if (best) {
-        // Adjust velocity towards target
-        // self->accel stores turn_fraction
-        const accel = self.accel || 0.1;
-        const speed = self.speed || 300;
-
-        const targetDir = normalizeVec3(subtractVec3(best.origin, self.origin));
-
-        // Interpolate direction
-        // slerp or simple lerp for now
-        const newDir = {
-            x: forward.x + (targetDir.x - forward.x) * accel,
-            y: forward.y + (targetDir.y - forward.y) * accel,
-            z: forward.z + (targetDir.z - forward.z) * accel
-        };
-        const normalizedNewDir = normalizeVec3(newDir);
-
-        self.velocity = {
-            x: normalizedNewDir.x * speed,
-            y: normalizedNewDir.y * speed,
-            z: normalizedNewDir.z * speed
-        };
-        self.angles = fvectoangles(normalizedNewDir);
-
-        if (self.enemy !== best) {
-            sys.sound(self, 0, 'weapons/railgr1a.wav', 1, 0.25, 0);
-            self.enemy = best;
-        }
-    } else {
-        self.enemy = null;
-    }
-
-    sys.scheduleThink(self, sys.timeSeconds + 0.1);
-}
-
-export function createHeatSeekingMissile(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, turn_fraction: number) {
-    const heat = sys.spawn();
-    heat.classname = 'heat_seeking_missile';
-    heat.owner = owner;
-    heat.origin = { ...start };
-    heat.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
-    heat.movetype = MoveType.FlyMissile;
-    heat.solid = Solid.BoundingBox;
-    heat.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
-    heat.mins = { x: -4, y: -4, z: -4 };
-    heat.maxs = { x: 4, y: 4, z: 4 };
-
-    heat.speed = speed;
-    heat.accel = turn_fraction;
-
-    // Standard rocket damage + radius
-    heat.radius_dmg = damage; // Usually same as direct?
-    heat.dmg_radius = 120;
-
-    heat.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) return;
-
-        if (other && other.takedamage) {
-            T_Damage(other as any, self as any, self.owner as any, self.velocity, self.origin, plane ? plane.normal : ZERO_VEC3, damage, 0, DamageFlags.NONE, DamageMod.ROCKET, sys.timeSeconds, sys.multicast.bind(sys), { hooks: sys.scriptHooks, sys });
-        }
-
-        const entities = sys.findByRadius(self.origin, 120);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, damage, self.owner as any, 120, DamageFlags.NONE, DamageMod.R_SPLASH, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
-
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
-        sys.free(self);
-    };
-
-    heat.think = (ent, ctx) => heatThink(ent, sys); // Capture sys
-    sys.scheduleThink(heat, sys.timeSeconds + 0.1);
-
-    sys.finalizeSpawn(heat);
 }
 
 // Rogue ETF Rifle Flechette
@@ -939,4 +888,81 @@ export function fire_rocket(
   sys.linkentity(rocket);
   check_dodge321(sys, self, rocket.origin, dir, speed);
   return rocket;
+}
+
+/** heat_think (g_xatrix_weapon.cpp): turn towards the client that needs the least turning, every server frame. */
+function heat_think(self: Entity, sys: EntitySystem): void {
+  const fwd = fAngleVectors(self.angles).forward;
+  let acquire: Entity | null = null;
+  let oldlen = 0;
+  let olddot = 1;
+
+  // acquire new target
+  for (const target of sys.findByRadius(self.origin, 1024)) {
+    if (self.owner === target || !target.client || target.health <= 0 || !visible(self, target, sys)) continue;
+    const vec = fsub(self.origin, target.origin);
+    const len = flength(vec);
+    const dot = fdot(fnormalized(vec), fwd);
+    // targets that require us to turn less are preferred
+    if (dot >= olddot) continue;
+    if (!acquire || dot < olddot || len < oldlen) {
+      acquire = target;
+      oldlen = len;
+      olddot = dot;
+    }
+  }
+
+  if (acquire) {
+    let vec = fnormalized(fsub(acquire.origin, self.origin));
+    const d = fdot(self.movedir, vec);
+    if (d < Math.fround(0.45) && d > Math.fround(-0.45)) vec = { x: -vec.x, y: -vec.y, z: -vec.z };
+
+    self.movedir = fnormalized(slerp(self.movedir, vec, self.accel));
+    self.angles = fvectoangles(self.movedir);
+
+    if (!self.enemy) {
+      sys.sound(self, 1, 'weapons/railgr1a.wav', 1, 0.25, 0); // CHAN_WEAPON
+      self.enemy = acquire;
+    }
+  } else {
+    self.enemy = null;
+  }
+
+  self.velocity = fscale(self.movedir, self.speed);
+  sys.scheduleThink(self, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
+}
+
+/** fire_heat (g_xatrix_weapon.cpp): a rocket that homes on clients. */
+export function fire_heat(
+  self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damage_radius: number, radius_damage: number, turn_fraction: number,
+  sys: EntitySystem,
+): Entity {
+  const heat = sys.spawn();
+  systems.set(heat, sys);
+  heat.origin = { ...start };
+  heat.movedir = { ...dir };
+  heat.angles = fvectoangles(dir);
+  heat.velocity = fscale(dir, speed);
+  heat.flags |= EntityFlags.Dodge;
+  heat.movetype = MoveType.FlyMissile;
+  heat.svflags |= ServerFlags.Projectile;
+  heat.clipmask = MASK_PROJECTILE;
+  heat.solid = Solid.BoundingBox;
+  heat.effects |= EntityEffects.Rocket;
+  heat.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
+  heat.owner = self;
+  heat.touch = rocket_touch;
+  heat.speed = speed;
+  heat.accel = turn_fraction;
+
+  heat.think = (e: Entity) => heat_think(e, sys);
+  sys.scheduleThink(heat, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
+
+  heat.dmg = damage;
+  heat.radius_dmg = radius_damage;
+  heat.dmg_radius = damage_radius;
+  heat.sound = sys.soundIndex('weapons/rockfly.wav');
+
+  sys.linkentity(heat);
+  return heat;
 }
