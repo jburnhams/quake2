@@ -676,6 +676,8 @@ function smartMove(ent: Entity, dist: number, sys: EntitySystem): boolean {
   if (ent.monsterinfo.aiflags & AIFlags.CombatPoint || (ent.monsterinfo.attack_state ?? 0) >= AttackState.Missile) return false;
   const to = smartWaypoint(ent, sys, (enemy) => visible(ent, enemy, sys, false));
   if (!to) return false;
+  // smartWaypoint may have set it leaping: it steers no more until it lands
+  if (!ent.groundentity) return true;
   const yaw = vectoyaw({ x: to.x - ent.origin.x, y: to.y - ent.origin.y, z: 0 });
   if (!SV_StepDirection(ent, yaw, dist, false, sys) && ent.inUse) SV_NewChaseDir(ent, to, dist, sys);
   return true;
