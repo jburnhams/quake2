@@ -1,5 +1,5 @@
 # The one job a PR waits for. Jobs queue for a runner far longer than they run, so everything a merge needs is in this
-# single Linux job, with parallel steps where the work is independent. Add checks as steps here, not as new jobs.
+# single Linux job, with the test suites one after another (side by side they ran past their timeouts). Add checks as steps here, not as new jobs.
 name: CI
 
 on:
@@ -39,23 +39,22 @@ jobs:
     - run: pnpm exec playwright install chromium --with-deps
     - name: Validate dependencies
       run: pnpm exec tsx packages/tools/src/validate-deps.ts
-    - parallel:
-      - name: 'Unit tests: game'
-        run: pnpm test:unit:node packages/game
-      - name: 'Unit tests: engine, client, cgame'
-        run: pnpm test:unit:node packages/engine packages/client packages/cgame
-      - name: 'Unit tests: everything else, then JSDOM'
-        run: |-
-          pnpm test:unit:node --exclude packages/game --exclude packages/engine --exclude packages/client --exclude packages/cgame
-          pnpm test:unit:jsdom
-      - name: C oracle differential tests
-        run: pnpm test:oracle
-      - name: Explorer and theme
-        run: |-
-          pnpm --filter @quake2ts/explorer typecheck
-          pnpm --filter @quake2ts/explorer test
-          pnpm --filter @quake2ts/theme test
-          pnpm --filter @quake2ts/explorer exec vite build
+    - name: 'Unit tests: game'
+      run: pnpm test:unit:node packages/game
+    - name: 'Unit tests: engine, client, cgame'
+      run: pnpm test:unit:node packages/engine packages/client packages/cgame
+    - name: 'Unit tests: everything else, then JSDOM'
+      run: |-
+        pnpm test:unit:node --exclude packages/game --exclude packages/engine --exclude packages/client --exclude packages/cgame
+        pnpm test:unit:jsdom
+    - name: C oracle differential tests
+      run: pnpm test:oracle
+    - name: Explorer and theme
+      run: |-
+        pnpm --filter @quake2ts/explorer typecheck
+        pnpm --filter @quake2ts/explorer test
+        pnpm --filter @quake2ts/theme test
+        pnpm --filter @quake2ts/explorer exec vite build
     - name: Integration tests
       run: pnpm run test:integration
     - name: Browser tests
