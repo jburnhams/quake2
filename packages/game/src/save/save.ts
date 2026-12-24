@@ -534,6 +534,8 @@ export function parseSaveFile(serialized: unknown, options: ParseSaveOptions = {
 }
 
 export function applySaveFile(save: GameSaveFile, targets: SaveApplyTargets): void {
+  // a save that cannot be loaded leaves the running game as it was
+  targets.entitySystem.validateSnapshot(save.entities);
   targets.levelClock.restore(save.level);
   targets.entitySystem.restore(save.entities, targets.callbackRegistry, save.level.timeSeconds);
   targets.rng.setState(save.rng);

@@ -217,7 +217,8 @@ export class EntityPool implements Iterable<Entity> {
     return { capacity: this.entities.length, activeOrder, numEdicts: this.numEdicts, freeTimes };
   }
 
-  restore(snapshot: EntityPoolSnapshot): void {
+  /** Throws unless restore() can take the snapshot; changes nothing. */
+  validate(snapshot: EntityPoolSnapshot): void {
     if (snapshot.capacity !== this.entities.length) {
       throw new Error(`Snapshot capacity ${snapshot.capacity} does not match pool capacity ${this.entities.length}`);
     }
@@ -235,24 +236,34 @@ export class EntityPool implements Iterable<Entity> {
     if (!seen.has(WORLD_INDEX)) {
       throw new Error('Snapshot must include the world entity as active');
     }
+    const { numEdicts = 0 } = snapshot;
+    if (!Number.isInteger(numEdicts) || numEdicts < 0 || numEdicts > this.entities.length) {
+      throw new Error(`Invalid numEdicts ${numEdicts} in snapshot`);
+    }
+    for (const [index] of snapshot.freeTimes ?? []) {
+      if (!this.entities[index]) throw new Error(`Invalid entity index ${index} in freeTimes`);
+    }
+  }
 
-    for (const entity of this.entities) {
-      entity.reset();
-    }
+  restore(snapshot: EntityPoolSnapshot): void {
+    this.validate(snapshot);
+
     let top = this.reservedSlots + 1;
-    for (const index of snapshot.activeOrder) {
-      this.entities[index].inUse = true;
-      top = Math.max(top, index + 1);
+    for (const index of snapshot.activeOrder) top = Math.max(top, index + 1);
+    const numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
+    // slots this pool has never handed out, and the save does not use, are still as constructed
+    this.highWater = Math.max(this.highWater, this.numEdicts, numEdicts);
+    for (let i = 0; i < this.highWater; i += 1) {
+      this.entities[i].reset();
+      this.entities[i].freetime = 0;
     }
-    for (const entity of this.entities) entity.freetime = 0;
+    for (const index of snapshot.activeOrder) this.entities[index].inUse = true;
     for (const [index, time, spawnCount] of snapshot.freeTimes ?? []) {
       this.entities[index].spawn_count = spawnCount ?? 0;
       this.entities[index].freetime = time;
       this.entities[index].classname = 'freed';
     }
-    this.highWater = Math.max(this.highWater, this.numEdicts);
-    this.numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
-    this.highWater = Math.max(this.highWater, this.numEdicts);
+    this.numEdicts = numEdicts;
   }
 
   /**

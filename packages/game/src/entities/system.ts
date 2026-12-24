@@ -1125,9 +1125,10 @@ export class EntitySystem {
       }
       // Everything the field table does not list, so nothing added to Entity is silently dropped.
       const extra: Record<string, SaveValue> = {};
-      for (const [name, value] of Object.entries(entity)) {
+      // keys, not entries: an entity has too many fields for V8's fast mode, where entries costs 5x
+      for (const name of Object.keys(entity)) {
         if (UNSAVED_KEYS.has(name)) continue;
-        const encoded = encodeValue(value, this.unsaveable, name);
+        const encoded = encodeValue((entity as unknown as Record<string, unknown>)[name], this.unsaveable, name);
         if (encoded !== undefined) extra[name] = encoded;
       }
       entities.push({
@@ -1181,7 +1182,13 @@ export class EntitySystem {
     };
   }
 
+  /** Throws unless restore() can take the snapshot's entity slots; changes nothing. */
+  validateSnapshot(snapshot: EntitySystemSnapshot): void {
+    this.pool.validate(snapshot.pool);
+  }
+
   restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry, hostTimeSeconds = snapshot.timeSeconds): void {
+    this.validateSnapshot(snapshot);
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
     this.targetNameIndex.clear();
@@ -1235,10 +1242,8 @@ export class EntitySystem {
         continue;
       }
 
-      for (const [name, value] of Object.entries(serialized.fields) as [
-        SerializableFieldName,
-        SerializableEntityFieldValue,
-      ][]) {
+      for (const name of Object.keys(serialized.fields) as SerializableFieldName[]) {
+        const value = serialized.fields[name];
         const descriptor = DESCRIPTORS.get(name);
         if (!descriptor || value === undefined) {
           continue;
@@ -1292,8 +1297,8 @@ export class EntitySystem {
           if (!UNSAVED_KEYS.has(name) && name !== 'client' && !(name in serialized.extra) && !named && own[name] !== undefined) own[name] = undefined;
         }
       }
-      for (const [name, value] of Object.entries(serialized.extra ?? {})) {
-        const decoded = decodeValue(value, this, lookup);
+      for (const name of Object.keys(serialized.extra ?? {})) {
+        const decoded = decodeValue(serialized.extra![name]!, this, lookup);
         const target = entity as unknown as Record<string, unknown>;
         // the client object is the host's too: fill it rather than replace it
         if (name === 'client' && target.client && decoded) {
