@@ -70,9 +70,7 @@ function Prox_Explode(ent: Entity, sys: EntitySystem): void {
 }
 
 /** `think = Prox_Explode` (the C compares the think pointer to know the mine is set to blow). */
-const blowing = new WeakSet<Entity>();
 function explodeIn(prox: Entity, delay: number, sys: EntitySystem): void {
-  blowing.add(prox);
   prox.think = explodeIn_think(sys);
   sys.scheduleThink(prox, at(sys.timeSeconds, delay));
 }
@@ -98,7 +96,7 @@ function Prox_Field_Touch(ent: Entity, other: Entity | null, sys: EntitySystem):
   if (!sys.deathmatch && other.client) return;
   if (other === prox) return; // don't set self off
 
-  if (blowing.has(prox)) return; // we're set to blow!
+  if (prox.think === explodeIn_think(sys)) return; // we're set to blow!
 
   if (prox.teamchain === ent) {
     sys.sound(ent, CHAN_VOICE, 'weapons/proxwarn.wav', 1, ATTN_NORM, 0);
@@ -265,7 +263,6 @@ export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_m
   const { right, up } = fAngleVectors(dir);
 
   const prox = sys.spawn();
-  blowing.delete(prox); // a freed slot is reused as the same object
   prox.origin = { ...start };
   prox.velocity = fscale(aimdir, speed);
 

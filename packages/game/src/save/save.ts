@@ -122,6 +122,14 @@ function parseLevelState(raw: unknown): LevelFrameState {
   };
 }
 
+function parseGlibcState(raw: unknown): { head: number; ring: readonly number[] } {
+  const glibc = ensureObject(raw, 'rng.glibc');
+  const head = ensureNumber(glibc.head, 'rng.glibc.head');
+  const ring = ensureNumberArray(glibc.ring, 'rng.glibc.ring');
+  if (!Number.isInteger(head) || head < 0 || head >= ring.length || ring.length !== 34) throw new Error('rng.glibc is not a rand() state');
+  return { head, ring };
+}
+
 function parseRngState(raw: unknown): RandomGeneratorState {
   if (raw === undefined) {
     return new RandomGenerator().getState();
@@ -136,7 +144,7 @@ function parseRngState(raw: unknown): RandomGeneratorState {
       state,
     },
     // 3.21's rand() (Glibc321Random)
-    ...(rng.glibc !== undefined ? { glibc: rng.glibc } : {}),
+    ...(rng.glibc !== undefined ? { glibc: parseGlibcState(rng.glibc) } : {}),
   };
 }
 

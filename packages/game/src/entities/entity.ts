@@ -462,6 +462,8 @@ export class Entity {
   noise_index = 0;
   /** st.noise's sound, by name (the port's sound call takes the name). */
   noise_name?: string;
+  /** moveinfo.sound_start/middle/end of a door, plat or button, by name. */
+  mover_sounds?: { start?: string; middle?: string; end?: string };
   attenuation = 0;
   volume = 0;
   fly_sound_debounce_time = 0;
@@ -683,6 +685,7 @@ export class Entity {
     this.sound = 0;
     this.noise_index = 0;
     this.noise_name = undefined;
+    this.mover_sounds = undefined;
     this.fly_sound_debounce_time = 0;
     this.last_move_time = 0;
     this.damage_debounce_time = 0;

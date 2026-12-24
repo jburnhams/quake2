@@ -59,7 +59,6 @@ interface MoverSounds {
   middle?: string;
   end?: string;
 }
-const moverSounds = new WeakMap<Entity, MoverSounds>();
 
 /** G_SetMoveinfoSounds: a "noise_*" key overrides the default; "" or "0" means none. */
 /** G_SetMoveinfoSounds: each sound is precached (G_GetMoveinfoSoundIndex), start, middle, end. */
@@ -74,10 +73,10 @@ function setMoveinfoSounds(ent: Entity, sys: EntitySystem, keys: Record<string, 
   const s = pick(start, keys.noise_start);
   const m = pick(middle, keys.noise_middle);
   const e = pick(end, keys.noise_end);
-  moverSounds.set(ent, { start: s, middle: m, end: e });
+  ent.mover_sounds = { start: s, middle: m, end: e };
 }
 
-const sounds = (ent: Entity): MoverSounds => moverSounds.get(ent) ?? {};
+const sounds = (ent: Entity): MoverSounds => ent.mover_sounds ?? {};
 /** moveinfo.sound_middle as s.sound holds it: the looping sound while the mover moves. */
 const middleSound = (ent: Entity, sys: EntitySystem): number => {
   const middle = sounds(ent).middle;
@@ -591,7 +590,7 @@ function doorActivate(self: Entity, sys: EntitySystem): void {
     self.die = doorActivate_die(sys);
     self.max_health = self.health;
   }
-  self.think = self.health ? (e) => calcMoveSpeed(e) : (e) => spawnDoorTrigger(e, sys);
+  self.think = self.health ? SP_func_door_rotating_think : SP_func_door_rotating_think2(sys);
   self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
 }
 

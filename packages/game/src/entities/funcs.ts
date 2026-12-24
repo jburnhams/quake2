@@ -17,8 +17,11 @@ import { saveables, bound, saveable } from '../save/saveable.js';
 // MOVEMENT HELPERS
 // ============================================================================
 
+/** move_calc's frame: how often a mover away from its team thinks. */
+const MOVE_DT = 0.1;
+
 function move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (ent: Entity, ctx: EntitySystem) => void) {
-  const dt = 0.1;
+  const dt = MOVE_DT;
   const vec = subtractVec3(dest, ent.origin);
   const dist = lengthVec3(vec);
   const dir = normalizeVec3(vec);
@@ -65,7 +68,7 @@ function move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (ent: E
 }
 
 function angle_move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (ent: Entity, ctx: EntitySystem) => void) {
-    const dt = 0.1;
+    const dt = MOVE_DT;
     const vec = subtractVec3(dest, ent.angles);
     const dist = lengthVec3(vec);
     const dir = normalizeVec3(vec);
@@ -205,7 +208,6 @@ function door_go_down(door: Entity, context: EntitySystem) {
 
               angle_move_calc(door, dest, context, door_hit_bottom);
   } else {
-       door.think = door_go_down_think(context);
        move_calc(door, door.pos1, context, door_hit_bottom);
   }
 }
@@ -224,7 +226,6 @@ function door_go_up(door: Entity, context: EntitySystem) {
       }
             angle_move_calc(door, dest, context, door_hit_top);
   } else {
-      door.think = door_go_up_think(context);
       move_calc(door, door.pos2, context, door_hit_top);
   }
 }
@@ -358,7 +359,7 @@ export const func_door_secret: SpawnFunction = (entity, context) => {
     if (entity.health) {
         entity.takedamage = true;
         entity.max_health = entity.health;
-        entity.die = func_door_secret_die2;
+        entity.die = func_door_secret_die;
     } else if (entity.targetname && (entity as any).message) {
          entity.touch = func_door_secret_touch;
     }
@@ -451,7 +452,7 @@ function plat2_hit_top(ent: Entity, context: EntitySystem) {
         ent.last_move_time = context.timeSeconds - (context.deathmatch ? 1.0 : 2.0);
     } else if (!(ent.spawnflags & PLAT2_TOP) && !(ent.spawnflags & PLAT2_TOGGLE)) {
         ent.plat2flags = 0;
-        ent.think = plat2_hit_top_think2(context);
+        ent.think = plat2_hit_top_think(context);
         context.scheduleThink(ent, context.timeSeconds + 2.0);
         ent.last_move_time = context.timeSeconds;
     } else {
@@ -483,7 +484,7 @@ function plat2_hit_bottom(ent: Entity, context: EntitySystem) {
         ent.last_move_time = context.timeSeconds - (context.deathmatch ? 1.0 : 2.0);
     } else if ((ent.spawnflags & PLAT2_TOP) && !(ent.spawnflags & PLAT2_TOGGLE)) {
         ent.plat2flags = 0;
-        ent.think = plat2_hit_bottom_think2(context);
+        ent.think = plat2_hit_bottom_think(context);
         context.scheduleThink(ent, context.timeSeconds + 2.0);
         ent.last_move_time = context.timeSeconds;
     } else {
@@ -576,10 +577,10 @@ function plat2_operate(ent: Entity, other: Entity | null | undefined, context: E
     plat.last_move_time = context.timeSeconds;
 
     if (state === PlatState.Down) { // STATE_BOTTOM
-        plat.think = plat2_operate_think(context);
+        plat.think = plat2_hit_bottom_think(context);
         context.scheduleThink(plat, context.timeSeconds + pauseTime);
     } else {
-        plat.think = plat2_operate_think2(context);
+        plat.think = plat2_hit_top_think(context);
         context.scheduleThink(plat, context.timeSeconds + pauseTime);
     }
 }
@@ -652,7 +653,7 @@ function plat2_activate(ent: Entity, other: Entity | null | undefined, activator
 
     const trigger = plat_spawn_inside_trigger(ent, context);
     if (trigger) {
-        trigger.touch = plat2_activate_touch(context);
+        trigger.touch = func_plat2_touch(context);
         // Expand trigger size for debugging/logic? C code does:
         trigger.maxs = {
             x: trigger.maxs.x + 10,
@@ -674,7 +675,7 @@ function plat2_activate(ent: Entity, other: Entity | null | undefined, activator
 // But func_plat has it inline. Let's extract.
 function plat_spawn_inside_trigger(ent: Entity, context: EntitySystem) {
     const trigger = context.spawn();
-    trigger.touch = plat_spawn_inside_trigger_touch(context); // Default
+    trigger.touch = func_plat2_touch(context); // Default
     trigger.movetype = MoveType.None;
     trigger.solid = Solid.Trigger;
     trigger.enemy = ent;
@@ -1117,8 +1118,6 @@ export function registerFuncSpawns(registry: SpawnRegistry) {
 
 // Callbacks entities hold, named so a save can restore them.
 const door_hit_top_think = bound('entities/funcs:door_hit_top_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => door_go_down(e, context));
-const door_go_down_think = bound('entities/funcs:door_go_down_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => move_calc(e, e.pos1, context, door_hit_bottom));
-const door_go_up_think = bound('entities/funcs:door_go_up_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => move_calc(e, e.pos2, context, door_hit_top));
 const door_secret_move1_think = bound('entities/funcs:door_secret_move1_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => door_secret_move2(e, context));
 const door_secret_move3_think = bound('entities/funcs:door_secret_move3_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => door_secret_move4(e, context));
 const door_secret_move5_think = bound('entities/funcs:door_secret_move5_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => door_secret_move6(e, context));
@@ -1137,24 +1136,14 @@ const func_door_secret_die = saveable<NonNullable<Entity['die']>>('entities/func
             self.takedamage = false;
             self.use?.(self, attacker, attacker);
         });
-const func_door_secret_die2 = saveable<NonNullable<Entity['die']>>('entities/funcs:func_door_secret_die2', (self, inflictor, attacker, damage) => {
-             self.takedamage = false;
-             self.use?.(self, attacker, attacker);
-        });
 const func_door_secret_touch = saveable<NonNullable<Entity['touch']>>('entities/funcs:func_door_secret_touch', (self, other) => {
             if (!other || !other.client) return;
              // Should print message
              // context.centerprintf(other, self.message);
          });
 const plat2_hit_top_think = bound('entities/funcs:plat2_hit_top_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_down(e, context));
-const plat2_hit_top_think2 = bound('entities/funcs:plat2_hit_top_think2', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_down(e, context));
 const plat2_hit_bottom_think = bound('entities/funcs:plat2_hit_bottom_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_up(e, context));
-const plat2_hit_bottom_think2 = bound('entities/funcs:plat2_hit_bottom_think2', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_up(e, context));
-const plat2_operate_think = bound('entities/funcs:plat2_operate_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_up(e, context));
-const plat2_operate_think2 = bound('entities/funcs:plat2_operate_think2', (context: EntitySystem): NonNullable<Entity['think']> => (e) => plat2_go_down(e, context));
 const plat2_activate_use = bound('entities/funcs:plat2_activate_use', (context: EntitySystem): NonNullable<Entity['use']> => (self, o, a) => use_plat2(self, o, a, context));
-const plat2_activate_touch = bound('entities/funcs:plat2_activate_touch', (context: EntitySystem): NonNullable<Entity['touch']> => (t, o) => touch_plat_center2(t, o, context));
-const plat_spawn_inside_trigger_touch = bound('entities/funcs:plat_spawn_inside_trigger_touch', (context: EntitySystem): NonNullable<Entity['touch']> => (t, o) => touch_plat_center2(t, o, context));
 const func_plat2_blocked = bound('entities/funcs:func_plat2_blocked', (sys: EntitySystem): NonNullable<Entity['blocked']> => (self, other) => plat2_blocked(self, other, sys));
 const func_plat2_use = bound('entities/funcs:func_plat2_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => plat2_activate(self, other, activator, sys));
 const func_plat2_use2 = bound('entities/funcs:func_plat2_use2', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => use_plat2(self, other, activator, sys));
@@ -1222,7 +1211,7 @@ const moveStepArrive = bound('entities/funcs:moveStepArrive', (context: EntitySy
 
 const moveStepContinue = bound('entities/funcs:moveStepContinue', (context: EntitySystem) => (e: Entity) => {
   // Update position based on velocity (simulating physics step)
-  e.origin = addVec3(e.origin, scaleVec3(e.velocity, 0.1));
+  e.origin = addVec3(e.origin, scaleVec3(e.velocity, MOVE_DT));
   context.linkentity(e);
   move_calc(e, e.moveinfo!.dest!, context, moveDoneFunc(e));
 });

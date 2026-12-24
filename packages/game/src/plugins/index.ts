@@ -144,45 +144,50 @@ export function applyGameModPlugin(
       sys.registerModItem(def);
       const isKey = (def.flags & ItemFlag.Key) !== 0;
 
+      // named when the item is registered, so a save can restore one before any has spawned
+      if (sys) {
+        let touches = modTouches.get(sys);
+        if (!touches) modTouches.set(sys, (touches = new Map()));
+      touches.set(modItem.classname, (self, other) => {
+        if (!other?.client) return;
+        let pickedUp = false;
+        if (modItem.pickup) {
+          pickedUp = modItem.pickup(self, other, sys);
+        } else if (isKey) {
+          const keys = other.client.inventory.keys as Set<KeyId>;
+          const keyId = normalizeKeyId(modItem.classname);
+          if (sys.coop && keys.has(keyId)) return;
+          keys.add(keyId);
+          pickedUp = true;
+        } else {
+          // Do not consume non-key items without a pickup handler granting their contents
+          return;
+        }
+        if (!pickedUp) return;
+
+        if (def.pickup_sound) {
+          sys.sound(other, 3, def.pickup_sound, 1, 1, 0);
+        }
+        sys.engine.centerprintf?.(other, `Picked up ${modItem.useName}`);
+
+        if (!(self.spawnflags & SPAWNFLAG_ITEM_TARGETS_USED)) {
+          sys.useTargets(self, other);
+          self.spawnflags |= SPAWNFLAG_ITEM_TARGETS_USED;
+        }
+
+        const isDropped = !!(self.spawnflags & (SPAWNFLAG_ITEM_DROPPED | SPAWNFLAG_ITEM_DROPPED_PLAYER));
+        const shouldRemove = sys.coop
+          ? isDropped || !(def.flags & ItemFlag.StayCoop)
+          : !sys.deathmatch || isDropped;
+        if (shouldRemove) {
+          sys.free(self);
+        }
+      });
+        modTouch(modItem.classname);
+      }
+
       registry.register(modItem.classname, (entity, context) => {
         const es = context.entities;
-        let touches = modTouches.get(es);
-        if (!touches) modTouches.set(es, (touches = new Map()));
-        touches.set(modItem.classname, (self, other) => {
-          if (!other?.client) return;
-          let pickedUp = false;
-          if (modItem.pickup) {
-            pickedUp = modItem.pickup(self, other, es);
-          } else if (isKey) {
-            const keys = other.client.inventory.keys as Set<KeyId>;
-            const keyId = normalizeKeyId(modItem.classname);
-            if (es.coop && keys.has(keyId)) return;
-            keys.add(keyId);
-            pickedUp = true;
-          } else {
-            // Do not consume non-key items without a pickup handler granting their contents
-            return;
-          }
-          if (!pickedUp) return;
-
-          if (def.pickup_sound) {
-            es.sound(other, 3, def.pickup_sound, 1, 1, 0);
-          }
-          es.engine.centerprintf?.(other, `Picked up ${modItem.useName}`);
-
-          if (!(self.spawnflags & SPAWNFLAG_ITEM_TARGETS_USED)) {
-            es.useTargets(self, other);
-            self.spawnflags |= SPAWNFLAG_ITEM_TARGETS_USED;
-          }
-
-          const isDropped = !!(self.spawnflags & (SPAWNFLAG_ITEM_DROPPED | SPAWNFLAG_ITEM_DROPPED_PLAYER));
-          const shouldRemove = es.coop
-            ? isDropped || !(def.flags & ItemFlag.StayCoop)
-            : !es.deathmatch || isDropped;
-          if (shouldRemove) {
-            es.free(self);
-          }
-        });
         spawnItem(entity, def, es, modTouch(modItem.classname)(es));
       });
     }
@@ -213,7 +218,7 @@ const modTouchNames = new Map<string, (sys: EntitySystem) => NonNullable<Entity[
 function modTouch(classname: string): (sys: EntitySystem) => NonNullable<Entity['touch']> {
   let touch = modTouchNames.get(classname);
   if (!touch) {
-    touch = bound(`plugins:${classname}`, (sys) => modTouches.get(sys)!.get(classname)!);
+    touch = bound(`plugins:${classname}`, (sys) => modTouches.get(sys)?.get(classname) as NonNullable<Entity['touch']>);
     modTouchNames.set(classname, touch);
   }
   return touch;

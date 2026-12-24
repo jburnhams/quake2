@@ -161,7 +161,7 @@ export function droptofloor(ent: Entity, sys: EntitySystem): void {
   if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) {
     ent.svflags |= ServerFlags.NoClient;
     ent.solid = Solid.Not;
-    ent.use = droptofloor_use(sys);
+    ent.use = useItemCallback(sys);
   }
 
   ent.watertype = sys.pointcontents(ent.origin);
@@ -239,7 +239,7 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
     if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) {
       ent.svflags |= ServerFlags.NoClient;
       ent.solid = Solid.Not;
-      ent.use = spawnItem_use(sys);
+      ent.use = useItemCallback(sys);
     }
     if (ent.spawnflags & SPAWNFLAG_ITEM_NO_TOUCH) {
       ent.solid = Solid.BoundingBox;
@@ -285,7 +285,6 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
 
 // Callbacks entities hold, named so a save can restore them.
 const droptofloor_think = bound('entities/items/spawnItem:droptofloor_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => doRespawn(self, sys));
-const droptofloor_use = bound('entities/items/spawnItem:droptofloor_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => useItem(self, sys));
+const useItemCallback = bound('entities/items/spawnItem:useItemCallback', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => useItem(self, sys));
 const setTriggeredSpawn_use = bound('entities/items/spawnItem:setTriggeredSpawn_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => itemTriggeredSpawn(self, sys));
-const spawnItem_use = bound('entities/items/spawnItem:spawnItem_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => useItem(self, sys));
 const spawnItem_think = bound('entities/items/spawnItem:spawnItem_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => droptofloor(self, sys));

@@ -35,7 +35,7 @@ import {
   monster_fire_railgun,
   timeAfter,
 } from './support.js';
-import { saveables, bound } from '../../save/saveable.js';
+import { saveable, saveables, bound } from '../../save/saveable.js';
 import type { PainCallback } from '../entity.js';
 import type { MonsterInfo } from '../entity.js';
 
@@ -382,6 +382,9 @@ function makron_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySys
   self.maxs = { x: 60, y: 60, z: 48 };
 }
 
+const makron_checkattack321 = saveable('entities/monsters/makron:checkattack321', (s: Entity, system: EntitySystem) => bossCheckAttack321(s, system, 0.4, 0.2));
+const makron_checkattack = saveable('entities/monsters/makron:checkattack', (s: Entity, system: EntitySystem) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0));
+
 /** QUAKED monster_makron (1 .5 0) (-30 -30 0) (30 30 90) Ambush Trigger_Spawn Sight */
 export function SP_monster_makron(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
@@ -419,9 +422,7 @@ export function SP_monster_makron(self: Entity, context: SpawnContext): void {
   mi.attack = makron_attack;
   mi.melee = undefined;
   mi.sight = SP_monster_makron_sight(sys);
-  mi.checkattack = old
-    ? (s, system) => bossCheckAttack321(s, system, 0.4, 0.2)
-    : (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0);
+  mi.checkattack = old ? makron_checkattack321 : makron_checkattack;
   if (!old) mi.setskin = makron_setskin;
 
   sys.linkentity(self);

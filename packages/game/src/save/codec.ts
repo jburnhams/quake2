@@ -44,7 +44,11 @@ export function decodeValue(value: SaveValue, sys: EntitySystem, entity: (index:
   if (Array.isArray(value)) return value.map((v) => decodeValue(v, sys, entity));
   if ('$e' in value) return entity(value.$e as number);
   if ('$n' in value) return Number(value.$n);
-  if ('$f' in value) return resolveSaveable(value.$f as string, sys);
+  if ('$f' in value) {
+    const found = resolveSaveable(value.$f as string, sys);
+    if (found === undefined) console.warn(`save: unknown behaviour ${String(value.$f)}`);
+    return found;
+  }
   if ('$set' in value) return new Set(decodeValue(value.$set, sys, entity) as unknown[]);
   if ('$map' in value) return new Map(decodeValue(value.$map, sys, entity) as [unknown, unknown][]);
   const out: Record<string, unknown> = {};

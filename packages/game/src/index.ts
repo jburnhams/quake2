@@ -118,7 +118,7 @@ export { viewBlend } from './player/feedback.js';
 export { itemCount, setItemCount } from './player/hud.js';
 export { ITEMLIST, ItemId } from './items/itemlist.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
-import { resetViewStatics, ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState, EV_LADDER_STEP, LADDER_SOUND_TIME_MS } from './player/view.js';
+import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState, EV_LADDER_STEP, LADDER_SOUND_TIME_MS } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 import { M_ProcessPain } from './ai/monsterPain.js';
 
@@ -244,7 +244,6 @@ export function createGame(
 ): GameExports {
   // the C's file statics start at zero with each process; a game made in a running one starts over the same way
   resetAiStatics();
-  resetViewStatics();
   const gravity = { ...options.gravity };
   const deathmatch = options.deathmatch ?? false;
   const coop = options.coop ?? false;
@@ -503,6 +502,7 @@ export function createGame(
 
   // Initialize ScriptHookRegistry
   const hookRegistry = new ScriptHookRegistry();
+    hookRegistries.set(entities, hookRegistry);
 
   /**
    * ClientThink (p_client.cpp): latch the buttons, run the player move from the client's pmove
@@ -744,7 +744,6 @@ export function createGame(
        // Initial spawn logic delegated to respawn (reusing code)
        this.respawn(player);
 
-       hookRegistries.set(entities, hookRegistry);
        player.die = createGame_die(entities);
 
        player.pain = createGame_pain(entities);

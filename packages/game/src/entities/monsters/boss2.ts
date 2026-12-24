@@ -38,7 +38,7 @@ import {
   monster_fire_rocket,
   timeAfter,
 } from './support.js';
-import { saveables, bound } from '../../save/saveable.js';
+import { saveable, saveables, bound } from '../../save/saveable.js';
 import type { PainCallback } from '../entity.js';
 
 const f = Math.fround;
@@ -353,6 +353,9 @@ function boss2_die(self: Entity, mod: DamageMod, sys: EntitySystem): void {
 }
 
 /** QUAKED monster_boss2 (1 .5 0) (-56 -56 0) (56 56 80) Ambush Trigger_Spawn Sight Hyperblaster */
+const boss2_checkattack321 = saveable('entities/monsters/boss2:checkattack321', (s: Entity, system: EntitySystem) => bossCheckAttack321(s, system, 0.8, 0.8));
+const boss2_checkattack = saveable('entities/monsters/boss2:checkattack', (s: Entity, system: EntitySystem) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.8), f(0.8), 0, 0));
+
 export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   const sys = context.entities;
   const old = sys.ruleset === 'v321';
@@ -400,9 +403,7 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
   mi.run = boss2_run;
   mi.attack = boss2_attack;
   mi.search = boss2_search;
-  mi.checkattack = old
-    ? (s, system) => bossCheckAttack321(s, system, 0.8, 0.8)
-    : (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.8), f(0.8), 0, 0);
+  mi.checkattack = old ? boss2_checkattack321 : boss2_checkattack;
   if (!old) mi.setskin = boss2_setskin;
 
   sys.linkentity(self);

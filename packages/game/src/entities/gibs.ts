@@ -86,7 +86,7 @@ export function spawnGib(sys: EntitySystem, origin: Vec3, damage: number, model?
 
     gib.solid = Solid.Not;
     gib.takedamage = true;
-    gib.die = spawnGib_die(sys);
+    gib.die = gib_die_cb(sys);
 
     gib.clipmask = 0x00000001; // MASK_SOLID
 
@@ -94,7 +94,7 @@ export function spawnGib(sys: EntitySystem, origin: Vec3, damage: number, model?
 
     if (type === GIB_ORGANIC) {
         gib.movetype = MoveType.Toss;
-        gib.touch = spawnGib_touch(sys);
+        gib.touch = gib_touch_cb(sys);
         vscale = 0.5;
     } else {
         gib.movetype = MoveType.Bounce;
@@ -139,7 +139,7 @@ export function spawnGib(sys: EntitySystem, origin: Vec3, damage: number, model?
         );
     }
 
-    gib.think = spawnGib_think(sys);
+    gib.think = gib_think_cb(sys);
     sys.scheduleThink(gib, sys.timeSeconds + 10 + sys.rng.frandom() * 10);
 
     sys.finalizeSpawn(gib);
@@ -175,13 +175,13 @@ export function spawnHead(sys: EntitySystem, origin: Vec3, damage: number, mod: 
 
     head.solid = Solid.Not;
     head.takedamage = true;
-    head.die = spawnHead_die(sys);
+    head.die = gib_die_cb(sys);
 
     // Generic head is organic
     let vscale = 0.5;
 
     head.movetype = MoveType.Toss;
-    head.touch = spawnHead_touch(sys);
+    head.touch = gib_touch_cb(sys);
 
     if (mod === DamageMod.LAVA || mod === DamageMod.TRAP) {
         // Burn gibs: No blood
@@ -214,7 +214,7 @@ export function spawnHead(sys: EntitySystem, origin: Vec3, damage: number, mod: 
         );
     }
 
-    head.think = spawnHead_think(sys);
+    head.think = gib_think_cb(sys);
     sys.scheduleThink(head, sys.timeSeconds + 10 + sys.rng.frandom() * 10);
 
     sys.finalizeSpawn(head);
@@ -254,17 +254,10 @@ export function throwGibs(sys: EntitySystem, origin: Vec3, damageOrDefs: number 
 }
 
 // Callbacks entities hold, named so a save can restore them.
-const spawnGib_die = bound('entities/gibs:spawnGib_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, dmg, point, mod) => {
+const gib_die_cb = bound('entities/gibs:gib_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, dmg, point, mod) => {
         sys.free(self);
     });
-const spawnGib_touch = bound('entities/gibs:spawnGib_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane, surf) => gib_touch(self, other, plane, surf, sys));
-const spawnGib_think = bound('entities/gibs:spawnGib_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => {
-        sys.free(self);
-    });
-const spawnHead_die = bound('entities/gibs:spawnHead_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, dmg, point, mod) => {
-        sys.free(self);
-    });
-const spawnHead_touch = bound('entities/gibs:spawnHead_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane, surf) => gib_touch(self, other, plane, surf, sys));
-const spawnHead_think = bound('entities/gibs:spawnHead_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => {
+const gib_touch_cb = bound('entities/gibs:gib_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane, surf) => gib_touch(self, other, plane, surf, sys));
+const gib_think_cb = bound('entities/gibs:gib_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => {
         sys.free(self);
     });

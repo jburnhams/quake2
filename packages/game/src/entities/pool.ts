@@ -190,7 +190,7 @@ export class EntityPool implements Iterable<Entity> {
     const freeTimes: [number, number, number][] = [];
     for (let i = 1; i < this.numEdicts; i += 1) {
       const e = this.entities[i];
-      if (!e.inUse && e.freetime) freeTimes.push([i, e.freetime, e.spawn_count]);
+      if (!e.inUse && (e.freetime || e.spawn_count)) freeTimes.push([i, e.freetime, e.spawn_count]);
     }
     return { capacity: this.entities.length, activeOrder, numEdicts: this.numEdicts, freeTimes };
   }

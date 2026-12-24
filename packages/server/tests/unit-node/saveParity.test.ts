@@ -22,7 +22,7 @@ const full = existsSync(fullPath) ? openPak(fullPath) : undefined;
 /** Running, strafing, turning, jumping and firing. */
 function command(i: number): UserCommand {
   return {
-    msec: 25, buttons: i % 40 < 10 ? 1 : 0, angles: { x: 0, y: (i * 3) % 360, z: 0 },
+    buttons: i % 40 < 10 ? 1 : 0, angles: { x: 0, y: (i * 3) % 360, z: 0 },
     forwardmove: 300, sidemove: i % 100 < 50 ? 100 : -100, upmove: i % 90 < 5 ? 200 : 0,
     impulse: 0, lightlevel: 0, sequence: i,
   };
@@ -59,7 +59,7 @@ describe.each(cases)('%s', (map, readFile) => describe.skipIf(!readFile).each(['
   ] as const)('loaded into %s', (_name, seconds, fresh) => {
     let host = start();
     host.map.game.clientCommand(host.player!, ['give', 'all']);
-    const before = seconds * 40;
+    const before = seconds * (ruleset === 'v321' ? 10 : 40);
     play(host, 0, before);
     const save = JSON.stringify(host.map.game.createSave(map, 1, 0));
     const timing = JSON.stringify(host.snapshotTiming());

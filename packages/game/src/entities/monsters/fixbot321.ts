@@ -276,7 +276,7 @@ function use_scanner(self: Entity, context: EntitySystem): void {
         } else {
             const oldGoal = self.goalentity;
             oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = use_scanner_think2(context);
+            oldGoal.think = use_scanner_think(context);
             self.goalentity = self.enemy = null;
             self.monsterinfo.current_move = fixbot_move_stand;
         }
@@ -291,7 +291,7 @@ function use_scanner(self: Entity, context: EntitySystem): void {
         } else {
             const oldGoal = self.goalentity;
             oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = use_scanner_think3(context);
+            oldGoal.think = use_scanner_think(context);
             self.goalentity = self.enemy = null;
             self.monsterinfo.current_move = fixbot_move_stand;
         }
@@ -655,8 +655,6 @@ export function SP_monster_fixbot321(self: Entity, context: SpawnContext): void 
 // Callbacks entities hold, named so a save can restore them.
 const roam_goal_think = bound('entities/monsters/fixbot321:roam_goal_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => bot_goal_check(e, context));
 const use_scanner_think = bound('entities/monsters/fixbot321:use_scanner_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => context.free(e));
-const use_scanner_think2 = bound('entities/monsters/fixbot321:use_scanner_think2', (context: EntitySystem): NonNullable<Entity['think']> => (e) => context.free(e));
-const use_scanner_think3 = bound('entities/monsters/fixbot321:use_scanner_think3', (context: EntitySystem): NonNullable<Entity['think']> => (e) => context.free(e));
 const SP_monster_fixbot321_pain = bound('entities/monsters/fixbot321:SP_monster_fixbot321_pain', (sys: EntitySystem): PainCallback => (e, o, k, d) => fixbot_pain(e, o, k, d, sys));
 const SP_monster_fixbot321_die = bound('entities/monsters/fixbot321:SP_monster_fixbot321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys));
 

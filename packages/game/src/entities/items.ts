@@ -61,7 +61,7 @@ for (const id of [
     ...Object.values(AmmoItemId),
 ]) {
     if (!legacyTouches.has(id)) {
-        legacyTouches.set(id, bound(`entities/items:${id}`, (sys) => gamePickups.get(sys)!.get(id)!().touch!));
+        legacyTouches.set(id, bound(`entities/items:${id}`, (sys) => gamePickups.get(sys)?.get(id)?.().touch as NonNullable<Entity['touch']>));
     }
 }
 
@@ -72,6 +72,8 @@ for (const id of [
  */
 export function registerItemSpawns(game: GameExports, registry: SpawnRegistry) {
     const pickups = legacyPickups(game);
+    // (the audit registers with a stub game)
+    if (game.entities) gamePickups.set(game.entities, pickups);
     const register = (classname: string, def: ItemDef) => {
         registry.register(classname, (entity: Entity, context) => {
             const ported = portedPickup(def);

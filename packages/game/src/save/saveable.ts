@@ -74,8 +74,13 @@ export interface SaveableState {
 
 export const saveableStates: SaveableState[] = [];
 
+export function saveableState(state: SaveableState): void {
+  if (saveableStates.some((s) => s.name === state.name)) throw new Error(`saveable name used twice: ${state.name}`);
+  saveableStates.push(state);
+}
+
 export function saveableMap<V>(name: string, map: WeakMap<EntitySystem, V>): WeakMap<EntitySystem, V> {
-  saveableStates.push({
+  saveableState({
     name,
     get: (sys) => map.get(sys),
     set: (sys, value) => {

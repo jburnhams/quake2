@@ -1136,6 +1136,7 @@ export class EntitySystem {
   restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry, hostTimeSeconds = snapshot.timeSeconds): void {
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
+    this.targetNameIndex.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
     this.hostTimeSeconds = hostTimeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;

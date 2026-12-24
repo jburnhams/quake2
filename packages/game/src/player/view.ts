@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 /**
  * ClientEndServerFrame, ported from the rerelease p_view.cpp, with the weapon kick helpers of
  * p_weapon.cpp (P_AddWeaponKick, P_CurrentKickAngles, P_CurrentKickOrigin) and P_FallingDamage
@@ -13,7 +14,6 @@
  * port's effects hold), power armor and the rogue spheres and tracker. Not ported: the CTF,
  * spectator, bot, fog, compass, mega health, coop and lag compensation parts.
  */
-import { saveableStates } from '../save/saveable.js';
 import { PlayerNoise, PNOISE_SELF } from '../ai/noise.js';
 import { type Vec3 } from '@quake2ts/shared';
 import { PmFlag } from '@quake2ts/shared';
@@ -231,14 +231,7 @@ interface Frame {
  * bobmove: p_view.cpp's file static. In the air it keeps the last value it had on the ground, so
  * the bob carries on through a jump.
  */
-let bobmove = 0;
-
-saveableStates.push({ name: 'bobmove', get: () => bobmove, set: (_sys, value) => { bobmove = (value as number | undefined) ?? 0; } });
-
-/** A new game starts the file statics over, as a new process does (see g_ai.ts resetAiStatics). */
-export function resetViewStatics(): void {
-  bobmove = 0;
-}
+const bobmoves = saveableMap('bobmove', new WeakMap<EntitySystem, number>());
 
 /** SV_CalcRoll */
 function calcRoll(velocity: Vec3, fr: Frame): number {
@@ -678,7 +671,7 @@ function setClientEvent(ent: Entity, fr: Frame, sys: EntitySystem): void {
       client.last_ladder_sound = (toMs(sys.timeSeconds) + LADDER_SOUND_TIME_MS) / 1000;
     }
   } else if (ent.groundentity && fr.xyspeed > 225) {
-    if (Math.trunc(f((client.bobtime ?? 0) + bobmove)) !== fr.bobcycleRun) ent.event = EV_FOOTSTEP;
+    if (Math.trunc(f((client.bobtime ?? 0) + (bobmoves.get(sys) ?? 0))) !== fr.bobcycleRun) ent.event = EV_FOOTSTEP;
   }
 }
 
@@ -741,15 +734,15 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   // calculate speed and cycle to be used for all cyclic walking effects
   fr.xyspeed = f(Math.sqrt(f(f(ent.velocity.x * ent.velocity.x) + f(ent.velocity.y * ent.velocity.y))));
   if (fr.xyspeed < 5) {
-    bobmove = 0;
+    bobmoves.set(sys, 0);
     client.bobtime = 0; // start at beginning of cycle again
   } else if (ent.groundentity) {
     // so bobbing only cycles when on ground
-    if (fr.xyspeed > 210) bobmove = f(FRAME_TIME_MS / 400);
-    else if (fr.xyspeed > 100) bobmove = f(FRAME_TIME_MS / 800);
-    else bobmove = f(FRAME_TIME_MS / 1600);
+    if (fr.xyspeed > 210) bobmoves.set(sys, f(FRAME_TIME_MS / 400));
+    else if (fr.xyspeed > 100) bobmoves.set(sys, f(FRAME_TIME_MS / 800));
+    else bobmoves.set(sys, f(FRAME_TIME_MS / 1600));
   }
-  client.bobtime = f((client.bobtime ?? 0) + bobmove);
+  client.bobtime = f((client.bobtime ?? 0) + (bobmoves.get(sys) ?? 0));
   let bobtime = client.bobtime;
   fr.bobcycleRun = Math.trunc(bobtime);
   if (client.pm_flags & PmFlag.Ducked && ent.groundentity) bobtime = f(bobtime * 4);

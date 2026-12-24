@@ -84,7 +84,7 @@ const sound = {
 const f = Math.fround;
 
 /** shotsfired and widow_damage_multiplier, the file's globals. */
-const globals = saveableMap('globals', new WeakMap<EntitySystem, { shotsfired: number; multiplier: number }>());
+const globals = saveableMap('entities/monsters/rogue/widow:globals', new WeakMap<EntitySystem, { shotsfired: number; multiplier: number }>());
 function widowGlobals(sys: EntitySystem) {
   let g = globals.get(sys);
   if (!g) globals.set(sys, (g = { shotsfired: 0, multiplier: 1 }));
@@ -740,4 +740,4 @@ const SP_monster_widow_sight = saveable<NonNullable<MonsterInfo['sight']>>('enti
   });
 const SP_monster_widow_blocked = bound('entities/monsters/rogue/widow:SP_monster_widow_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s) => widow_blocked(s, sys));
 
-saveables('entities/monsters/rogue/widow', { f, WidowBlaster, widow_spawn_check, widow_ready_spawn, widow_step, widow_stepshoot, widow_start_run_12, WidowRail, WidowSaveLoc, widow_start_rail, widow_rail_done, widow_attack_rail, widow_start_spawn, widow_done_spawn, spawn_out_start, spawn_out_do, widow_attack_kick, widow_run, widow_attack_blaster, widow_reattack_blaster, widow_setskin, SP_monster_widow, widow_move_stand, widow_move_walk, widow_move_run, widow_move_run_attack, widow_move_attack_pre_blaster, widow_move_attack_blaster, widow_move_attack_post_blaster, widow_move_attack_post_blaster_r, widow_move_attack_post_blaster_l, widow_move_attack_pre_rail, widow_move_attack_rail, widow_move_attack_rail_r, widow_move_attack_rail_l, widow_move_spawn, widow_move_pain_heavy, widow_move_pain_light, widow_move_death, widow_move_attack_kick });
+saveables('entities/monsters/rogue/widow', { WidowBlaster, widow_spawn_check, widow_ready_spawn, widow_step, widow_stepshoot, widow_start_run_12, WidowRail, WidowSaveLoc, widow_start_rail, widow_rail_done, widow_attack_rail, widow_start_spawn, widow_done_spawn, spawn_out_start, spawn_out_do, widow_attack_kick, widow_run, widow_attack_blaster, widow_reattack_blaster, widow_setskin, SP_monster_widow, widow_move_stand, widow_move_walk, widow_move_run, widow_move_run_attack, widow_move_attack_pre_blaster, widow_move_attack_blaster, widow_move_attack_post_blaster, widow_move_attack_post_blaster_r, widow_move_attack_post_blaster_l, widow_move_attack_pre_rail, widow_move_attack_rail, widow_move_attack_rail_r, widow_move_attack_rail_l, widow_move_spawn, widow_move_pain_heavy, widow_move_pain_light, widow_move_death, widow_move_attack_kick });

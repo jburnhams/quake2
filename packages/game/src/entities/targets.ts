@@ -1,3 +1,4 @@
+import { setWarnSink, warnFor } from './warn.js';
 import { saveableMap } from '../save/saveable.js';
 import { Entity, ServerFlags, Solid, MoveType, AiFlags } from './entity.js';
 import { EntityEffects } from './enums.js';
@@ -565,13 +566,12 @@ function targetAngerUse(self: Entity, _other: Entity | null, _activator: Entity 
 
 /** target_spawner's spawn functions and the spawn's warn, per game. */
 const spawnerRegistries = new WeakMap<EntitySystem, SpawnRegistry>();
-const warnings = new WeakMap<EntitySystem, (msg: string) => void>();
 const frees = new WeakMap<EntitySystem, (entity: Entity) => void>();
 
 /** What the handlers below need of a SpawnContext, rebuilt from the game they run in. */
 const contextOf = (sys: EntitySystem) => ({
   entities: sys,
-  warn: (msg: string) => (warnings.get(sys) ?? console.warn)(msg),
+  warn: (msg: string) => warnFor(sys)(msg),
   free: (entity: Entity) => (frees.get(sys) ?? ((e: Entity) => sys.freeImmediate(e)))(entity),
 });
 
@@ -678,7 +678,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
 
   registry.register('target_spawner', (entity, context) => {
       spawnerRegistries.set(context.entities, registry);
-      warnings.set(context.entities, context.warn);
+      setWarnSink(context.entities, context.warn);
       entity.use = spawnerUse(context.entities);
       entity.svflags |= ServerFlags.NoClient;
       if (entity.speed) {
@@ -751,7 +751,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       // Message format: "az", "mm", etc. 2 chars.
 
       entity.svflags |= ServerFlags.NoClient;
-      warnings.set(context.entities, context.warn);
+      setWarnSink(context.entities, context.warn);
       entity.use = lightrampUse(context.entities);
       entity.think = lightrampThink(context.entities);
 
@@ -790,7 +790,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
 
-    warnings.set(entities, warn);
+    setWarnSink(entities, warn);
     entity.use = healthbarUse(entities);
 
     // once: note which incarnation of the target this is
@@ -923,7 +923,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.style = Math.trunc(entity.speed);
 
     if (entity.target) {
-      warnings.set(sys, context.warn);
+      setWarnSink(sys, context.warn);
       entity.think = steamStartThink(sys);
       sys.scheduleThink(entity, sys.timeSeconds + 1.0);
     } else {
@@ -943,7 +943,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
 
-    warnings.set(context.entities, context.warn);
+    setWarnSink(context.entities, context.warn);
     entity.use = angerUse(context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
@@ -985,7 +985,6 @@ const achievementUse = bound('entities/targets:achievementUse', (sys): NonNullab
 const storyUse = bound('entities/targets:storyUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetStory(self, other, activator ?? null, contextOf(sys)));
 const delayUse = bound('entities/targets:delayUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetDelay(self, other, activator ?? null, contextOf(sys)));
 const soundfxUse = bound('entities/targets:soundfxUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetSoundfx(self, other, activator ?? null, contextOf(sys)));
-const lightUse = bound('entities/targets:lightUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetLight(self, other, activator ?? null, contextOf(sys)));
 const earthquakeThink = bound('entities/targets:earthquakeThink', (sys): NonNullable<Entity['think']> => (self) => target_earthquake_think(self, contextOf(sys)));
 const lightrampThink = bound('entities/targets:lightrampThink', (sys): NonNullable<Entity['think']> => (self) => target_lightramp_think(self, contextOf(sys)));
 const soundfxThink = bound('entities/targets:soundfxThink', (sys): NonNullable<Entity['think']> => (self) => updateTargetSoundfx(self, contextOf(sys)));
