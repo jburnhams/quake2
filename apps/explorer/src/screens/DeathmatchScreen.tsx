@@ -1,7 +1,7 @@
 // Sets up a monster deathmatch and hands it to /play in the address: the map, where to start, which
 // monsters and how many, how hard, and what to carry.
 import * as React from 'react';
-import { ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton } from 'strata-react';
+import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton } from 'strata-react';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
@@ -58,14 +58,22 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [weapons, setWeapons] = React.useState<'all' | 'blaster'>('all');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
+  const [mapError, setMapError] = React.useState<string | null>(null);
+
   React.useEffect(() => {
     let current = true;
     setBsp(null);
     setPose(null);
+    setMapError(null);
     if (where !== 'chosen' || !map) return;
-    void library.vfs.readFile(`maps/${map}.bsp`).then((bytes) => {
-      if (current) setBsp(parseBsp(new Uint8Array(bytes).buffer));
-    });
+    library.vfs
+      .readFile(`maps/${map}.bsp`)
+      .then((bytes) => {
+        if (current) setBsp(parseBsp(new Uint8Array(bytes).buffer));
+      })
+      .catch((e: unknown) => {
+        if (current) setMapError(e instanceof Error ? e.message : String(e));
+      });
     return () => {
       current = false;
     };
@@ -97,6 +105,11 @@ function Setup({ maps }: { maps: readonly string[] }) {
         ]}
       />
       {where === 'chosen' && bsp ? <MapStartPicker map={bsp} mapName={map} onPick={setPose} /> : null}
+      {mapError ? (
+        <Alert tone="danger" title={`${map} could not be read`} announce>
+          {mapError}
+        </Alert>
+      ) : null}
       <fieldset className="grid gap-2">
         <legend className="type-label">
           Enemies ({total} of {MAX_ENEMIES})

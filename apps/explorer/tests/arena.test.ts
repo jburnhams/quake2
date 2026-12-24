@@ -65,8 +65,10 @@ describe.each(maps)('monster deathmatch on %s', (map) => {
     host.player!.deadflag = 2;
     run(host, arena, 0.1);
     expect(arena.score).toMatchObject({ kills: 1, deaths: 1, alive: 1 });
-    run(host, arena, 4);
+    // looked at as the player comes back: a monster may hit them soon after
+    for (let i = 0; i < 4 * 40 && host.player!.health <= 0; i++) run(host, arena, 1 / 40);
     expect(host.player!.health).toBe(100);
+    run(host, arena, 1.5);
     expect(arena.score.alive).toBe(2);
     expect(host.player!.client!.inventory.ownedWeapons.size).toBeGreaterThan(5);
   });
