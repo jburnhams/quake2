@@ -241,7 +241,9 @@ export class EntityPool implements Iterable<Entity> {
       throw new Error(`Invalid numEdicts ${numEdicts} in snapshot`);
     }
     for (const [index] of snapshot.freeTimes ?? []) {
-      if (!this.entities[index]) throw new Error(`Invalid entity index ${index} in freeTimes`);
+      if (!this.entities[index] || index === WORLD_INDEX || seen.has(index)) {
+        throw new Error(`Invalid entity index ${index} in freeTimes`);
+      }
     }
   }
 
@@ -253,6 +255,8 @@ export class EntityPool implements Iterable<Entity> {
     const numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
     // slots this pool has never handed out, and the save does not use, are still as constructed
     this.highWater = Math.max(this.highWater, this.numEdicts, numEdicts);
+    // a free slot above numEdicts is written below, so the next restore must reset it too
+    for (const [index] of snapshot.freeTimes ?? []) this.highWater = Math.max(this.highWater, index + 1);
     for (let i = 0; i < this.highWater; i += 1) {
       this.entities[i].reset();
       this.entities[i].freetime = 0;

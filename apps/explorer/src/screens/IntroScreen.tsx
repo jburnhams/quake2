@@ -88,6 +88,12 @@ export function IntroScreen() {
           />
           <LinkCard
             as="h2"
+            to="/bot"
+            title="Bot planner"
+            description="Say what a bot should aim for (time, kills, health, secrets), let it find a run through demo1, and watch it."
+          />
+          <LinkCard
+            as="h2"
             to="/watch"
             title="Watch the demo"
             description="The recording the 3.14 demo plays when it sits idle: a minute on demo2, through the player's eyes or from behind, with play, pause and seek."
