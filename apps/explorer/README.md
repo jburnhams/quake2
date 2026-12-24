@@ -67,6 +67,10 @@ can be linked.
   with latency, jitter and loss, on the port's NetChan and runPmove arranged as id's client and
   server are (`simulate.ts`: three commands a packet, net_drop, CL_PredictMovement,
   CL_CheckPredictionError), with a packet strip and id's code beside the port's.
+- `/deathmatch` (`src/screens/DeathmatchScreen.tsx`, `src/play/arena.ts`): monster deathmatch. The
+  setup goes to `/play` in the address (`enemies=soldier:2,gunner:1&skill=1&weapons=all`).
+- Smarter monsters (`packages/game/src/ai/smart.ts`, off by default): sight and hearing only, no cheating; `?smart=1` on `/play`, a switch on
+  `/deathmatch` and the monsters lab, `smartMonsters` on the game, local host and dedicated server.
 - `src/labs/monsters/`: the monsters lab (`/labs/monsters`): an arena compiled in the browser
   (`buildArena` from bsp-tools: floor, walls, a ring of pillars, lights) and the real game run on it
   through `LocalHost` (`run.ts`), with a roster of monsters held in the URL (`roster.ts`: kind, place,

@@ -140,6 +140,8 @@ export interface ReplayMetadata {
     initialState?: ReplayInitialState;
     /** Whether godmode was enabled for this recording. */
     god?: boolean;
+    /** Whether the port's smarter monsters were on. */
+    smartMonsters?: boolean;
     /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
     ruleset?: GameRuleset;
     /** Provenance note (e.g. `'recorded'` or source `.dm2` path). */

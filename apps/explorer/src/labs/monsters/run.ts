@@ -39,6 +39,8 @@ export interface ArenaTuning {
   readonly senses: Readonly<AiSenses>;
   /** ai_movement_disabled */
   readonly movementDisabled: boolean;
+  /** The port's smarter monsters (not id's). */
+  readonly smart?: boolean;
   /** ai_damage_scale: damage to monsters times this. */
   readonly damageScale: number;
 }
@@ -171,6 +173,7 @@ export class ArenaRun {
       beforeSpawn: (game) => {
         game.entities.aiSenses = { ...tuning.senses };
         game.entities.aiMovementDisabled = tuning.movementDisabled;
+        game.entities.smartMonsters = tuning.smart ?? false;
         game.entities.aiDamageScale = tuning.damageScale;
       },
     });

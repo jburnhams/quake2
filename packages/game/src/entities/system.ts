@@ -340,6 +340,8 @@ export class EntitySystem {
   readonly ruleset: 'rerelease' | 'v321';
   /** The numbers monsters see and hear by (id's unless a lab changes them). */
   aiSenses: AiSenses = { ...ID_AI_SENSES };
+  /** This port's smarter monsters (ai/smart.ts); false is id's behaviour. */
+  smartMonsters = false;
   /** ai_movement_disabled: monsters turn but never step. */
   aiMovementDisabled = false;
   /** ai_damage_scale: damage to a monster is multiplied by this whole number. */

@@ -51,6 +51,8 @@ export interface ServerOptions {
     mapName?: string;
     maxPlayers?: number;
     deathmatch?: boolean;
+    /** The port's smarter monsters, for coop and single player servers. Default off. */
+    smartMonsters?: boolean;
     port?: number;
     transport?: NetworkTransport;
     floodLimit?: number;
@@ -416,7 +418,8 @@ export class DedicatedServer implements GameEngine {
 
         this.game = createGame(imports, this, {
             gravity: { x: 0, y: 0, z: -800 },
-            deathmatch: this.options.deathmatch !== false
+            deathmatch: this.options.deathmatch !== false,
+            smartMonsters: this.options.smartMonsters
         });
 
         this.game.init(0);

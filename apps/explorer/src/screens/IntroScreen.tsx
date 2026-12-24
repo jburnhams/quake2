@@ -158,6 +158,12 @@ export function IntroScreen() {
             title="Monsters lab"
             description="Put monsters in an open arena, turn their senses and the player up or down, and watch the game's own AI hunt and fight, from above or through any of their eyes."
           />
+          <LinkCard
+            as="h2"
+            to="/deathmatch"
+            title="Monster deathmatch"
+            description="Pick a level, a starting spot and which monsters hunt you, then fight them for as long as you last."
+          />
           <LinkCard as="h2" href={REPO} title="Source" description="The code, the plan, and the tests that hold each piece to the original." />
         </LinkCardList>
 

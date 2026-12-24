@@ -10,6 +10,7 @@
  * never moves a monster itself, but keeps id's bookkeeping: a monster that would have taken a
  * path stands still while attacking, and waits 10 s after a failed request.
  */
+import { smartWaypoint } from './smart.js';
 import {
   CONTENTS_LAVA,
   CONTENTS_MONSTER,
@@ -669,6 +670,16 @@ function M_MoveToPath(self: Entity, sys: EntitySystem): boolean {
 }
 
 /** M_MoveToGoal: steps toward goalentity, going round what is in the way. */
+/** A step along the way ai/smart.ts found, in place of this frame's chase; false when it has none. */
+function smartMove(ent: Entity, dist: number, sys: EntitySystem): boolean {
+  if (ent.monsterinfo.aiflags & AIFlags.CombatPoint || (ent.monsterinfo.attack_state ?? 0) >= AttackState.Missile) return false;
+  const to = smartWaypoint(ent, sys, (enemy) => visible(ent, enemy, sys, false));
+  if (!to) return false;
+  const yaw = vectoyaw({ x: to.x - ent.origin.x, y: to.y - ent.origin.y, z: 0 });
+  if (!SV_StepDirection(ent, yaw, dist, false, sys) && ent.inUse) SV_NewChaseDir(ent, to, dist, sys);
+  return true;
+}
+
 export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void {
   if (sys.aiMovementDisabled) {
     // mal: don't move, but still face toward target
@@ -677,6 +688,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   }
   const goal = ent.goalentity;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
+  if (sys.smartMonsters && smartMove(ent, dist, sys)) return;
 
   if (sys.ruleset === 'v321') {
     // 3.21 m_move.c M_MoveToGoal: no Paril-KEX straight-line or pathfinding shortcuts.
