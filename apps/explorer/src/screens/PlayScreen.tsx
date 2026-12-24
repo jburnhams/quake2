@@ -68,6 +68,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const gameParam = searchParams.get('game') ?? '';
   const mapParam = searchParams.get('map') ?? '';
   const startParam = searchParams.get('start') ?? '';
+  const smart = searchParams.get('smart') === '1';
   const enemiesParam = searchParams.get('enemies') ?? '';
   const skillParam = searchParams.get('skill');
   const arsenal = searchParams.get('weapons') === 'all';
@@ -329,6 +330,18 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="rerelease">Rerelease rules</option>
           <option value="v321">Classic v3.21 rules</option>
         </NativeSelect>
+        <Toggle
+          size="sm"
+          label="Smarter monsters"
+          pressed={smart}
+          onChange={(on) => {
+            setActiveReplay(null);
+            const next = new URLSearchParams(searchParams);
+            if (on) next.set('smart', '1');
+            else next.delete('smart');
+            setSearchParams(next);
+          }}
+        />
         <Button
           size="sm"
           variant="ghost"
@@ -374,7 +387,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${runNonce}`}
+            smartMonsters={smart}
             arena={arena}
             embed={embed}
             gameId={activeGame?.id}
@@ -419,6 +433,7 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 function Game({
   embed,
   arena,
+  smartMonsters,
   gameId,
   map,
   start,
@@ -435,6 +450,7 @@ function Game({
 }: {
   embed: boolean;
   arena?: ArenaOptions;
+  smartMonsters: boolean;
   gameId?: string;
   map: string;
   start?: string;
@@ -480,6 +496,7 @@ function Game({
       ruleset,
       carry: pending?.carry,
       arena,
+      smartMonsters,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
       onReplayStatus: (s) => {

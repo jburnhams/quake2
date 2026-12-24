@@ -40,6 +40,8 @@ export interface LocalHostOptions {
   readonly seed?: number;
   /** Deathmatch rules (the deathmatch cvar): no monsters, DM spawn spots, items respawn. Default off. */
   readonly deathmatch?: boolean;
+  /** The port's smarter monsters (GameCreateOptions.smartMonsters). Default off. */
+  readonly smartMonsters?: boolean;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   readonly ruleset?: GameRuleset;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
@@ -293,6 +295,7 @@ export class LocalHost {
         deathmatch: this.options.deathmatch ?? false,
         skill: this.options.skill ?? 1,
         ruleset: this.options.ruleset ?? 'rerelease',
+        smartMonsters: this.options.smartMonsters,
         plugins: this.options.plugins,
       },
     );

@@ -158,6 +158,7 @@ export function MonstersLab() {
   const [mode, setMode] = useSearchParam<PlayerMode>('player', { default: 'fight', parse: parsePlayerMode });
   const [god, setGod] = useSearchParam<string>('god', { default: '0', parse: parseOnOff });
   const [still, setStill] = useSearchParam<string>('still', { default: '0', parse: parseOnOff });
+  const [smart, setSmart] = useSearchParam<string>('smart', { default: '0', parse: parseOnOff });
   const [camera, setCamera] = useSearchParam<CameraMode>('camera', { default: 'overview', parse: parseCamera });
   const [whoRaw, setWho] = useSearchParam<string>('who', { default: 'player', parse: parseWho });
   const roster = React.useMemo(() => readRoster(rosterText), [rosterText]);
@@ -177,10 +178,11 @@ export function MonstersLab() {
         skill: v.skill,
         senses: { sightRange: v.sight, alertRange: v.alert, frontDot: v.front, ambushFrontDot: 0.15, hearingRange: v.hearing },
         movementDisabled: still === '1',
+        smart: smart === '1',
         damageScale: v.damage,
       },
     }),
-    [roster, mode, playerAt.values.px, playerAt.values.py, god, still, v.skill, v.sight, v.alert, v.front, v.hearing, v.damage],
+    [roster, mode, playerAt.values.px, playerAt.values.py, god, still, smart, v.skill, v.sight, v.alert, v.front, v.hearing, v.damage],
   );
 
   const extraChanged = [
@@ -189,6 +191,7 @@ export function MonstersLab() {
     ...playerAt.changed.map((p) => p.label.toLowerCase()),
     ...(god === '1' ? ['god mode'] : []),
     ...(still === '1' ? ['ai_movement_disabled'] : []),
+    ...(smart === '1' ? ['smarter monsters'] : []),
   ];
 
   return (
@@ -229,6 +232,12 @@ export function MonstersLab() {
               <Switch label="God mode" detail="The player is hurt but never killed, so the fight goes on." on={god === '1'} onChange={(on) => setGod(on ? '1' : '0')} />
             </>
           ) : null}
+          <Switch
+            label="Smarter monsters"
+            detail="Not id's: they find their way round walls to the player and call each other."
+            on={smart === '1'}
+            onChange={(on) => setSmart(on ? '1' : '0')}
+          />
           <Switch
             label="Monsters hold still"
             detail="ai_movement_disabled: they turn to face what they are after but never take a step."

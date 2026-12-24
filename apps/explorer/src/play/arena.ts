@@ -127,7 +127,8 @@ export class Arena {
         slot.due = now + RESPAWN_SECONDS;
       } else if (player.health > 0 && now - slot.born >= HUNT_AFTER_SECONDS) {
         if (this.inSight(e, player)) slot.seen = now;
-        if (now - slot.seen >= LOST_SECONDS) {
+        // smarter monsters search for themselves, so they get longer before being sent in again
+        if (now - slot.seen >= LOST_SECONDS * (game.entities.smartMonsters ? 4 : 1)) {
           game.entities.free(e);
           slot.entity = null;
           slot.due = now;

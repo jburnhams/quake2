@@ -21,6 +21,7 @@ export function createTapeHost(metadata: ReplaySession['metadata'], setup: HostS
     skill: metadata.skill,
     deathmatch: metadata.deathmatch,
     ruleset: metadata.ruleset,
+    smartMonsters: metadata.smartMonsters,
   });
   host.loadMap(metadata.map);
   return host;

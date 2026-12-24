@@ -183,6 +183,8 @@ export type SessionOptions = {
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
   carry?: PlayerCarryState;
+  /** The port's smarter monsters; a replay uses what it was recorded with. */
+  smartMonsters?: boolean;
   /** Monster deathmatch on the map (arena.ts). */
   arena?: ArenaOptions;
   plugins?: readonly GameModPlugin[];
@@ -307,6 +309,7 @@ export class GameSession {
       entityString: options.arena ? withoutMonsters : undefined,
       deathmatch: options.replay?.metadata.deathmatch,
       ruleset: effectiveRuleset,
+      smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);
@@ -596,6 +599,7 @@ export class GameSession {
       tickMs: this.clientMsec,
       ...(this.effectiveRuleset !== 'rerelease' ? { ruleset: this.effectiveRuleset } : {}),
       source: 'recorded',
+      ...(this.options.smartMonsters ? { smartMonsters: true } : {}),
       ...(player
         ? { start: { origin: { ...player.origin }, yaw: this.yaw, preserveDeltaAngles: true } }
         : {}),

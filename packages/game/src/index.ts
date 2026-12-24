@@ -1,4 +1,5 @@
 import { G_TouchProjectiles } from './physics/toss.js';
+import { dropScent } from './ai/smart.js';
 import type {
   GameFrameResult,
   GameSimulation,
@@ -28,6 +29,7 @@ export { T_RadiusDamage as T_EntityRadiusDamage } from './combat/radius.js';
 export { DamageFlags } from './combat/damageFlags.js';
 export { DamageMod } from './combat/damageMods.js';
 export { FoundTarget } from './ai/g_ai.js';
+export { dropScent, smellNear, smellTrail, type Scent } from './ai/smart.js';
 export * from './ai/index.js';
 import { PlayerNoise, PNOISE_SELF } from './ai/noise.js';
 export * from './ai/noise.js';
@@ -50,6 +52,8 @@ export interface GameCreateOptions {
   maxEntities?: number;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
+  /** This port's smarter monsters: they find their way to players and call each other (ai/smart.ts). */
+  smartMonsters?: boolean;
   /** Optional mod plugins (the TS equivalent of a mod's `gamex86.dll`). */
   plugins?: readonly GameModPlugin[];
 }
@@ -326,6 +330,7 @@ export function createGame(
     options.friendlyFire ?? false,
     options.ruleset ?? 'rerelease',
   );
+  entities.smartMonsters = options.smartMonsters ?? false;
   (entities as any)._game = {
       // Lazy proxy or partial implementation of GameExports needed by EntitySystem consumers (like weapons)
       // This is circular, so we must be careful.
@@ -660,6 +665,7 @@ export function createGame(
 
     // fire weapon from final position if needed
     fireFromUsercmd(player, entities);
+    if (entities.smartMonsters) dropScent(player, entities);
   };
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
   // respawn: in single player, restart the entire server (the engine loads the last save)
