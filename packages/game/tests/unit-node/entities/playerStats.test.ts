@@ -5,6 +5,14 @@ import { createPlayerInventory, WeaponId, PowerupId } from '../../../src/invento
 import { PlayerStat, AmmoType, AMMO_MAX, WEAPON_WHEEL_ORDER } from '@quake2ts/shared';
 
 describe('populatePlayerStats', () => {
+    it('carries the health bars the game put on the client', () => {
+        const ps = { stats: [] as number[] };
+        ps.stats[PlayerStat.STAT_HEALTH_BARS] = 0x80 | 64;
+        const player = { health: 80, client: { inventory: createPlayerInventory(), weaponStates: {}, ps } } as unknown as Entity;
+
+        expect(populatePlayerStats(player, 100)[PlayerStat.STAT_HEALTH_BARS]).toBe(0x80 | 64);
+    });
+
     it('should populate basic stats like health and armor', () => {
         const player = {
             health: 80,

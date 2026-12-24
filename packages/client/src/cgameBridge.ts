@@ -212,6 +212,9 @@ export function createCGameImport(
                 getRenderer()?.drawPic(x, y, pic, [color.x, color.y, color.z, alpha]);
             }
         },
+        SCR_DrawFill: (x: number, y: number, width: number, height: number, color: [number, number, number, number]) => {
+            getRenderer()?.drawfillRect(x, y, width, height, color);
+        },
         SCR_DrawFontString: (x: number, y: number, str: string) => {
             getRenderer()?.drawString(x, y, str);
         },

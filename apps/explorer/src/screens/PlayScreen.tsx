@@ -23,6 +23,7 @@ import {
   DataView,
   EmptyState,
   LoadError,
+  Meter,
   NativeSelect,
   Skeleton,
   Status,
@@ -551,11 +552,16 @@ function Game({
         onClick={capture}
       />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3">
-        {status ? (
-          <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
-            {status.dead ? 'Dead' : `Health ${status.health}`}
-          </Status>
-        ) : null}
+        <div className="flex flex-col items-start gap-2">
+          {status ? (
+            <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
+              {status.dead ? 'Dead' : `Health ${status.health}`}
+            </Status>
+          ) : null}
+          {status?.boss?.shares.map((share, i) => (
+            <Meter key={i} className="w-64" label={status.boss!.name} value={share} max={1} valueText={format.share(share)} />
+          ))}
+        </div>
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
         {session && !embed && !replayStatus?.active ? (
           <Button
