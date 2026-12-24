@@ -528,7 +528,7 @@ importers:
         specifier: ^10.1.0
         version: 10.1.0
       fake-indexeddb:
-        specifier: ^6.2.8
+        specifier: ^6.2.9
         version: 6.2.9
       gl-matrix:
         specifier: ^3.4.4
