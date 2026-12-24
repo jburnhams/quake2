@@ -54,10 +54,11 @@ export function readEntities(bsp: BspMap, skill: Skill = 1): MapEntity[] {
   return out;
 }
 
-/** The single player start: the info_player_start with no targetname, or the one named `spawnpoint`. */
+/** The single player start, chosen as SelectSingleSpawnPoint does: the named one, else an unnamed one, else any. */
 export function playerStart(entities: readonly MapEntity[], spawnpoint?: string): MapEntity {
   const starts = entities.filter((e) => e.classname === 'info_player_start');
-  const found = starts.find((e) => e.props['targetname'] === spawnpoint) ?? starts[0];
+  const wanted = spawnpoint?.toLowerCase();
+  const found = starts.find((e) => e.props['targetname']?.toLowerCase() === wanted) ?? starts.find((e) => !e.props['targetname']) ?? starts[0];
   if (!found) throw new Error('map has no info_player_start');
   return found;
 }

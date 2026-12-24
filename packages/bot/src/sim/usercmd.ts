@@ -27,8 +27,10 @@ export const LIGHT_LEVEL = 128;
 
 const SHORT_DEGREES = 360 / 65536;
 
-/** An angle as it survives ANGLE2SHORT. */
-export const quantizeAngle = (degrees: number): number => (Math.round(degrees / SHORT_DEGREES) << 16 >> 16) * SHORT_DEGREES;
+const f = Math.fround;
+
+/** An angle as it survives ANGLE2SHORT: 32-bit floats, truncated (as BinaryWriter.writeAngle16). */
+export const quantizeAngle = (degrees: number): number => (Math.trunc(f(f(f(degrees) * 65536) / 360)) << 16 >> 16) * SHORT_DEGREES;
 
 const short = (v: number): number => Math.max(-32767, Math.min(32767, Math.round(v))) || 0;
 

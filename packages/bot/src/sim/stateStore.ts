@@ -5,8 +5,12 @@
 import type { LocalHost } from '@quake2ts/server';
 import type { ReplayFrame } from '@quake2ts/shared';
 import { playFrame } from './tape.js';
+import { assertBotCommand } from './usercmd.js';
 
-/** A point to come back to. `frames` is the tape up to it, whatever the store keeps besides. */
+/**
+ * A point to come back to. `frames` is the tape up to it, whatever the store keeps besides.
+ * It belongs to the sim that captured it: another may run a different map, seed or setup.
+ */
 export interface Checkpoint {
   readonly frames: readonly ReplayFrame[];
 }
@@ -27,10 +31,13 @@ export class ReplayStateStore implements StateStore {
   constructor(private readonly freshHost: () => LocalHost) {}
 
   capture(state: SimState): Checkpoint {
-    return { frames: state.frames.slice() };
+    // the frames themselves are frozen by the sim, so copying the list is enough
+    return Object.freeze({ frames: Object.freeze(state.frames.slice()) });
   }
 
   restore(state: SimState, { frames }: Checkpoint): SimState {
+    // before the host is touched: replay hands commands to the console, which can do anything
+    for (const frame of frames) frame.commands?.forEach(assertBotCommand);
     // A checkpoint ahead on the same branch needs only its remaining frames.
     const ahead = state.frames.length <= frames.length && state.frames.every((f, i) => f === frames[i]);
     let host = state.host;

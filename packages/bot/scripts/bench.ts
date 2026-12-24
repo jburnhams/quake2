@@ -30,7 +30,7 @@ for (const monsters of [true, false]) {
       // to the player's death, so a corpse in a quiet level does not count as play
       let ticks = 0;
       const ms = time(() => {
-        for (; ticks * cmdMsec < SECONDS * 1000 && sim.host.player!.health > 0; ticks += 10) drive(sim, 10);
+        for (; ticks * cmdMsec < SECONDS * 1000 && sim.host.player!.health > 0; ticks += 10) drive(sim, 10, cmdMsec);
       });
       const played = (ticks * cmdMsec) / 1000;
       runs.push(played / (ms / 1000));
@@ -53,10 +53,11 @@ for (const monsters of [true, false]) {
 // restore by replay: branch off, so the store has to rebuild
 for (const seconds of [1, 10, 30, 60]) {
   const sim = create(true);
+  const start = sim.checkpoint();
   drive(sim, seconds * 40);
   const cp = sim.checkpoint();
   const ms = Array.from({ length: 3 }, () => {
-    sim.restore({ frames: [] });
+    sim.restore(start);
     drive(sim, 1);
     return time(() => sim.restore(cp));
   });

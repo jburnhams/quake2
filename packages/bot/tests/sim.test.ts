@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
+import { PowerupId } from '@quake2ts/game';
 import type { LocalHost } from '@quake2ts/server';
 import { deserializeReplay, serializeReplay } from '@quake2ts/shared';
-import { BUTTON_ATTACK, createBotSim, observe, quantizeAngle, replayTape, toUserCommand, type BotSim } from '../src/sim/index.js';
+import { BUTTON_ATTACK, createBotSim, observe, quantizeAngle, ReplayStateStore, replayTape, toUserCommand, type BotSim } from '../src/sim/index.js';
 
 const PAK = resolve(import.meta.dirname, '../../../.paks/baseq2/pak0.pak');
 
@@ -41,6 +42,10 @@ describe('usercmds', () => {
     expect(quantizeAngle(0.001)).toBe(0);
     const cmd = toUserCommand({ forwardmove: 1e9, sidemove: -0.2 }, 25, { x: 0, y: 0, z: 0 }, 0);
     expect(cmd).toMatchObject({ forwardmove: 32767, sidemove: 0, msec: 25, lightlevel: 128 });
+    // truncated like ANGLE2SHORT, not rounded
+    expect(quantizeAngle(0.004)).toBe(0);
+    expect(quantizeAngle(-0.004)).toBe(0);
+    expect(quantizeAngle(quantizeAngle(123.456))).toBe(quantizeAngle(123.456));
     expect(() => toUserCommand({ msec: 0 }, 25, { x: 0, y: 0, z: 0 }, 0)).toThrow(RangeError);
   });
 });
@@ -113,6 +118,77 @@ describe.skipIf(!existsSync(PAK))('BotSim', () => {
       drive(other, 1, 3);
     }
     expect(fingerprint(one.host)).toBe(expected);
+  });
+
+  it('keeps the view bob through a jump while another game is made', () => {
+    const view = (sim: BotSim) => JSON.stringify([sim.host.player!.client!.bobtime, sim.host.player!.client!.ps]);
+    const run = (sim: BotSim, upmove = 0) => sim.step({ angles: sim.look(0, 90), forwardmove: 300, upmove });
+    const jump = (interrupt: () => void) => {
+      const sim = create();
+      for (let i = 0; i < 40; i++) run(sim);
+      for (let i = 0; i < 20 && sim.observe().player.onGround; i++) run(sim, 200);
+      expect(sim.observe().player.onGround).toBe(false);
+      interrupt();
+      const views: string[] = [];
+      for (let i = 0; i < 20; i++) {
+        run(sim);
+        views.push(view(sim));
+      }
+      return views;
+    };
+    expect(jump(() => create())).toEqual(jump(() => {}));
+  });
+
+  it('keeps its record when a caller tries to edit it', () => {
+    const sim = create();
+    sim.step({ forwardmove: 100 }, ['use Blaster']);
+    const [frame] = sim.checkpoint().frames;
+    expect(() => (frame!.cmd.forwardmove = 0)).toThrow(TypeError);
+    expect(() => (frame!.commands as string[]).push('god')).toThrow(TypeError);
+    expect(() => (sim.checkpoint().frames as unknown[]).pop()).toThrow(TypeError);
+    sim.tape().frames[0]!.cmd.forwardmove = 0;
+    expect(sim.tape().frames[0]!.cmd.forwardmove).toBe(100);
+  });
+
+  it('restores only its own checkpoints, and replays no other command', () => {
+    const sim = create();
+    const other = create();
+    drive(other, 5);
+    expect(() => sim.restore(other.checkpoint())).toThrow(/captured it/);
+    expect(() => sim.restore({ frames: [] })).toThrow(/captured it/);
+    expect(sim.ticks).toBe(0);
+
+    const cmd = toUserCommand({}, 25, { x: 0, y: 0, z: 0 }, 0);
+    const store = new ReplayStateStore(() => sim.host);
+    const forged = { frames: [{ serverFrame: 0, timestamp: 0, cmd, commands: ['map demo2'] }] };
+    expect(() => store.restore({ host: sim.host, frames: [] }, forged)).toThrow(/use <weapon>/);
+    expect(sim.host.map.name).toBe('demo1');
+  });
+
+  it('names and runs the map bytes it was made with', () => {
+    let bytes = new Uint8Array(readFile('maps/demo1.bsp')!);
+    const reader = (path: string) => (path === 'maps/demo1.bsp' ? bytes : readFile(path));
+    const sim = createBotSim({ readFile: reader, map: 'demo1' });
+    const start = sim.checkpoint();
+    drive(sim, 5);
+    const end = sim.checkpoint();
+    const hash = sim.tape().metadata.mapHash;
+
+    // the same reader now serves other bytes: the old sim keeps its own, a new one sees the change
+    bytes = new Uint8Array([...bytes, 0]);
+    expect(createBotSim({ readFile: reader, map: 'demo1' }).tape().metadata.mapHash).not.toBe(hash);
+    bytes = new Uint8Array(4);
+    sim.restore(start);
+    sim.restore(end);
+    drive(sim, 1);
+    sim.restore(start);
+    expect(sim.tape().metadata.mapHash).toBe(hash);
+  });
+
+  it('gives powerup expiries in level seconds', () => {
+    const sim = create();
+    sim.host.player!.client!.inventory.powerups.set(PowerupId.QuadDamage, 40_000);
+    expect(sim.observe().player.powerups).toEqual([[String(PowerupId.QuadDamage), 40]]);
   });
 
   it('takes no command but "use <weapon>"', () => {

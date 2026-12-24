@@ -17,6 +17,8 @@ const BIN = process.env.Q2GAME321_BIN ?? resolve(ROOT, 'oracle/build/q2game321')
 if (!existsSync(BIN)) throw new Error(`${BIN} is not built (oracle/build.sh)`);
 const seconds = Number(process.argv[2] ?? 20);
 const cmdMsec = Number(process.argv[3] ?? 25);
+// a longer cmd can run two server frames in one step, and only the second could be sampled
+if (cmdMsec > 100) throw new RangeError(`cmdMsec must be at most 100 (one server frame), got ${cmdMsec}`);
 const map = 'demo1';
 const readFile = openPak();
 
@@ -27,7 +29,7 @@ const start = `start=${spawn.origin.x},${spawn.origin.y},${spawn.origin.z},${sim
 const ts: Array<{ origin: number[]; health: number }> = [];
 let elapsed = 0;
 while (elapsed < seconds * 1000) {
-  drive(sim, 1);
+  drive(sim, 1, cmdMsec);
   elapsed += cmdMsec;
   while (ts.length < Math.floor(elapsed / 100)) {
     const p = sim.host.player!;

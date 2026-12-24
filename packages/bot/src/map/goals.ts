@@ -42,7 +42,11 @@ export interface GoalGraph {
   precedence(id: number): PrecedenceEdge[];
 }
 
+const TRIGGER_MONSTER = 1;
 const TRIGGER_TRIGGERED = 4;
+const TRIGGER_TOGGLE = 8;
+const TIMER_START_ON = 1;
+const SECRET_ALWAYS_SHOOT = 1;
 
 export function buildGoalGraph(list: readonly MapEntity[]): GoalGraph {
   const entities = new Map(list.map((e) => [e.id, e]));
@@ -66,6 +70,11 @@ export function buildGoalGraph(list: readonly MapEntity[]): GoalGraph {
     return name ? (byTarget.get(name) ?? []).filter((e) => e.id !== id) : [];
   };
 
+  const killers = (id: number): MapEntity[] => {
+    const name = entities.get(id)?.props['targetname'];
+    return name ? list.filter((e) => e.id !== id && e.props['killtarget'] === name) : [];
+  };
+
   const action = (kind: ActionKind, e: MapEntity): Requirement => ({ kind: 'action', action: kind, entity: e.id });
   const any = (of: Requirement[]): Requirement => (of.length === 1 ? of[0]! : { kind: 'any', of });
   const all = (of: Requirement[]): Requirement => (of.length === 1 ? of[0]! : { kind: 'all', of });
@@ -77,11 +86,17 @@ export function buildGoalGraph(list: readonly MapEntity[]): GoalGraph {
     const users = () => usedBy(e, seen);
     if (e.classname === 'trigger_once' || e.classname === 'trigger_multiple') {
       const touch = action('touch', e);
-      return e.spawnflags & TRIGGER_TRIGGERED ? all([users(), touch]) : touch;
+      // SP_trigger_once reads the old maps' bit 1 as Triggered
+      const triggered = TRIGGER_TRIGGERED | TRIGGER_TOGGLE | (e.classname === 'trigger_once' ? TRIGGER_MONSTER : 0);
+      // one that starts off is only switched on by its first use; any other also fires when used
+      if (e.spawnflags & triggered) return all([users(), touch]);
+      return activators(e.id).length ? any([touch, users()]) : touch;
     }
     if (e.classname === 'func_button') return action(Number(e.props['health'] ?? 0) > 0 ? 'shoot' : 'touch', e);
-    if (e.classname === 'func_explosive') return Number(e.props['health'] ?? 0) > 0 && !e.props['targetname'] ? action('shoot', e) : users();
-    if (e.classname === 'trigger_always' || e.classname === 'func_timer') return { kind: 'auto' };
+    // an unnamed one can always be shot (health defaults to 100); 3.21 only uses a named one
+    if (e.classname === 'func_explosive') return e.props['targetname'] ? users() : action('shoot', e);
+    if (e.classname === 'trigger_always') return { kind: 'auto' };
+    if (e.classname === 'func_timer') return e.spawnflags & TIMER_START_ON ? { kind: 'auto' } : users();
     if (e.classname.startsWith('monster_')) return action('kill', e);
     if (/^(item_|key_|weapon_|ammo_)/.test(e.classname)) return action('pickup', e);
     if (e.classname === 'trigger_key') {
@@ -91,14 +106,41 @@ export function buildGoalGraph(list: readonly MapEntity[]): GoalGraph {
         : ({ kind: 'external', reason: `${e.props['item']} is not in this map` } as const);
       return all([need, users()]);
     }
-    if (e.classname === 'trigger_counter') {
-      return all(activators(e.id).map((a) => fires(a, seen)));
-    }
+    if (e.classname === 'trigger_counter') return counted(e, seen);
     if (e.classname === 'target_crosslevel_target') return { kind: 'external', reason: 'crosslevel flags from another level' };
     if (e.classname === 'func_door' || e.classname === 'func_door_rotating') {
       return e.props['targetname'] ? users() : { kind: 'external', reason: `door ${e.id} fires when opened` };
     }
     return users();
+  }
+
+  /** whether `e` can fire its targets more than once */
+  function repeats(e: MapEntity, seen: Set<number>): boolean {
+    if (seen.has(e.id)) return false;
+    seen.add(e.id);
+    if (e.classname === 'trigger_multiple' || e.classname === 'func_button') return Number(e.props['wait'] ?? 0) >= 0;
+    if (e.classname === 'func_timer') return true;
+    if (e.classname.startsWith('trigger_') && e.classname !== 'trigger_relay') return false;
+    if (e.classname.startsWith('monster_') || /^(item_|key_|weapon_|ammo_)/.test(e.classname)) return false;
+    return activators(e.id).some((a) => repeats(a, seen));
+  }
+
+  /** trigger_counter: `count` uses (default 2), from that many activators or from one that repeats */
+  function counted(e: MapEntity, seen: Set<number>): Requirement {
+    const count = Number(e.props['count'] ?? 0) || 2;
+    const from = activators(e.id);
+    const parts = from.map((a) => fires(a, seen));
+    const options = parts.filter((_, i) => repeats(from[i]!, new Set()));
+    if (parts.length >= count) {
+      // every choice of `count` of them, capped: a map with a huge choice gets the first few
+      const choose = (start: number, picked: Requirement[]): void => {
+        if (options.length >= 64) return;
+        if (picked.length === count) options.push(all(picked));
+        else for (let i = start; i < parts.length; i++) choose(i + 1, [...picked, parts[i]!]);
+      };
+      choose(0, []);
+    }
+    return options.length ? any(options) : { kind: 'external', reason: `counter ${e.id} needs ${count} uses` };
   }
 
   function usedBy(e: MapEntity, seen: Set<number>): Requirement {
@@ -111,21 +153,31 @@ export function buildGoalGraph(list: readonly MapEntity[]): GoalGraph {
     const e = entities.get(id);
     if (!e) return { kind: 'external', reason: `no entity ${id}` };
     const health = Number(e.props['health'] ?? 0) > 0;
+    const used = () => usedBy(e, new Set([id]));
+    /** a gate a killtarget can also take away */
+    const orRemoved = (r: Requirement): Requirement => {
+      const removals = killers(id).map((k) => fires(k, new Set([id])));
+      if (!removals.length) return r;
+      return any(r.kind === 'external' ? removals : [r, ...removals]);
+    };
     switch (e.classname) {
       case 'target_changelevel':
       case 'target_secret':
       case 'target_goal':
-        return usedBy(e, new Set([id]));
+        return used();
       case 'func_door':
       case 'func_door_rotating':
-      case 'func_door_secret':
-        if (e.props['targetname']) return usedBy(e, new Set([id]));
+        // health makes a door shootable whether or not it is also targeted
+        if (e.props['targetname']) return health ? any([used(), action('shoot', e)]) : used();
         return health ? action('shoot', e) : { kind: 'auto' };
+      case 'func_door_secret':
+        if (!e.props['targetname']) return action('shoot', e);
+        return orRemoved(e.spawnflags & SECRET_ALWAYS_SHOOT ? any([used(), action('shoot', e)]) : used());
       case 'func_explosive':
-        return e.props['targetname'] ? usedBy(e, new Set([id])) : health ? action('shoot', e) : { kind: 'external', reason: 'indestructible' };
+        return orRemoved(e.props['targetname'] ? used() : action('shoot', e));
       case 'func_wall':
         // only reached for walls something can remove
-        return usedBy(e, new Set([id]));
+        return orRemoved(activators(id).length || !killers(id).length ? used() : { kind: 'external', reason: '' });
       default:
         return fires(e, new Set());
     }

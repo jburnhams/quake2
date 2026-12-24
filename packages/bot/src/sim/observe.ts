@@ -133,7 +133,8 @@ function observePlayer(p: Entity): PlayerView {
     ammo,
     keys: [...inv.keys],
     items: [...inv.items],
-    powerups: [...inv.powerups].map(([id, until]) => [String(id), until] as [string, number | null]),
+    // the inventory keeps milliseconds
+    powerups: [...inv.powerups].map(([id, until]) => [String(id), until === null ? null : until / 1000] as [string, number | null]),
   };
 }
 

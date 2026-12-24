@@ -76,8 +76,13 @@ interface Trip {
   water: boolean;
   kind: EdgeKind;
   seconds: number;
-  /** positions passed through, start first */
-  path: Point[];
+  /** positions passed through, start first, with the stance that got there */
+  path: Step[];
+}
+
+interface Step {
+  at: Point;
+  crouched: boolean;
 }
 
 export function buildMovementGraph(world: MapCollision, start: Point, options: MovementOptions = {}): MovementGraph {
@@ -101,8 +106,16 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
   const find = (p: Point, crouched: boolean, water: boolean): number | undefined =>
     columns.get(columnKey(p[0], p[1]))?.find((id) => {
       const n = nodes[id]!;
-      return n.water === water && (water || n.crouched === crouched) && Math.abs(n.position[2] - p[2]) <= 16;
+      return n.water === water && (water || n.crouched === crouched) && Math.abs(n.position[2] - p[2]) <= 16 && sameSpot(p, n.position);
     });
+
+  /** unsnapped endpoints in one column can be either side of a wall: merge only with nothing between */
+  const sameSpot = (a: Point, b: Point): boolean => {
+    if (Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1) return true;
+    const z = Math.max(a[2], b[2]) + 1;
+    const t = world.trace({ x: a[0], y: a[1], z }, STAND_MINS, DUCK_MAXS, { x: b[0], y: b[1], z }, base);
+    return !t.startsolid && t.fraction === 1;
+  };
 
   const add = (p: Point, crouched: boolean, water: boolean, solids?: readonly Solid[]): number | undefined => {
     const existing = find(p, crouched, water);
@@ -135,30 +148,35 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
     return [x, y, Math.ceil(down.endpos.z * 8) / 8];
   };
 
-  const link = (from: number, trip: Trip, to: number) => {
-    if (from === to) return;
-    const maxs = trip.crouched || nodes[from]!.crouched ? DUCK_MAXS : STAND_MAXS;
-    const crossed = (volumes: readonly Solid[], mask?: number): number[] => {
-      const hit: number[] = [];
-      for (const volume of volumes) {
-        for (let i = 1; i < trip.path.length; i++) {
-          const a = { x: trip.path[i - 1]![0], y: trip.path[i - 1]![1], z: trip.path[i - 1]![2] + 0.25 };
-          const b = { x: trip.path[i]![0], y: trip.path[i]![1], z: trip.path[i]![2] + 0.25 };
-          if (!overlapsSweep(volume, a, STAND_MINS, maxs, b)) continue;
-          const t = world.traceSolid(volume, a, STAND_MINS, maxs, b, mask);
-          if (t.startsolid || t.fraction < 1) {
-            hit.push(volume.entity);
-            break;
-          }
+  /** the brush entities the player's hull meets along a path, in whichever stance each step was made */
+  const crossed = (path: readonly Step[], volumes: readonly Solid[], mask?: number): number[] => {
+    const hit: number[] = [];
+    for (const volume of volumes) {
+      for (let i = 1; i < path.length; i++) {
+        const maxs = path[i]!.crouched ? DUCK_MAXS : STAND_MAXS;
+        const [p, q] = [path[i - 1]!.at, path[i]!.at];
+        const a = { x: p[0], y: p[1], z: p[2] + 0.25 };
+        const b = { x: q[0], y: q[1], z: q[2] + 0.25 };
+        if (!overlapsSweep(volume, a, STAND_MINS, maxs, b)) continue;
+        const t = world.traceSolid(volume, a, STAND_MINS, maxs, b, mask);
+        if (t.startsolid || t.fraction < 1) {
+          hit.push(volume.entity);
+          break;
         }
       }
-      return hit;
-    };
+    }
+    return hit;
+  };
+
+  const link = (from: number, trip: Trip, to: number) => {
+    if (from === to) return;
     const old = out[from]!.findIndex((e) => e.to === to);
-    const edge: MoveEdge = { from, to, kind: trip.kind, cost: trip.seconds, gates: crossed(gates), touches: crossed(options.triggers ?? [], 0xffffffff) };
+    const edge: MoveEdge = { from, to, kind: trip.kind, cost: trip.seconds, gates: crossed(trip.path, gates), touches: crossed(trip.path, options.triggers ?? [], 0xffffffff) };
     if (old < 0) out[from]!.push(edge);
     else if (out[from]![old]!.cost > edge.cost) out[from]![old] = edge;
   };
+
+  const step = (b: { position: Point; crouched: boolean }): Step => ({ at: b.position, crouched: b.crouched });
 
   /** fall with no input until the player rests or floats */
   const settle = (trip: Trip): boolean => {
@@ -168,7 +186,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
       if (b.onGround || b.waterlevel >= 2) return true;
       walker.step({ yaw: 0, forward: 0, up: 0 }, 50);
       trip.seconds += 0.05;
-      trip.path.push(walker.body.position);
+      trip.path.push(step(walker.body));
     }
     return false;
   };
@@ -178,7 +196,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
     trip.water = b.waterlevel >= 2;
     trip.crouched = b.crouched;
     trip.position = trip.water ? b.position : snap(b.position, b.crouched, solids);
-    trip.path.push(trip.position);
+    trip.path.push({ at: trip.position, crouched: trip.crouched });
     return trip;
   };
 
@@ -195,7 +213,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
     const speed = mode === 'duck' ? CROUCH : RUN;
     const msec = mode === 'jump' ? 25 : 50;
     walker.reset(from.position, mode === 'jump' ? [0, 0, 0] : [ux * speed, uy * speed, 0], mode === 'duck', true, solids);
-    const trip: Trip = { position: [sx, sy, sz], crouched: false, water: false, kind: mode === 'jump' ? 'jump' : 'walk', seconds: 0, path: [from.position] };
+    const trip: Trip = { position: [sx, sy, sz], crouched: false, water: false, kind: mode === 'jump' ? 'jump' : 'walk', seconds: 0, path: [{ at: from.position, crouched: from.crouched }] };
     let stalled = 0;
     let along = 0;
     for (let frame = 0; frame < 48; frame++) {
@@ -203,7 +221,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
       // a jump holds the key only to leave the ground
       const b = walker.step({ yaw, forward: 400, up: mode === 'duck' ? -200 : mode === 'jump' && frame === 0 ? 200 : 0 }, msec);
       trip.seconds += msec / 1000;
-      trip.path.push(b.position);
+      trip.path.push(step(b));
       if (walker.hurt) return undefined;
       along = (b.position[0] - sx) * ux + (b.position[1] - sy) * uy;
       const across = Math.abs((b.position[0] - sx) * uy - (b.position[1] - sy) * ux);
@@ -228,7 +246,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
   /** swim, or climb, towards a point in space */
   const swim = (from: MoveNode, target: Point, solids: readonly Solid[]): Trip | undefined => {
     walker.reset(from.position, [0, 0, 0], false, false, solids);
-    const trip: Trip = { position: [...from.position], crouched: false, water: true, kind: 'swim', seconds: 0, path: [from.position] };
+    const trip: Trip = { position: [...from.position], crouched: false, water: true, kind: 'swim', seconds: 0, path: [{ at: from.position, crouched: from.crouched }] };
     for (let frame = 0; frame < 40; frame++) {
       const p = walker.body.position;
       const dx = target[0] - p[0];
@@ -238,7 +256,7 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
       if (flat < 12 && Math.abs(dz) < 16) return settle(trip) ? finish(trip, solids) : undefined;
       const b = walker.step({ yaw: (Math.atan2(dy, dx) * 180) / Math.PI, forward: flat > 8 ? 300 : 0, up: dz > 8 ? 200 : dz < -8 ? -200 : 1 }, 50);
       trip.seconds += 0.05;
-      trip.path.push(b.position);
+      trip.path.push(step(b));
       if (walker.hurt) return undefined;
       // out of the water: the surface jump or a ledge
       if (b.waterlevel < 2 && b.onGround) return finish(trip, solids);
@@ -250,11 +268,11 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
   const leave = (from: MoveNode, ux: number, uy: number, solids: readonly Solid[]): Trip | undefined => {
     const yaw = (Math.atan2(uy, ux) * 180) / Math.PI;
     walker.reset(from.position, [0, 0, 0], false, false, solids);
-    const trip: Trip = { position: [...from.position], crouched: false, water: false, kind: 'swim', seconds: 0, path: [from.position] };
+    const trip: Trip = { position: [...from.position], crouched: false, water: false, kind: 'swim', seconds: 0, path: [{ at: from.position, crouched: from.crouched }] };
     for (let frame = 0; frame < 40; frame++) {
       const b = walker.step({ yaw, forward: 300, up: 200 }, 50);
       trip.seconds += 0.05;
-      trip.path.push(b.position);
+      trip.path.push(step(b));
       if (walker.hurt) return undefined;
       if (b.onGround && b.waterlevel < 2) return finish(trip, solids);
     }
@@ -264,13 +282,13 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
   const climb = (from: MoveNode, ux: number, uy: number, solids: readonly Solid[]): Trip | undefined => {
     const yaw = (Math.atan2(uy, ux) * 180) / Math.PI;
     walker.reset(from.position, [0, 0, 0], false, !from.water, solids);
-    const trip: Trip = { position: [...from.position], crouched: false, water: false, kind: 'ladder', seconds: 0, path: [from.position] };
+    const trip: Trip = { position: [...from.position], crouched: false, water: false, kind: 'ladder', seconds: 0, path: [{ at: from.position, crouched: from.crouched }] };
     let last = from.position[2];
     let stalled = 0;
     for (let frame = 0; frame < 200; frame++) {
       const b = walker.step({ yaw, forward: 200, up: 200 }, 50);
       trip.seconds += 0.05;
-      trip.path.push(b.position);
+      trip.path.push(step(b));
       if (walker.hurt) return undefined;
       if (b.onGround && b.position[2] > from.position[2] + 24) {
         const ahead = world.trace(vec(b.position), STAND_MINS, STAND_MAXS, { x: b.position[0] + ux, y: b.position[1] + uy, z: b.position[2] }, solids);
@@ -364,11 +382,16 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
         const here = standOn(lift, lift.rest, x, y);
         const there = standOn(lift, lift.moved, x, y);
         if (!here || !there) continue;
+        // the rider must also fit all the way through the ride, not only at its ends
+        const ride = world.trace({ x, y, z: here.at[2] + 0.25 }, STAND_MINS, STAND_MAXS, { x, y, z: there.at[2] + 0.25 }, base);
+        if (ride.startsolid || ride.fraction < 1) continue;
+        const path = [{ at: here.at, crouched: false }, { at: there.at, crouched: false }];
         const a = add(here.at, false, false, here.solids);
         const b = add(there.at, false, false, there.solids);
         if (a === undefined || b === undefined || a === b) continue;
-        const through = lift.gated ? [lift.entity.id] : [];
-        rides.push({ from: a, to: b, kind: 'lift', cost: seconds, gates: through, touches: [] }, { from: b, to: a, kind: 'lift', cost: seconds, gates: through, touches: [] });
+        const through = [...(lift.gated ? [lift.entity.id] : []), ...crossed(path, gates)];
+        const touches = crossed(path, options.triggers ?? [], 0xffffffff);
+        rides.push({ from: a, to: b, kind: 'lift', cost: seconds, gates: through, touches }, { from: b, to: a, kind: 'lift', cost: seconds, gates: through, touches });
       }
     }
   }

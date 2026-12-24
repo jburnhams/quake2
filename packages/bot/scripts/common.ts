@@ -16,10 +16,10 @@ export function openPak(path = resolve(ROOT, '.paks/baseq2/pak0.pak')) {
 export const withoutMonsters = (raw: string): string =>
   (raw.match(/\{[^{}]*\}/g) ?? []).filter((block) => !block.includes('"monster_')).join('\n');
 
-/** Scripted play: runs, weaves, jumps and shoots. */
-export function drive(sim: BotSim, ticks: number): void {
+/** Scripted play: runs, weaves, jumps and shoots. `cmdMsec` is the sim's, to keep the inputs on game time. */
+export function drive(sim: BotSim, ticks: number, cmdMsec = 25): void {
   for (let n = 0; n < ticks; n++) {
-    const t = sim.ticks * 0.025;
+    const t = (sim.ticks * cmdMsec) / 1000;
     sim.step({
       angles: sim.look(0, 90 + 70 * Math.sin(t)),
       forwardmove: 300,
