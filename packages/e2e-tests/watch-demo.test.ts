@@ -77,9 +77,9 @@ describe.skipIf(!havePak)('/watch plays q2demo1.dm2 in the browser', () => {
     await vite?.close();
   });
 
-  /** The stage's canvas once the world is drawn, and its picture. */
+  /** The stage's 3D view once the world is drawn (its section is busy until then), and its picture. */
   const stage = async () => {
-    const canvas = page.getByRole('img', { name: /Drag/ });
+    const canvas = page.locator('section[aria-busy="false"]').getByRole('group').filter({ has: page.locator('canvas') });
     await canvas.waitFor({ timeout: 110_000 });
     await page.waitForTimeout(1500); // the models load after the world
     return canvas;

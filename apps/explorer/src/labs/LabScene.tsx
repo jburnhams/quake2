@@ -293,7 +293,7 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
       : 'Drag or use the arrow keys to turn, Shift with them to move, Control and the wheel or plus and minus to zoom, 0 to go back.';
 
   return (
-    <section aria-label={label} className="grid gap-2">
+    <section aria-label={label} aria-busy={state.status === 'loading'} className="grid gap-2">
       <p className="sr-only">
         {shows} {keys}
       </p>
