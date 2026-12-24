@@ -744,11 +744,8 @@ export function createGame(
        // Initial spawn logic delegated to respawn (reusing code)
        this.respawn(player);
 
-       player.die = (self, inflictor, attacker, damage, point, mod) => {
-           // Hook: onPlayerDeath
-           hookRegistry.onPlayerDeath(self, inflictor, attacker, damage);
-           player_die(self, inflictor, attacker, damage, point, mod, entities);
-       };
+       hookRegistries.set(entities, hookRegistry);
+       player.die = createGame_die(entities);
 
        player.pain = createGame_pain(entities);
 
@@ -1151,3 +1148,10 @@ const createGame_pain = bound('index:createGame_pain', (entities: EntitySystem):
 const createGame_think = bound('index:createGame_think', (entities: EntitySystem): NonNullable<Entity['think']> => (self) => {
            player_think(self, entities);
        });
+
+const hookRegistries = new WeakMap<EntitySystem, ScriptHookRegistry>();
+const createGame_die = bound('index:playerDie', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage, point, mod) => {
+  // Hook: onPlayerDeath
+  hookRegistries.get(sys)?.onPlayerDeath(self, inflictor, attacker, damage);
+  player_die(self, inflictor, attacker, damage, point, mod, sys);
+});

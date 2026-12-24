@@ -29,9 +29,6 @@ const SPEAKER_SPAWNFLAGS = {
   Reliable: 1 << 2,
 } as const;
 
-/** target_speaker's sound, by name: the port's sound call takes the name (noise_index holds its index). */
-const speakerNoise = new WeakMap<Entity, string>();
-
 /** Use_Target_Speaker: a looped speaker toggles; any other plays its sound once where it stands. */
 function targetSpeakerUse(self: Entity, _other: Entity | null, _activator: Entity | null, context: any) {
   const entities = context.entities;
@@ -43,7 +40,7 @@ function targetSpeakerUse(self: Entity, _other: Entity | null, _activator: Entit
   // normal sound: CHAN_VOICE, | CHAN_RELIABLE for a reliable speaker, positioned because the speaker
   // itself is never sent to a client
   const chan = self.spawnflags & SPEAKER_SPAWNFLAGS.Reliable ? 2 | 16 : 2;
-  const noise = speakerNoise.get(self);
+  const noise = self.noise_name;
   if (noise) entities.positionedSound(self.origin, self, chan, noise, self.volume, self.attenuation, 0);
 }
 
@@ -284,7 +281,7 @@ function updateTargetSoundfx(self: Entity, context: any) {
 }
 
 function useTargetSoundfx(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
-    self.think = (s) => updateTargetSoundfx(s, context);
+    self.think = soundfxThink(context.entities);
     self.nextthink = context.entities.timeSeconds + self.delay;
 }
 
@@ -345,7 +342,7 @@ function target_delay_think(self: Entity, context: any) {
 
 function useTargetDelay(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
     self.activator = activator;
-    self.think = (s) => target_delay_think(s, context);
+    self.think = delayThink(context.entities);
     // Use delay or wait if delay not set (or wait is primary?)
     // In g_spawn: ent->delay = st.delay.
     // In g_target.c: self->nextthink = level.time + self->wait;
@@ -442,10 +439,10 @@ function useTargetLight(self: Entity, other: Entity | null, activator: Entity | 
     }
 
     if (self.chain) {
-        self.think = (s) => targetLightThink(s, context);
+        self.think = lightThink(context.entities);
         self.nextthink = context.entities.timeSeconds + 0.1;
     } else if (self.spawnflags & SPAWNFLAG_TARGET_LIGHT_FLICKER) {
-        self.think = (s) => targetLightFlickerThink(s, context);
+        self.think = lightFlickerThink(context.entities);
         self.nextthink = context.entities.timeSeconds + 0.1;
     }
 }
@@ -565,10 +562,22 @@ function targetAngerUse(self: Entity, _other: Entity | null, _activator: Entity 
   }
 }
 
+/** target_spawner's spawn functions and the spawn's warn, per game. */
+const spawnerRegistries = new WeakMap<EntitySystem, SpawnRegistry>();
+const warnings = new WeakMap<EntitySystem, (msg: string) => void>();
+const frees = new WeakMap<EntitySystem, (entity: Entity) => void>();
+
+/** What the handlers below need of a SpawnContext, rebuilt from the game they run in. */
+const contextOf = (sys: EntitySystem) => ({
+  entities: sys,
+  warn: (msg: string) => (warnings.get(sys) ?? console.warn)(msg),
+  free: (entity: Entity) => (frees.get(sys) ?? ((e: Entity) => sys.freeImmediate(e)))(entity),
+});
+
 export function registerTargetSpawns(registry: SpawnRegistry) {
   registry.register('target_temp_entity', (entity, context) => {
     entity.style = context.keyValues.style ? parseInt(context.keyValues.style) : 0;
-    entity.use = (self) => useTargetTempEntity(self, context);
+    entity.use = tempEntityUse(context.entities);
     entity.svflags |= ServerFlags.NoClient;
   });
 
@@ -580,7 +589,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
     const name = noise.includes('.wav') ? noise : `${noise}.wav`;
-    speakerNoise.set(entity, name);
+    entity.noise_name = name;
     entity.noise_index = context.entities.soundIndex(name);
 
     if (!entity.volume) entity.volume = 1.0;
@@ -600,7 +609,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     if (entity.spawnflags & SPEAKER_SPAWNFLAGS.LoopedOn) entity.sound = entity.noise_index;
     if (entity.spawnflags & 8 /* SPAWNFLAG_SPEAKER_NO_STEREO */) entity.renderfx |= RenderFx.WeaponModel; // RF_NO_STEREO
 
-    entity.use = (self, other, activator) => targetSpeakerUse(self, other, activator ?? null, context);
+    entity.use = speakerUse(context.entities);
 
     // must link the entity so we get areas and clusters so
     // the server can determine who to send updates to
@@ -610,30 +619,14 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   // SP_target_explosion (g_target.cpp): after its delay an explosion, its radius damage (dmg, to
   // dmg + 40 units) and its targets, which are used without the delay a second time.
   registry.register('target_explosion', (entity, { entities }) => {
-    const explode = (self: Entity) => {
-      entities.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
-      T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.EXPLOSIVE, entities);
-      const save = self.delay;
-      self.delay = 0;
-      entities.useTargets(self, self.activator);
-      self.delay = save;
-    };
-    entity.use = (self, _other, activator) => {
-      self.activator = activator ?? null;
-      if (!self.delay) {
-        explode(self);
-        return;
-      }
-      self.think = explode;
-      entities.scheduleThink(self, Math.round((entities.timeSeconds + self.delay) * 1000) / 1000);
-    };
+    entity.use = explosionUse(entities);
     entity.svflags = ServerFlags.NoClient;
   });
 
   registry.register('target_splash', (entity, context) => {
     entity.count = context.keyValues.count ? parseInt(context.keyValues.count) : 0;
     entity.sounds = context.keyValues.sounds ? parseInt(context.keyValues.sounds) : 0;
-    entity.use = (self, _other, activator) => useTargetSplash(self, context, activator ?? null);
+    entity.use = splashUse(context.entities);
     entity.movedir = setMovedir(entity.angles);
     entity.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
     if (!entity.count) entity.count = 32;
@@ -650,12 +643,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     // G_VerifyTargetted only warns
     entity.think = registerTargetSpawns_think;
     entity.nextthink = entities.timeSeconds + 0.01;
-    entity.use = (self, _other, activator) => {
-      entities.sound(self, CHAN_VOICE, keyValues.noise || 'misc/secret.wav', 1, ATTN_NORM, 0);
-      entities.level.found_secrets = (entities.level.found_secrets ?? 0) + 1;
-      entities.useTargets(self, activator ?? null);
-      entities.free(self);
-    };
+    entity.noise_name = keyValues.noise || 'misc/secret.wav';
+    entity.use = secretUse(entities);
     entity.noise_index = entities.soundIndex(keyValues.noise || 'misc/secret.wav');
     entity.svflags = ServerFlags.NoClient;
     entities.level.total_secrets = (entities.level.total_secrets ?? 0) + 1;
@@ -668,16 +657,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       free(entity);
       return;
     }
-    entity.use = (self, _other, activator) => {
-      entities.sound(self, CHAN_VOICE, keyValues.noise || 'misc/secret.wav', 1, ATTN_NORM, 0);
-      const level = entities.level;
-      level.found_goals = (level.found_goals ?? 0) + 1;
-      if (level.found_goals === level.total_goals && !(self.spawnflags & SPAWNFLAG_GOAL_KEEP_MUSIC)) {
-        entities.imports.configstring(ConfigStringIndex.CdTrack, self.sounds ? `${self.sounds}` : '0');
-      }
-      entities.useTargets(self, activator ?? null);
-      entities.free(self);
-    };
+    entity.noise_name = keyValues.noise || 'misc/secret.wav';
+    entity.use = goalUse(entities);
     entity.noise_index = entities.soundIndex(keyValues.noise || 'misc/secret.wav');
     entity.svflags = ServerFlags.NoClient;
     entities.level.total_goals = (entities.level.total_goals ?? 0) + 1;
@@ -695,7 +676,9 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('target_spawner', (entity, context) => {
-      entity.use = (self, other, activator) => useTargetSpawner(self, other, activator ?? null, context, registry);
+      spawnerRegistries.set(context.entities, registry);
+      warnings.set(context.entities, context.warn);
+      entity.use = spawnerUse(context.entities);
       entity.svflags |= ServerFlags.NoClient;
       if (entity.speed) {
           entity.movedir = setMovedir(entity.angles);
@@ -705,7 +688,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('target_blaster', (entity, context) => {
-      entity.use = (self, other, activator) => useTargetBlaster(self, other, activator ?? null, context);
+      entity.use = blasterUse(context.entities);
       entity.movedir = setMovedir(entity.angles);
       entity.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
 
@@ -719,10 +702,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
 
   registry.register('target_crosslevel_trigger', (entity, context) => {
     entity.svflags |= ServerFlags.NoClient;
-    entity.use = (self) => {
-        context.entities.crossLevelFlags |= self.spawnflags;
-        context.free(self);
-    };
+    frees.set(context.entities, context.free);
+    entity.use = crosslevelTriggerUse(context.entities);
   });
 
   registry.register('target_crosslevel_target', (entity, context) => {
@@ -730,23 +711,15 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     if (!entity.delay) {
         entity.delay = 1;
     }
-    const SFL_CROSS_TRIGGER_MASK = 0xFFFFFFFF; // Assume full mask for now, TODO: refine if needed
-    entity.think = (self) => {
-        const flags = self.spawnflags & SFL_CROSS_TRIGGER_MASK;
-        if ((context.entities.crossLevelFlags & flags) === flags) {
-            context.entities.useTargets(self, self);
-            context.free(self);
-        }
-    };
+    frees.set(context.entities, context.free);
+    entity.think = crosslevelTargetThink(context.entities);
     context.entities.scheduleThink(entity, context.entities.timeSeconds + entity.delay);
   });
 
   registry.register('target_crossunit_trigger', (entity, context) => {
     entity.svflags |= ServerFlags.NoClient;
-    entity.use = (self) => {
-        context.entities.crossUnitFlags |= self.spawnflags;
-        context.free(self);
-    };
+    frees.set(context.entities, context.free);
+    entity.use = crossunitTriggerUse(context.entities);
   });
 
   registry.register('target_crossunit_target', (entity, context) => {
@@ -754,14 +727,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     if (!entity.delay) {
         entity.delay = 1;
     }
-    const SFL_CROSS_TRIGGER_MASK = 0xFFFFFFFF;
-    entity.think = (self) => {
-        const flags = self.spawnflags & SFL_CROSS_TRIGGER_MASK;
-        if ((context.entities.crossUnitFlags & flags) === flags) {
-            context.entities.useTargets(self, self);
-            context.free(self);
-        }
-    };
+    frees.set(context.entities, context.free);
+    entity.think = crossunitTargetThink(context.entities);
     context.entities.scheduleThink(entity, context.entities.timeSeconds + entity.delay);
   });
 
@@ -770,8 +737,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       if (!entity.speed) entity.speed = 200;
 
       entity.svflags |= ServerFlags.NoClient;
-      entity.think = (self) => target_earthquake_think(self, context);
-      entity.use = (self, other, activator) => useTargetEarthquake(self, other, activator ?? null, context);
+      entity.think = earthquakeThink(context.entities);
+      entity.use = earthquakeUse(context.entities);
 
       if (!(entity.spawnflags & SPAWNFLAG_EARTHQUAKE_SILENT)) {
           entity.noise_index = context.entities.soundIndex('world/quake.wav');
@@ -783,8 +750,9 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       // Message format: "az", "mm", etc. 2 chars.
 
       entity.svflags |= ServerFlags.NoClient;
-      entity.use = (self, other, activator) => useTargetLightramp(self, other, activator ?? null, context);
-      entity.think = (self) => target_lightramp_think(self, context);
+      warnings.set(context.entities, context.warn);
+      entity.use = lightrampUse(context.entities);
+      entity.think = lightrampThink(context.entities);
 
       if (entity.message && entity.message.length === 2 && entity.speed) {
           const start = entity.message.charCodeAt(0) - 'a'.charCodeAt(0);
@@ -821,42 +789,17 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
 
-    entity.use = (self) => {
-      const target = entities.pickTarget(self.target);
-      if (!target || self.health !== target.spawn_count) {
-        warn(target ? `${self.classname}: target ${target.classname} changed from what it used to be` : `${self.classname}: no target`);
-        entities.free(self);
-        return;
-      }
-      const bars = entities.level.health_bar_entities;
-      // MAX_HEALTH_BARS
-      for (let i = 0; i < 2; i++) {
-        if (bars[i]) continue;
-        self.enemy = target;
-        bars[i] = self;
-        entities.imports.configstring(ConfigStringIndex.HealthBarName, self.message || '');
-        return;
-      }
-      warn(`${self.classname}: too many health bars`);
-      entities.free(self);
-    };
+    warnings.set(entities, warn);
+    entity.use = healthbarUse(entities);
 
     // once: note which incarnation of the target this is
-    entity.think = (self) => {
-      const target = entities.pickTarget(self.target);
-      if (!target || !(target.svflags & ServerFlags.Monster)) {
-        if (target) warn(`${self.classname}: target ${target.classname} does not appear to be a monster`);
-        entities.free(self);
-        return;
-      }
-      self.health = target.spawn_count;
-    };
+    entity.think = healthbarThink(entities);
     entities.scheduleThink(entity, entities.timeSeconds + 0.025);
   });
 
   registry.register('target_gravity', (entity, context) => {
       entity.gravity = context.keyValues.gravity ? Number.parseFloat(context.keyValues.gravity) : 1;
-      entity.use = (self, other, activator) => useTargetGravity(self, other, activator ?? null, context);
+      entity.use = gravityUse(context.entities);
   });
 
   registry.register('target_soundfx', (entity, context) => {
@@ -879,7 +822,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       }
       entity.noise_index = context.entities.soundIndex(soundName);
 
-      entity.use = (self, other, activator) => useTargetSoundfx(self, other, activator ?? null, context);
+      entity.use = soundfxUse(context.entities);
   });
 
   registry.register('target_help', (entity, context) => {
@@ -892,7 +835,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
           context.free(entity);
           return;
       }
-      entity.use = (self, other, activator) => useTargetHelp(self, other, activator ?? null, context);
+      entity.use = helpUse(context.entities);
       // Spawnflags 2 = SET_POI
       if (entity.spawnflags & 2) {
           // Image loading
@@ -900,7 +843,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('target_sky', (entity, context) => {
-      entity.use = (self, other, activator) => useTargetSky(self, other, activator ?? null, context);
+      entity.use = skyUse(context.entities);
 
       if (context.keyValues.sky) entity.map = context.keyValues.sky;
       if (context.keyValues.skyaxis) {
@@ -925,7 +868,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
           return;
       }
       entity.map = context.keyValues.achievement;
-      entity.use = (self, other, activator) => useTargetAchievement(self, other, activator ?? null, context);
+      entity.use = achievementUse(context.entities);
   });
 
   registry.register('target_story', (entity, context) => {
@@ -933,12 +876,12 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
           context.free(entity);
           return;
       }
-      entity.use = (self, other, activator) => useTargetStory(self, other, activator ?? null, context);
+      entity.use = storyUse(context.entities);
   });
 
   registry.register('target_delay', (entity, context) => {
       if (!entity.wait) entity.wait = 1;
-      entity.use = (self, other, activator) => useTargetDelay(self, other, activator ?? null, context);
+      entity.use = delayUse(context.entities);
       entity.svflags |= ServerFlags.NoClient;
   });
 
@@ -960,20 +903,9 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
            // useTargetLight(entity, entity, entity, context); // Will trigger logic
            // But we need to defer to after spawn
            entity.nextthink = context.entities.timeSeconds + 0.1;
-           entity.think = (self) => {
-               // Initial lookup
-               if (self.target && !self.chain) {
-                   self.chain = context.entities.pickTarget(self.target);
-               }
-               useTargetLight(self, self, self, context);
-           };
+           entity.think = lightStartThink(context.entities);
       } else {
-          entity.use = (self, other, activator) => {
-               if (self.target && !self.chain) {
-                   self.chain = context.entities.pickTarget(self.target);
-               }
-               useTargetLight(self, other, activator ?? null, context);
-          };
+          entity.use = chainedLightUse(context.entities);
       }
 
       if (!entity.speed) entity.speed = 1.0;
@@ -990,7 +922,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.style = Math.trunc(entity.speed);
 
     if (entity.target) {
-      entity.think = (ent) => targetSteamStart(ent, sys, context.warn);
+      warnings.set(sys, context.warn);
+      entity.think = steamStartThink(sys);
       sys.scheduleThink(entity, sys.timeSeconds + 1.0);
     } else {
       targetSteamStart(entity, sys, context.warn);
@@ -1009,7 +942,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
 
-    entity.use = (self, other, activator) => targetAngerUse(self, other ?? null, activator ?? null, context.entities, context.warn);
+    warnings.set(context.entities, context.warn);
+    entity.use = angerUse(context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
 }
@@ -1031,3 +965,126 @@ const registerTargetSpawns_use3 = bound('entities/targets:registerTargetSpawns_u
           sys.level.next_auto_save = sys.timeSeconds;
       }
     });
+
+// The callbacks above that need the game they run in, named so a save can restore them.
+const speakerUse = bound('entities/targets:speakerUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => targetSpeakerUse(self, other, activator ?? null, contextOf(sys)));
+const tempEntityUse = bound('entities/targets:tempEntityUse', (sys): NonNullable<Entity['use']> => (self) => useTargetTempEntity(self, contextOf(sys)));
+const splashUse = bound('entities/targets:splashUse', (sys): NonNullable<Entity['use']> => (self, _other, activator) => useTargetSplash(self, contextOf(sys), activator ?? null));
+const spawnerUse = bound('entities/targets:spawnerUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => {
+  const registry = spawnerRegistries.get(sys) ?? { get: (name: string) => sys.getSpawnFunction(name) };
+  useTargetSpawner(self, other, activator ?? null, contextOf(sys), registry as SpawnRegistry);
+});
+const blasterUse = bound('entities/targets:blasterUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetBlaster(self, other, activator ?? null, contextOf(sys)));
+const earthquakeUse = bound('entities/targets:earthquakeUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetEarthquake(self, other, activator ?? null, contextOf(sys)));
+const lightrampUse = bound('entities/targets:lightrampUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetLightramp(self, other, activator ?? null, contextOf(sys)));
+const gravityUse = bound('entities/targets:gravityUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetGravity(self, other, activator ?? null, contextOf(sys)));
+const helpUse = bound('entities/targets:helpUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetHelp(self, other, activator ?? null, contextOf(sys)));
+const skyUse = bound('entities/targets:skyUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetSky(self, other, activator ?? null, contextOf(sys)));
+const achievementUse = bound('entities/targets:achievementUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetAchievement(self, other, activator ?? null, contextOf(sys)));
+const storyUse = bound('entities/targets:storyUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetStory(self, other, activator ?? null, contextOf(sys)));
+const delayUse = bound('entities/targets:delayUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetDelay(self, other, activator ?? null, contextOf(sys)));
+const soundfxUse = bound('entities/targets:soundfxUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetSoundfx(self, other, activator ?? null, contextOf(sys)));
+const lightUse = bound('entities/targets:lightUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => useTargetLight(self, other, activator ?? null, contextOf(sys)));
+const earthquakeThink = bound('entities/targets:earthquakeThink', (sys): NonNullable<Entity['think']> => (self) => target_earthquake_think(self, contextOf(sys)));
+const lightrampThink = bound('entities/targets:lightrampThink', (sys): NonNullable<Entity['think']> => (self) => target_lightramp_think(self, contextOf(sys)));
+const soundfxThink = bound('entities/targets:soundfxThink', (sys): NonNullable<Entity['think']> => (self) => updateTargetSoundfx(self, contextOf(sys)));
+const delayThink = bound('entities/targets:delayThink', (sys): NonNullable<Entity['think']> => (self) => target_delay_think(self, contextOf(sys)));
+const lightThink = bound('entities/targets:lightThink', (sys): NonNullable<Entity['think']> => (self) => targetLightThink(self, contextOf(sys)));
+const lightFlickerThink = bound('entities/targets:lightFlickerThink', (sys): NonNullable<Entity['think']> => (self) => targetLightFlickerThink(self, contextOf(sys)));
+
+/** target_explosion going off: the explosion, its damage and its targets (used without the delay). */
+const explode = bound('entities/targets:explode', (sys): NonNullable<Entity['think']> => (self) => {
+  sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
+  T_RadiusDamage(self, self.activator, self.dmg, null, self.dmg + 40, DamageFlags.NONE, DamageMod.EXPLOSIVE, sys);
+  const save = self.delay;
+  self.delay = 0;
+  sys.useTargets(self, self.activator);
+  self.delay = save;
+});
+const explosionUse = bound('entities/targets:explosionUse', (sys): NonNullable<Entity['use']> => (self, _other, activator) => {
+  self.activator = activator ?? null;
+  if (!self.delay) {
+    explode(sys)(self, sys);
+    return;
+  }
+  self.think = explode(sys);
+  sys.scheduleThink(self, Math.round((sys.timeSeconds + self.delay) * 1000) / 1000);
+});
+const secretUse = bound('entities/targets:secretUse', (sys): NonNullable<Entity['use']> => (self, _other, activator) => {
+  sys.sound(self, CHAN_VOICE, self.noise_name!, 1, ATTN_NORM, 0);
+  sys.level.found_secrets = (sys.level.found_secrets ?? 0) + 1;
+  sys.useTargets(self, activator ?? null);
+  sys.free(self);
+});
+const goalUse = bound('entities/targets:goalUse', (sys): NonNullable<Entity['use']> => (self, _other, activator) => {
+  sys.sound(self, CHAN_VOICE, self.noise_name!, 1, ATTN_NORM, 0);
+  const level = sys.level;
+  level.found_goals = (level.found_goals ?? 0) + 1;
+  if (level.found_goals === level.total_goals && !(self.spawnflags & SPAWNFLAG_GOAL_KEEP_MUSIC)) {
+    sys.imports.configstring(ConfigStringIndex.CdTrack, self.sounds ? `${self.sounds}` : '0');
+  }
+  sys.useTargets(self, activator ?? null);
+  sys.free(self);
+});
+const crosslevelTriggerUse = bound('entities/targets:crosslevelTriggerUse', (sys): NonNullable<Entity['use']> => (self) => {
+  sys.crossLevelFlags |= self.spawnflags;
+  contextOf(sys).free(self);
+});
+const crosslevelTargetThink = bound('entities/targets:crosslevelTargetThink', (sys): NonNullable<Entity['think']> => (self) => {
+  const flags = self.spawnflags & 0xFFFFFFFF; // the full mask
+  if ((sys.crossLevelFlags & flags) === flags) {
+    sys.useTargets(self, self);
+    contextOf(sys).free(self);
+  }
+});
+const crossunitTriggerUse = bound('entities/targets:crossunitTriggerUse', (sys): NonNullable<Entity['use']> => (self) => {
+  sys.crossUnitFlags |= self.spawnflags;
+  contextOf(sys).free(self);
+});
+const crossunitTargetThink = bound('entities/targets:crossunitTargetThink', (sys): NonNullable<Entity['think']> => (self) => {
+  const flags = self.spawnflags & 0xFFFFFFFF; // the full mask
+  if ((sys.crossUnitFlags & flags) === flags) {
+    sys.useTargets(self, self);
+    contextOf(sys).free(self);
+  }
+});
+const healthbarUse = bound('entities/targets:healthbarUse', (sys): NonNullable<Entity['use']> => (self) => {
+  const { warn } = contextOf(sys);
+  const target = sys.pickTarget(self.target);
+  if (!target || self.health !== target.spawn_count) {
+    warn(target ? `${self.classname}: target ${target.classname} changed from what it used to be` : `${self.classname}: no target`);
+    sys.free(self);
+    return;
+  }
+  const bars = sys.level.health_bar_entities;
+  // MAX_HEALTH_BARS
+  for (let i = 0; i < 2; i++) {
+    if (bars[i]) continue;
+    self.enemy = target;
+    bars[i] = self;
+    sys.imports.configstring(ConfigStringIndex.HealthBarName, self.message || '');
+    return;
+  }
+  warn(`${self.classname}: too many health bars`);
+  sys.free(self);
+});
+const healthbarThink = bound('entities/targets:healthbarThink', (sys): NonNullable<Entity['think']> => (self) => {
+  const target = sys.pickTarget(self.target);
+  if (!target || !(target.svflags & ServerFlags.Monster)) {
+    if (target) contextOf(sys).warn(`${self.classname}: target ${target.classname} does not appear to be a monster`);
+    sys.free(self);
+    return;
+  }
+  self.health = target.spawn_count;
+});
+const lightStartThink = bound('entities/targets:lightStartThink', (sys): NonNullable<Entity['think']> => (self) => {
+  // Initial lookup
+  if (self.target && !self.chain) self.chain = sys.pickTarget(self.target) ?? null;
+  useTargetLight(self, self, self, contextOf(sys));
+});
+const chainedLightUse = bound('entities/targets:chainedLightUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => {
+  if (self.target && !self.chain) self.chain = sys.pickTarget(self.target) ?? null;
+  useTargetLight(self, other, activator ?? null, contextOf(sys));
+});
+const steamStartThink = bound('entities/targets:steamStartThink', (sys): NonNullable<Entity['think']> => (self) => targetSteamStart(self, sys, contextOf(sys).warn));
+const angerUse = bound('entities/targets:angerUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => targetAngerUse(self, other ?? null, activator ?? null, sys, contextOf(sys).warn));

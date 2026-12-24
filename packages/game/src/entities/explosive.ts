@@ -40,9 +40,6 @@ function becomeExplosion2(self: Entity, sys: EntitySystem): void {
   sys.free(self);
 }
 
-/** The sound func_explosive plays as it breaks, by name (noise_index holds its index). */
-const explosiveNoise = new WeakMap<Entity, string>();
-
 function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker: Entity | null, sys: EntitySystem): void {
   const classic = sys.ruleset === 'v321';
   if (classic) {
@@ -98,7 +95,8 @@ function func_explosive_explode(self: Entity, inflictor: Entity | null, attacker
 
   if (!classic) self.origin = { x: f(f(self.absmin.x + self.absmax.x) * 0.5), y: f(f(self.absmin.y + self.absmax.y) * 0.5), z: f(f(self.absmin.z + self.absmax.z) * 0.5) };
 
-  const noise = explosiveNoise.get(self);
+  // `sounds` 1 is the only one there is (noise_index holds its index)
+  const noise = self.sounds === 1 ? 'world/brkglas.wav' : undefined;
   if (self.noise_index && noise) sys.positionedSound(self.origin, self, CHAN_AUTO, noise, 1, ATTN_NORM, 0);
 
   if (self.dmg) becomeExplosion1(self, sys);
@@ -120,41 +118,16 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
 
   if (self.model) sys.setModel(self, self.model);
 
-  const explode = (e: Entity, inflictor: Entity | null, attacker: Entity | null) => func_explosive_explode(e, inflictor, attacker, sys);
-  // Paril: pass activator to explode as attacker
-  // (3.21 func_explosive_use passes `other` as the attacker; the rerelease passes the activator)
-  const func_explosive_use = (e: Entity, other: Entity | null, activator?: Entity | null) => explode(e, e, sys.ruleset === 'v321' ? other : (activator ?? null));
-  // func_explosive_spawn
-  const func_explosive_spawn = (e: Entity) => {
-    e.solid = Solid.Bsp;
-    e.svflags &= ~ServerFlags.NoClient;
-    e.use = undefined;
-    sys.linkentity(e);
-    sys.killBox(e);
-  };
-  // PGM: func_explosive_activate
-  const func_explosive_activate = (e: Entity, other: Entity | null, activator?: Entity | null) => {
-    let approved = false;
-    // PMM - looked like target and targetname were flipped here
-    if (other?.target && other.target === e.targetname) approved = true;
-    if (!approved && activator?.target && activator.target === e.targetname) approved = true;
-    if (!approved) return;
-    e.use = func_explosive_use;
-    if (!e.health) e.health = 100;
-    e.die = (d, inflictor, attacker) => explode(d, inflictor, attacker);
-    e.takedamage = true;
-  };
-
   if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_TRIGGER_SPAWN) {
     self.svflags |= ServerFlags.NoClient;
     self.solid = Solid.Not;
-    self.use = func_explosive_spawn;
+    self.use = func_explosive_spawn(sys);
   } else if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAGS_EXPLOSIVE_INACTIVE) {
     self.solid = Solid.Bsp;
-    if (self.targetname) self.use = func_explosive_activate;
+    if (self.targetname) self.use = func_explosive_activate(sys);
   } else {
     self.solid = Solid.Bsp;
-    if (self.targetname) self.use = func_explosive_use;
+    if (self.targetname) self.use = func_explosive_use(sys);
   }
 
   if (self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ANIMATED) self.effects |= EntityEffects.AnimAll;
@@ -162,15 +135,14 @@ export const SP_func_explosive: SpawnFunction = (self, context) => {
 
   // PGM
   // (3.21 has neither the inactive nor the always-shootable spawnflag: a func_explosive with a targetname can only be used)
-  if ((sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE) || (self.use !== func_explosive_use && self.use !== func_explosive_activate)) {
+  if ((sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAGS_EXPLOSIVE_ALWAYS_SHOOTABLE) || (self.use !== func_explosive_use(sys) && self.use !== func_explosive_activate(sys))) {
     if (!self.health) self.health = 100;
-    self.die = (d, inflictor, attacker) => explode(d, inflictor, attacker);
+    self.die = func_explosive_die(sys);
     self.takedamage = true;
   }
 
   if (self.sounds) {
     if (self.sounds === 1) {
-      explosiveNoise.set(self, 'world/brkglas.wav');
       self.noise_index = sys.soundIndex('world/brkglas.wav');
     } else context.warn?.(`${self.classname}: invalid "sounds" ${self.sounds}`);
   }
@@ -226,9 +198,6 @@ function barrel_explode(self: Entity, sys: EntitySystem): void {
   else becomeExplosion1(self, sys);
 }
 
-const barrelExplodeThinks = new WeakSet<object>();
-const barrelBurnThinks = new WeakSet<object>();
-
 function barrel_burn(self: Entity, sys: EntitySystem): void {
   if (sys.timeSeconds >= self.timestamp) self.think = barrelExplodeThink(sys);
   self.effects += self.effects % 2 ** 36 >= EF_BARREL_EXPLODING ? 0 : EF_BARREL_EXPLODING;
@@ -236,21 +205,9 @@ function barrel_burn(self: Entity, sys: EntitySystem): void {
   self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
 }
 
-function barrelExplodeThink(sys: EntitySystem) {
-  const think = (e: Entity) => barrel_explode(e, sys);
-  barrelExplodeThinks.add(think);
-  return think;
-}
-
-function barrelBurnThink(sys: EntitySystem) {
-  const think = (e: Entity) => barrel_burn(e, sys);
-  barrelBurnThinks.add(think);
-  return think;
-}
-
 function barrel_delay(self: Entity, attacker: Entity | null, damage: number, sys: EntitySystem): void {
   // allow "dead" barrels waiting to explode to still receive knockback
-  if (self.think && (barrelBurnThinks.has(self.think) || barrelExplodeThinks.has(self.think))) return;
+  if (self.think === barrelBurnThink(sys) || self.think === barrelExplodeThink(sys)) return;
 
   if (sys.ruleset === 'v321') {
     // Classic Quake II v3.20/3.21 (g_misc.c barrel_delay): all lethal hits explode after
@@ -307,16 +264,6 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   // barrel_touch: something on the ground that walks into it pushes it
   self.touch = SP_misc_explobox_touch(sys);
 
-  // PGM - change so barrels will think and hence, blow up
-  const barrelThink = (barrel: Entity) => {
-    // the think needs to be first since later stuff may override.
-    barrel.think = barrelThink;
-    barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
-    M_CatagorizePosition(barrel, barrel.origin, sys);
-    barrel.flags |= EntityFlags.ImmuneSlime;
-    barrel.air_finished = sys.timeSeconds + 100;
-    M_WorldEffects(barrel, sys);
-  };
   // barrel_start
   if (sys.ruleset === 'v321') {
     // g_misc.c: M_droptofloor after two frames, and nothing after (the barrel never thinks again)
@@ -325,11 +272,7 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
     sys.linkentity(self);
     return;
   }
-  self.think = (barrel) => {
-    M_droptofloor(barrel, sys);
-    barrel.think = barrelThink;
-    barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
-  };
+  self.think = barrel_start_think(sys);
   self.nextthink = sys.timeSeconds + 0.05;
   sys.linkentity(self);
 };
@@ -357,3 +300,47 @@ const SP_misc_explobox_think = bound('entities/explosive:SP_misc_explobox_think'
     });
 
 saveables('entities/explosive', { SP_func_explosive, SP_misc_explobox });
+
+// Paril: pass activator to explode as attacker
+// (3.21 func_explosive_use passes `other` as the attacker; the rerelease passes the activator)
+const func_explosive_use = bound('entities/explosive:func_explosive_use', (sys: EntitySystem) => (e: Entity, other: Entity | null, activator?: Entity | null) =>
+  func_explosive_explode(e, e, sys.ruleset === 'v321' ? other : (activator ?? null), sys));
+const func_explosive_die = bound('entities/explosive:func_explosive_die', (sys: EntitySystem) => (d: Entity, inflictor: Entity | null, attacker: Entity | null) =>
+  func_explosive_explode(d, inflictor, attacker, sys));
+const func_explosive_spawn = bound('entities/explosive:func_explosive_spawn', (sys: EntitySystem) => (e: Entity) => {
+  e.solid = Solid.Bsp;
+  e.svflags &= ~ServerFlags.NoClient;
+  e.use = undefined;
+  sys.linkentity(e);
+  sys.killBox(e);
+});
+/** PGM: func_explosive_activate */
+const func_explosive_activate = bound('entities/explosive:func_explosive_activate', (sys: EntitySystem) => (e: Entity, other: Entity | null, activator?: Entity | null) => {
+  let approved = false;
+  // PMM - looked like target and targetname were flipped here
+  if (other?.target && other.target === e.targetname) approved = true;
+  if (!approved && activator?.target && activator.target === e.targetname) approved = true;
+  if (!approved) return;
+  e.use = func_explosive_use(sys);
+  if (!e.health) e.health = 100;
+  e.die = func_explosive_die(sys);
+  e.takedamage = true;
+});
+
+const barrelExplodeThink = bound('entities/explosive:barrel_explode', (sys: EntitySystem) => (e: Entity) => barrel_explode(e, sys));
+const barrelBurnThink = bound('entities/explosive:barrel_burn', (sys: EntitySystem) => (e: Entity) => barrel_burn(e, sys));
+/** PGM - change so barrels will think and hence, blow up */
+const barrel_think = bound('entities/explosive:barrel_think', (sys: EntitySystem) => (barrel: Entity) => {
+  // the think needs to be first since later stuff may override.
+  barrel.think = barrel_think(sys);
+  barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+  M_CatagorizePosition(barrel, barrel.origin, sys);
+  barrel.flags |= EntityFlags.ImmuneSlime;
+  barrel.air_finished = sys.timeSeconds + 100;
+  M_WorldEffects(barrel, sys);
+});
+const barrel_start_think = bound('entities/explosive:barrel_start', (sys: EntitySystem) => (barrel: Entity) => {
+  M_droptofloor(barrel, sys);
+  barrel.think = barrel_think(sys);
+  barrel.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
+});

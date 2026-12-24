@@ -64,38 +64,9 @@ export function createRocket(sys: EntitySystem, owner: Entity, start: Vec3, dir:
     rocket.velocity = { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed };
     rocket.mins = { x: -4, y: -4, z: -4 };
     rocket.maxs = { x: 4, y: 4, z: 4 };
-    rocket.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        // Direct hit damage if we hit a takedamage entity
-        if (other && other.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                damage,
-                0,
-                DamageFlags.NONE,
-                DamageMod.ROCKET,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
-            );
-        }
-
-        const entities = sys.findByRadius(self.origin, 120);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, radiusDamage, self.owner as any, 120, DamageFlags.NONE, DamageMod.R_SPLASH, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
-
-        // Explosion effect
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
-
-        sys.free(self);
-    };
+    rocket.dmg = damage;
+    rocket.radius_dmg = radiusDamage;
+    rocket.touch = simple_rocket_touch(sys);
 
     sys.finalizeSpawn(rocket);
 }
@@ -161,35 +132,9 @@ export function createGuidedRocket(sys: EntitySystem, owner: Entity, start: Vec3
     // Use rocket model
     rocket.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
 
-    rocket.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        if (other && other.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                damage,
-                0,
-                DamageFlags.NONE,
-                DamageMod.ROCKET,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
-            );
-        }
-
-        const entities = sys.findByRadius(self.origin, 120);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, radiusDamage, self.owner as any, 120, DamageFlags.NONE, DamageMod.R_SPLASH, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
-
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
-        sys.free(self);
-    };
+    rocket.dmg = damage;
+    rocket.radius_dmg = radiusDamage;
+    rocket.touch = guided_rocket_touch(sys);
 
     rocket.think = createGuidedRocket_think;
     sys.scheduleThink(rocket, sys.timeSeconds + 0.1);
@@ -215,41 +160,10 @@ export function createGrenade(sys: EntitySystem, owner: Entity, start: Vec3, dir
     // Rerelease: p_weapon.cpp:1083 - random spin
     grenade.avelocity = { x: 300, y: 300, z: 300 };
 
-    const explode = (self: Entity) => {
-        const entities = sys.findByRadius(self.origin, 120);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, damage, self.owner as any, 120, DamageFlags.NONE, DamageMod.GRENADE, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
 
-        // Explosion effect
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.GRENADE_EXPLOSION, self.origin);
-
-        sys.free(self);
-    };
-
-    grenade.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        // Explode immediately if hitting a damageable entity (monster/player)
-        if (other && other.takedamage) {
-            // Deal direct damage part handled by radius usually?
-            // Quake 2: grenade touches -> Grenade_Explode -> T_RadiusDamage
-            // But if it hits a monster directly, it stops and explodes.
-            explode(self);
-            return;
-        }
-
-        // Rerelease: p_weapon.cpp:1071 - Bounce sound
-        if (!self.groundentity) {
-             sys.sound(self, 0, 'weapons/grenlb1b.wav', 1, 1, 0);
-        }
-
-        // Grenades bounce on walls
-        // Physics engine handles bounce if movetype is BOUNCE.
-    };
-    grenade.think = (self: Entity) => {
-        explode(self);
-    };
+    grenade.dmg = damage;
+    grenade.touch = grenade_touch(sys);
+    grenade.think = grenadeExplode;
 
     sys.scheduleThink(grenade, sys.timeSeconds + timer);
     sys.finalizeSpawn(grenade);
@@ -280,36 +194,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
     if (mod === DamageMod.BLUEBLASTER) bolt.skin = 1;
     bolt.sound = sys.soundIndex('misc/lasfly.wav');
     bolt.owner = owner;
-    bolt.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) return;
-        if (surf && surf.flags & SURF_SKY) {
-            sys.free(self);
-            return;
-        }
-        // PMM - crash prevention
-        if (self.owner?.client) PlayerNoise(self.owner, self.origin, PNOISE_IMPACT, sys);
-        if (other?.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                self.dmg,
-                1,
-                DamageFlags.ENERGY,
-                self.style as DamageMod,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { hooks: sys.scriptHooks, sys }
-            );
-        } else {
-            const impact = self.style !== DamageMod.BLUEBLASTER ? TempEntity.BLASTER : isV321 ? TempEntity.BLUEHYPERBLASTER : TempEntity.BLUEHYPERBLASTER_KEX;
-            sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, impact, self.origin, plane ? plane.normal : ZERO_VEC3);
-        }
-        sys.free(self);
-    };
+    bolt.touch = blaster_touch(sys);
     bolt.think = createBlasterBolt_think(sys);
     sys.scheduleThink(bolt, sys.timeSeconds + 2);
     bolt.dmg = damage;
@@ -418,52 +303,8 @@ export function createIonRipper(sys: EntitySystem, owner: Entity, start: Vec3, d
     // m_soldier.cpp uses EF_IONRIPPER. This might be a rogue/xatrix specific flag.
     // We'll skip setting unknown flags and rely on model.
 
-    ion.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        // C++: if (other->takedamage) T_Damage... G_FreeEdict...
-        if (other && other.takedamage) {
-             T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                damage,
-                1,
-                DamageFlags.ENERGY,
-                DamageMod.RIPPER,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
-            );
-            sys.free(self);
-            return;
-        }
-
-        // Hit wall
-        // Increment bounce count
-        self.count = (self.count || 0) + 1;
-
-        if (self.count > 5) {
-             // Too many bounces, fizzle out
-             sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, ZERO_VEC3, 0xe4);
-             sys.free(self);
-             return;
-        }
-
-        // Play bounce sound
-        // "weapons/ripphit.wav"
-        sys.sound(self, 0, 'weapons/ripphit.wav', 1, 1, 0);
-
-        // Wall effect (sparks)
-        if (plane) {
-            sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, plane.normal, 0xe4);
-        }
-    };
+    ion.dmg = damage;
+    ion.touch = ionripper_touch(sys);
 
     ion.think = createIonRipper_think(sys);
 
@@ -493,40 +334,9 @@ export function createPhalanxBall(sys: EntitySystem, owner: Entity, start: Vec3,
     ball.mins = { x: -2, y: -2, z: -2 };
     ball.maxs = { x: 2, y: 2, z: 2 };
 
-    ball.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        // Direct damage
-        if (other && other.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                damage,
-                1,
-                DamageFlags.ENERGY,
-                DamageMod.PHALANX,
-                sys.timeSeconds,
-                sys.multicast.bind(sys),
-                { hooks: sys.scriptHooks, sys }
-            );
-        }
-
-        // Radius damage
-        const entities = sys.findByRadius(self.origin, 120);
-        T_RadiusDamage(entities as any[], self as any, self.owner as any, radiusDamage, self.owner as any, 120, DamageFlags.ENERGY, DamageMod.PHALANX, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
-
-        // Explosion effect
-        // Using TE_PLASMA_EXPLOSION or similar
-        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.PLASMA_EXPLOSION, self.origin);
-
-        sys.free(self);
-    };
+    ball.dmg = damage;
+    ball.radius_dmg = radiusDamage;
+    ball.touch = phalanx_touch(sys);
 
     sys.finalizeSpawn(ball);
 }
@@ -549,52 +359,8 @@ export function createFlechette(sys: EntitySystem, owner: Entity, start: Vec3, d
     // Set angle to direction
     flechette.angles = fvectoangles(dir);
 
-    flechette.touch = (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
-        if (other === self.owner) {
-            return;
-        }
-
-        if (other && other.takedamage) {
-            T_Damage(
-                other as any,
-                self as any,
-                self.owner as any,
-                self.velocity,
-                self.origin,
-                plane ? plane.normal : ZERO_VEC3,
-                damage,
-                1,
-                DamageFlags.NONE,
-                DamageMod.ETF_RIFLE, // Assuming this exists or falls under UNKNOWN
-                sys.timeSeconds,
-                sys.multicast ? sys.multicast.bind(sys) : undefined,
-                { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
-            );
-
-            // Freeze Logic
-            // Source: g_rogue_weapon.c (fire_etf_rifle/projectile_touch)
-            // If hits monster, apply freeze
-            if (other.monsterinfo) {
-                // Freeze duration: 3.0 seconds from now
-                // sys.timeSeconds is 0 in some tests if not properly initialized,
-                // but usually it's derived from game time.
-                // Using max to ensure non-NaN and > 0 if timeSeconds is valid.
-                const time = sys.timeSeconds || 0;
-                other.monsterinfo.freeze_time = time + 3.0;
-            }
-
-            sys.free(self);
-            return;
-        }
-
-        // Wall impact
-        if (plane) {
-            // Use TE_SPARKS or similar
-            sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPARKS, self.origin, plane.normal);
-        }
-
-        sys.free(self);
-    };
+    flechette.dmg = damage;
+    flechette.touch = flechette_touch(sys);
 
     sys.finalizeSpawn(flechette);
 }
@@ -638,8 +404,7 @@ export function Grenade_Explode(ent: Entity, sys: EntitySystem): void {
 }
 
 /** Grenade_Touch: bounce off what cannot be hurt (with its sound), explode on what can. */
-function Grenade_Touch(ent: Entity, other: Entity | null, _plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
-  const sys = touchSystem(ent);
+function Grenade_Touch(ent: Entity, other: Entity | null, surf: CollisionSurface | null | undefined, sys: EntitySystem): void {
   if (other === ent.owner) return;
   if (surf && surf.flags & SURF_SKY) {
     sys.free(ent);
@@ -685,8 +450,6 @@ function Grenade4_Think(self: Entity, sys: EntitySystem): void {
 }
 
 /** The system a touch runs in: projectiles keep it, as the C's globals do. */
-const systems = new WeakMap<Entity, EntitySystem>();
-const touchSystem = (ent: Entity): EntitySystem => systems.get(ent)!;
 
 /**
  * 3.21 fire_grenade's two VectorMA calls (200 + crandom() * 10.0, then crandom() * 10.0, drawn in that order).
@@ -707,7 +470,6 @@ export function fire_grenade321(
   const f = Math.fround;
   const { right, up } = fAngleVectors(vectoangles321(aimdir));
   const grenade = sys.spawn();
-  systems.set(grenade, sys);
   grenade.origin = { ...start };
   grenade.velocity = { x: f(aimdir.x * speed), y: f(aimdir.y * speed), z: f(aimdir.z * speed) };
   grenade.velocity = classicGrenadeVelocity(grenade.velocity, right, up, sys);
@@ -719,7 +481,7 @@ export function fire_grenade321(
   grenade.effects |= EntityEffects.Grenade;
   grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
   grenade.owner = self;
-  grenade.touch = Grenade_Touch;
+  grenade.touch = grenadeTouchFor(sys);
   grenade.think = fire_grenade321_think(sys);
   sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
   grenade.dmg = damage;
@@ -740,7 +502,6 @@ export function fire_grenade(
   const f = Math.fround;
   const { right, up } = fAngleVectors(fvectoangles(aimdir));
   const grenade = sys.spawn();
-  systems.set(grenade, sys);
   grenade.origin = { ...start };
   grenade.velocity = fscale(aimdir, speed);
   if (up_adjust) {
@@ -770,7 +531,7 @@ export function fire_grenade(
     grenade.renderfx |= 1; // RF_MINLIGHT
   }
   grenade.owner = self;
-  grenade.touch = Grenade_Touch;
+  grenade.touch = grenadeTouchFor(sys);
   grenade.dmg = damage;
   grenade.dmg_radius = damage_radius;
   grenade.classname = 'grenade';
@@ -789,7 +550,6 @@ export function fire_grenade2(
   const classic = sys.ruleset === 'v321';
   const { right, up } = fAngleVectors(classic ? vectoangles321(aimdir) : fvectoangles(aimdir));
   const grenade = sys.spawn();
-  systems.set(grenade, sys);
   grenade.origin = { ...start };
   grenade.velocity = fscale(aimdir, speed);
   if (sys.ruleset === 'v321') grenade.velocity = classicGrenadeVelocity(grenade.velocity, right, up, sys);
@@ -809,7 +569,7 @@ export function fire_grenade2(
   grenade.effects |= EntityEffects.Grenade;
   grenade.modelindex = sys.modelIndex(classic ? 'models/objects/grenade2/tris.md2' : 'models/objects/grenade3/tris.md2');
   grenade.owner = self;
-  grenade.touch = Grenade_Touch;
+  grenade.touch = grenadeTouchFor(sys);
   grenade.think = fire_grenade2_think(sys);
   sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
   grenade.dmg = damage;
@@ -828,8 +588,7 @@ export function fire_grenade2(
 }
 
 /** rocket_touch: the hit, or (out of net games) debris off the wall, then the splash and the explosion. */
-function rocket_touch(ent: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
-  const sys = touchSystem(ent);
+function rocket_touch(ent: Entity, other: Entity | null, plane: CollisionPlane | null | undefined, surf: CollisionSurface | null | undefined, sys: EntitySystem): void {
   if (other === ent.owner) return;
   if (surf && surf.flags & SURF_SKY) {
     sys.free(ent);
@@ -862,7 +621,6 @@ export function fire_rocket(
   self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damage_radius: number, radius_damage: number, sys: EntitySystem,
 ): Entity {
   const rocket = sys.spawn();
-  systems.set(rocket, sys);
   rocket.origin = { ...start };
   rocket.angles = fvectoangles(dir);
   rocket.velocity = fscale(dir, speed);
@@ -874,7 +632,7 @@ export function fire_rocket(
   rocket.effects |= EntityEffects.Rocket;
   rocket.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
   rocket.owner = self;
-  rocket.touch = rocket_touch;
+  rocket.touch = rocketTouchFor(sys);
   // gtime_t::from_sec(8000.f / speed): whole milliseconds
   sys.scheduleThink(rocket, Math.round((sys.timeSeconds + Math.trunc(Math.fround(Math.fround(8000 / speed) * 1000)) / 1000) * 1000) / 1000);
   rocket.think = fire_rocket_think(sys);
@@ -936,7 +694,6 @@ export function fire_heat(
   sys: EntitySystem,
 ): Entity {
   const heat = sys.spawn();
-  systems.set(heat, sys);
   heat.origin = { ...start };
   heat.movedir = { ...dir };
   heat.angles = fvectoangles(dir);
@@ -949,7 +706,7 @@ export function fire_heat(
   heat.effects |= EntityEffects.Rocket;
   heat.modelindex = sys.modelIndex('models/objects/rocket/tris.md2');
   heat.owner = self;
-  heat.touch = rocket_touch;
+  heat.touch = rocketTouchFor(sys);
   heat.speed = speed;
   heat.accel = turn_fraction;
 
@@ -982,4 +739,262 @@ const fire_grenade2_think = bound('entities/projectiles:fire_grenade2_think', (s
 const fire_rocket_think = bound('entities/projectiles:fire_rocket_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));
 const fire_heat_think = bound('entities/projectiles:fire_heat_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => heat_think(e, sys));
 
-saveables('entities/projectiles', { Grenade_Touch, rocket_touch });
+saveables('entities/projectiles', { grenadeExplode });
+
+const simple_rocket_touch = bound('entities/projectiles:simple_rocket_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    // Direct hit damage if we hit a takedamage entity
+    if (other && other.takedamage) {
+        T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            0,
+            DamageFlags.NONE,
+            DamageMod.ROCKET,
+            sys.timeSeconds,
+            sys.multicast.bind(sys),
+            { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
+        );
+    }
+
+    const entities = sys.findByRadius(self.origin, 120);
+    T_RadiusDamage(entities as any[], self as any, self.owner as any, self.radius_dmg, self.owner as any, 120, DamageFlags.NONE, DamageMod.R_SPLASH, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
+
+    // Explosion effect
+    sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
+
+    sys.free(self);
+});
+
+const guided_rocket_touch = bound('entities/projectiles:guided_rocket_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    if (other && other.takedamage) {
+        T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            0,
+            DamageFlags.NONE,
+            DamageMod.ROCKET,
+            sys.timeSeconds,
+            sys.multicast.bind(sys),
+            { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
+        );
+    }
+
+    const entities = sys.findByRadius(self.origin, 120);
+    T_RadiusDamage(entities as any[], self as any, self.owner as any, self.radius_dmg, self.owner as any, 120, DamageFlags.NONE, DamageMod.R_SPLASH, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
+
+    sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.ROCKET_EXPLOSION, self.origin);
+    sys.free(self);
+});
+
+const ionripper_touch = bound('entities/projectiles:ionripper_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    // C++: if (other->takedamage) T_Damage... G_FreeEdict...
+    if (other && other.takedamage) {
+         T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            1,
+            DamageFlags.ENERGY,
+            DamageMod.RIPPER,
+            sys.timeSeconds,
+            sys.multicast.bind(sys),
+            { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
+        );
+        sys.free(self);
+        return;
+    }
+
+    // Hit wall
+    // Increment bounce count
+    self.count = (self.count || 0) + 1;
+
+    if (self.count > 5) {
+         // Too many bounces, fizzle out
+         sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, ZERO_VEC3, 0xe4);
+         sys.free(self);
+         return;
+    }
+
+    // Play bounce sound
+    // "weapons/ripphit.wav"
+    sys.sound(self, 0, 'weapons/ripphit.wav', 1, 1, 0);
+
+    // Wall effect (sparks)
+    if (plane) {
+        sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, plane.normal, 0xe4);
+    }
+});
+
+const phalanx_touch = bound('entities/projectiles:phalanx_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    // Direct damage
+    if (other && other.takedamage) {
+        T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            1,
+            DamageFlags.ENERGY,
+            DamageMod.PHALANX,
+            sys.timeSeconds,
+            sys.multicast.bind(sys),
+            { hooks: sys.scriptHooks, sys }
+        );
+    }
+
+    // Radius damage
+    const entities = sys.findByRadius(self.origin, 120);
+    T_RadiusDamage(entities as any[], self as any, self.owner as any, self.radius_dmg, self.owner as any, 120, DamageFlags.ENERGY, DamageMod.PHALANX, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
+
+    // Explosion effect
+    // Using TE_PLASMA_EXPLOSION or similar
+    sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.PLASMA_EXPLOSION, self.origin);
+
+    sys.free(self);
+});
+
+const flechette_touch = bound('entities/projectiles:flechette_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    if (other && other.takedamage) {
+        T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            1,
+            DamageFlags.NONE,
+            DamageMod.ETF_RIFLE, // Assuming this exists or falls under UNKNOWN
+            sys.timeSeconds,
+            sys.multicast ? sys.multicast.bind(sys) : undefined,
+            { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }
+        );
+
+        // Freeze Logic
+        // Source: g_rogue_weapon.c (fire_etf_rifle/projectile_touch)
+        // If hits monster, apply freeze
+        if (other.monsterinfo) {
+            // Freeze duration: 3.0 seconds from now
+            // sys.timeSeconds is 0 in some tests if not properly initialized,
+            // but usually it's derived from game time.
+            // Using max to ensure non-NaN and > 0 if timeSeconds is valid.
+            const time = sys.timeSeconds || 0;
+            other.monsterinfo.freeze_time = time + 3.0;
+        }
+
+        sys.free(self);
+        return;
+    }
+
+    // Wall impact
+    if (plane) {
+        // Use TE_SPARKS or similar
+        sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.SPARKS, self.origin, plane.normal);
+    }
+
+    sys.free(self);
+});
+
+function grenadeExplode(self: Entity, sys: EntitySystem): void {
+    const entities = sys.findByRadius(self.origin, 120);
+    T_RadiusDamage(entities as any[], self as any, self.owner as any, self.dmg, self.owner as any, 120, DamageFlags.NONE, DamageMod.GRENADE, sys.timeSeconds, { checkFriendlyFire: sys.coop, noFriendlyFire: !sys.friendlyFire, hooks: sys.scriptHooks, sys }, sys.multicast.bind(sys));
+
+    // Explosion effect
+    sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, TempEntity.GRENADE_EXPLOSION, self.origin);
+
+    sys.free(self);
+}
+
+const grenade_touch = bound('entities/projectiles:grenade_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) {
+        return;
+    }
+
+    // Explode immediately if hitting a damageable entity (monster/player)
+    if (other && other.takedamage) {
+        // Deal direct damage part handled by radius usually?
+        // Quake 2: grenade touches -> Grenade_Explode -> T_RadiusDamage
+        // But if it hits a monster directly, it stops and explodes.
+        grenadeExplode(self, sys);
+        return;
+    }
+
+    // Rerelease: p_weapon.cpp:1071 - Bounce sound
+    if (!self.groundentity) {
+         sys.sound(self, 0, 'weapons/grenlb1b.wav', 1, 1, 0);
+    }
+
+    // Grenades bounce on walls
+    // Physics engine handles bounce if movetype is BOUNCE.
+});
+
+const blaster_touch = bound('entities/projectiles:blaster_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => {
+    if (other === self.owner) return;
+    if (surf && surf.flags & SURF_SKY) {
+        sys.free(self);
+        return;
+    }
+    // PMM - crash prevention
+    if (self.owner?.client) PlayerNoise(self.owner, self.origin, PNOISE_IMPACT, sys);
+    if (other?.takedamage) {
+        T_Damage(
+            other as any,
+            self as any,
+            self.owner as any,
+            self.velocity,
+            self.origin,
+            plane ? plane.normal : ZERO_VEC3,
+            self.dmg,
+            1,
+            DamageFlags.ENERGY,
+            self.style as DamageMod,
+            sys.timeSeconds,
+            sys.multicast.bind(sys),
+            { hooks: sys.scriptHooks, sys }
+        );
+    } else {
+        const impact = self.style !== DamageMod.BLUEBLASTER ? TempEntity.BLASTER : sys.ruleset === 'v321' ? TempEntity.BLUEHYPERBLASTER : TempEntity.BLUEHYPERBLASTER_KEX;
+        sys.multicast(self.origin, MulticastType.Phs, ServerCommand.temp_entity, impact, self.origin, plane ? plane.normal : ZERO_VEC3);
+    }
+    sys.free(self);
+});
+const grenadeTouchFor = bound('entities/projectiles:Grenade_Touch', (sys: EntitySystem) => (ent: Entity, other: Entity | null, _plane?: CollisionPlane | null, surf?: CollisionSurface | null) => Grenade_Touch(ent, other, surf, sys));
+const rocketTouchFor = bound('entities/projectiles:rocket_touch', (sys: EntitySystem) => (ent: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => rocket_touch(ent, other, plane, surf, sys));

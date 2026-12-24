@@ -497,7 +497,7 @@ function turret_activate(self: Entity, sys: EntitySystem): void {
   else if (self.angles.y === 270) forward = { x: 0, y: -1, z: 0 };
 
   // start up the turret
-  const wake = (ent: Entity) => turret_wake(ent, sys);
+  const wake = turretWakeDone(sys);
   moveCalc(self, fadd(self.origin, fscale(forward, 32)), wake, sys);
 
   const base = self.teamchain;
@@ -736,3 +736,5 @@ const SP_monster_turret_checkattack = bound('entities/monsters/turret:SP_monster
 const SP_monster_turret_use = bound('entities/monsters/turret:SP_monster_turret_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s) => turret_activate(s, sys));
 
 saveables('entities/monsters/turret', { TurretAim, turret_run, TurretFire, TurretFireBlind, SP_monster_turret, turret_move_stand, turret_move_ready_gun, turret_move_seek, turret_move_run, turret_move_fire, turret_move_fire_blind });
+
+const turretWakeDone = bound('entities/monsters/turret:turretWakeDone', (sys: EntitySystem) => (ent: Entity) => turret_wake(ent, sys));

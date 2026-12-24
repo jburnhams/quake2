@@ -1,4 +1,5 @@
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
+import { bound } from '../../save/saveable.js';
 import { EntitySystem } from '../system.js';
 import { scaleVec3, normalizeVec3, subtractVec3, addVec3, lengthVec3 } from '@quake2ts/shared';
 import { G_PickTarget } from '../utils.js';
@@ -158,6 +159,8 @@ export function registerTriggerFog(registry: any) {
 
         if (!entity.delay) entity.delay = 0.5;
 
-        entity.touch = (self, other) => trigger_fog_touch(self, other, context.entities);
+        entity.touch = fogTouch(context.entities);
     });
 }
+
+const fogTouch = bound('entities/triggers/fog:touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => trigger_fog_touch(self, other, sys));

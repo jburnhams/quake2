@@ -581,19 +581,21 @@ export function stationarymonster_start(self: Entity, sys: EntitySystem): void {
 const monster_start_use = bound('ai/monsterStart:monster_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => monster_use(s, other, activator ?? null, sys));
 const monster_triggered_start_use = bound('ai/monsterStart:monster_triggered_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, _other, activator) => {
     // A one frame delay so we don't telefrag whoever activated us.
-    s.think = (e) => monster_triggered_spawn(e, sys);
+    s.think = monster_triggered_spawn_think(sys);
     s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
     if (activator?.client) s.enemy = activator;
-    s.use = (e, other, act) => monster_use(e, other, act ?? null, sys);
+    s.use = monster_start_use(sys);
   });
 const stationarymonster_triggered_start_use = bound('ai/monsterStart:stationarymonster_triggered_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, _other, activator) => {
     // a one frame delay so we don't telefrag whoever activated us
-    s.think = (e) => stationarymonster_triggered_spawn(e, sys);
+    s.think = stationarymonster_triggered_spawn_think(sys);
     s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
     if (activator?.client) s.enemy = activator;
-    s.use = (e, other, act) => monster_use(e, other, act ?? null, sys);
+    s.use = monster_start_use(sys);
   });
 const walkmonster_start_think = bound('ai/monsterStart:walkmonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => walkmonster_start_go(s, sys));
 const flymonster_start_think = bound('ai/monsterStart:flymonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => flymonster_start_go(s, sys));
 const swimmonster_start_think = bound('ai/monsterStart:swimmonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => swimmonster_start_go(s, sys));
 const stationarymonster_start_think = bound('ai/monsterStart:stationarymonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => stationarymonster_start_go(s, sys));
+const monster_triggered_spawn_think = bound('ai/monsterStart:monster_triggered_spawn', (sys: EntitySystem) => (e: Entity) => monster_triggered_spawn(e, sys));
+const stationarymonster_triggered_spawn_think = bound('ai/monsterStart:stationarymonster_triggered_spawn', (sys: EntitySystem) => (e: Entity) => stationarymonster_triggered_spawn(e, sys));

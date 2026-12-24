@@ -399,16 +399,8 @@ export function monster_dead_think(self: Entity, sys: EntitySystem): void {
   self.nextthink = timeAfter(sys, 100);
 }
 
-const deadThinks = new WeakMap<EntitySystem, (self: Entity) => void>();
-/** The one monster_dead_think closure per entity system, so the medic can test for it as the C does. */
-export function monster_dead_think_for(sys: EntitySystem): (self: Entity) => void {
-  let think = deadThinks.get(sys);
-  if (!think) {
-    think = (s: Entity) => monster_dead_think(s, sys);
-    deadThinks.set(sys, think);
-  }
-  return think;
-}
+/** The one monster_dead_think function per entity system, so the medic can test for it as the C does. */
+export const monster_dead_think_for = bound('entities/monsters/support:monster_dead_think', (sys: EntitySystem) => (s: Entity) => monster_dead_think(s, sys));
 
 /** monster_dead */
 export function monster_dead(self: Entity, sys: EntitySystem): void {
@@ -947,24 +939,8 @@ export function BossExplode(self: Entity, sys: EntitySystem): void {
   exploder.owner = self;
   exploder.count = self.spawn_count;
   exploder.style = self.modelindex;
-  let explosions = 0;
-  const think: Think = (e) => {
-    const owner = e.owner;
-    if (!owner || !owner.inUse || owner.modelindex !== e.style || e.count !== owner.spawn_count) {
-      sys.free(e);
-      return;
-    }
-    const f = Math.fround;
-    const base = fadd(owner.origin, owner.mins);
-    const x = f(base.x + f(sys.rng.frandom() * owner.size.x));
-    const y = f(base.y + f(sys.rng.frandom() * owner.size.y));
-    const z = f(base.z + f(sys.rng.frandom() * owner.size.z));
-    const org = { x, y, z };
-    sys.multicast(org, MulticastType.Pvs, ServerCommand.temp_entity, explosions % 3 ? TempEntity.EXPLOSION1_NL : TempEntity.EXPLOSION1, org);
-    explosions++;
-    e.nextthink = sys.timeSeconds + randomTime(sys, 50, 200);
-  };
-  exploder.think = think;
+  exploder.viewheight = 0;
+  exploder.think = BossExplode_think(sys);
   exploder.nextthink = sys.timeSeconds + randomTime(sys, 75, 250);
 }
 
@@ -989,3 +965,20 @@ const ThrowDebris321_die = bound('entities/monsters/support:ThrowDebris321_die',
 const BossExplode321_think = bound('entities/monsters/support:BossExplode321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => BossExplode321(e, s ?? sys));
 
 saveables('entities/monsters/support', { monster_footstep, monster_done_dodge, monster_duck_down, monster_duck_hold, monster_duck_up, duck_down321, duck_up321, duck_hold321, monster_dead, BossExplode321, BossExplode });
+
+const BossExplode_think = bound('entities/monsters/support:BossExplode_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => {
+    const owner = e.owner;
+    if (!owner || !owner.inUse || owner.modelindex !== e.style || e.count !== owner.spawn_count) {
+      sys.free(e);
+      return;
+    }
+    const f = Math.fround;
+    const base = fadd(owner.origin, owner.mins);
+    const x = f(base.x + f(sys.rng.frandom() * owner.size.x));
+    const y = f(base.y + f(sys.rng.frandom() * owner.size.y));
+    const z = f(base.z + f(sys.rng.frandom() * owner.size.z));
+    const org = { x, y, z };
+    sys.multicast(org, MulticastType.Pvs, ServerCommand.temp_entity, e.viewheight % 3 ? TempEntity.EXPLOSION1_NL : TempEntity.EXPLOSION1, org);
+    e.viewheight++;
+    e.nextthink = sys.timeSeconds + randomTime(sys, 50, 200);
+  });

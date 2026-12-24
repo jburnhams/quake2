@@ -277,32 +277,7 @@ export function SP_monster_gladiator321(self: Entity, context: SpawnContext): vo
   self.takedamage = true;
 
   // 3.21 m_gladiator.c:241-269
-  self.pain = () => {
-    if (self.health < Math.trunc(self.max_health / 2)) {
-      self.skin = 1;
-    }
-
-    if (sys.timeSeconds < self.pain_debounce_time) {
-      if (self.velocity.z > 100 && self.monsterinfo.current_move === pain_move_v321) {
-        self.monsterinfo.current_move = pain_air_move_v321;
-      }
-      return;
-    }
-
-    self.pain_debounce_time = timeAfter(sys, 3000);
-
-    if (sys.rng.frandom() < 0.5) {
-      sys.sound?.(self, 2, 'gladiator/pain.wav', 1, 1, 0);
-    } else {
-      sys.sound?.(self, 2, 'gladiator/gldpain2.wav', 1, 1, 0);
-    }
-
-    if (sys.skill === 3) {
-      return;
-    }
-
-    self.monsterinfo.current_move = self.velocity.z > 100 ? pain_air_move_v321 : pain_move_v321;
-  };
+  self.pain = gladiator321_pain(sys);
 
   // 3.21 m_gladiator.c gladiator_die: the corpse stays solid
   self.die = SP_monster_gladiator321_die(sys);
@@ -345,3 +320,30 @@ const SP_monster_gladiator321_search = bound('entities/monsters/gladiator321:SP_
   });
 
 saveables('entities/monsters/gladiator321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, gladiator_stand, gladiator_walk, gladiator_run, gladiator_melee_start, gladiator_cleaver_swing, gladiator_melee, gladiator_fire_railgun, gladiator_dead321, stand_move, walk_move, run_move, attack_melee_move_v321, attack_gun_move, pain_move_v321, pain_air_move_v321, gladiator_move_death321 });
+
+const gladiator321_pain = bound('entities/monsters/gladiator321:pain', (sys: EntitySystem) => (self: Entity) => {
+    if (self.health < Math.trunc(self.max_health / 2)) {
+      self.skin = 1;
+    }
+
+    if (sys.timeSeconds < self.pain_debounce_time) {
+      if (self.velocity.z > 100 && self.monsterinfo.current_move === pain_move_v321) {
+        self.monsterinfo.current_move = pain_air_move_v321;
+      }
+      return;
+    }
+
+    self.pain_debounce_time = timeAfter(sys, 3000);
+
+    if (sys.rng.frandom() < 0.5) {
+      sys.sound?.(self, 2, 'gladiator/pain.wav', 1, 1, 0);
+    } else {
+      sys.sound?.(self, 2, 'gladiator/gldpain2.wav', 1, 1, 0);
+    }
+
+    if (sys.skill === 3) {
+      return;
+    }
+
+    self.monsterinfo.current_move = self.velocity.z > 100 ? pain_air_move_v321 : pain_move_v321;
+  });

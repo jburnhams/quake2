@@ -39,7 +39,7 @@ const TRAPS = new Set(['tesla_mine', 'prox_mine', 'food_cube_trap']);
 const at = (now: number, t: number) => Math.round((now + t) * 1000) / 1000;
 
 function think(ent: Entity, fn: (e: Entity, sys: EntitySystem) => void, delay: number, sys: EntitySystem): void {
-  ent.think = (e: Entity) => fn(e, sys);
+  ent.think = fn;
   sys.scheduleThink(ent, at(sys.timeSeconds, delay));
 }
 

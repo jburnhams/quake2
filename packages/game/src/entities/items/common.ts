@@ -1,4 +1,6 @@
 import { Entity, Solid, ServerFlags } from '../entity.js';
+import type { EntitySystem } from '../system.js';
+import { bound } from '../../save/saveable.js';
 import { GameExports, MulticastType } from '../../index.js';
 import { ServerCommand, TempEntity } from '@quake2ts/shared';
 import { doRespawn } from './spawnItem.js';
@@ -20,7 +22,7 @@ export function handleItemPickup(game: GameExports, self: Entity, other: Entity,
     self.svflags |= ServerFlags.NoClient;
     self.solid = Solid.Not;
     self.nextthink = game.time + respawnTime;
-    self.think = (e) => doRespawn(e, game.entities);
+    self.think = respawnThink(game.entities);
     game.entities.linkentity(self);
     game.entities.scheduleThink(self, self.nextthink);
 }
@@ -49,3 +51,5 @@ export function createItemRespawnFunction(game: GameExports, originalModel: stri
         game.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.TELEPORT_EFFECT, self.origin);
     };
 }
+
+const respawnThink = bound('entities/items/common:respawn', (sys: EntitySystem) => (e: Entity) => doRespawn(e, sys));

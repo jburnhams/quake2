@@ -19,7 +19,7 @@ import { SPAWNFLAG_PATH_CORNER_TELEPORT } from './paths.js';
 import type { SpawnFunction } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
-import { saveables, bound } from '../save/saveable.js';
+import { saveables, bound, saveable } from '../save/saveable.js';
 import type { MoveInfo } from './entity.js';
 
 export const SPAWNFLAG_TRAIN_START_ON = 1;
@@ -161,7 +161,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_TOP;
   mi.start_origin = { ...self.origin };
   mi.end_origin = { ...dest };
-  moveCalc(self, dest, (e) => trainWait(e, sys), sys);
+  moveCalc(self, dest, trainWaitDone(sys), sys);
   self.spawnflags |= SPAWNFLAG_TRAIN_START_ON;
 
   // PGM
@@ -178,7 +178,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
       emi.accel = mi.accel;
       emi.decel = mi.decel;
       e.movetype = MoveType.Push;
-      moveCalc(e, dst, () => {}, sys); // train_piece_wait
+      moveCalc(e, dst, trainPieceWait, sys);
     }
   }
   // PGM
@@ -192,7 +192,7 @@ function trainResume(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_TOP;
   mi.start_origin = { ...self.origin };
   mi.end_origin = { ...dest };
-  moveCalc(self, dest, (e) => trainWait(e, sys), sys);
+  moveCalc(self, dest, trainWaitDone(sys), sys);
   self.spawnflags |= SPAWNFLAG_TRAIN_START_ON;
 }
 
@@ -274,3 +274,8 @@ const SP_func_train_use = bound('entities/train:SP_func_train_use', (sys: Entity
 const SP_func_train_think = bound('entities/train:SP_func_train_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => funcTrainFind(e, sys));
 
 saveables('entities/train', { SP_func_train });
+
+// Thinks, named so a save can restore them.
+const trainWaitDone = bound('entities/train:trainWaitDone', (sys: EntitySystem) => (e: Entity) => trainWait(e, sys));
+/** train_piece_wait: a team piece does nothing on arrival. */
+const trainPieceWait = saveable('entities/train:trainPieceWait', () => {});

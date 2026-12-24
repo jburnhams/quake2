@@ -1,4 +1,5 @@
-import { Entity, MoveType, Solid, ServerFlags, EntityFlags, type TouchCallback } from '../entity.js';
+import { Entity, MoveType, Solid, ServerFlags, EntityFlags } from '../entity.js';
+import { saveable, saveables } from '../../save/saveable.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { initTrigger } from './common.js';
@@ -55,8 +56,7 @@ export function registerTriggerMonsterJump(registry: SpawnRegistry): void {
 
     initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
     entity.movedir = { ...entity.movedir, z: height };
-    const touchHandler: TouchCallback = (self, other) => monsterJumpTouch(self, other);
-    entity.touch = touchHandler;
+    entity.touch = monsterJumpTouch;
 
     if (entity.spawnflags & MONSTERJUMP_SPAWNFLAGS.StartOff) {
       entity.solid = Solid.Not;
@@ -64,10 +64,14 @@ export function registerTriggerMonsterJump(registry: SpawnRegistry): void {
     }
 
     if (entity.spawnflags & MONSTERJUMP_SPAWNFLAGS.Toggle) {
-      entity.use = (self) => {
-        toggleSolid(self);
-        self.touch = self.solid === Solid.Trigger ? touchHandler : undefined;
-      };
+      entity.use = monsterjumpUse;
     }
   });
 }
+
+// Thinks, named so a save can restore them.
+const monsterjumpUse = saveable<NonNullable<Entity['use']>>('entities/triggers/monsterjump:use', (self) => {
+  toggleSolid(self);
+  self.touch = self.solid === Solid.Trigger ? monsterJumpTouch : undefined;
+});
+saveables('entities/triggers/monsterjump', { monsterJumpTouch });

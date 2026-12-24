@@ -36,7 +36,7 @@ import { MulticastType } from '../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface } from './entity.js';
 import { EntityEffects, EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
-import { saveables, bound } from '../save/saveable.js';
+import { bound } from '../save/saveable.js';
 
 const f = Math.fround;
 const PIf = f(Math.PI);
@@ -48,8 +48,6 @@ const MODELINDEX_WORLD = 1;
 /** gtime_t: whole milliseconds. */
 const at = (now: number, seconds: number) => Math.round((now + seconds) * 1000) / 1000;
 
-/** The system each ball runs in, as the C's globals. */
-const systems = new WeakMap<Entity, EntitySystem>();
 
 /** Whether the BFG goes for it: a monster, a damageable thing (the tesla), a client or a barrel. */
 const isBfgTarget = (ent: Entity) =>
@@ -142,8 +140,7 @@ function bfg_explode(self: Entity, sys: EntitySystem): void {
 }
 
 /** bfg_touch: the core blast on what it hit, 200 radius damage, then the explosion sprite. */
-function bfg_touch(self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null): void {
-  const sys = systems.get(self)!;
+function bfg_touch(self: Entity, other: Entity | null, plane: CollisionPlane | null | undefined, surf: CollisionSurface | null | undefined, sys: EntitySystem): void {
   if (other === self.owner) return;
   if (surf && surf.flags & SURF_SKY) {
     sys.free(self);
@@ -291,7 +288,6 @@ function bfg_think(self: Entity, sys: EntitySystem): void {
 /** fire_bfg (g_weapon.cpp): the ball, flying at `speed`, lasering what is near until it hits something. */
 export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damage_radius: number, sys: EntitySystem): Entity {
   const bfg = sys.spawn();
-  systems.set(bfg, sys);
   bfg.origin = { ...start };
   bfg.angles = fvectoangles(dir);
   bfg.velocity = { x: f(dir.x * speed), y: f(dir.y * speed), z: f(dir.z * speed) };
@@ -304,7 +300,7 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   bfg.effects |= EntityEffects.Bfg | EntityEffects.AnimAllFast;
   bfg.modelindex = sys.modelIndex('sprites/s_bfg1.sp2');
   bfg.owner = self;
-  bfg.touch = bfg_touch;
+  bfg.touch = bfg_touch_for(sys);
   bfg.radius_dmg = damage;
   bfg.dmg_radius = damage_radius;
   bfg.classname = 'bfg blast';
@@ -324,4 +320,4 @@ const bfg_explode_think = bound('entities/bfg:bfg_explode_think', (sys: EntitySy
 const bfg_touch_think = bound('entities/bfg:bfg_touch_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => bfg_explode(e, sys));
 const fire_bfg_think = bound('entities/bfg:fire_bfg_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => bfg_think(e, sys));
 
-saveables('entities/bfg', { bfg_touch });
+const bfg_touch_for = bound('entities/bfg:bfg_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: CollisionPlane | null, surf?: CollisionSurface | null) => bfg_touch(self, other, plane, surf, sys));

@@ -223,7 +223,7 @@ export function useTargetCamera(self: Entity, other: Entity | null, activator: E
 
 export function registerTargetCamera(registry: any) {
     registry.register('target_camera', (entity: Entity, context: any) => {
-        entity.use = (self, other, activator) => useTargetCamera(self, other, activator ?? null, context.entities);
+        entity.use = targetCameraUse(context.entities);
         entity.svflags |= ServerFlags.NoClient;
     });
 }
@@ -231,3 +231,4 @@ export function registerTargetCamera(registry: any) {
 // Callbacks entities hold, named so a save can restore them.
 const useTargetCamera_think = bound('entities/camera:useTargetCamera_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => target_camera_dummy_think(ent, context));
 const useTargetCamera_think2 = bound('entities/camera:useTargetCamera_think2', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => update_target_camera(ent, context));
+const targetCameraUse = bound('entities/camera:targetCameraUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => useTargetCamera(self, other, activator ?? null, sys));

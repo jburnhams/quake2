@@ -43,15 +43,9 @@ export function SP_light(self: Entity, context: SpawnContext): void {
     const off = styleString(context.keyValues['style_off'], 'a');
     const { configstring } = context.entities.imports;
 
-    self.use = (light) => {
-      if (light.spawnflags & SPAWNFLAG_LIGHT_START_OFF) {
-        configstring(ConfigStringIndex.Lights + light.style, on);
-        light.spawnflags &= ~SPAWNFLAG_LIGHT_START_OFF;
-      } else {
-        configstring(ConfigStringIndex.Lights + light.style, off);
-        light.spawnflags |= SPAWNFLAG_LIGHT_START_OFF;
-      }
-    };
+    self.style_on = on;
+    self.style_off = off;
+    self.use = switchableLightUse(context.entities);
 
     configstring(ConfigStringIndex.Lights + self.style, self.spawnflags & SPAWNFLAG_LIGHT_START_OFF ? off : on);
   }
@@ -168,3 +162,15 @@ const SP_rotating_light_use = bound('entities/lights:SP_rotating_light_use', (sy
 const SP_rotating_light_die = bound('entities/lights:SP_rotating_light_die', (sys: EntitySystem): NonNullable<Entity['die']> => (ent) => rotatingLightKilled(ent, sys));
 
 saveables('entities/lights', { SP_light, SP_rotating_light });
+
+// Thinks, named so a save can restore them.
+const switchableLightUse = bound('entities/lights:switchableLightUse', (sys: EntitySystem): NonNullable<Entity['use']> => (light) => {
+  const { configstring } = sys.imports;
+  if (light.spawnflags & SPAWNFLAG_LIGHT_START_OFF) {
+    configstring(ConfigStringIndex.Lights + light.style, light.style_on!);
+    light.spawnflags &= ~SPAWNFLAG_LIGHT_START_OFF;
+  } else {
+    configstring(ConfigStringIndex.Lights + light.style, light.style_off!);
+    light.spawnflags |= SPAWNFLAG_LIGHT_START_OFF;
+  }
+});

@@ -1,3 +1,4 @@
+import type { EntitySystem } from '../system.js';
 import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
 import { monsterThinkFor, ai_stand, ai_walk, ai_run, ai_move, ai_turn, ai_charge, AIFlags } from '../../ai/index.js';
 import { throwGibs } from '../gibs.js';
@@ -8,7 +9,7 @@ import { vectorToYaw as vectoyaw, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_STATI
 import { Vec3, subtractVec3 as subVec3, normalizeVec3, scaleVec3, addVec3, copyVec3, lengthVec3 } from '@quake2ts/shared';
 import { setMovedir } from '../utils.js';
 import { fAngleVectors } from '../../fvec.js';
-import { saveables, saveable } from '../../save/saveable.js';
+import { saveables, saveable, bound } from '../../save/saveable.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -131,13 +132,7 @@ const messages = [
     "Check your targets"
 ];
 
-function actor_pain(self: Entity, other: Entity | null, kick: number, damage: number) {
-    // context and fire_wait are not in MonsterInfo type, so we access via context property we added or passed via closure?
-    // In SP_misc_actor we stored context in self.monsterinfo as 'any'.
-    const context = (self.monsterinfo as any).context;
-
-    // Check if context exists to avoid crashes in tests/edge cases
-    if (!context) return;
+function actor_pain(self: Entity, other: Entity | null, kick: number, damage: number, context: any) {
 
     if (context.timeSeconds < self.pain_debounce_time)
         return;
@@ -230,11 +225,7 @@ function actor_dead(self: Entity, context: any) {
     context.linkentity(self);
 }
 
-function actor_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, mod: DamageMod) {
-    const context = (self.monsterinfo as any).context;
-
-    // Check if context exists
-    if (!context) return;
+function actor_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, mod: DamageMod, context: any) {
 
     // check for gib
     if (self.health <= -80) {
@@ -278,8 +269,7 @@ function actor_attack(self: Entity, context: any) {
     (self.monsterinfo as any).fire_wait = context.timeSeconds + 1.0 + context.game.random.frandom() * 1.6;
 }
 
-function actor_use(self: Entity, other: Entity | null, activator: Entity | null) {
-    const context = (self.monsterinfo as any).context;
+function actor_use(self: Entity, other: Entity | null, activator: Entity | null, context: any) {
     // self->goalentity = self->movetarget = G_PickTarget(self->target);
     const target = context.pickTarget(self.target);
     self.goalentity = target;
@@ -450,8 +440,8 @@ export function SP_misc_actor(self: Entity, context: SpawnContext) {
     self.max_health = self.health;
     self.mass = 200;
 
-    self.pain = actor_pain;
-    self.die = actor_die;
+    self.pain = actor_pain_bound(context.entities);
+    self.die = actor_die_bound(context.entities);
 
     // Precache sounds
     context.entities.soundIndex(sound_pain1);
@@ -464,18 +454,16 @@ export function SP_misc_actor(self: Entity, context: SpawnContext) {
 
     self.monsterinfo = {
         ...self.monsterinfo, // Preserve default properties like last_sighting, trail_time, pausetime
-        stand: (s) => actor_stand_wrapper(s, context.entities), // Wrap to match signature
+        stand: actor_stand_bound(context.entities),
         walk: actor_walk,
         run: actor_run,
         attack: actor_attack,
         melee: undefined,
         sight: undefined,
-        setskin: (s) => actor_setskin(s, context.entities), // Wrap to match signature
+        setskin: actor_setskin_bound(context.entities),
         aiflags: AIFlags.GoodGuy,
         scale: 1.0, // MODEL_SCALE
     };
-    // Store context for callbacks (casted to any to bypass type check)
-    (self.monsterinfo as any).context = context.entities;
 
     context.entities.linkentity(self);
 
@@ -488,7 +476,7 @@ export function SP_misc_actor(self: Entity, context: SpawnContext) {
     self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 
     // actors always start in a dormant state, they *must* be used to get going
-    self.use = SP_misc_actor_use;
+    self.use = actor_use_bound(context.entities);
 }
 
 
@@ -498,9 +486,8 @@ const SPAWNFLAG_TARGET_ACTOR_ATTACK = 4;
 const SPAWNFLAG_TARGET_ACTOR_HOLD = 16;
 const SPAWNFLAG_TARGET_ACTOR_BRUTAL = 32;
 
-function target_actor_touch(self: Entity, other: Entity | null, plane: any, surf: any) {
+function target_actor_touch(self: Entity, other: Entity | null, plane: any, surf: any, context: any) {
     if (!other) return;
-    const context = (self.monsterinfo as any).context;
 
     if (other.movetarget !== self)
         return;
@@ -581,15 +568,10 @@ export function SP_target_actor(self: Entity, context: SpawnContext) {
         console.log(`${self.classname}: no targetname`);
 
     self.solid = Solid.Trigger;
-    self.touch = target_actor_touch;
+    self.touch = target_actor_touch_bound(context.entities);
     self.mins = { x: -8, y: -8, z: -8 };
     self.maxs = { x: 8, y: 8, z: 8 };
     self.svflags = 1 << 6; // SVF_NOCLIENT
-
-    self.monsterinfo = {
-        ...self.monsterinfo,
-    };
-    (self.monsterinfo as any).context = context.entities; // Store context for touch
 
     if (self.spawnflags & SPAWNFLAG_TARGET_ACTOR_JUMP) {
         if (!self.speed)
@@ -617,6 +599,12 @@ export function registerActorSpawns(registry: SpawnRegistry): void {
 }
 
 // Callbacks entities hold, named so a save can restore them.
-const SP_misc_actor_use = saveable<NonNullable<Entity['use']>>('entities/monsters/actor:SP_misc_actor_use', (self: Entity, other: Entity | null, activator: Entity | null = null) => actor_use(self, other, activator));
 
-saveables('entities/monsters/actor', { actor_walk, actor_run, actor_pain, actor_dead, actor_die, actor_fire, actor_attack, SP_misc_actor, target_actor_touch, SP_target_actor, actor_move_stand, actor_move_walk, actor_move_run, actor_move_pain1, actor_move_pain2, actor_move_pain3, actor_move_flipoff, actor_move_taunt, actor_move_death1, actor_move_death2, actor_move_attack });
+saveables('entities/monsters/actor', { actor_walk, actor_run, actor_dead, actor_fire, actor_attack, SP_misc_actor, SP_target_actor, actor_move_stand, actor_move_walk, actor_move_run, actor_move_pain1, actor_move_pain2, actor_move_pain3, actor_move_flipoff, actor_move_taunt, actor_move_death1, actor_move_death2, actor_move_attack });
+
+const actor_pain_bound = bound('entities/monsters/actor:pain', (sys: EntitySystem) => (self: Entity, other: Entity | null, kick: number, damage: number) => actor_pain(self, other, kick, damage, sys));
+const actor_die_bound = bound('entities/monsters/actor:die', (sys: EntitySystem) => (self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, point: Vec3, mod: DamageMod) => actor_die(self, inflictor, attacker, damage, point, mod, sys));
+const actor_use_bound = bound('entities/monsters/actor:use', (sys: EntitySystem) => (self: Entity, other: Entity | null, activator: Entity | null = null) => actor_use(self, other, activator, sys));
+const target_actor_touch_bound = bound('entities/monsters/actor:target_actor_touch', (sys: EntitySystem) => (self: Entity, other: Entity | null, plane?: any, surf?: any) => target_actor_touch(self, other, plane, surf, sys));
+const actor_stand_bound = bound('entities/monsters/actor:stand', (sys: EntitySystem) => (self: Entity) => actor_stand_wrapper(self, sys));
+const actor_setskin_bound = bound('entities/monsters/actor:setskin', (sys: EntitySystem) => (self: Entity) => actor_setskin(self, sys));

@@ -1,8 +1,9 @@
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
+import { setWarnSink, warnFor } from '../warn.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { FRAME_TIME_SECONDS } from './common.js';
-import { saveable } from '../../save/saveable.js';
+import { saveable, bound } from '../../save/saveable.js';
 
 function trainResume(train: Entity, entities: EntitySystem): void {
   if (!train.think) {
@@ -57,14 +58,14 @@ function triggerElevatorInit(self: Entity, entities: EntitySystem, warn: (messag
     return;
   }
 
-  self.use = (entity, other, activator) =>
-    triggerElevatorUse(entity, other ?? activator ?? null, entities, warn);
+  self.use = elevatorUse(entities);
   self.svflags |= ServerFlags.NoClient;
 }
 
 export function registerTriggerElevator(registry: SpawnRegistry): void {
   registry.register('trigger_elevator', (entity, context) => {
-    entity.think = (self) => triggerElevatorInit(self, context.entities, context.warn);
+    setWarnSink(context.entities, context.warn);
+    entity.think = elevatorInit(context.entities);
     context.entities.scheduleThink(entity, context.entities.timeSeconds + FRAME_TIME_SECONDS);
   });
 }
@@ -73,3 +74,6 @@ export function registerTriggerElevator(registry: SpawnRegistry): void {
 const trainResume_think = saveable<NonNullable<Entity['think']>>('entities/triggers/elevator:trainResume_think', (self) => {
       self.nextthink = 0;
     });
+const elevatorUse = bound('entities/triggers/elevator:use', (sys: EntitySystem): NonNullable<Entity['use']> => (entity, other, activator) =>
+  triggerElevatorUse(entity, other ?? activator ?? null, sys, warnFor(sys)));
+const elevatorInit = bound('entities/triggers/elevator:init', (sys: EntitySystem) => (self: Entity) => triggerElevatorInit(self, sys, warnFor(sys)));

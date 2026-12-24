@@ -206,9 +206,7 @@ const createMonsterSpawn_die = bound('entities/monsters/common:createMonsterSpaw
         }
 
         // For now, just remove after a delay
-        self.think = (self) => {
-            sys.free(self);
-        };
+        self.think = createMonsterSpawn_remove(sys);
         self.nextthink = sys.timeSeconds + 5;
     });
 const createMonsterSpawn_stand = saveable<NonNullable<MonsterInfo['stand']>>('entities/monsters/common:createMonsterSpawn_stand', (self, context) => { self.monsterinfo.current_move = generic_stand_move; });
@@ -217,3 +215,4 @@ const createMonsterSpawn_run = saveable<NonNullable<MonsterInfo['run']>>('entiti
 const createMonsterSpawn_attack = saveable<NonNullable<MonsterInfo['attack']>>('entities/monsters/common:createMonsterSpawn_attack', (self, context) => { self.monsterinfo.current_move = generic_run_move; });
 
 saveables('entities/monsters/common', { generic_ai_stand, generic_ai_walk, generic_ai_run, generic_stand_move, generic_walk_move, generic_run_move });
+const createMonsterSpawn_remove = bound('entities/monsters/common:createMonsterSpawn_remove', (sys: EntitySystem) => (self: Entity) => sys.free(self));

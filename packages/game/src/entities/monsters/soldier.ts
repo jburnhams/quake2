@@ -408,10 +408,8 @@ function soldier_fire_vanilla(self: Entity, flashNumber: number, angleLimited: b
   }
 }
 
-// RAFAEL
-function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem): void {
-  self.radius_dmg = flashIndex;
-  monster_fire_dabeam(self, 1, false, (laser: Entity) => {
+/** The hyperblaster guard's beam follows its owner's gun. */
+function soldier_laser_update(laser: Entity, sys: EntitySystem): void {
     const owner = laser.owner!;
     const { forward, right, up } = fAngleVectors(owner.angles);
     const ofs = monster_flash_offset[owner.radius_dmg]!;
@@ -425,7 +423,12 @@ function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem)
     laser.movedir = dir;
     sys.linkentity(laser);
     dabeam_update(laser, false, sys);
-  }, sys);
+}
+
+// RAFAEL
+function soldierh_laserbeam(self: Entity, flashIndex: number, sys: EntitySystem): void {
+  self.radius_dmg = flashIndex;
+  monster_fire_dabeam(self, 1, false, soldier_laser_update, sys);
 }
 
 function soldier_fire_xatrix(self: Entity, flashNumber: number, angleLimited: boolean, sys: EntitySystem): void {
@@ -1362,4 +1365,4 @@ const SP_monster_soldier_x_unduck = bound('entities/monsters/soldier:SP_monster_
 const SP_monster_soldier_x_sidestep = bound('entities/monsters/soldier:SP_monster_soldier_x_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => soldier_sidestep(s, sys));
 const SP_monster_soldier_x_stand2 = bound('entities/monsters/soldier:SP_monster_soldier_x_stand2', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => soldier_blind(s, sys));
 
-saveables('entities/monsters/soldier', { soldier_start_charge, soldier_idle, soldier_cock, soldierh_hyper_laser_sound_start, soldierh_hyper_laser_sound_end, soldier_walk1_random, runEnd, soldier_setskin, soldier_fire1, soldier_attack1_refire1, soldier_attack1_refire2, soldier_attack1_shotgun_check, soldier_blind_check, soldierh_hyper_refire1, soldierh_hyperripper1, soldier_fire2, soldier_attack2_refire1, soldier_attack2_refire2, soldier_attack2_shotgun_check, soldierh_hyper_refire2, soldierh_hyperripper2, soldier_fire3, soldierh_hyperripper3, soldier_attack3_refire, soldier_fire3_v321, soldier_attack3_refire_v321, soldier_fire4, soldier_attack6_refire1, soldier_attack6_refire2, soldier_attack6_shotgun_check, soldierh_hyperripper8, soldier_attack6_refire_v321, ai_soldier_move, soldier_fire5, soldierh_hyperripper5, monster_check_prone, soldier_fire6, soldier_fire7, soldier_death_shrink, deadEnd, SP_monster_soldier_light, SP_monster_soldier, SP_monster_soldier_ss, SP_monster_soldier_ripper, SP_monster_soldier_hypergun, SP_monster_soldier_lasergun, soldier_move_stand1, soldier_move_stand2, soldier_move_stand3, soldier_move_walk1, soldier_move_walk2, soldier_move_start_run, soldier_move_run, soldier_move_pain1, soldier_move_pain2, soldier_move_pain3, soldier_move_pain4, soldier_move_attack1, soldierh_move_attack1, soldier_move_attack2, soldierh_move_attack2, soldier_move_attack3, soldier_move_attack3_v321, soldier_move_duck_v321, soldier_move_attack4, soldier_move_attack6_v321, soldier_move_attack6, soldier_move_duck, soldier_move_attack5, soldier_move_trip, soldier_move_death1, soldier_move_death2, soldier_move_death3, soldier_move_death4, soldier_move_death4_321, soldier_move_death5, soldier_move_death6, soldier_move_blind });
+saveables('entities/monsters/soldier', { soldier_laser_update, soldier_start_charge, soldier_idle, soldier_cock, soldierh_hyper_laser_sound_start, soldierh_hyper_laser_sound_end, soldier_walk1_random, runEnd, soldier_setskin, soldier_fire1, soldier_attack1_refire1, soldier_attack1_refire2, soldier_attack1_shotgun_check, soldier_blind_check, soldierh_hyper_refire1, soldierh_hyperripper1, soldier_fire2, soldier_attack2_refire1, soldier_attack2_refire2, soldier_attack2_shotgun_check, soldierh_hyper_refire2, soldierh_hyperripper2, soldier_fire3, soldierh_hyperripper3, soldier_attack3_refire, soldier_fire3_v321, soldier_attack3_refire_v321, soldier_fire4, soldier_attack6_refire1, soldier_attack6_refire2, soldier_attack6_shotgun_check, soldierh_hyperripper8, soldier_attack6_refire_v321, ai_soldier_move, soldier_fire5, soldierh_hyperripper5, monster_check_prone, soldier_fire6, soldier_fire7, soldier_death_shrink, deadEnd, SP_monster_soldier_light, SP_monster_soldier, SP_monster_soldier_ss, SP_monster_soldier_ripper, SP_monster_soldier_hypergun, SP_monster_soldier_lasergun, soldier_move_stand1, soldier_move_stand2, soldier_move_stand3, soldier_move_walk1, soldier_move_walk2, soldier_move_start_run, soldier_move_run, soldier_move_pain1, soldier_move_pain2, soldier_move_pain3, soldier_move_pain4, soldier_move_attack1, soldierh_move_attack1, soldier_move_attack2, soldierh_move_attack2, soldier_move_attack3, soldier_move_attack3_v321, soldier_move_duck_v321, soldier_move_attack4, soldier_move_attack6_v321, soldier_move_attack6, soldier_move_duck, soldier_move_attack5, soldier_move_trip, soldier_move_death1, soldier_move_death2, soldier_move_death3, soldier_move_death4, soldier_move_death4_321, soldier_move_death5, soldier_move_death6, soldier_move_blind });

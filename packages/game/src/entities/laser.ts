@@ -4,6 +4,7 @@
  * hurting each one, until it meets something else; it sparks there the first frame and whenever it
  * swings. old_origin is where the beam ends, for the client to draw it.
  */
+import { setWarnSink, warnFor } from './warn.js';
 import {
   CONTENTS_DEADMONSTER,
   CONTENTS_MONSTER,
@@ -224,8 +225,8 @@ export function registerTargetLaser(registry: SpawnRegistry): void {
   // SP_target_laser: let everything else get spawned before we start firing
   registry.register('target_laser', (self, context) => {
     const sys = context.entities;
-    const warn = context.warn.bind(context);
-    self.think = (e) => target_laser_start(e, sys, warn);
+    setWarnSink(sys, context.warn.bind(context));
+    self.think = targetLaserStartThink(sys);
     // FL_TRAP_LASER_FIELD is bit 33, past the port's 32-bit flags
     self.nextthink = sys.timeSeconds + 1;
   });
@@ -234,3 +235,4 @@ export function registerTargetLaser(registry: SpawnRegistry): void {
 // Callbacks entities hold, named so a save can restore them.
 const target_laser_start_use = bound('entities/laser:target_laser_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => target_laser_use(e, activator ?? null, sys));
 const target_laser_start_think = bound('entities/laser:target_laser_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => target_laser_think(e, sys));
+const targetLaserStartThink = bound('entities/laser:targetLaserStartThink', (sys: EntitySystem) => (e: Entity) => target_laser_start(e, sys, warnFor(sys)));

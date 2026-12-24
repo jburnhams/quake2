@@ -157,9 +157,9 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
   }
   mi.state = STATE_DOWN;
   if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
-    moveCalc(self, mi.start_origin!, (e) => doorHitBottom(e, sys), sys);
+    moveCalc(self, mi.start_origin!, doorHitBottomDone(sys), sys);
   } else if (self.classname === 'func_door_rotating') {
-    angleMoveCalc(self, (e) => doorHitBottom(e, sys), sys);
+    angleMoveCalc(self, doorHitBottomDone(sys), sys);
   }
   if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, true, sys);
 }
@@ -179,9 +179,9 @@ export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySyst
   self.sound = middleSound(self, sys);
   mi.state = STATE_UP;
   if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
-    moveCalc(self, mi.end_origin!, (e) => doorHitTop(e, sys), sys);
+    moveCalc(self, mi.end_origin!, doorHitTopDone(sys), sys);
   } else if (self.classname === 'func_door_rotating') {
-    angleMoveCalc(self, (e) => doorHitTop(e, sys), sys);
+    angleMoveCalc(self, doorHitTopDone(sys), sys);
   }
   sys.useTargets(self, activator);
   if (!(self.spawnflags & SPAWNFLAG_DOOR_START_OPEN)) doorUseAreaportals(self, true, sys);
@@ -528,7 +528,7 @@ export function buttonFire(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_UP;
   const start = sounds(self).start;
   if (start && !(self.flags & EntityFlags.TeamSlave)) sys.sound(self, MOVER_CHANNEL, start, 1, ATTN_STATIC, 0);
-  moveCalc(self, mi.end_origin!, (e) => buttonWait(e, sys), sys);
+  moveCalc(self, mi.end_origin!, buttonWaitDone(sys), sys);
 }
 
 export const SP_func_button: SpawnFunction = (ent, context) => {
@@ -820,7 +820,7 @@ function platGoDown(ent: Entity, sys: EntitySystem): void {
   ent.sound = middleSound(ent, sys);
   const mi = moveinfo(ent);
   mi.state = STATE_DOWN;
-  moveCalc(ent, mi.end_origin!, (e) => platHitBottom(e, sys), sys);
+  moveCalc(ent, mi.end_origin!, platHitBottomDone(sys), sys);
 }
 
 function platGoUp(ent: Entity, sys: EntitySystem): void {
@@ -828,7 +828,7 @@ function platGoUp(ent: Entity, sys: EntitySystem): void {
   ent.sound = middleSound(ent, sys);
   const mi = moveinfo(ent);
   mi.state = STATE_UP;
-  moveCalc(ent, mi.start_origin!, (e) => platHitTop(e, sys), sys);
+  moveCalc(ent, mi.start_origin!, platHitTopDone(sys), sys);
   // 3.21 g_func.c has no danger area: the extra edict shifts every later G_Spawn
   if (sys.ruleset !== 'v321') plat2SpawnDangerArea(ent, sys);
 }
@@ -1003,3 +1003,10 @@ const SP_func_plat_blocked = bound('entities/doors:SP_func_plat_blocked', (sys: 
 const SP_func_plat_use = bound('entities/doors:SP_func_plat_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other) => usePlat(self, other ?? null, sys));
 
 saveables('entities/doors', { SP_func_door, buttonDone, SP_func_button, SP_func_door_rotating, SP_func_water, SP_func_plat });
+
+// Thinks, named so a save can restore them.
+const doorHitBottomDone = bound('entities/doors:doorHitBottomDone', (sys: EntitySystem) => (e: Entity) => doorHitBottom(e, sys));
+const doorHitTopDone = bound('entities/doors:doorHitTopDone', (sys: EntitySystem) => (e: Entity) => doorHitTop(e, sys));
+const buttonWaitDone = bound('entities/doors:buttonWaitDone', (sys: EntitySystem) => (e: Entity) => buttonWait(e, sys));
+const platHitBottomDone = bound('entities/doors:platHitBottomDone', (sys: EntitySystem) => (e: Entity) => platHitBottom(e, sys));
+const platHitTopDone = bound('entities/doors:platHitTopDone', (sys: EntitySystem) => (e: Entity) => platHitTop(e, sys));

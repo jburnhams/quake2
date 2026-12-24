@@ -1,3 +1,4 @@
+import { bound } from '../save/saveable.js';
 import type { Entity } from '../entities/entity.js';
 import { ServerFlags } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -112,16 +113,8 @@ export function M_MoveFrame(self: Entity, context: EntitySystem): void {
   }
 }
 
-/** The one monster_think closure per entity system, so `ent.think === monsterThinkFor(sys)` is the C's `think == monster_think`. */
-const thinks = new WeakMap<EntitySystem, (self: Entity) => void>();
-export function monsterThinkFor(sys: EntitySystem): (self: Entity) => void {
-  let think = thinks.get(sys);
-  if (!think) {
-    think = (self: Entity) => monster_think(self, sys);
-    thinks.set(sys, think);
-  }
-  return think;
-}
+/** The one monster_think function per entity system, so `ent.think === monsterThinkFor(sys)` is the C's `think == monster_think`. */
+export const monsterThinkFor = bound('ai/monster:monster_think', (sys: EntitySystem) => (self: Entity) => monster_think(self, sys));
 
 /** cleanupHealTarget (rogue/g_rogue_combat.cpp): the patient a medic gives up on. */
 export function cleanupHealTarget(ent: Entity, sys: EntitySystem): void {

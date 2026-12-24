@@ -52,22 +52,14 @@ function move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (ent: E
   if (dist <= move) {
       // Finish this frame
       ent.velocity = scaleVec3(dir, dist / dt); // Reach exactly dest
-      ent.think = (e) => {
-          e.velocity = {x: 0, y: 0, z: 0};
-          e.origin = {...dest};
-          context.linkentity(e);
-          done(e, context);
-      };
+      rememberMove(ent, dest, done);
+      ent.think = moveStepArrive(context);
       context.scheduleThink(ent, context.timeSeconds + dt);
   } else {
       // Continue
       ent.velocity = scaleVec3(dir, currentSpeed);
-      ent.think = (e) => {
-          // Update position based on velocity (simulating physics step)
-          e.origin = addVec3(e.origin, scaleVec3(e.velocity, dt));
-          context.linkentity(e);
-          move_calc(e, dest, context, done);
-      };
+      rememberMove(ent, dest, done);
+      ent.think = moveStepContinue(context);
       context.scheduleThink(ent, context.timeSeconds + dt);
   }
 }
@@ -106,20 +98,14 @@ function angle_move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (
     if (dist <= move) {
         // Finish this frame
         ent.avelocity = scaleVec3(dir, dist / dt);
-        ent.think = (e) => {
-            e.avelocity = { x: 0, y: 0, z: 0 };
-            e.angles = { ...dest }; // Snap to final exact
-            context.linkentity(e);
-            done(e, context);
-        };
+        rememberMove(ent, dest, done);
+        ent.think = angleStepArrive(context);
         context.scheduleThink(ent, context.timeSeconds + dt);
     } else {
         // Continue
         ent.avelocity = scaleVec3(dir, currentSpeed);
-        ent.think = (e) => {
-            // runPush handles angle updates via avelocity
-            angle_move_calc(e, dest, context, done);
-        };
+        rememberMove(ent, dest, done);
+        ent.think = angleStepContinue(context);
         context.scheduleThink(ent, context.timeSeconds + dt);
     }
 }
@@ -217,8 +203,7 @@ function door_go_down(door: Entity, context: EntitySystem) {
        // If rotating door, go_down means closing.
        // So target is pos1.
 
-       door.think = (e) => angle_move_calc(e, dest, context, door_hit_bottom);
-       angle_move_calc(door, dest, context, door_hit_bottom);
+              angle_move_calc(door, dest, context, door_hit_bottom);
   } else {
        door.think = door_go_down_think(context);
        move_calc(door, door.pos1, context, door_hit_bottom);
@@ -237,8 +222,7 @@ function door_go_up(door: Entity, context: EntitySystem) {
       if (moveinfo && moveinfo.reversing && (door as any).pos3) {
            dest = (door as any).pos3;
       }
-      door.think = (e) => angle_move_calc(e, dest, context, door_hit_top);
-      angle_move_calc(door, dest, context, door_hit_top);
+            angle_move_calc(door, dest, context, door_hit_top);
   } else {
       door.think = door_go_up_think(context);
       move_calc(door, door.pos2, context, door_hit_top);
@@ -982,14 +966,7 @@ const func_areaportal: SpawnFunction = (entity, context) => {
         context.entities.engine.setAreaPortalState?.(portalNum, isOpen);
     }
 
-    entity.use = (self, other, activator) => {
-        isOpen = !isOpen;
-        self.state = isOpen ? DoorState.Open : DoorState.Closed;
-
-        if (portalNum > 0) {
-            context.entities.engine.setAreaPortalState?.(portalNum, isOpen);
-        }
-    };
+    entity.use = areaportalUse(context.entities);
 
     // Set initial internal state
     entity.state = isOpen ? DoorState.Open : DoorState.Closed;
@@ -1006,6 +983,17 @@ const fromSec = (seconds: number) => Math.trunc(Math.fround(Math.fround(seconds)
 /** level.time plus a gtime_t: both whole milliseconds, so the sum is exact. */
 const msLater = (now: number, seconds: number) => (Math.round(now * 1000) + Math.round(seconds * 1000)) / 1000;
 
+function func_timer_think(self: Entity, ctx: EntitySystem): void {
+    ctx.useTargets(self, self.activator);
+    // 3.21: level.time + wait + crandom() * random, a float sum, not whole milliseconds
+    if (ctx.ruleset === 'v321') {
+        ctx.scheduleThink(self, Math.fround(Math.fround(ctx.timeSeconds + self.wait) + ctx.rng.crandom() * self.random));
+        return;
+    }
+    const next = Math.fround(self.wait + Math.fround(ctx.rng.crandom() * self.random));
+    ctx.scheduleThink(self, msLater(ctx.timeSeconds, fromSec(next)));
+}
+
 /**
  * func_timer (rerelease g_func.cpp): fires its targets every wait + crandom() * random seconds
  * while on; use toggles it. Times are whole milliseconds (gtime_t), so it fires on the same frame.
@@ -1013,31 +1001,9 @@ const msLater = (now: number, seconds: number) => (Math.round(now * 1000) + Math
 const func_timer: SpawnFunction = (entity, context) => {
     if (!entity.wait) entity.wait = 1.0;
 
-    const func_timer_think = (self: Entity, ctx: EntitySystem) => {
-        ctx.useTargets(self, self.activator);
-        // 3.21: level.time + wait + crandom() * random, a float sum, not whole milliseconds
-        if (ctx.ruleset === 'v321') {
-            ctx.scheduleThink(self, Math.fround(Math.fround(ctx.timeSeconds + self.wait) + ctx.rng.crandom() * self.random));
-            return;
-        }
-        const next = Math.fround(self.wait + Math.fround(ctx.rng.crandom() * self.random));
-        ctx.scheduleThink(self, msLater(ctx.timeSeconds, fromSec(next)));
-    };
-    entity.think = (e) => func_timer_think(e, context.entities);
+    entity.think = funcTimerThink(context.entities);
 
-    entity.use = (self, other, activator) => {
-        self.activator = activator || null;
-
-        // if on, turn it off
-        if (self.nextthink > 0) {
-            self.nextthink = 0;
-            return;
-        }
-
-        // turn it on
-        if (self.delay) context.entities.scheduleThink(self, msLater(context.entities.timeSeconds, fromSec(self.delay)));
-        else func_timer_think(self, context.entities);
-    };
+    entity.use = funcTimerUse(context.entities);
 
     if (entity.random >= entity.wait) {
         entity.random = entity.wait - context.entities.frameTimeSeconds;
@@ -1195,7 +1161,7 @@ const func_plat2_use2 = bound('entities/funcs:func_plat2_use2', (sys: EntitySyst
 const func_plat2_touch = bound('entities/funcs:func_plat2_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (t, o) => touch_plat_center2(t, o, sys));
 const func_pendulum_use = bound('entities/funcs:func_pendulum_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
             self.use = undefined;
-            self.think = (e) => pendulum_swing(e, sys);
+            self.think = func_pendulum_think(sys);
             sys.scheduleThink(self, sys.timeSeconds + 0.1);
         });
 const func_pendulum_think = bound('entities/funcs:func_pendulum_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => pendulum_swing(e, sys));
@@ -1221,3 +1187,60 @@ const func_killbox_use = bound('entities/funcs:func_killbox_use', (sys: EntitySy
 const func_wall_use2 = bound('entities/funcs:func_wall_use2', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => func_wall_use(self, other, activator || null, sys));
 
 saveables('entities/funcs', { door_hit_top, door_hit_bottom, door_secret_move1, door_secret_move3, door_secret_move5, door_secret_done, door_secret_blocked, func_door_secret, plat2_hit_top, plat2_hit_bottom, func_plat2, func_pendulum, func_conveyor, func_killbox, func_areaportal, func_timer, func_wall });
+
+// Thinks, named so a save can restore them.
+const funcTimerThink = bound('entities/funcs:funcTimerThink', (sys: EntitySystem) => (e: Entity) => func_timer_think(e, sys));
+const funcTimerUse = bound('entities/funcs:funcTimerUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => {
+  self.activator = activator || null;
+
+  // if on, turn it off
+  if (self.nextthink > 0) {
+    self.nextthink = 0;
+    return;
+  }
+
+  // turn it on
+  if (self.delay) sys.scheduleThink(self, msLater(sys.timeSeconds, fromSec(self.delay)));
+  else func_timer_think(self, sys);
+});
+
+/** moveinfo's destination and end function, for the thinks of move_calc and angle_move_calc. */
+function rememberMove(ent: Entity, dest: Vec3, done: (ent: Entity, ctx: EntitySystem) => void): void {
+  const mi = (ent.moveinfo ??= {});
+  mi.dest = dest;
+  mi.endfunc = done as (ent: Entity) => void;
+}
+
+const moveDoneFunc = (e: Entity) => e.moveinfo!.endfunc as unknown as (ent: Entity, ctx: EntitySystem) => void;
+
+const moveStepArrive = bound('entities/funcs:moveStepArrive', (context: EntitySystem) => (e: Entity) => {
+  e.velocity = { x: 0, y: 0, z: 0 };
+  e.origin = { ...e.moveinfo!.dest! };
+  context.linkentity(e);
+  moveDoneFunc(e)(e, context);
+});
+
+const moveStepContinue = bound('entities/funcs:moveStepContinue', (context: EntitySystem) => (e: Entity) => {
+  // Update position based on velocity (simulating physics step)
+  e.origin = addVec3(e.origin, scaleVec3(e.velocity, 0.1));
+  context.linkentity(e);
+  move_calc(e, e.moveinfo!.dest!, context, moveDoneFunc(e));
+});
+
+const angleStepArrive = bound('entities/funcs:angleStepArrive', (context: EntitySystem) => (e: Entity) => {
+  e.avelocity = { x: 0, y: 0, z: 0 };
+  e.angles = { ...e.moveinfo!.dest! }; // Snap to final exact
+  context.linkentity(e);
+  moveDoneFunc(e)(e, context);
+});
+
+const angleStepContinue = bound('entities/funcs:angleStepContinue', (context: EntitySystem) => (e: Entity) => {
+  // runPush handles angle updates via avelocity
+  angle_move_calc(e, e.moveinfo!.dest!, context, moveDoneFunc(e));
+});
+const areaportalUse = bound('entities/funcs:areaportalUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+  const isOpen = self.state !== DoorState.Open;
+  self.state = isOpen ? DoorState.Open : DoorState.Closed;
+  const portalNum = (self as any).style || (self as any).portalnum || 0;
+  if (portalNum > 0) sys.engine.setAreaPortalState?.(portalNum, isOpen);
+});
