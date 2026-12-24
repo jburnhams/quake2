@@ -2,6 +2,7 @@
 // monsters and how many, how hard, and what to carry.
 import * as React from 'react';
 import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton, Switch } from 'strata-react';
+import { SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
@@ -57,6 +58,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [skill, setSkill] = React.useState(1);
   const [weapons, setWeapons] = React.useState<'all' | 'blaster'>('all');
   const [smart, setSmart] = React.useState(true);
+  const [skills, setSkills] = React.useState('');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -82,7 +84,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = total > 0 && (where === 'random' || pose !== null);
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}) });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}) });
 
   return (
     <div className="grid gap-4">
@@ -137,7 +139,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
           </label>
         ))}
       </fieldset>
-      <Field label="Skill">
+      <Field label="Skill" hint="Which of the game’s own skill levels.">
         <NativeSelect value={String(skill)} onChange={(e) => setSkill(Number(e.currentTarget.value))}>
           {SKILLS.map((s, i) => (
             <option key={s} value={i}>
@@ -146,7 +148,8 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
-      <Switch label="Smarter monsters" detail="Not id's: they find their way to you and call each other." on={smart} onChange={setSmart} />
+      <Switch label="Smarter monsters" detail="Not id's: they find their way to you and call each other." on={smart || skills !== ''} onChange={setSmart} />
+      <SkillPicker value={skills} onChange={setSkills} />
       <ChoiceGroup
         legend="Weapons"
         name="weapons"

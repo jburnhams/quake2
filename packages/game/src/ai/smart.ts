@@ -16,7 +16,7 @@
  * The way is found by A* over floor squares tested with the monster's own box, only as far as the
  * search looks, so it needs no nav file and suits any map. It draws no random numbers.
  */
-import { ID_AI_SENSES } from './constants.js';
+import { factor, sensesOf } from './traits.js';
 import { CONTENTS_MONSTERCLIP, CONTENTS_SOLID, CONTENTS_WINDOW, type Vec3 } from '@quake2ts/shared';
 import { DeadFlag, EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -118,7 +118,7 @@ export function findPath(self: Entity, goal: Vec3, sys: EntitySystem): Vec3[] {
   };
 
   let best = start;
-  for (let expanded = 0; open.length && expanded < MAX_EXPANSIONS; ) {
+  for (let expanded = 0; open.length && expanded < MAX_EXPANSIONS * factor(self.monsterinfo.traits?.reasoning, 0.1, 2); ) {
     const node = pop();
     if (node.done) continue;
     node.done = true;
@@ -204,7 +204,8 @@ export function smellTrail(self: Entity, player: Entity, since: number, sys: Ent
     const scent = trail[i]!;
     if (scent.time <= since || sys.timeSeconds - scent.time > SCENT_SECONDS) return null;
     const o = scent.at;
-    if (Math.hypot(o.x - self.origin.x, o.y - self.origin.y) <= TRAIL_REACH && Math.abs(o.z - self.origin.z) <= 48) return scent;
+    const reach = TRAIL_REACH * factor(self.monsterinfo.traits?.smell, 0, 2);
+    if (reach && Math.hypot(o.x - self.origin.x, o.y - self.origin.y) <= reach && Math.abs(o.z - self.origin.z) <= 48) return scent;
   }
   return null;
 }
@@ -214,7 +215,7 @@ export function smellNear(self: Entity, player: Entity, sys: EntitySystem): Scen
   if (player.health <= 0 || player.waterlevel >= 2 || player.flags & EntityFlags.NoTarget) return null;
   const dx = player.origin.x - self.origin.x;
   const dy = player.origin.y - self.origin.y;
-  if (Math.hypot(dx, dy, player.origin.z - self.origin.z) > NOSE_RANGE) return null;
+  if (Math.hypot(dx, dy, player.origin.z - self.origin.z) > NOSE_RANGE * factor(self.monsterinfo.traits?.smell, 0, 2)) return null;
   if ((sys.imports.inPHS && !sys.imports.inPHS(self.origin, player.origin)) || !sys.areasConnected(self.origin, player.origin)) return null;
   const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
   return { at: { x: self.origin.x + Math.cos(angle) * 192, y: self.origin.y + Math.sin(angle) * 192, z: self.origin.z }, time: sys.timeSeconds };
@@ -223,7 +224,7 @@ export function smellNear(self: Entity, player: Entity, sys: EntitySystem): Scen
 /** A noise of the player's made since `since` that this monster could hear, as FindTarget judges it. */
 function heard(self: Entity, enemy: Entity, since: number, sys: EntitySystem): Entity | null {
   const client = enemy.client!;
-  const range = (sys.aiSenses ?? ID_AI_SENSES).hearingRange;
+  const range = sensesOf(self, sys).hearingRange;
   for (const [noise, at] of [
     [client.sound_entity, client.sound_entity_time],
     [client.sound2_entity, client.sound2_entity_time],
@@ -261,7 +262,9 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
     if (!enemy.client || enemy.health <= 0 || enemy.deadflag !== DeadFlag.Alive) return null;
     let clue = clues.get(self);
     if (sees(enemy)) {
-      noteClue(self, enemy.origin, sys);
+      // a clever one that loses sight makes for where the player was heading, not where they were
+      const ahead = Math.max(0, (self.monsterinfo.traits?.reasoning ?? 5) - 5) * 0.2;
+      noteClue(self, { x: enemy.origin.x + enemy.velocity.x * ahead, y: enemy.origin.y + enemy.velocity.y * ahead, z: enemy.origin.z }, sys);
       if (Math.abs(enemy.origin.z - self.origin.z) <= STEP * 2) {
         routes.delete(self);
         return null;
@@ -278,7 +281,10 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
         clue = clues.get(self)!;
       }
     }
-    if (!clue || now - clue.time > GIVE_UP_SECONDS) return null;
+    const t = self.monsterinfo.traits;
+    if (!clue || now - clue.time > GIVE_UP_SECONDS * factor(t?.memory, 0.1, 3)) return null;
+    // a monster without much persistence tries only a few places before it gives up
+    if (t && t.persistence < 8 && clue.searched > t.persistence * 3) return null;
 
     goal = clue.searched ? searchPlace(self, clue) : clue.at;
     const there = Math.hypot(goal.x - self.origin.x, goal.y - self.origin.y) <= CELL * 1.5 && Math.abs(goal.z - self.origin.z) <= 48;
@@ -315,7 +321,7 @@ export function monstersToAlert(caller: Entity, sys: EntitySystem): Entity[] {
     if (e === caller || !e.inUse || !(e.svflags & ServerFlags.Monster) || e.enemy || e.health <= 0 || e.deadflag !== DeadFlag.Alive) return;
     // an ambusher waits to see for itself
     if (e.spawnflags & 1) return;
-    if (Math.hypot(e.origin.x - caller.origin.x, e.origin.y - caller.origin.y, e.origin.z - caller.origin.z) > ALERT_RADIUS) return;
+    if (Math.hypot(e.origin.x - caller.origin.x, e.origin.y - caller.origin.y, e.origin.z - caller.origin.z) > ALERT_RADIUS * factor(caller.monsterinfo.traits?.reasoning, 0, 2)) return;
     if (sys.imports.inPHS && !sys.imports.inPHS(caller.origin, e.origin)) return;
     heard.push(e);
   });

@@ -211,6 +211,12 @@ export interface NavPath {
 }
 
 export interface MonsterInfo {
+  /** This port's monster skills (ai/traits.ts), and the pace built up with them. */
+  traits?: import('../ai/traits.js').MonsterTraits;
+  toughened?: boolean;
+  pace?: number;
+  pace_time?: number;
+  next_attack?: number;
   current_move?: MonsterMove;
   aiflags: number;
   last_sighting: Vec3;

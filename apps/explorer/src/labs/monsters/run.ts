@@ -23,6 +23,7 @@ import {
 } from '@quake2ts/game';
 import { LocalHost, type LocalEffectEvent } from '@quake2ts/server';
 import type { Vec } from '../orbit';
+import { parseMonsterSkills } from '@quake2ts/game';
 import { kindById, monsterNames, type PlayerSetup, type RosterMonster } from './roster';
 
 /** A run is a minute long. */
@@ -41,6 +42,8 @@ export interface ArenaTuning {
   readonly movementDisabled: boolean;
   /** The port's smarter monsters (not id's). */
   readonly smart?: boolean;
+  /** Monster skills (GameCreateOptions.monsterSkills); implies smart. */
+  readonly skills?: string;
   /** ai_damage_scale: damage to monsters times this. */
   readonly damageScale: number;
 }
@@ -173,7 +176,8 @@ export class ArenaRun {
       beforeSpawn: (game) => {
         game.entities.aiSenses = { ...tuning.senses };
         game.entities.aiMovementDisabled = tuning.movementDisabled;
-        game.entities.smartMonsters = tuning.smart ?? false;
+        game.entities.monsterSkills = tuning.skills ? parseMonsterSkills(tuning.skills) : null;
+        game.entities.smartMonsters = (tuning.smart ?? false) || !!tuning.skills;
         game.entities.aiDamageScale = tuning.damageScale;
       },
     });

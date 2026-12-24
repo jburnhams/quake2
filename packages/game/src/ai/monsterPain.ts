@@ -7,6 +7,7 @@
  * Not ported: the Rogue tesla and medic bookkeeping (no tesla mines or medic heals yet), and
  * monster_death_use's item drop.
  */
+import { dodges } from './traits.js';
 import { MarkTeslaArea, TargetTesla } from './badarea.js';
 import { brandom } from '../entities/monsters/support.js';
 import { angleVectors, lengthVec3, normalizeVec3, type Vec3 } from '@quake2ts/shared';
@@ -270,7 +271,7 @@ export function M_CheckDodge(self: Entity, sys: EntitySystem): void {
       const d = { x: tr.endpos.x - ent.origin.x, y: tr.endpos.y - ent.origin.y, z: tr.endpos.z - ent.origin.z };
       // gtime_t::from_sec: whole milliseconds
       const eta = Math.trunc((lengthVec3(d) / lengthVec3(v)) * 1000) / 1000;
-      self.monsterinfo.dodge?.(self, ent.owner as Entity, eta, tr, ent.movetype === MoveType.Bounce || ent.movetype === MoveType.Toss);
+      if (dodges(self, sys)) self.monsterinfo.dodge?.(self, ent.owner as Entity, eta, tr, ent.movetype === MoveType.Bounce || ent.movetype === MoveType.Toss);
       return;
     }
   }

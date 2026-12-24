@@ -6,6 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
+import { chanceOf, factor, sensesOf } from './traits.js';
 import { monstersToAlert, noteClue, smellNear, smellTrail, type Scent } from './smart.js';
 import { saveableState } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
@@ -160,10 +161,10 @@ export function AI_GetSightClient(self: Entity, sys: EntitySystem): Entity | nul
         const dist = len(sub(player.origin, self.origin));
         const melee = dist < V321_RANGE_MELEE;
         const hostileNear = dist < V321_RANGE_NEAR && player.show_hostile >= sys.timeSeconds;
-        if ((!melee && !hostileNear && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) {
+        if ((!melee && !hostileNear && !infront(self, player, sensesOf(self, sys))) || !visible(self, player, sys)) {
           continue;
         }
-      } else if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player, sys.aiSenses ?? ID_AI_SENSES)) || !visible(self, player, sys)) {
+      } else if ((!(self.monsterinfo.aiflags & AIFlags.ThirdEye) && !infront(self, player, sensesOf(self, sys))) || !visible(self, player, sys)) {
         continue;
       }
     }
@@ -569,12 +570,12 @@ function sourceVisible(self: Entity, client: Entity, sys: EntitySystem): boolean
     if (!visible(self, client, sys)) return false;
     if (dist < V321_RANGE_MELEE) return true;
     if (dist < V321_RANGE_NEAR) {
-      return client.show_hostile >= sys.timeSeconds || infront(self, client, sys.aiSenses ?? ID_AI_SENSES);
+      return client.show_hostile >= sys.timeSeconds || infront(self, client, sensesOf(self, sys));
     }
-    return infront(self, client, sys.aiSenses ?? ID_AI_SENSES);
+    return infront(self, client, sensesOf(self, sys));
   }
   const r = range_to(self, client);
-  const senses = sys.aiSenses ?? ID_AI_SENSES;
+  const senses = sensesOf(self, sys);
   if (r > senses.sightRange) return false;
   return (
     (r <= senses.alertRange && client.show_hostile >= sys.timeSeconds && !(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH)) ||
@@ -735,7 +736,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     }
 
     const temp = sub(client.origin, self.origin);
-    if (len(temp) > (sys.aiSenses ?? ID_AI_SENSES).hearingRange) return false; // too far to hear
+    if (len(temp) > sensesOf(self, sys).hearingRange) return false; // too far to hear
 
     if (!sys.areasConnected(self.origin, client.origin)) return false;
 
@@ -923,6 +924,39 @@ export function M_CheckAttack(self: Entity, sys: EntitySystem): boolean {
   return M_CheckAttack_Base(self, sys, 0.7, 0.4, 0.25, 0.06, 0, 1.0);
 }
 
+/**
+ * Monster skills on top of id's decision to attack: reload holds the next shot back, aggression
+ * takes or passes up a chance, evasion weaves while there is a clear line.
+ */
+function skilled(self: Entity, sys: EntitySystem, attacks: boolean): boolean {
+  const mi = self.monsterinfo;
+  const t = mi.traits;
+  if (!t || !self.enemy) return attacks;
+  const now = sys.timeSeconds;
+  const roll = chanceOf(self.index, Math.round(now * 10));
+  const shooting = mi.attack_state === AttackState.Missile || mi.attack_state === AttackState.Blind;
+  if (attacks && shooting) {
+    if (now < (mi.next_attack ?? 0) || (t.aggression < 5 && roll > factor(t.aggression, 0.3, 1))) {
+      mi.attack_state = AttackState.Straight;
+      return false;
+    }
+    mi.next_attack = now + Math.max(0, 5 - t.reload) * 0.6;
+    return true;
+  }
+  if (attacks || !mi.attack || self.flags & EntityFlags.Fly || !visible(self, self.enemy, sys)) return attacks;
+  if (t.aggression > 5 && now >= (mi.next_attack ?? 0) && now >= (mi.attack_finished ?? 0) && roll < (t.aggression - 5) * 0.05) {
+    mi.attack_state = AttackState.Missile;
+    mi.attack_finished = now;
+    mi.next_attack = now + Math.max(0, 5 - t.reload) * 0.6;
+    return true;
+  }
+  if (t.evasion > 5 && chanceOf(self.index, Math.round(now)) < (t.evasion - 5) * 0.12) {
+    mi.attack_state = AttackState.Sliding;
+    mi.lefty = chanceOf(self.index + 1, Math.round(now)) < 0.5 ? 1 : 0;
+  }
+  return attacks;
+}
+
 /** ai_run_melee: turn and close until within an angle to launch a melee attack. */
 export function ai_run_melee(self: Entity, sys: EntitySystem): void {
   self.ideal_yaw = enemy_yaw;
@@ -1085,7 +1119,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
       mi.search_time = now + 5;
       mi.last_sighting = copy(enemy.origin);
     }
-    enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
+    enemy_infront = infront(self, enemy, sensesOf(self, sys));
     enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), true);
     if (mi.attack_state === AttackState.Missile) {
       ai_run_missile(self, sys);
@@ -1096,7 +1130,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
       return true;
     }
     if (!enemy_vis) return false;
-    return (mi.checkattack ?? M_CheckAttack)(self, sys);
+    return skilled(self, sys, (mi.checkattack ?? M_CheckAttack)(self, sys));
   }
 
   // check knowledge of enemy
@@ -1109,7 +1143,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
     recordSighting(self, sys);
   }
 
-  enemy_infront = infront(self, enemy, sys.aiSenses ?? ID_AI_SENSES);
+  enemy_infront = infront(self, enemy, sensesOf(self, sys));
   enemy_yaw = vectoyaw(sub(enemy.origin, self.origin), false);
 
   // PMM - the monster's checkattack runs before run_missile/melee, so they can attack while
@@ -1117,7 +1151,7 @@ export function ai_checkattack(self: Entity, _dist: number, sys: EntitySystem): 
   let retval = false;
   if ((mi.checkattack_time ?? 0) <= now) {
     mi.checkattack_time = Math.round((now + 0.1) * 1000) / 1000;
-    retval = (mi.checkattack ?? M_CheckAttack)(self, sys);
+    retval = skilled(self, sys, (mi.checkattack ?? M_CheckAttack)(self, sys));
   }
 
   if (retval || (mi.attack_state ?? 0) >= AttackState.Missile) {

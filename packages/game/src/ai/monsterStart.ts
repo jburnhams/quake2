@@ -8,6 +8,7 @@
  * takedamage), and a frame later monster_start_go drops it to the floor, unsticks it, picks
  * up its path and sets it thinking.
  */
+import { applyTraits, toughen } from './traits.js';
 import {
   CONTENTS_LAVA,
   CONTENTS_SLIME,
@@ -295,6 +296,8 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
   self.monsterinfo.initial_power_armor_type = self.monsterinfo.power_armor_type;
   self.monsterinfo.max_power_armor_power = self.monsterinfo.power_armor_power;
 
+  applyTraits(self, sys);
+
   if (!self.monsterinfo.checkattack) self.monsterinfo.checkattack = M_CheckAttack;
 
   if (self.scale) {
@@ -352,6 +355,7 @@ export function G_FixStuckObject(self: Entity, check: Vec3, sys: EntitySystem): 
 
 /** monster_start_go: drops the monster to the floor, unsticks it and starts it thinking. */
 export function monster_start_go(self: Entity, sys: EntitySystem, initialDrop = true): void {
+  toughen(self);
   // Paril: moved here so this applies to swim/fly monsters too
   // (3.21 g_monster.c has no G_FixStuckObject or brute-force adjust loop; callers handle drop/walkmove.)
   if (sys.ruleset !== 'v321' && initialDrop && !(self.flags & EntityFlags.Stationary)) {
