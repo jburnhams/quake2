@@ -1,4 +1,6 @@
 import { Entity } from './entity.js';
+import type { EntitySystem } from './system.js';
+import { decodeValue, encodeValue, type SaveValue } from '../save/codec.js';
 
 const MAX_EDICTS = 2048;
 const WORLD_INDEX = 0;
@@ -25,9 +27,28 @@ export interface EntityPoolSnapshot {
  * - a freed entity is out of use at once, and keeps the time it was freed;
  * - iteration is in index order, as every loop over g_edicts is.
  */
+/** For each free slot that differs from a cleared one, the fields that do (undefined for unset). */
+export type FreedSlotsSnapshot = readonly (readonly [number, readonly (readonly [string, SaveValue | undefined])[]])[];
+
+/** Restored by the pool itself. */
+const POOL_FIELDS = new Set(['index', 'inUse', 'classname', 'freetime', 'spawn_count']);
+
+let clearedSlot: Record<string, unknown> | undefined;
+/** A slot as G_FreeEdict leaves it. */
+function cleared(): Record<string, unknown> {
+  if (!clearedSlot) {
+    const e = new Entity(-1);
+    e.reset();
+    clearedSlot = e as unknown as Record<string, unknown>;
+  }
+  return clearedSlot;
+}
+
 export class EntityPool implements Iterable<Entity> {
   private readonly entities: Entity[];
   private numEdicts = 1;
+  /** The highest numEdicts has been: a restore can lower it, and slots above may have been used. */
+  private highWater = 1;
   /** Level time in seconds, for freetime; the entity system sets it each frame. */
   now = 0;
   /** 3.21's G_Spawn compares float times (level.time - freetime > 0.5), so a slot freed exactly half a second ago can be taken or not by rounding. */
@@ -145,6 +166,7 @@ export class EntityPool implements Iterable<Entity> {
       throw new Error('No free entities available');
     }
     this.numEdicts += 1;
+    this.highWater = Math.max(this.highWater, this.numEdicts);
     return this.initEdict(this.entities[i]);
   }
 
@@ -226,7 +248,50 @@ export class EntityPool implements Iterable<Entity> {
     for (const [index, time, spawnCount] of snapshot.freeTimes ?? []) {
       this.entities[index].spawn_count = spawnCount ?? 0;
       this.entities[index].freetime = time;
+      this.entities[index].classname = 'freed';
     }
+    this.highWater = Math.max(this.highWater, this.numEdicts);
     this.numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
+    this.highWater = Math.max(this.highWater, this.numEdicts);
+  }
+
+  /**
+   * What a save leaves out of free slots, for an in-memory snapshot (SpawnEntities' RF_IR_VISIBLE
+   * on an entity it freed, say). `missing` collects behaviours that could not be named.
+   */
+  snapshotFreed(missing: Set<string>): FreedSlotsSnapshot {
+    const out: [number, [string, SaveValue | undefined][]][] = [];
+    const base = cleared();
+    for (let i = 1; i < this.numEdicts; i += 1) {
+      const entity = this.entities[i] as unknown as Record<string, unknown>;
+      if (entity.inUse) continue;
+      const changed: [string, SaveValue | undefined][] = [];
+      for (const name of Object.keys(entity)) {
+        const value = entity[name];
+        if (POOL_FIELDS.has(name) || Object.is(value, base[name])) continue;
+        const encoded = encodeValue(value, missing, `freed.${name}`);
+        if (value !== null && typeof value === 'object' && JSON.stringify(encoded) === JSON.stringify(encodeValue(base[name], missing, name))) continue;
+        changed.push([name, encoded]);
+      }
+      if (changed.length) out.push([i, changed]);
+    }
+    return out;
+  }
+
+  /** Puts snapshotFreed() back, after restore(): every other free slot is left cleared. */
+  restoreFreed(snapshot: FreedSlotsSnapshot, sys: EntitySystem, lookup: (index: number) => Entity | null): void {
+    const saved = new Map(snapshot);
+    const base = cleared();
+    for (let i = 1; i < this.highWater; i += 1) {
+      const entity = this.entities[i] as unknown as Record<string, unknown>;
+      if (entity.inUse) continue;
+      // what reset() does not clear may be left from the run being thrown away
+      for (const name of Object.keys(entity)) {
+        const value = base[name];
+        // (its vectors and records are cleared by reset())
+        if (!POOL_FIELDS.has(name) && (value === null || typeof value !== 'object')) entity[name] = value;
+      }
+      for (const [name, value] of saved.get(i) ?? []) entity[name] = value === undefined ? undefined : decodeValue(value, sys, lookup);
+    }
   }
 }

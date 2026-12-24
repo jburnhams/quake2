@@ -18,7 +18,7 @@ import {
   FL_NOTARGET
 } from './entity.js';
 import { setClassicAngles } from '../fvec.js';
-import { EntityPool, type EntityPoolSnapshot } from './pool.js';
+import { EntityPool, type EntityPoolSnapshot, type FreedSlotsSnapshot } from './pool.js';
 import type { ThinkScheduleEntry } from './thinkScheduler.js';
 import { getClipMask, physicsPusher } from '../physics/pusher.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_DEAD } from '../ai/monsterStart.js';
@@ -31,9 +31,9 @@ import type { TargetAwarenessState } from '../ai/targeting.js';
 import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { ItemDef } from '../items/itemlist.js';
-import { SpatialGrid } from './spatial.js';
+import { SpatialGrid, type SpatialGridSnapshot } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
-import { bound, saveableStates } from '../save/saveable.js';
+import { bound, saveableState, saveableStates } from '../save/saveable.js';
 
 interface Bounds {
   min: Vec3;
@@ -122,6 +122,53 @@ export interface EntitySystemSnapshot {
   readonly modules?: Record<string, SaveValue>;
   readonly level: LevelState;
 }
+
+export interface EntityOrderSnapshot {
+  readonly linked: readonly number[];
+  readonly targets: readonly (readonly [string, readonly number[]])[];
+  readonly sounds: readonly (readonly [number, string])[];
+  /** level.current_entity's slot. */
+  readonly current: number | null;
+  /** The fallback grid's cells in order, null while findInBox has not needed it. */
+  readonly grid: SpatialGridSnapshot | null;
+  /** What was written to free slots after they were cleared: G_InitEdict leaves it for the next entity. */
+  readonly freed: FreedSlotsSnapshot;
+}
+
+/** Level fields set where they are used rather than declared on LevelState. */
+interface LevelExtras {
+  mapname?: string;
+  total_monsters?: number;
+  killed_monsters?: number;
+  disguise_violation_time?: number;
+  disguise_violator?: Entity | null;
+}
+
+const LEVEL_NUMBERS = ['total_monsters', 'killed_monsters', 'disguise_violation_time'] as const;
+
+// Kept with the module state rather than in the save's `level`: a build from before these were saved
+// rejects a level with keys it does not know (they change its checksum), but passes modules through.
+saveableState({
+  name: 'levelExtras',
+  get: (sys) => {
+    const level = sys.level as LevelState & LevelExtras;
+    const out: Record<string, unknown> = {};
+    for (const name of ['mapname', ...LEVEL_NUMBERS] as const) if (level[name] !== undefined) out[name] = level[name];
+    if (level.disguise_violator) out.disguise_violator = level.disguise_violator;
+    if (level.health_bar_entities.some(Boolean)) out.health_bar_entities = level.health_bar_entities;
+    return out;
+  },
+  // runs after restore has replaced the pool, so a malformed value is skipped rather than thrown on
+  set: (sys, value) => {
+    const saved = (value ?? {}) as Record<string, unknown>;
+    const level = sys.level as LevelState & LevelExtras;
+    if (typeof saved.mapname === 'string') level.mapname = saved.mapname;
+    for (const name of LEVEL_NUMBERS) if (typeof saved[name] === 'number') level[name] = saved[name];
+    if (saved.disguise_violator instanceof Entity) level.disguise_violator = saved.disguise_violator;
+    const bars = saved.health_bar_entities;
+    if (Array.isArray(bars)) level.health_bar_entities = bars.map((e) => (e instanceof Entity ? e : null));
+  },
+});
 
 export interface LevelState {
   next_auto_save: number;
@@ -1071,7 +1118,8 @@ export class EntitySystem {
             fields[descriptor.name] = value ? this.callbackToName.get(value as AnyCallback) ?? null : null;
             break;
           default:
-            fields[descriptor.name] = (value as SerializableEntityFieldValue) ?? null;
+            // a field never set is left out, so it loads as unset and not as null
+            if (value !== undefined) fields[descriptor.name] = value as SerializableEntityFieldValue;
             break;
         }
       }
@@ -1114,8 +1162,8 @@ export class EntitySystem {
       level: {
         next_auto_save: this.level.next_auto_save,
         health_bar_entities: [null, null, null, null], // Transient
-        intermission_angle: this.level.intermission_angle,
-        intermission_origin: this.level.intermission_origin,
+        intermission_angle: { ...this.level.intermission_angle },
+        intermission_origin: { ...this.level.intermission_origin },
         helpmessage1: this.level.helpmessage1,
         helpmessage2: this.level.helpmessage2,
         help1changed: this.level.help1changed,
@@ -1139,6 +1187,7 @@ export class EntitySystem {
     this.targetNameIndex.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
     this.hostTimeSeconds = hostTimeSeconds;
+    this.targetAwareness.timeSeconds = snapshot.timeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
     this.crossUnitFlags = snapshot.crossUnitFlags ?? 0;
     if (snapshot.levelGravity !== undefined && Number.isFinite(snapshot.levelGravity)) {
@@ -1276,6 +1325,37 @@ export class EntitySystem {
     }
   }
 
+
+  /**
+   * What a save does not keep: orders a load rebuilds by entity index (linked entities, each
+   * targetname's firing order, the fallback grid's cells), the names behind sound indices,
+   * level.current_entity and free slots' leftovers. For an in-memory snapshot that has to play on
+   * exactly; taken after createSnapshot() (it adds to `unsaveable`), put back after restore().
+   */
+  snapshotOrder(): EntityOrderSnapshot {
+    return {
+      linked: Array.from(this.linkedEntities, (e) => e.index),
+      targets: Array.from(this.targetNameIndex, ([name, set]) => [name, Array.from(set, (e) => e.index)] as const),
+      sounds: [...this.soundNames],
+      current: this.currentEntity?.index ?? null,
+      grid: this.spatialGridInUse ? this.spatialGrid.snapshot() : null,
+      freed: this.pool.snapshotFreed(this.unsaveable),
+    };
+  }
+
+  restoreOrder(order: EntityOrderSnapshot): void {
+    const entity = (index: number) => this.pool.getByIndex(index)!;
+    this.pool.restoreFreed(order.freed, this, (index) => this.pool.getByIndex(index) ?? null);
+    this.currentEntity = order.current === null ? null : entity(order.current);
+    this.linkedEntities.clear();
+    for (const index of order.linked) this.linkedEntities.add(entity(index));
+    this.spatialGridInUse = order.grid !== null;
+    this.spatialGrid.restore(order.grid ?? [], entity);
+    this.targetNameIndex.clear();
+    for (const [name, indices] of order.targets) this.targetNameIndex.set(name, new Set(indices.map(entity)));
+    this.soundNames.clear();
+    for (const [index, name] of order.sounds) this.soundNames.set(index, name);
+  }
 
   private registerTarget(entity: Entity): void {
     if (!entity.targetname) {

@@ -7,7 +7,7 @@
 import type { LocalHost, LocalHostOptions } from '@quake2ts/server';
 import { createReplaySession, hashBytesHex, type ReplayFrame, type ReplaySession, type Vec3 } from '@quake2ts/shared';
 import { observe, type Observation } from './observe.js';
-import { ReplayStateStore, type Checkpoint, type SimState, type StateStore } from './stateStore.js';
+import { SnapshotStateStore, type Checkpoint, type SimState, type StateStore } from './stateStore.js';
 import { createTapeHost, playFrame, type HostSetup } from './tape.js';
 import { assertBotCommand, toUserCommand, type BotCmd } from './usercmd.js';
 
@@ -23,7 +23,7 @@ export interface BotSimOptions {
    * it, so a run made with it does not replay in the explorer.
    */
   entityString?: LocalHostOptions['entityString'];
-  /** Replaces the replay-based branching. */
+  /** Replaces the in-memory snapshots (`(fresh) => new ReplayStateStore(fresh)` replays the tape). */
   stateStore?: (freshHost: () => LocalHost) => StateStore;
 }
 
@@ -35,7 +35,7 @@ export interface BotSim {
   look(pitch: number, yaw: number): Vec3;
   /** Usercmds on the tape. */
   readonly ticks: number;
-  /** The running game, for read-only queries (traces, entities). A restore replaces it. */
+  /** The running game, for read-only queries (traces, entities). A restore may replace it, and replaces what is in it. */
   readonly host: LocalHost;
   checkpoint(): Checkpoint;
   /** Throws unless this sim made the checkpoint. */
@@ -85,7 +85,7 @@ export function createBotSim(options: BotSimOptions): BotSim {
   });
   const setup: HostSetup = { readFile, entityString: options.entityString };
   const freshHost = () => createTapeHost(metadata, setup);
-  const store = options.stateStore?.(freshHost) ?? new ReplayStateStore(freshHost);
+  const store = options.stateStore?.(freshHost) ?? new SnapshotStateStore(freshHost);
   let state: SimState = { host: freshHost(), frames: [] };
   const captured = new WeakSet<Checkpoint>();
 

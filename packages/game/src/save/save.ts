@@ -53,6 +53,8 @@ export interface SaveCreationOptions {
   readonly gameState?: Record<string, unknown>;
   readonly timestamp?: number;
   readonly player?: PlayerInventory;
+  /** False leaves the checksum out: it costs several times the rest, and a save kept in memory needs none. */
+  readonly checksum?: boolean;
 }
 
 export interface SaveApplyTargets {
@@ -466,6 +468,7 @@ export function createSaveFile(options: SaveCreationOptions): GameSaveFile {
     gameState = {},
     timestamp = Date.now(),
     player,
+    checksum = true,
   } = options;
 
   const saveWithoutChecksum: Omit<GameSaveFile, 'checksum'> = {
@@ -483,6 +486,7 @@ export function createSaveFile(options: SaveCreationOptions): GameSaveFile {
     player: player ? serializePlayerInventory(player) : undefined,
   };
 
+  if (!checksum) return saveWithoutChecksum;
   return {
     ...saveWithoutChecksum,
     checksum: calculateSaveChecksum(saveWithoutChecksum),

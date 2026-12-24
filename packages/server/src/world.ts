@@ -97,6 +97,12 @@ interface Link<E> {
   info: LinkInfo;
 }
 
+/** The area tree's lists in order, and each linked entity's clusters and areas. */
+export interface WorldLinks {
+  readonly lists: readonly (readonly number[])[];
+  readonly info: readonly (readonly [number, LinkInfo])[];
+}
+
 export interface WorldOptions {
   readonly model: CollisionModel;
   /** Headnode of the submodel an entity's modelindex names ("*3" → submodel 3), or undefined if it is not one. */
@@ -130,6 +136,46 @@ export class World<E extends WorldEntity> {
   /** The entity traces report when they hit map geometry (edict 0). Must be set before tracing. */
   setWorldEntity(world: E): void {
     this.worldEntity = world;
+  }
+
+  /** Every node's solid and trigger lists, in a fixed order. */
+  private areaLists(node: AreaNode<E> = this.root, lists: E[][] = []): E[][] {
+    lists.push(node.solids, node.triggers);
+    if (node.axis !== -1) {
+      this.areaLists(node.children[0]!, lists);
+      this.areaLists(node.children[1]!, lists);
+    }
+    return lists;
+  }
+
+  /** Which entities are linked where. List order decides ties between traces and touches. */
+  snapshotLinks(): WorldLinks {
+    const lists = this.areaLists();
+    return {
+      lists: lists.map((list) => list.map((e) => e.index)),
+      // a LinkInfo is never changed once made
+      info: lists.flatMap((list) => list.map((e) => [e.index, this.links.get(e)!.info] as const)),
+    };
+  }
+
+  /** Puts snapshotLinks() back without relinking: the entities' own fields are the caller's. */
+  restoreLinks(snapshot: WorldLinks, entity: (index: number) => E): void {
+    const info = new Map(snapshot.info);
+    const nodes: AreaNode<E>[] = [];
+    const walk = (node: AreaNode<E>) => {
+      nodes.push(node, node);
+      if (node.axis !== -1) node.children.forEach((child) => walk(child!));
+    };
+    walk(this.root);
+    this.links.clear();
+    this.areaLists().forEach((list, i) => {
+      list.length = 0;
+      for (const index of snapshot.lists[i]!) {
+        const ent = entity(index);
+        list.push(ent);
+        this.links.set(ent, { node: nodes[i]!, list, info: info.get(index)! });
+      }
+    });
   }
 
   /** SV_CreateAreaNode. */
