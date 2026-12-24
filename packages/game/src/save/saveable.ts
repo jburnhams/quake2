@@ -64,3 +64,24 @@ export function saveableName(value: object): string | undefined {
 export function resolveSaveable(name: string, sys: EntitySystem): unknown {
   return byName.get(name)?.resolve(sys);
 }
+
+/** A module's own state for one game (what the C keeps in a file-scope variable). */
+export interface SaveableState {
+  readonly name: string;
+  get(sys: EntitySystem): unknown;
+  set(sys: EntitySystem, value: unknown): void;
+}
+
+export const saveableStates: SaveableState[] = [];
+
+export function saveableMap<V>(name: string, map: WeakMap<EntitySystem, V>): WeakMap<EntitySystem, V> {
+  saveableStates.push({
+    name,
+    get: (sys) => map.get(sys),
+    set: (sys, value) => {
+      if (value === undefined) map.delete(sys);
+      else map.set(sys, value as V);
+    },
+  });
+  return map;
+}

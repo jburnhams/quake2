@@ -33,7 +33,7 @@ import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { ItemDef } from '../items/itemlist.js';
 import { SpatialGrid } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
-import { bound } from '../save/saveable.js';
+import { bound, saveableStates } from '../save/saveable.js';
 
 interface Bounds {
   min: Vec3;
@@ -118,6 +118,8 @@ export interface EntitySystemSnapshot {
   readonly crossLevelFlags: number;
   readonly crossUnitFlags: number;
   readonly levelGravity?: number;
+  /** Per-game module state (saveableMap). */
+  readonly modules?: Record<string, SaveValue>;
   readonly level: LevelState;
 }
 
@@ -1104,6 +1106,10 @@ export class EntitySystem {
       },
       crossLevelFlags: this.crossLevelFlags,
       crossUnitFlags: this.crossUnitFlags,
+      modules: Object.fromEntries(saveableStates.flatMap((state) => {
+        const encoded = encodeValue(state.get(this), this.unsaveable, state.name);
+        return encoded === undefined ? [] : [[state.name, encoded]];
+      })),
       levelGravity: this.levelGravity,
       level: {
         next_auto_save: this.level.next_auto_save,
@@ -1147,7 +1153,10 @@ export class EntitySystem {
         if (this.level.help1changed === undefined) this.level.help1changed = 0;
         if (this.level.help2changed === undefined) this.level.help2changed = 0;
     }
+    // out of the host's collision world before the slots are cleared
+    for (const entity of this.pool) if (entity !== this.pool.world) this.imports.unlinkentity?.(entity);
     this.pool.restore(snapshot.pool);
+    this.pool.now = snapshot.timeSeconds;
 
     const indexToEntity = new Map<number, Entity>();
     for (const entity of this.pool) {
@@ -1225,14 +1234,31 @@ export class EntitySystem {
     for (const serialized of snapshot.entities) {
       const entity = indexToEntity.get(serialized.index);
       if (!entity) continue;
+      // what the save does not mention was not set
+      if (serialized.extra) {
+        const own = entity as unknown as Record<string, unknown>;
+        for (const name of Object.keys(own)) {
+          const named = serialized.fields[name as SerializableFieldName]; // by a caller's CallbackRegistry
+          if (!UNSAVED_KEYS.has(name) && name !== 'client' && !(name in serialized.extra) && !named && own[name] !== undefined) own[name] = undefined;
+        }
+      }
       for (const [name, value] of Object.entries(serialized.extra ?? {})) {
         const decoded = decodeValue(value, this, lookup);
         const target = entity as unknown as Record<string, unknown>;
         // the client object is the host's too: fill it rather than replace it
-        if (name === 'client' && target.client && decoded) Object.assign(target.client, decoded);
+        if (name === 'client' && target.client && decoded) {
+          const client = target.client as Record<string, unknown>;
+          for (const key of Object.keys(client)) if (!(key in (decoded as object))) client[key] = undefined;
+          Object.assign(client, decoded);
+        }
         else target[name] = decoded;
       }
       this.registerTarget(entity);
+    }
+
+    for (const state of saveableStates) {
+      const value = snapshot.modules?.[state.name];
+      state.set(this, value === undefined ? undefined : decodeValue(value, this, lookup));
     }
 
     for (const ref of pendingEntityRefs) {
@@ -1240,6 +1266,13 @@ export class EntitySystem {
       assignField(ref.entity, ref.name, target as Entity[SerializableFieldName]);
     }
 
+    // and back in where the save has them, without the link itself changing anything it saved
+    for (const entity of this.pool) {
+      if (entity === this.pool.world || !entity.linkcount) continue;
+      const { linkcount, size, absmin, absmax } = entity;
+      this.imports.linkentity(entity);
+      Object.assign(entity, { linkcount, size, absmin, absmax });
+    }
   }
 
 

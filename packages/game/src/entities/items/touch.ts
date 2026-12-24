@@ -44,13 +44,11 @@ const ARMOR_TYPE: Partial<Record<number, ArmorType>> = {
 
 type Pickup = (ent: Entity, other: Entity, sys: EntitySystem) => boolean;
 
-/** The thinks SetRespawn gives: ent->think == DoRespawn. */
-const respawnThinks = new WeakSet<NonNullable<Entity['think']>>();
 
 /** SetRespawn: hide the item (unless told not to) and bring it back after the delay (DoRespawn). */
 export function SetRespawn(ent: Entity, delay: number, sys: EntitySystem, hideSelf = true): void {
   // already respawning
-  if (ent.think && respawnThinks.has(ent.think) && ent.nextthink >= sys.timeSeconds) return;
+  if (ent.think === SetRespawn_think(sys) && ent.nextthink >= sys.timeSeconds) return;
   ent.flags |= EntityFlags.Respawn;
   if (hideSelf) {
     ent.svflags |= ServerFlags.NoClient | ServerFlags.Respawning;
@@ -59,7 +57,6 @@ export function SetRespawn(ent: Entity, delay: number, sys: EntitySystem, hideSe
   }
   ent.nextthink = sys.timeSeconds + delay;
   ent.think = SetRespawn_think(sys);
-  respawnThinks.add(ent.think);
   sys.scheduleThink(ent, ent.nextthink);
 }
 

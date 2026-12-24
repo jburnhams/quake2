@@ -1,3 +1,4 @@
+import { saveableMap } from '../../../save/saveable.js';
 /**
  * The Black Widow, ported whole from the rerelease m_rogue_widow.cpp: the blaster that follows her
  * enemy round, the rail gun, the kick, the stalkers she spawns, her powerups and the beam-out that
@@ -83,7 +84,7 @@ const sound = {
 const f = Math.fround;
 
 /** shotsfired and widow_damage_multiplier, the file's globals. */
-const globals = new WeakMap<EntitySystem, { shotsfired: number; multiplier: number }>();
+const globals = saveableMap('globals', new WeakMap<EntitySystem, { shotsfired: number; multiplier: number }>());
 function widowGlobals(sys: EntitySystem) {
   let g = globals.get(sys);
   if (!g) globals.set(sys, (g = { shotsfired: 0, multiplier: 1 }));

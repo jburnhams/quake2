@@ -763,8 +763,9 @@ export function createGame(
        // PutClientInServer: clear velocity, find a spawn point, then the entity and the view.
        ent.velocity = { x: 0, y: 0, z: 0 };
        const spawnPoint = SelectSpawnPoint(entities);
-       // SelectSpawnPoint: a deathmatch spot is 9 units above its origin, a single-player one at it.
-       const spawnOrigin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch ? 9 : 0) } : { x: 0, y: 0, z: 0 };
+       // SelectSpawnPoint: a deathmatch spot is 9 units above its origin, a single-player one at it
+       // (3.21's raises every spot by 9).
+       const spawnOrigin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch || entities.ruleset === 'v321' ? 9 : 0) } : { x: 0, y: 0, z: 0 };
        const spawnAngles = spawnPoint ? { ...spawnPoint.angles } : { x: 0, y: 0, z: 0 };
 
        // clear everything but the persistant data (the port keeps the inventory on the client)

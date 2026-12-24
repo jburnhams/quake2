@@ -5,7 +5,7 @@
  * draws from it, so the same sequence is what keeps a spread, a grenade's toss or a rocket's damage
  * the same in both games.
  */
-import { RandomGenerator } from '@quake2ts/shared';
+import { RandomGenerator, type RandomGeneratorState } from '@quake2ts/shared';
 
 const f = Math.fround;
 
@@ -47,6 +47,18 @@ export class Glibc321Random extends RandomGenerator {
     ring[i] = v;
     this.head = (i + 1) % 34;
     return v;
+  }
+
+  /** For a save: rand()'s place in its sequence (id's save keeps none, but a replay of it needs it). */
+  override getState(): RandomGeneratorState & { glibc: { head: number; ring: number[] } } {
+    return { ...super.getState(), glibc: { head: this.head, ring: [...this.ring] } };
+  }
+
+  override setState(state: RandomGeneratorState & { glibc?: { head: number; ring: readonly number[] } }): void {
+    super.setState(state);
+    if (!state.glibc) return;
+    this.head = state.glibc.head;
+    this.ring = Uint32Array.from(state.glibc.ring);
   }
 
   /** rand(): 31 bits. */

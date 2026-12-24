@@ -135,6 +135,8 @@ function parseRngState(raw: unknown): RandomGeneratorState {
       index: ensureNumber(mt.index, 'rng.mt.index'),
       state,
     },
+    // 3.21's rand() (Glibc321Random)
+    ...(rng.glibc !== undefined ? { glibc: rng.glibc } : {}),
   };
 }
 
@@ -261,8 +263,8 @@ function parsePool(raw: unknown): EntitySystemSnapshot['pool'] {
     ...(pool.freeTimes !== undefined
       ? {
           freeTimes: (Array.isArray(pool.freeTimes) ? pool.freeTimes : ensureNumberArray(pool.freeTimes, 'pool.freeTimes')).map((pair, i) => {
-            const [index, time] = ensureNumberArray(pair, `pool.freeTimes[${i}]`);
-            return [index, time] as const;
+            const [index, time, spawnCount] = ensureNumberArray(pair, `pool.freeTimes[${i}]`);
+            return [index, time, spawnCount] as const;
           }),
         }
       : {}),
@@ -293,6 +295,7 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
     awareness: parseAwareness(snapshot.awareness),
     crossLevelFlags: ensureNumberOrDefault(snapshot.crossLevelFlags, 'entities.crossLevelFlags', 0),
     crossUnitFlags: ensureNumberOrDefault(snapshot.crossUnitFlags, 'entities.crossUnitFlags', 0),
+    ...(snapshot.modules !== undefined ? { modules: ensureObject(snapshot.modules, 'entities.modules') as EntitySystemSnapshot['modules'] } : {}),
     ...(snapshot.levelGravity !== undefined
       ? { levelGravity: ensureNumber(snapshot.levelGravity, 'entities.levelGravity') }
       : {}),
@@ -384,12 +387,7 @@ function applyCvars(entries: readonly CvarSaveEntry[], registry: CvarRegistry | 
 }
 
 function cloneRngState(state: RandomGeneratorState): RandomGeneratorState {
-  return {
-    mt: {
-      index: state.mt.index,
-      state: [...state.mt.state],
-    },
-  };
+  return structuredClone(state);
 }
 
 function hashValue(hash: number, value: unknown): number {

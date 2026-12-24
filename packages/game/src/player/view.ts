@@ -13,6 +13,7 @@
  * port's effects hold), power armor and the rogue spheres and tracker. Not ported: the CTF,
  * spectator, bot, fog, compass, mega health, coop and lag compensation parts.
  */
+import { saveableStates } from '../save/saveable.js';
 import { PlayerNoise, PNOISE_SELF } from '../ai/noise.js';
 import { type Vec3 } from '@quake2ts/shared';
 import { PmFlag } from '@quake2ts/shared';
@@ -231,6 +232,8 @@ interface Frame {
  * the bob carries on through a jump.
  */
 let bobmove = 0;
+
+saveableStates.push({ name: 'bobmove', get: () => bobmove, set: (_sys, value) => { bobmove = (value as number | undefined) ?? 0; } });
 
 /** A new game starts the file statics over, as a new process does (see g_ai.ts resetAiStatics). */
 export function resetViewStatics(): void {

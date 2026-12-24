@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 import { Entity, ServerFlags, Solid, MoveType, AiFlags } from './entity.js';
 import { EntityEffects } from './enums.js';
 import type { SpawnRegistry } from './spawn.js';
@@ -449,7 +450,7 @@ function useTargetLight(self: Entity, other: Entity | null, activator: Entity | 
 
 
 // Per-EntitySystem monotonic TE_STEAM id counter (matches C++ `static int nextid` in use_target_steam)
-const steamNextIds = new WeakMap<EntitySystem, number>();
+const steamNextIds = saveableMap('steamNextIds', new WeakMap<EntitySystem, number>());
 
 function nextSteamId(sys: EntitySystem): number {
   let prev = steamNextIds.get(sys) ?? 0;

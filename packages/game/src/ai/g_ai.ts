@@ -6,6 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
+import { saveableStates } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
@@ -56,6 +57,14 @@ export function resetAiStatics(): void {
   enemy_infront = false;
   enemy_yaw = 0;
 }
+
+saveableStates.push({
+  name: 'aiStatics',
+  get: () => ({ enemy_vis, enemy_infront, enemy_yaw }),
+  set: (_sys, value) => {
+    ({ enemy_vis, enemy_infront, enemy_yaw } = (value as ReturnType<typeof lastCheckAttack> | undefined) ?? { enemy_vis: false, enemy_infront: false, enemy_yaw: 0 });
+  },
+});
 
 /** For tests: what the last ai_checkattack found. */
 export function lastCheckAttack() {
