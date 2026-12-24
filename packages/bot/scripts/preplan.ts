@@ -26,7 +26,7 @@ for (const map of ['demo1', 'demo3']) {
     if (!r.finished) throw new Error(`${map}, ${aim}: stopped short (${r.blocked})`);
     const file = `bot-${map}-${aim.replace(' ', '-')}.q2rep`;
     // one line: the tape is thousands of usercmds
-    writeFileSync(resolve(out, file), JSON.stringify(JSON.parse(serializeReplay(run.sim.tape()))));
+    writeFileSync(resolve(out, file), serializeReplay(run.sim.tape()));
     const id = file.replace('.q2rep', '');
     const label = `Bot, ${map}, ${aim}: ${Math.round(r.gameSeconds)} s, ${r.kills} of ${r.monsters} killed`;
     runs.push({ id, label, map, file, hasDm2: false, bot: { aim, gameSeconds: r.gameSeconds, kills: r.kills, monsters: r.monsters, health: r.health } });
