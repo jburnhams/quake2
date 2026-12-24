@@ -71,7 +71,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const startParam = searchParams.get('start') ?? '';
   const smart = searchParams.get('smart') === '1';
   const skills = searchParams.get('skills') ?? '';
-  const enemiesParam = searchParams.get('enemies') ?? '';
+  const bot = searchParams.get('bot') ?? '';
+  const enemiesParam = bot ? '' : (searchParams.get('enemies') ?? '');
   const skillParam = searchParams.get('skill');
   const arsenal = searchParams.get('weapons') === 'all';
   const arena = React.useMemo<ArenaOptions | undefined>(() => {
@@ -412,10 +413,12 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${runNonce}`}
             smartMonsters={smart}
             monsterSkills={skills}
             arena={arena}
+            bot={bot}
+            botArsenal={arsenal}
             embed={embed}
             gameId={activeGame?.id}
             map={mapName}
@@ -459,6 +462,8 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 function Game({
   embed,
   arena,
+  bot,
+  botArsenal,
   smartMonsters,
   monsterSkills,
   gameId,
@@ -477,6 +482,8 @@ function Game({
 }: {
   embed: boolean;
   arena?: ArenaOptions;
+  bot: string;
+  botArsenal: boolean;
   smartMonsters: boolean;
   monsterSkills: string;
   gameId?: string;
@@ -524,6 +531,8 @@ function Game({
       ruleset,
       carry: pending?.carry,
       arena,
+      bot: bot || undefined,
+      botArsenal,
       smartMonsters,
       monsterSkills,
       plugins: pluginsForGame(gameId),
@@ -622,14 +631,14 @@ function Game({
             </Status>
           ) : null}
           {status?.arena ? (
-            <Status tone="neutral">{`Kills ${status.arena.kills} · Deaths ${status.arena.deaths} · Enemies ${status.arena.alive}`}</Status>
+            <Status tone="neutral">{status.duel ? `You ${status.arena.kills} · Bot ${status.arena.deaths}` : `Kills ${status.arena.kills} · Deaths ${status.arena.deaths} · Enemies ${status.arena.alive}`}</Status>
           ) : null}
           {status?.boss?.shares.map((share, i) => (
             <Meter key={i} className="w-64" label={status.boss!.name} value={share} max={1} valueText={format.share(share)} />
           ))}
         </div>
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
-        {session && !embed && !arena && !replayStatus?.active ? (
+        {session && !embed && !arena && !bot && !replayStatus?.active ? (
           <Button
             className="pointer-events-auto"
             size="sm"
@@ -762,7 +771,7 @@ function Game({
                 Quake 2's first level, demo1, on quake2ts: id Software's engine and game rewritten by hand in TypeScript, not compiled to WebAssembly. No sound yet.
               </p>
             ) : null}
-            {status?.dead && !arena ? (
+            {status?.dead && !arena && !bot ? (
               <Button variant="default" onPress={() => session?.restart()}>
                 <RotateCcw aria-hidden className="size-4" />
                 Start {map} again

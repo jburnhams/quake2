@@ -7,6 +7,7 @@
   "license": "GPL-2.0",
   "exports": {
     "./sim": "./src/sim/index.ts",
+    "./dm": "./src/dm/index.ts",
     "./map": "./src/map/index.ts",
     "./plan": "./src/plan/index.ts"
   },

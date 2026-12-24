@@ -44,6 +44,8 @@ const add = (a: Xyz, b: Xyz | undefined): Xyz => (b ? { x: a.x + b.x, y: a.y + b
 type EntityState = FxEntity['current'];
 type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
+const PLAYER_MODEL = 'players/male/tris.md2';
+
 /** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
 export interface SceneParticle {
   readonly origin: V3;
@@ -195,6 +197,7 @@ export class PlayScene {
       want(name);
     }
     for (const name of this.fxModels) want(name);
+    if (this.host.bots.length) want(PLAYER_MODEL);
     for (const name of names) this.requested.add(name);
     return names;
   }
@@ -354,7 +357,8 @@ export class PlayScene {
         });
       }
     });
-    const modelName = (i: number) => host.modelName(i);
+    // a player's model is not a configstring's: 255 stands for the client's own choice of one
+    const modelName = (i: number) => (i === 255 ? PLAYER_MODEL : host.modelName(i));
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
     const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
 

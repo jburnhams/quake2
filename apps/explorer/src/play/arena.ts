@@ -1,6 +1,7 @@
 // Monster deathmatch on a level: its own monsters are left out, the chosen ones are put where the
 // level has things to find, they come for the player, and whatever dies comes back. Nothing here is
 // React; session.ts ticks it after each game frame.
+import type { PlayerClient } from '@quake2ts/game';
 import { AmmoType, MASK_MONSTERSOLID, MASK_OPAQUE, WeaponId, type Vec3 } from '@quake2ts/shared';
 import { FoundTarget, MulticastType, type Entity } from '@quake2ts/game';
 import { applyStartPose, pickOpenYaw, validateStartPosition, type LocalHost, type StartPose } from '@quake2ts/server';
@@ -64,6 +65,24 @@ export function arenaSpots(raw: string): Vec3[] {
     const [x, y, z] = /"origin"\s+"([^"]+)"/.exec(block)?.[1]?.trim().split(/\s+/).map(Number) ?? [];
     return [x, y, z].every(Number.isFinite) ? [{ x: x!, y: y!, z: z! }] : [];
   });
+}
+
+/** Every weapon, with full ammunition. */
+export function armFully(inventory: PlayerClient['inventory']): void {
+  for (const weapon of [
+    WeaponId.Shotgun,
+    WeaponId.SuperShotgun,
+    WeaponId.Machinegun,
+    WeaponId.Chaingun,
+    WeaponId.HandGrenade,
+    WeaponId.GrenadeLauncher,
+    WeaponId.RocketLauncher,
+    WeaponId.HyperBlaster,
+    WeaponId.Railgun,
+  ])
+    inventory.ownedWeapons.add(weapon);
+  for (const type of [AmmoType.Shells, AmmoType.Bullets, AmmoType.Grenades, AmmoType.Rockets, AmmoType.Cells, AmmoType.Slugs])
+    inventory.ammo.counts[type] = inventory.ammo.caps[type]!;
 }
 
 interface Slot {
@@ -162,21 +181,7 @@ export class Arena {
 
   private arm(): void {
     const inventory = this.host.player?.client?.inventory;
-    if (!this.options.arsenal || !inventory) return;
-    for (const weapon of [
-      WeaponId.Shotgun,
-      WeaponId.SuperShotgun,
-      WeaponId.Machinegun,
-      WeaponId.Chaingun,
-      WeaponId.HandGrenade,
-      WeaponId.GrenadeLauncher,
-      WeaponId.RocketLauncher,
-      WeaponId.HyperBlaster,
-      WeaponId.Railgun,
-    ])
-      inventory.ownedWeapons.add(weapon);
-    for (const type of [AmmoType.Shells, AmmoType.Bullets, AmmoType.Grenades, AmmoType.Rockets, AmmoType.Cells, AmmoType.Slugs])
-      inventory.ammo.counts[type] = inventory.ammo.caps[type]!;
+    if (this.options.arsenal && inventory) armFully(inventory);
   }
 
   /**

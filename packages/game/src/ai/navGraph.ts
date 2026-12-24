@@ -86,6 +86,22 @@ export class NavGraph {
     return best;
   }
 
+  /** The nodes a body with these leaps can both get to from `from` and get back from. */
+  roundTrip(from: number, leap: Leap): Set<number> {
+    const back: Edge[][] = this.out.map(() => []);
+    this.out.forEach((edges, node) => {
+      for (const e of edges) back[e.to]!.push({ ...e, to: node });
+    });
+    const can = (e: Edge) => e.kind === NAV_WALK || (e.rise <= leap.up && -e.rise <= leap.down && (e.kind !== NAV_JUMP || leap.up > 0));
+    const flood = (edges: Edge[][]) => {
+      const seen = new Set([from]);
+      for (const node of seen) for (const e of edges[node]!) if (can(e)) seen.add(e.to);
+      return seen;
+    };
+    const home = flood(back);
+    return new Set([...flood(this.out)].filter((node) => home.has(node)));
+  }
+
   /**
    * The steps from node `from` to node `goal` for a body with these leaps, or to the nearest it can
    * get; at most `limit` nodes are looked at. `avoid` holds leaps ("from>to") that failed before.

@@ -45,6 +45,8 @@ export interface LocalHostOptions {
   readonly smartMonsters?: boolean;
   /** Monster skills and difficulty (GameCreateOptions.monsterSkills). */
   readonly monsterSkills?: string;
+  /** Players besides the local one, for a deathmatch against bots. */
+  readonly bots?: number;
   /** A level's movement map by map name, where there is one (GameCreateOptions.navigation). */
   readonly navigation?: (map: string) => NavData | undefined;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
@@ -166,6 +168,11 @@ export class LocalHost {
   private soundEvents: LocalSoundEvent[] = [];
   /** Entity events of the frames run since the last takeEntityEvents(), oldest first. */
   private entityEvents: LocalEntityEvent[] = [];
+
+  /** Other players in the game (LocalHostOptions.bots), driven by `botCommand`. */
+  readonly bots: Entity[] = [];
+  /** A bot's usercmd for a frame; without one it stands still. */
+  botCommand: ((bot: Entity, msec: number) => Partial<UserCommand>) | null = null;
 
   constructor(private readonly options: LocalHostOptions) {}
 
@@ -307,7 +314,7 @@ export class LocalHost {
       },
     );
     // One client (maxclients 1), so the player is edict 1 and map entities follow it.
-    game.entities.reserveClientSlots(1);
+    game.entities.reserveClientSlots(1 + (this.options.bots ?? 0));
     game.init(0);
     world.setWorldEntity(game.entities.world);
     if (this.options.seed !== undefined) {
@@ -335,6 +342,8 @@ export class LocalHost {
     game.spawnWorld();
     // Deathmatch: the local client connects and begins as a deathmatch player.
     if (this.options.deathmatch) game.clientBegin(createLocalPlayerClient());
+    this.bots.length = 0;
+    for (let i = 0; i < (this.options.bots ?? 0); i++) this.bots.push(game.clientBegin(createLocalPlayerClient()));
     return this.current;
   }
 
@@ -481,6 +490,7 @@ export class LocalHost {
     if (this.sentFrame) game.prepFrame();
     const player = this.player;
     if (player) game.clientThink(player, command);
+    this.thinkBots(this.frameMsec);
     beforeGameFrame?.();
     const result = game.frame({ frame: this.frameNumber, deltaMs: this.frameMsec, nowMs: this.timeMs });
     this.sentFrame = !this.settling;
@@ -492,6 +502,14 @@ export class LocalHost {
       if (this.entityEvents.length > MAX_QUEUED_EVENTS) this.entityEvents.splice(0, this.entityEvents.length - MAX_QUEUED_EVENTS);
     }
     return result;
+  }
+
+  /** ClientThink for each bot, as their packets are read before the game frame. */
+  private thinkBots(msec: number): void {
+    for (const bot of this.bots) {
+      const cmd = { msec, buttons: 0, angles: bot.client!.cmd_angles ?? { x: 0, y: 0, z: 0 }, forwardmove: 0, sidemove: 0, upmove: 0, ...this.botCommand?.(bot, msec) };
+      this.map.game.clientThink(bot, cmd as UserCommand);
+    }
   }
 
   /**
@@ -528,6 +546,7 @@ export class LocalHost {
       this.clientMsecAccum -= this.frameMsec;
       this.frameNumber += 1;
       this.timeMs += this.frameMsec;
+      this.thinkBots(this.frameMsec);
       beforeGameFrame?.();
       result = game.frame({ frame: this.frameNumber, deltaMs: this.frameMsec, nowMs: this.timeMs });
       this.sentFrame = !this.settling;
