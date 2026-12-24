@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addReplayFrame, createReplaySession, deserializeReplay, serializeReplay } from '../../src/replay/io.js';
+import { packFrames } from '../../src/replay/compact.js';
 import type { ReplaySession } from '../../src/replay/schema.js';
 
 const session = (): ReplaySession => {
@@ -20,6 +21,11 @@ describe('packed replays', () => {
         const text = serializeReplay(session());
         expect(JSON.parse(text).inputs.rows.map((r: number[]) => r[0])).toEqual([2, 1, 1, 1, 1]);
         expect(deserializeReplay(text).frames).toEqual(session().frames);
+    });
+
+    it('does not pack more than the reader will expand', () => {
+        const frames = new Array(1_000_001).fill(session().frames[0]);
+        expect(packFrames(frames)).toBeUndefined();
     });
 
     it('refuses a count it should not expand', () => {

@@ -25,9 +25,13 @@ type PackedRow = readonly [number, number, number, number, number, number, numbe
 const FRAME_KEYS = new Set(['serverFrame', 'cmd', 'timestamp', 'commands']);
 const CMD_KEYS = new Set(['msec', 'buttons', 'angles', 'forwardmove', 'sidemove', 'upmove', 'impulse', 'lightlevel', 'sequence']);
 
+/** about seven hours at 40 ticks a second: a few bytes of a hostile file must not fill the memory */
+const MAX_FRAMES = 1_000_000;
+
 export function packFrames(frames: readonly ReplayFrame[]): PackedFrames | undefined {
     const first = frames[0]?.cmd;
-    if (!first) return undefined;
+    // more than the reader will expand stays written in full
+    if (!first || frames.length > MAX_FRAMES) return undefined;
     const msec = first.msec;
     const lightlevel = first.lightlevel ?? 0;
     const rows: [number, number, number, number, number, number, number, Rare?][] = [];
@@ -63,9 +67,6 @@ export function packFrames(frames: readonly ReplayFrame[]): PackedFrames | undef
     }
     return { msec, lightlevel, rows };
 }
-
-/** about seven hours at 40 ticks a second: a few bytes of a hostile file must not fill the memory */
-const MAX_FRAMES = 1_000_000;
 
 export function unpackFrames(packed: PackedFrames): ReplayFrame[] {
     let total = 0;
