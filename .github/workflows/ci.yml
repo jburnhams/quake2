@@ -1,0 +1,91 @@
+# The one job a PR waits for. Jobs queue for a runner far longer than they run, so everything a merge needs is in this
+# single Linux job, with parallel steps where the work is independent. Add checks as steps here, not as new jobs.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        lfs: true
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: package.json
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+    - name: id source
+      uses: ./.github/actions/id-source
+    - name: System packages
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libosmesa6-dev libfmt-dev libjsoncpp-dev mesa-vulkan-drivers vulkan-tools
+    - run: pnpm install --frozen-lockfile
+    - name: Demo pak
+      uses: ./.github/actions/demo-paks
+    - run: pnpm run build
+    - run: pnpm exec playwright install chromium --with-deps
+    - name: Validate dependencies
+      run: pnpm exec tsx packages/tools/src/validate-deps.ts
+    - parallel:
+      - name: 'Unit tests: game'
+        run: pnpm test:unit:node packages/game
+      - name: 'Unit tests: engine, client, cgame'
+        run: pnpm test:unit:node packages/engine packages/client packages/cgame
+      - name: 'Unit tests: everything else, then JSDOM'
+        run: |-
+          pnpm test:unit:node --exclude packages/game --exclude packages/engine --exclude packages/client --exclude packages/cgame
+          pnpm test:unit:jsdom
+      - name: C oracle differential tests
+        run: pnpm test:oracle
+      - name: Explorer and theme
+        run: |-
+          pnpm --filter @quake2ts/explorer typecheck
+          pnpm --filter @quake2ts/explorer test
+          pnpm --filter @quake2ts/theme test
+          pnpm --filter @quake2ts/explorer exec vite build
+    - name: Integration tests
+      run: pnpm run test:integration
+    - name: Browser tests
+      if: ${{ !cancelled() }}
+      run: pnpm run test:browser
+    - name: WebGL visual tests
+      if: ${{ !cancelled() }}
+      env:
+        ALWAYS_SAVE_SNAPSHOTS: '1'
+      run: |-
+        pnpm run test:webgl
+        pnpm exec tsx packages/tools/src/generate-webgl-report.ts
+    - name: WebGPU tests
+      if: ${{ !cancelled() }}
+      env:
+        ALWAYS_SAVE_SNAPSHOTS: '1'
+        VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+      run: |-
+        pnpm run test:webgpu
+        pnpm exec tsx packages/tools/src/generate-visual-report.ts
+    - name: Upload test results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: test-results
+        retention-days: 7
+        path: |-
+          packages/*/test-results/
+          webgl-visual-tests.json
+          visual-tests.json
+          packages/engine/tests/webgl/__snapshots__
+          packages/engine/tests/webgpu/visual/__snapshots__
+          packages/engine/tests/demo1/__snapshots__
