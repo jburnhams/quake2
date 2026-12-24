@@ -1073,7 +1073,7 @@ export class EntitySystem {
       case MoveType.Walk:
         // SV_Physics_Step: moves, then thinks.
         // before the move, so a ledge caught on the way up does not end a smart monster's leap
-        if (this.smartMonsters && !ent.groundentity) carryLeap(ent);
+        if (this.smartMonsters && !ent.groundentity) carryLeap(ent, this.timeSeconds);
         physicsStep(ent, this, -this.gravity.z);
         break;
       case MoveType.Toss:
