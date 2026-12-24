@@ -5,6 +5,7 @@ import { DamageMod } from '../combat/damageMods.js';
 import { DamageFlags } from '../combat/damageFlags.js';
 import { SV_Physics_Toss } from '../physics/toss.js';
 import { physicsStep } from '../physics/step.js';
+import { carryLeap } from '../ai/smart.js';
 import { GameImports, GameEngine, TraceFunction, PointContentsFunction, MulticastType } from '../imports.js';
 import {
   DeadFlag,
@@ -342,6 +343,8 @@ export class EntitySystem {
   aiSenses: AiSenses = { ...ID_AI_SENSES };
   /** This port's smarter monsters (ai/smart.ts); false is id's behaviour. */
   smartMonsters = false;
+  /** The level's movement map for smart monsters (ai/navGraph.ts), when the host has one. */
+  navGraph: import('../ai/navGraph.js').NavGraph | null = null;
   /** Monster skills (ai/traits.ts), given to monsters as they start. */
   monsterSkills: import('../ai/traits.js').SkillSettings | null = null;
   /** ai_movement_disabled: monsters turn but never step. */
@@ -1069,6 +1072,8 @@ export class EntitySystem {
       case MoveType.Step:
       case MoveType.Walk:
         // SV_Physics_Step: moves, then thinks.
+        // before the move, so a ledge caught on the way up does not end a smart monster's leap
+        if (this.smartMonsters && !ent.groundentity) carryLeap(ent, this.timeSeconds);
         physicsStep(ent, this, -this.gravity.z);
         break;
       case MoveType.Toss:

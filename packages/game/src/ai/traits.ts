@@ -131,6 +131,18 @@ export function dodges(self: Entity, sys: EntitySystem): boolean {
 }
 
 /**
+ * How high it jumps and how far it drops. Without skills only the kinds id lets jump do; with them
+ * any monster of human size that is agile enough to matter (5 or more) does, and better with more.
+ */
+export function leapOf(self: Entity): { up: number; down: number } {
+  const mi = self.monsterinfo;
+  const own = mi.can_jump ? { up: mi.jump_height ?? 0, down: mi.drop_height ?? 0 } : { up: 0, down: 0 };
+  const agility = mi.traits?.agility;
+  if (agility === undefined || agility < 5) return own;
+  return { up: Math.max(own.up, 40 * factor(agility, 1, 1.7)), down: Math.max(own.down, 192 * factor(agility, 1, 4 / 3)) };
+}
+
+/**
  * How far a monster steps this frame where id's would step `dist`: its top speed, built up from
  * rest at its acceleration, and shed for a sharp turn as fast as its braking allows.
  */

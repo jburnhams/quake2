@@ -13,10 +13,13 @@
  * It does not cheat: a monster knows where a player is only by seeing them, hearing them,
  * smelling them, being hurt by them or being called.
  *
- * The way is found by A* over floor squares tested with the monster's own box, only as far as the
- * search looks, so it needs no nav file and suits any map. It draws no random numbers.
+ * Where the host has the level's movement map (navGraph.ts) a monster of human size finds its way
+ * over that, dropping and jumping as far as it is able. Otherwise the way is found by A* over floor
+ * squares tested with the monster's own box, only as far as the search looks, which suits any map
+ * but stays on one floor's steps. Neither draws random numbers.
  */
-import { factor, sensesOf } from './traits.js';
+import { NAV_WALK, type NavStep } from './navGraph.js';
+import { factor, leapOf, sensesOf } from './traits.js';
 import { CONTENTS_MONSTERCLIP, CONTENTS_SOLID, CONTENTS_WINDOW, type Vec3 } from '@quake2ts/shared';
 import { DeadFlag, EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -55,10 +58,58 @@ interface Node {
 /** A monster's way, kept between frames; a loaded game finds it again. */
 interface Route {
   points: Vec3[];
+  /** how each point is stepped to, on a way over the movement map */
+  steps?: NavStep[];
+  /** the node the way starts from */
+  from?: number;
   next: number;
   until: number;
 }
 const routes = new WeakMap<Entity, Route>();
+
+/** A leap being made, to learn whether it landed, and those that did not. */
+const leaping = new WeakMap<Entity, { key: string; at: Vec3; vx: number; vy: number; until: number }>();
+const failed = new WeakMap<Entity, Set<string>>();
+
+/** A way over the level's movement map, for a body the map was made for (the player's width). */
+function mapRoute(self: Entity, goal: Vec3, sys: EntitySystem): Omit<Route, 'until'> | null {
+  const graph = sys.navGraph;
+  if (!graph || self.maxs.x > 16) return null;
+  const from = graph.nearest(self.origin);
+  const to = graph.nearest(goal);
+  if (from === undefined || to === undefined) return null;
+  const limit = 6000 * factor(self.monsterinfo.traits?.reasoning, 0.1, 2);
+  const steps = graph.route(from, to, leapOf(self), limit, failed.get(self));
+  return steps.length ? { points: steps.map((s) => s.at), steps, from, next: 0 } : null;
+}
+
+/**
+ * While a leap is in the air, keeps it going forward: a ledge caught on the way up stops a body
+ * dead, and it would drop back where it started.
+ */
+export function carryLeap(self: Entity, now: number): void {
+  const jump = leaping.get(self);
+  // over when it is due down, or dead: later knocks into the air are their own
+  if (jump && (now > jump.until || self.health <= 0)) leaping.delete(self);
+  else if (jump) self.velocity = { x: jump.vx, y: jump.vy, z: self.velocity.z };
+}
+
+/** Throws the monster from where it stands to `to`, rising `clear` above the higher end. */
+function leap(self: Entity, to: Vec3, clear: number, sys: EntitySystem): void {
+  const gravity = sys.levelGravity || 800;
+  // map nodes are a player's origin, which stands as high off the floor as a monster's
+  const rise = to.z - self.origin.z;
+  const apex = Math.max(0, rise) + clear;
+  const up = Math.sqrt(2 * gravity * apex);
+  const time = up / gravity + Math.sqrt((2 * Math.max(1, apex - rise)) / gravity);
+  self.velocity = { x: (to.x - self.origin.x) / time, y: (to.y - self.origin.y) / time, z: up };
+  self.origin = { x: self.origin.x, y: self.origin.y, z: self.origin.z + 1 };
+  self.groundentity = null;
+  self.angles = { ...self.angles, y: (Math.atan2(to.y - self.origin.y, to.x - self.origin.x) * 180) / Math.PI };
+  self.ideal_yaw = self.angles.y;
+  self.monsterinfo.jump_time = sys.timeSeconds + time + 0.5;
+  sys.linkentity(self);
+}
 
 /** The squares already tested, by box size: a floor height, or null where the box cannot go. The level stands still. */
 const tested = new WeakMap<EntitySystem, Map<string, number | null>>();
@@ -255,6 +306,17 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
   const enemy = self.enemy;
   if (!enemy || self.health <= 0 || self.flags & (EntityFlags.Fly | EntityFlags.Swim | EntityFlags.Stationary) || !self.groundentity) return null;
   const now = sys.timeSeconds;
+  // back on the ground after a leap: one that fell short is not tried again
+  const jumped = leaping.get(self);
+  if (jumped) {
+    leaping.delete(self);
+    routes.delete(self);
+    if (Math.hypot(jumped.at.x - self.origin.x, jumped.at.y - self.origin.y) > CELL * 2 || Math.abs(jumped.at.z - self.origin.z) > STEP * 2) {
+      let bad = failed.get(self);
+      if (!bad) failed.set(self, (bad = new Set()));
+      bad.add(jumped.key);
+    }
+  }
   let goal: Vec3;
   if (enemy.classname === 'player_noise') {
     goal = enemy.origin;
@@ -264,8 +326,10 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
     if (sees(enemy)) {
       // a clever one that loses sight makes for where the player was heading, not where they were
       const ahead = Math.max(0, (self.monsterinfo.traits?.reasoning ?? 5) - 5) * 0.2;
-      noteClue(self, { x: enemy.origin.x + enemy.velocity.x * ahead, y: enemy.origin.y + enemy.velocity.y * ahead, z: enemy.origin.z }, sys);
-      if (Math.abs(enemy.origin.z - self.origin.z) <= STEP * 2) {
+      const to = { x: enemy.origin.x + enemy.velocity.x * ahead, y: enemy.origin.y + enemy.velocity.y * ahead, z: enemy.origin.z };
+      // on a mapped level, a guess that is off the map is no place to make for
+      noteClue(self, sys.navGraph && sys.navGraph.nearest(to) === undefined ? enemy.origin : to, sys);
+      if (Math.abs(enemy.origin.z - self.origin.z) <= (sys.navGraph ? STEP : STEP * 2)) {
         routes.delete(self);
         return null;
       }
@@ -299,17 +363,37 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
   let route = routes.get(self);
   if (!route || now >= route.until || route.next >= route.points.length) {
     // spread the searches of a crowd over different frames
-    const points = findPath(self, goal, sys);
+    let mapped = mapRoute(self, goal, sys);
+    let points = mapped?.points;
+    const away = (p: Vec3 | undefined) => (p ? Math.hypot(p.x - goal.x, p.y - goal.y, p.z - goal.z) : Infinity);
+    // where the map has no whole way for this monster, the floor may get it closer
+    if (away(points?.[points.length - 1]) > CELL * 2) {
+      const floor = findPath(self, goal, sys);
+      if (!points || away(floor[floor.length - 1]) < away(points[points.length - 1])) [points, mapped] = [floor, null];
+    }
+    points ??= [];
     const end = points[points.length - 1];
     // a search that fell short costs the most and changes least, so it waits longer
     const short = !end || Math.hypot(end.x - goal.x, end.y - goal.y) > CELL * 2;
-    route = { points, next: 0, until: now + REPLAN_SECONDS * (short ? 3 : 1) + (self.index % 8) * 0.05 };
+    route = { ...mapped, points, next: 0, until: now + REPLAN_SECONDS * (short ? 3 : 1) + (self.index % 8) * 0.05 };
     routes.set(self, route);
   }
   while (route.next < route.points.length - 1) {
     const p = route.points[route.next]!;
     if (Math.hypot(p.x - self.origin.x, p.y - self.origin.y) > CELL * 0.75) break;
+    // on the map, a point a floor above or below is not yet reached
+    if (route.steps && Math.abs(p.z - self.origin.z) > STEP * 2) break;
     route.next++;
+  }
+  const step = route.steps?.[route.next];
+  if (step && step.kind !== NAV_WALK) {
+    const before = route.next > 0 ? route.steps![route.next - 1]!.to : route.from!;
+    const edge = sys.navGraph!.point(before);
+    // from the brink it was proven from
+    if (Math.hypot(edge.x - self.origin.x, edge.y - self.origin.y) <= CELL && Math.abs(edge.z - self.origin.z) <= STEP * 2) {
+      leap(self, step.at, step.at.z > self.origin.z - STEP ? 24 : 8, sys);
+      leaping.set(self, { key: `${before}>${step.to}`, at: step.at, vx: self.velocity.x, vy: self.velocity.y, until: self.monsterinfo.jump_time! });
+    }
   }
   return route.points[route.next] ?? null;
 }

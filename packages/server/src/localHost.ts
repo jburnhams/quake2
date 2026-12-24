@@ -7,6 +7,7 @@
  * model, reset the world, register "*N" submodels as the first models after the world,
  * spawn the entity lump, then let the player in.
  */
+import type { NavData } from '@quake2ts/game';
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
 import type { CollisionModel, GameRuleset, UserCommand, Vec3 } from '@quake2ts/shared';
 import { areasConnectedPoints, ConfigStringIndex, inPHS, inPVS, ServerCommand, setAreaPortalState, type TempEntity } from '@quake2ts/shared';
@@ -44,6 +45,8 @@ export interface LocalHostOptions {
   readonly smartMonsters?: boolean;
   /** Monster skills and difficulty (GameCreateOptions.monsterSkills). */
   readonly monsterSkills?: string;
+  /** A level's movement map by map name, where there is one (GameCreateOptions.navigation). */
+  readonly navigation?: (map: string) => NavData | undefined;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   readonly ruleset?: GameRuleset;
   /** Rewrites the map's entity string before it is spawned (an oracle uses it to leave entities out). */
@@ -299,6 +302,7 @@ export class LocalHost {
         ruleset: this.options.ruleset ?? 'rerelease',
         smartMonsters: this.options.smartMonsters,
         monsterSkills: this.options.monsterSkills,
+        navigation: this.options.navigation?.(name),
         plugins: this.options.plugins,
       },
     );

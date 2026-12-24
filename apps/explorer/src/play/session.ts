@@ -12,6 +12,7 @@
 // as id's client effects (cl_fx.c, cl_tent.c) turn them into particles, trails, explosion models and
 // dynamic lights (play/scene.ts), and the sound the game and the effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
 // that appears mid-game (a gib) shows a frame or two later.
+import { loadNavigation } from './navigation';
 import {
   Camera,
   createRenderer,
@@ -303,6 +304,9 @@ export class GameSession {
     const effectiveRuleset: 'rerelease' | 'v321' = options.replay
       ? (options.replay.metadata.ruleset ?? 'rerelease')
       : (options.ruleset ?? 'rerelease');
+    const source = options.replay?.metadata ?? options;
+    // smart monsters' movement map for this level, if one was made for it
+    const navigation = source.smartMonsters || source.monsterSkills ? await loadNavigation(mapHash) : undefined;
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
@@ -313,6 +317,7 @@ export class GameSession {
       ruleset: effectiveRuleset,
       smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
       monsterSkills: options.replay ? options.replay.metadata.monsterSkills : options.monsterSkills,
+      navigation: (name) => (name === map ? navigation : undefined),
     });
     host.loadMap(map, { spawnpoint: options.spawnpoint });
     if (options.carry) applyCarryState(host, options.carry);

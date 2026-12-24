@@ -1,5 +1,6 @@
 import { G_TouchProjectiles } from './physics/toss.js';
 import { parseMonsterSkills } from './ai/traits.js';
+import { NavGraph } from './ai/navGraph.js';
 import { dropScent } from './ai/smart.js';
 import type {
   GameFrameResult,
@@ -31,6 +32,7 @@ export { DamageFlags } from './combat/damageFlags.js';
 export { DamageMod } from './combat/damageMods.js';
 export { FoundTarget } from './ai/g_ai.js';
 export * from './ai/traits.js';
+export * from './ai/navGraph.js';
 export { dropScent, smellNear, smellTrail, type Scent } from './ai/smart.js';
 export * from './ai/index.js';
 import { PlayerNoise, PNOISE_SELF } from './ai/noise.js';
@@ -58,6 +60,8 @@ export interface GameCreateOptions {
   smartMonsters?: boolean;
   /** Monster skills and difficulty (ai/traits.ts), such as "veteran" or "rookie,aim:8". Implies smartMonsters. */
   monsterSkills?: string;
+  /** The level's movement map, for smart monsters to find their way, drop and jump by. */
+  navigation?: import('./ai/navGraph.js').NavData;
   /** Optional mod plugins (the TS equivalent of a mod's `gamex86.dll`). */
   plugins?: readonly GameModPlugin[];
 }
@@ -336,6 +340,7 @@ export function createGame(
   );
   entities.monsterSkills = options.monsterSkills ? parseMonsterSkills(options.monsterSkills) : null;
   entities.smartMonsters = (options.smartMonsters ?? false) || entities.monsterSkills !== null;
+  entities.navGraph = options.navigation ? new NavGraph(options.navigation) : null;
   (entities as any)._game = {
       // Lazy proxy or partial implementation of GameExports needed by EntitySystem consumers (like weapons)
       // This is circular, so we must be careful.
