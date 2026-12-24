@@ -47,6 +47,7 @@ import {
   type ReplaySession,
   type WeaponId, G_GetHealthBars, ConfigStringIndex } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
+import { Duel } from './duel';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
@@ -132,7 +133,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore };
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean };
 
 export type ReplayStatus = {
   active: boolean;
@@ -190,6 +191,9 @@ export type SessionOptions = {
   monsterSkills?: string;
   /** Monster deathmatch on the map (arena.ts). */
   arena?: ArenaOptions;
+  /** A deathmatch against one bot with these skills (monsterSkills' form). */
+  bot?: string;
+  botArsenal?: boolean;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
   onReplayStatus?: (status: ReplayStatus) => void;
@@ -257,6 +261,7 @@ export class GameSession {
     mapHash: string,
     private readonly effectiveRuleset: 'rerelease' | 'v321',
     private readonly arena: Arena | null,
+    private readonly duel: Duel | null = null,
   ) {
     this.mapHash = mapHash;
     if (options.clientFps && options.clientFps > 0) {
@@ -306,14 +311,16 @@ export class GameSession {
       : (options.ruleset ?? 'rerelease');
     const source = options.replay?.metadata ?? options;
     // smart monsters' movement map for this level, if one was made for it
-    const navigation = source.smartMonsters || source.monsterSkills ? await loadNavigation(mapHash) : undefined;
+    const bot = options.replay ? undefined : options.bot;
+    const navigation = bot || source.smartMonsters || source.monsterSkills ? await loadNavigation(mapHash) : undefined;
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
       seed: options.replay?.metadata.seed,
       skill: options.arena?.skill ?? options.replay?.metadata.skill,
-      entityString: options.arena ? withoutMonsters : undefined,
-      deathmatch: options.replay?.metadata.deathmatch,
+      entityString: options.arena || bot ? withoutMonsters : undefined,
+      deathmatch: bot ? true : options.replay?.metadata.deathmatch,
+      bots: bot ? 1 : 0,
       ruleset: effectiveRuleset,
       smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
       monsterSkills: options.replay ? options.replay.metadata.monsterSkills : options.monsterSkills,
@@ -361,7 +368,12 @@ export class GameSession {
       const valid = start && validateStartPosition(host.map.world, start.origin, host.player ?? null);
       arena = new Arena(host, options.arena, arenaSpots(bsp.entities.raw), valid ? { origin: valid, yaw: start.yaw } : null);
     }
-    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena);
+    let duel: Duel | null = null;
+    if (bot) {
+      duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal);
+      host.botCommand = (_, msec) => duel!.command(msec);
+    }
+    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -448,8 +460,9 @@ export class GameSession {
           this.host.stepClientCmd({ ...cmd, msec: stepMs });
           const wasDead = (this.host.player?.health ?? 1) <= 0;
           this.arena?.tick();
+          this.duel?.tick();
           // a respawn turns the view to the new spot's
-          if (this.arena && wasDead && (this.host.player?.health ?? 0) > 0) this.syncAnglesFromPlayer();
+          if ((this.arena || this.duel) && wasDead && (this.host.player?.health ?? 0) > 0) this.syncAnglesFromPlayer();
           if (this.recordingSession) {
             const frameIdx = this.recordingSession.frames.length;
             addReplayFrame(
@@ -811,7 +824,7 @@ export class GameSession {
       health: player.health,
       dead: player.health <= 0,
       map: this.host.map.name,
-      ...(this.arena ? { arena: { ...this.arena.score } } : {}),
+      ...(this.arena ? { arena: { ...this.arena.score } } : this.duel ? { arena: { ...this.duel.score }, duel: true } : {}),
     };
     const key = JSON.stringify(status);
     if (key === this.lastStatus) return;

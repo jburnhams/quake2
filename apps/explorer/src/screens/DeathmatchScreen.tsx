@@ -2,7 +2,7 @@
 // monsters and how many, how hard, and what to carry.
 import * as React from 'react';
 import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton, Switch } from 'strata-react';
-import { SkillPicker } from '../play/SkillPicker';
+import { DIFFICULTY_CHOICES, SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
@@ -59,6 +59,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [weapons, setWeapons] = React.useState<'all' | 'blaster'>('all');
   const [smart, setSmart] = React.useState(true);
   const [skills, setSkills] = React.useState('');
+  const [bot, setBot] = React.useState('');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -83,8 +84,8 @@ function Setup({ maps }: { maps: readonly string[] }) {
   }, [library, map, where]);
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
-  const ready = total > 0 && (where === 'random' || pose !== null);
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}) });
+  const ready = (total > 0 || bot !== '') && (where === 'random' || pose !== null);
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}) });
 
   return (
     <div className="grid gap-4">
@@ -93,6 +94,16 @@ function Setup({ maps }: { maps: readonly string[] }) {
           {maps.map((m) => (
             <option key={m} value={m}>
               {m}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field label="Bot opponent" hint="A player like you, under deathmatch rules. Monsters and the starting position are left out.">
+        <NativeSelect value={bot} onChange={(e) => setBot(e.currentTarget.value)}>
+          <option value="">None, fight monsters</option>
+          {DIFFICULTY_CHOICES.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label} bot
             </option>
           ))}
         </NativeSelect>
