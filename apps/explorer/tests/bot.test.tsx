@@ -65,6 +65,18 @@ describe('the bot planner', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('No route to the exit');
   });
 
+  it('lists the ready-made runs', async () => {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      String(input).endsWith('replays/manifest.json')
+        ? new Response(JSON.stringify([{ id: 'b', label: 'Bot', map: 'demo1', file: 'bot.q2rep', hasDm2: false, bot: { aim: 'fastest', gameSeconds: 18.5, kills: 6, monsters: 21, health: 98 } }]))
+        : new Response('', { status: 404 }),
+    );
+    render();
+    expect(await screen.findByRole('button', { name: /Watch demo1, fastest/ })).toBeInTheDocument();
+    vi.stubGlobal('fetch', realFetch);
+  });
+
   it('shows progress, then what the run achieved', async () => {
     render('/bot?time=100&kills=0&health=20&secrets=0');
     const worker = await plan();

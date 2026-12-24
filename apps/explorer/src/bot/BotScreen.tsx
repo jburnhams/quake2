@@ -26,6 +26,7 @@ import { useNumberParams, type NumberParam } from '../labs/params';
 import { useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { stashReplayForNavigation } from '../play/replayBridge';
+import { ReadyRuns } from './ReadyRuns';
 import { PlanMap, extend, type Drawing } from './PlanMap';
 import type { PlanDone, PlanMessage, PlanProgress, PlanRequest } from './protocol';
 
@@ -159,6 +160,7 @@ export function BotScreen() {
             run to the exit.
           </p>
         </div>
+        <ReadyRuns />
         <DataView
           state={demo}
           skeleton={
