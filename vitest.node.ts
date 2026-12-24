@@ -31,6 +31,7 @@ export default defineConfig({
       'packages/shared/tests/**/*.test.ts',
       'packages/strata-*/tests/**/*.test.ts',
       'packages/theme/tests/**/*.test.ts',
+      'packages/bot/tests/**/*.test.ts',
       'packages/formats/tests/**/*.test.ts',
       'packages/test-utils/tests/**/*.test.ts',
       'packages/cgame/tests/unit-node/**/*.test.ts',

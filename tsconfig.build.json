@@ -14,6 +14,7 @@
     { "path": "./packages/cgame" },
     { "path": "./packages/client" },
     { "path": "./packages/server" },
+    { "path": "./packages/bot" },
     { "path": "./packages/tools" },
     { "path": "./packages/test-utils" }
   ]

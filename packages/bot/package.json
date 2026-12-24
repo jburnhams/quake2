@@ -1,0 +1,26 @@
+{
+  "name": "@quake2ts/bot",
+  "version": "0.0.878",
+  "private": true,
+  "description": "A Quake II bot that plays through usercmds: simulator wrapper, map graphs and planning.",
+  "type": "module",
+  "license": "GPL-2.0",
+  "exports": {
+    "./sim": "./src/sim/index.ts",
+    "./map": "./src/map/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "@quake2ts/formats": "workspace:*",
+    "@quake2ts/game": "workspace:*",
+    "@quake2ts/server": "workspace:*",
+    "@quake2ts/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  }
+}
