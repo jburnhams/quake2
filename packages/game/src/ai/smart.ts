@@ -6,10 +6,12 @@
  *   where id's gives up at the first corner it cannot bump round;
  * - finding them gone, it searches round that place, and only gives up after a minute without word;
  * - it goes on listening while it hunts: a shot, a jump or a ricochet it could hear is fresh word;
+ * - it can smell: a player leaves a scent that fades, which a monster crossing it follows, and one
+ *   close by is smelled in a rough direction, one of eight, not as a place;
  * - a monster that spots a player calls the idle monsters near it.
  *
- * It does not cheat: a monster knows where a player is only by seeing them, hearing them, being
- * hurt by them or being called.
+ * It does not cheat: a monster knows where a player is only by seeing them, hearing them,
+ * smelling them, being hurt by them or being called.
  *
  * The way is found by A* over floor squares tested with the monster's own box, only as far as the
  * search looks, so it needs no nav file and suits any map. It draws no random numbers.
@@ -162,9 +164,60 @@ interface Clue {
 }
 const clues = new WeakMap<Entity, Clue>();
 
-/** Word of a player: seen, heard or passed on. It replaces what the monster knew. */
-export function noteClue(self: Entity, at: Vec3, sys: EntitySystem): void {
-  clues.set(self, { at: { x: at.x, y: at.y, z: at.z }, time: sys.timeSeconds, searched: 0, legUntil: 0 });
+/** Word of a player: seen, heard, smelled or passed on. It replaces what the monster knew. */
+export function noteClue(self: Entity, at: Vec3, sys: EntitySystem, time = sys.timeSeconds): void {
+  clues.set(self, { at: { x: at.x, y: at.y, z: at.z }, time, searched: 0, legUntil: 0 });
+}
+
+/** How long a scent lasts, and how far apart a player leaves it. */
+export const SCENT_SECONDS = 20;
+const SCENT_SPACING = 64;
+/** How near a monster passes to a scent to pick it up, and how near a player is to be smelled. */
+const TRAIL_REACH = 96;
+export const NOSE_RANGE = 320;
+
+/** A place smelled, and how old the smell is (the time it was left). */
+export interface Scent {
+  readonly at: Vec3;
+  readonly time: number;
+}
+const trails = new WeakMap<Entity, Scent[]>();
+
+/** Called as a player moves. Water carries no scent, so wading loses a follower. */
+export function dropScent(player: Entity, sys: EntitySystem): void {
+  if (player.health <= 0 || player.waterlevel >= 2 || player.flags & EntityFlags.NoTarget) return;
+  let trail = trails.get(player);
+  if (!trail) trails.set(player, (trail = []));
+  const now = sys.timeSeconds;
+  while (trail.length && now - trail[0]!.time > SCENT_SECONDS) trail.shift();
+  const last = trail[trail.length - 1];
+  const o = player.origin;
+  // standing still keeps the smell where they stand fresh
+  if (last && Math.hypot(o.x - last.at.x, o.y - last.at.y, o.z - last.at.z) < SCENT_SPACING) trail[trail.length - 1] = { at: last.at, time: now };
+  else trail.push({ at: { x: o.x, y: o.y, z: o.z }, time: now });
+}
+
+/** The freshest of a player's scent within the monster's reach that is newer than `since`. */
+export function smellTrail(self: Entity, player: Entity, since: number, sys: EntitySystem): Scent | null {
+  const trail = trails.get(player) ?? [];
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const scent = trail[i]!;
+    if (scent.time <= since || sys.timeSeconds - scent.time > SCENT_SECONDS) return null;
+    const o = scent.at;
+    if (Math.hypot(o.x - self.origin.x, o.y - self.origin.y) <= TRAIL_REACH && Math.abs(o.z - self.origin.z) <= 48) return scent;
+  }
+  return null;
+}
+
+/** A player close by, smelled: a place some way off in roughly their direction. */
+export function smellNear(self: Entity, player: Entity, sys: EntitySystem): Scent | null {
+  if (player.health <= 0 || player.waterlevel >= 2 || player.flags & EntityFlags.NoTarget) return null;
+  const dx = player.origin.x - self.origin.x;
+  const dy = player.origin.y - self.origin.y;
+  if (Math.hypot(dx, dy, player.origin.z - self.origin.z) > NOSE_RANGE) return null;
+  if ((sys.imports.inPHS && !sys.imports.inPHS(self.origin, player.origin)) || !sys.areasConnected(self.origin, player.origin)) return null;
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return { at: { x: self.origin.x + Math.cos(angle) * 192, y: self.origin.y + Math.sin(angle) * 192, z: self.origin.z }, time: sys.timeSeconds };
 }
 
 /** A noise of the player's made since `since` that this monster could hear, as FindTarget judges it. */
@@ -216,9 +269,12 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
       clue = clues.get(self)!;
     } else {
       const noise = heard(self, enemy, clue?.time ?? 0, sys);
-      if (noise) {
-        noteClue(self, noise.origin, sys);
-        routes.delete(self);
+      // the nose comes after the ears, and does not overrule word less than a second old
+      const scent = noise ? null : (smellTrail(self, enemy, clue?.time ?? 0, sys) ?? (!clue || now - clue.time > 1 ? smellNear(self, enemy, sys) : null));
+      if (noise || scent) {
+        noteClue(self, noise ? noise.origin : scent!.at, sys, noise ? now : scent!.time);
+        // the trail's next scent is a step on: keep the way while it still leads there
+        if (noise) routes.delete(self);
         clue = clues.get(self)!;
       }
     }

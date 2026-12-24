@@ -6,7 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
-import { monstersToAlert, noteClue } from './smart.js';
+import { monstersToAlert, noteClue, smellNear, smellTrail, type Scent } from './smart.js';
 import { saveableState } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
@@ -424,6 +424,24 @@ export function HuntTarget(self: Entity, sys: EntitySystem, animateState = true)
 }
 
 /** FoundTarget: tell other monsters, then hunt the enemy or run to the combat point. */
+/** Set while a monster is woken by its nose: what it knows is the smell, not where the player is. */
+let scented: Scent | null = null;
+
+/** This port's smarter monsters: an idle one wakes to a player's trail, or to one close by. */
+function wakeToScent(self: Entity, sys: EntitySystem): boolean {
+  if (self.enemy || self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) return false;
+  for (const player of activePlayers(sys)) {
+    if (isDead(player) || player.flags & EntityFlags.NoTarget) continue;
+    scented = smellTrail(self, player, 0, sys) ?? smellNear(self, player, sys);
+    if (!scented) continue;
+    self.enemy = player;
+    FoundTarget(self, sys);
+    scented = null;
+    return true;
+  }
+  return false;
+}
+
 /** Set while the called monsters are being woken, so that they do not call further and wake the whole level. */
 let calling = false;
 
@@ -467,7 +485,7 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
 
   // this port's smarter monsters: the first to spot a player calls those nearby
   if (sys.smartMonsters && enemy.client) {
-    noteClue(self, enemy.origin, sys);
+    noteClue(self, scented?.at ?? enemy.origin, sys, scented?.time);
     if (!mi.trail_time && !calling) callOthers(self, enemy, sys);
   }
 
@@ -648,7 +666,7 @@ export function FindTarget(self: Entity, sys: EntitySystem): boolean {
     }
   }
 
-  if (!client) return false; // no clients to get mad at
+  if (!client) return sys.smartMonsters && wakeToScent(self, sys); // no clients to get mad at
   if (!client.inUse) return false;
 
   if (client === self.enemy) {

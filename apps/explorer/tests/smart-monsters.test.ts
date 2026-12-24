@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
 import { parseBsp } from '@quake2ts/formats/bsp';
-import { FoundTarget } from '@quake2ts/game';
+import { FoundTarget, dropScent, smellNear, smellTrail } from '@quake2ts/game';
 import { LocalHost, validateStartPosition } from '@quake2ts/server';
 import { arenaSpots, withoutMonsters } from '../src/play/arena';
 
@@ -75,4 +75,31 @@ describe('smarter monsters', () => {
     expect(closest).toBeLessThan(started - 200);
     expect(Math.hypot(guard.origin.x - far.x, guard.origin.y - far.y)).toBeGreaterThan(600);
   }, 120_000);
+
+  it('smells a nearby player roughly, and follows the trail they leave', () => {
+    const bsp = pak.readFile('maps/demo1.bsp');
+    const host = new LocalHost({ readFile: () => bsp, seed: 1, skill: 1, entityString: withoutMonsters, smartMonsters: true });
+    host.loadMap('demo1');
+    const player = host.player!;
+    const guard = host.spawn({ classname: 'monster_soldier', origin: '0 0 0' })!;
+    const sys = host.map.game.entities;
+    guard.origin = { x: player.origin.x - 100, y: player.origin.y - 90, z: player.origin.z };
+    const near = smellNear(guard, player, sys)!;
+    // one of eight directions, not the player's own place
+    expect(Math.atan2(near.at.y - guard.origin.y, near.at.x - guard.origin.x)).toBeCloseTo(Math.PI / 4);
+    expect(Math.hypot(near.at.x - player.origin.x, near.at.y - player.origin.y)).toBeGreaterThan(30);
+
+    const from = { ...player.origin };
+    for (let i = 0; i < 5; i++) {
+      player.origin = { x: from.x + i * 80, y: from.y, z: from.z };
+      dropScent(player, sys);
+    }
+    guard.origin = { ...from };
+    expect(smellTrail(guard, player, -1, sys)!.at.x).toBeCloseTo(from.x + 80); // the freshest within reach
+    guard.origin = { x: from.x + 80, y: from.y, z: from.z };
+    expect(smellTrail(guard, player, -1, sys)!.at.x).toBeCloseTo(from.x + 160);
+    guard.origin = { x: from.x, y: from.y + 500, z: from.z };
+    expect(smellTrail(guard, player, -1, sys)).toBeNull();
+    expect(smellNear(guard, player, sys)).toBeNull();
+  });
 });

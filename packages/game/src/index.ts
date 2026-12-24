@@ -1,4 +1,5 @@
 import { G_TouchProjectiles } from './physics/toss.js';
+import { dropScent } from './ai/smart.js';
 import type {
   GameFrameResult,
   GameSimulation,
@@ -28,6 +29,7 @@ export { T_RadiusDamage as T_EntityRadiusDamage } from './combat/radius.js';
 export { DamageFlags } from './combat/damageFlags.js';
 export { DamageMod } from './combat/damageMods.js';
 export { FoundTarget } from './ai/g_ai.js';
+export { dropScent, smellNear, smellTrail, type Scent } from './ai/smart.js';
 export * from './ai/index.js';
 import { PlayerNoise, PNOISE_SELF } from './ai/noise.js';
 export * from './ai/noise.js';
@@ -663,6 +665,7 @@ export function createGame(
 
     // fire weapon from final position if needed
     fireFromUsercmd(player, entities);
+    if (entities.smartMonsters) dropScent(player, entities);
   };
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
   // respawn: in single player, restart the entire server (the engine loads the last save)
