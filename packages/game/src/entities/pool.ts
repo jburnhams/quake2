@@ -236,23 +236,22 @@ export class EntityPool implements Iterable<Entity> {
       throw new Error('Snapshot must include the world entity as active');
     }
 
-    for (const entity of this.entities) {
-      entity.reset();
-    }
     let top = this.reservedSlots + 1;
-    for (const index of snapshot.activeOrder) {
-      this.entities[index].inUse = true;
-      top = Math.max(top, index + 1);
+    for (const index of snapshot.activeOrder) top = Math.max(top, index + 1);
+    const numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
+    // slots this pool has never handed out, and the save does not use, are still as constructed
+    this.highWater = Math.max(this.highWater, this.numEdicts, numEdicts);
+    for (let i = 0; i < this.highWater; i += 1) {
+      this.entities[i].reset();
+      this.entities[i].freetime = 0;
     }
-    for (const entity of this.entities) entity.freetime = 0;
+    for (const index of snapshot.activeOrder) this.entities[index].inUse = true;
     for (const [index, time, spawnCount] of snapshot.freeTimes ?? []) {
       this.entities[index].spawn_count = spawnCount ?? 0;
       this.entities[index].freetime = time;
       this.entities[index].classname = 'freed';
     }
-    this.highWater = Math.max(this.highWater, this.numEdicts);
-    this.numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
-    this.highWater = Math.max(this.highWater, this.numEdicts);
+    this.numEdicts = numEdicts;
   }
 
   /**
