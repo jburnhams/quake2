@@ -44,5 +44,23 @@ describe('bots fighting while you watch', () => {
     expect(followed.size).toBeGreaterThan(2);
     expect(seen).toBeGreaterThan(seconds * 40 * 0.85);
     expect(host.player!.health).toBe(100);
+    // chosen by the viewer, it stays with that one through deaths, until told to choose again
+    const chosen = fight.bots[3]!;
+    director.follow(chosen);
+    for (let i = 0; i < 30 * 40; i++) {
+      host.frame();
+      fight.tick();
+      director.update(host.timeSeconds);
+      expect(director.subject).toBe(chosen);
+    }
+    director.follow(null);
+    const after = new Set<unknown>();
+    for (let i = 0; i < 20 * 40; i++) {
+      host.frame();
+      fight.tick();
+      director.update(host.timeSeconds);
+      after.add(director.subject);
+    }
+    expect(after.size).toBeGreaterThan(1);
   }, 600_000);
 });

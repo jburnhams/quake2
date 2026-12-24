@@ -28,7 +28,10 @@ const turn = (from: number, to: number, share: number) => from + (((((to - from)
 
 export class Director {
   subject: Entity | null = null;
+  /** The one the viewer chose to stay with; null cuts to whoever has the most action. */
+  following: Entity | null = null;
   private shot = 0;
+  private deadBefore = false;
   private since = 0;
   private diedAt: number | null = null;
   private last: number | null = null;
@@ -41,13 +44,21 @@ export class Director {
     private readonly bots: () => readonly Entity[],
   ) {}
 
+  /** Stays with `bot`, or goes back to choosing for itself. */
+  follow(bot: Entity | null): void {
+    this.following = bot;
+    if (bot) this.cut(bot, this.host.timeSeconds);
+  }
+
   /** The viewer asked for someone else. */
   next(): void {
     const bots = this.bots();
     const from = this.subject ? bots.indexOf(this.subject) : -1;
     for (let i = 1; i <= bots.length; i++) {
       const bot = bots[(from + i) % bots.length]!;
-      if (bot.health > 0) return this.cut(bot, this.host.timeSeconds);
+      if (bot.health <= 0) continue;
+      if (this.following) this.following = bot;
+      return this.cut(bot, this.host.timeSeconds);
     }
   }
 
@@ -62,7 +73,14 @@ export class Director {
     const held = now - this.since;
     const gone = this.diedAt !== null && now - this.diedAt > DEAD_LINGER;
     let fresh = false;
-    if (!s || gone || (held > HOLD && s.health > 0)) {
+    if (this.following) {
+      // through death and back: a new angle now and then, and on coming back, which is elsewhere
+      const back = s !== null && s.health > 0 && this.deadBefore;
+      if (s !== this.following || back || (held > HOLD && this.following.health > 0)) {
+        this.cut(this.following, now);
+        fresh = true;
+      }
+    } else if (!s || gone || (held > HOLD && s.health > 0)) {
       const best = this.busiest();
       if (best) {
         this.cut(best, now);
@@ -75,6 +93,7 @@ export class Director {
         fresh = true;
       }
     }
+    this.deadBefore = !fresh && this.diedAt !== null;
     if (this.subject) this.frame(this.subject, now, fresh || dt === 0 ? 1 : dt, fresh || dt === 0);
     return this.view;
   }

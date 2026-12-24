@@ -135,7 +135,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; following: string } };
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; watching: number; pinned: boolean } };
 
 export type ReplayStatus = {
   active: boolean;
@@ -693,6 +693,13 @@ export class GameSession {
     this.options.onReplayStatus(status);
   }
 
+  /** Watching bots: stay with bot `n` (from 1), or cut to the action again (null). */
+  followBot(n: number | null): void {
+    if (!this.melee) return;
+    const bot = n === null ? null : this.melee.fight.bots[n - 1];
+    if (bot !== undefined) this.melee.director.follow(bot);
+  }
+
   /** Watching bots: cut to the next one. */
   nextBot(): void {
     this.melee?.director.next();
@@ -842,7 +849,7 @@ export class GameSession {
       dead: player.health <= 0,
       map: this.host.map.name,
       ...(this.melee
-        ? { watch: { scores: this.melee.fight.scores(), following: `Bot ${this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1}` } }
+        ? { watch: { scores: this.melee.fight.scores(), watching: this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1, pinned: this.melee.director.following !== null } }
         : {}),
       ...(this.arena ? { arena: { ...this.arena.score } } : this.duel ? { arena: { ...this.duel.score }, duel: true } : {}),
     };

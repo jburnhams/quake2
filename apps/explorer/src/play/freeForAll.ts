@@ -12,7 +12,7 @@ import { connected } from './duel';
 
 const RESPAWN_SECONDS = 3;
 
-export type BotScore = { name: string; frags: number; alive: boolean };
+export type BotScore = { id: number; name: string; frags: number; alive: boolean };
 
 export class FreeForAll {
   private readonly brains = new Map<Entity, DeathmatchBot>();
@@ -70,7 +70,7 @@ export class FreeForAll {
   /** Highest first. */
   scores(): BotScore[] {
     return this.host.bots
-      .map((bot, i) => ({ name: `Bot ${i + 1}`, frags: bot.client?.score ?? 0, alive: bot.health > 0 }))
+      .map((bot, i) => ({ id: i + 1, name: `Bot ${i + 1}`, frags: bot.client?.score ?? 0, alive: bot.health > 0 }))
       .sort((a, b) => b.frags - a.frags);
   }
 

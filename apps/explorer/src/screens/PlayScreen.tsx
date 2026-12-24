@@ -616,9 +616,14 @@ function Game({
   React.useEffect(() => {
     if (!session || !watch) return;
     const onSpace = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      // 1 to 9 and 0 stay with that bot; A goes back to the action
+      const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
+      if (digit !== undefined) session.followBot(Number(digit) || 10);
+      else if (e.code === 'KeyA') session.followBot(null);
+      else if (e.code === 'Space') session.nextBot();
+      else return;
       e.preventDefault();
-      session.nextBot();
     };
     document.addEventListener('keydown', onSpace);
     return () => document.removeEventListener('keydown', onSpace);
@@ -645,12 +650,27 @@ function Game({
         <div className="flex flex-col items-start gap-2">
           {status?.watch ? (
             <div className="grid gap-1 rounded-surface border border-border bg-popover/80 p-3 text-popover-foreground">
-              <p className="type-body-sm">Watching {status.watch.following}. Click or Space for the next.</p>
+              <p className="type-body-sm">
+                {status.watch.pinned ? 'Following' : 'Auto: watching'} Bot {status.watch.watching}
+              </p>
+              <p className="type-body-sm text-muted-foreground">Pick a bot, or keys 1 to 0. A is auto, Space the next.</p>
+              <div className="pointer-events-auto">
+                <Button size="sm" variant={status.watch.pinned ? 'ghost' : 'default'} onPress={() => session?.followBot(null)}>
+                  Auto: most action
+                </Button>
+              </div>
               <ol aria-label="Scores" className="type-mono text-xs">
                 {status.watch.scores.map((s) => (
-                  <li key={s.name} className={`flex justify-between gap-6 ${s.alive ? '' : 'text-muted-foreground'}`}>
-                    <span>{s.name}</span>
-                    <span>{s.frags}</span>
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      aria-pressed={status.watch!.pinned && status.watch!.watching === s.id}
+                      onClick={() => session?.followBot(s.id)}
+                      className={`pointer-events-auto flex w-full justify-between gap-6 rounded-sm px-1 hover:bg-accent ${status.watch!.watching === s.id ? 'bg-accent text-accent-foreground' : s.alive ? '' : 'text-muted-foreground'}`}
+                    >
+                      <span>{s.name}</span>
+                      <span>{s.frags}</span>
+                    </button>
                   </li>
                 ))}
               </ol>
