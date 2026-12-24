@@ -50,6 +50,8 @@ export interface GameCreateOptions {
   maxEntities?: number;
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
+  /** This port's smarter monsters: they find their way to players and call each other (ai/smart.ts). */
+  smartMonsters?: boolean;
   /** Optional mod plugins (the TS equivalent of a mod's `gamex86.dll`). */
   plugins?: readonly GameModPlugin[];
 }
@@ -326,6 +328,7 @@ export function createGame(
     options.friendlyFire ?? false,
     options.ruleset ?? 'rerelease',
   );
+  entities.smartMonsters = options.smartMonsters ?? false;
   (entities as any)._game = {
       // Lazy proxy or partial implementation of GameExports needed by EntitySystem consumers (like weapons)
       // This is circular, so we must be careful.

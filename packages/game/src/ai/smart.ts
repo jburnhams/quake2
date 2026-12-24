@@ -1,0 +1,188 @@
+/**
+ * Smarter monsters: an option of this port, not id's, and off unless a game asks for it
+ * (GameCreateOptions.smartMonsters). With it on:
+ *
+ * - a monster that cannot see the player it is after finds a way to them through the level, where
+ *   id's walks at the last place it saw them and gives up at the first corner it cannot bump round;
+ * - a monster that spots a player calls the idle monsters near it.
+ *
+ * The way is found by A* over floor squares tested with the monster's own box, only as far as the
+ * search looks, so it needs no nav file and suits any map. It draws no random numbers.
+ */
+import { CONTENTS_MONSTERCLIP, CONTENTS_SOLID, CONTENTS_WINDOW, type Vec3 } from '@quake2ts/shared';
+import { DeadFlag, EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
+import type { EntitySystem } from '../entities/system.js';
+
+/** The side of a floor square, and the most a walking monster steps up or down. */
+const CELL = 32;
+const STEP = 18;
+/** Squares a single search may open; past it the monster heads for the closest one it reached. */
+const MAX_EXPANSIONS = 3000;
+const REPLAN_SECONDS = 1;
+/** How far a monster's call carries. */
+export const ALERT_RADIUS = 768;
+
+const WALLS = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_MONSTERCLIP;
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+] as const;
+
+interface Node {
+  readonly ix: number;
+  readonly iy: number;
+  readonly z: number;
+  cost: number;
+  estimate: number;
+  from: Node | null;
+  done: boolean;
+}
+
+/** A monster's way, kept between frames; a loaded game finds it again. */
+interface Route {
+  points: Vec3[];
+  next: number;
+  until: number;
+}
+const routes = new WeakMap<Entity, Route>();
+
+/** The squares already tested, by box size: a floor height, or null where the box cannot go. The level stands still. */
+const tested = new WeakMap<EntitySystem, Map<string, number | null>>();
+
+/** The floor height one square over from `from`, or null. Doors are walked through: they open. */
+function stepTo(self: Entity, sys: EntitySystem, from: Vec3, x: number, y: number): number | null {
+  let known = tested.get(sys);
+  if (!known) tested.set(sys, (known = new Map()));
+  const k = `${self.maxs.x},${self.maxs.z}|${from.x},${from.y},${Math.round(from.z / 4)}>${x},${y}`;
+  let z = known.get(k);
+  if (z === undefined) known.set(k, (z = probe(self, sys, from, x, y)));
+  return z;
+}
+
+function probe(self: Entity, sys: EntitySystem, from: Vec3, x: number, y: number): number | null {
+  const lifted = { x: from.x, y: from.y, z: from.z + STEP };
+  const across = sys.trace(lifted, self.mins, self.maxs, { x, y, z: lifted.z }, self, WALLS);
+  if (across.startsolid || (across.fraction < 1 && !across.ent?.classname.startsWith('func_door'))) return null;
+  const down = sys.trace({ x, y, z: lifted.z }, self.mins, self.maxs, { x, y, z: from.z - STEP }, self, WALLS);
+  // no floor within a step: a drop a monster would not walk off
+  if (down.fraction === 1 || down.startsolid) return null;
+  return down.endpos.z;
+}
+
+/** Points to walk from `self` to (or as near as the search gets to) `goal`, nearest first. */
+export function findPath(self: Entity, goal: Vec3, sys: EntitySystem): Vec3[] {
+  const estimate = (x: number, y: number, z: number) => Math.hypot(goal.x - x, goal.y - y, goal.z - z);
+  const sx = Math.round(self.origin.x / CELL);
+  const sy = Math.round(self.origin.y / CELL);
+  const start: Node = { ix: sx, iy: sy, z: self.origin.z, cost: 0, estimate: estimate(self.origin.x, self.origin.y, self.origin.z), from: null, done: false };
+  const at = (n: { ix: number; iy: number; z: number }): Vec3 => ({ x: n.ix * CELL, y: n.iy * CELL, z: n.z });
+  const key = (ix: number, iy: number, z: number) => `${ix},${iy},${Math.round(z / (STEP * 2))}`;
+  const nodes = new Map<string, Node>([[key(sx, sy, start.z), start]]);
+  const open: Node[] = [start];
+  const total = (n: Node) => n.cost + n.estimate;
+  const push = (n: Node) => {
+    let i = open.push(n) - 1;
+    for (let up = (i - 1) >> 1; i > 0 && total(open[up]!) > total(n); i = up, up = (i - 1) >> 1) open[i] = open[up]!;
+    open[i] = n;
+  };
+  const pop = (): Node => {
+    const top = open[0]!;
+    const last = open.pop()!;
+    if (open.length) {
+      let i = 0;
+      for (;;) {
+        let child = i * 2 + 1;
+        if (child >= open.length) break;
+        if (child + 1 < open.length && total(open[child + 1]!) < total(open[child]!)) child++;
+        if (total(open[child]!) >= total(last)) break;
+        open[i] = open[child]!;
+        i = child;
+      }
+      open[i] = last;
+    }
+    return top;
+  };
+
+  let best = start;
+  for (let expanded = 0; open.length && expanded < MAX_EXPANSIONS; ) {
+    const node = pop();
+    if (node.done) continue;
+    node.done = true;
+    expanded++;
+    if (node.estimate < best.estimate) best = node;
+    const here = at(node);
+    if (Math.hypot(goal.x - here.x, goal.y - here.y) <= CELL * 1.5 && Math.abs(goal.z - here.z) <= 48) {
+      best = node;
+      break;
+    }
+    for (const [dx, dy] of NEIGHBOURS) {
+      const ix = node.ix + dx;
+      const iy = node.iy + dy;
+      // the first square is stepped to from where the monster really stands
+      const z = stepTo(self, sys, node === start ? self.origin : here, ix * CELL, iy * CELL);
+      if (z === null) continue;
+      const k = key(ix, iy, z);
+      const cost = node.cost + Math.hypot(dx * CELL, dy * CELL, z - node.z);
+      const known = nodes.get(k);
+      if (known && (known.done || known.cost <= cost)) continue;
+      const next: Node = { ix, iy, z, cost, estimate: estimate(ix * CELL, iy * CELL, z), from: node, done: false };
+      nodes.set(k, next);
+      push(next);
+    }
+  }
+
+  const path: Vec3[] = [];
+  for (let n: Node | null = best; n && n !== start; n = n.from) path.push(at(n));
+  return path.reverse();
+}
+
+/**
+ * Where a smart monster should step this frame to reach the player it is after, or null to leave
+ * it to id's movement (it can see them on its own floor, or it is not one that walks).
+ */
+export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Entity) => boolean): Vec3 | null {
+  const enemy = self.enemy;
+  if (!enemy?.client || enemy.health <= 0 || enemy.deadflag !== DeadFlag.Alive) return null;
+  if (self.health <= 0 || self.flags & (EntityFlags.Fly | EntityFlags.Swim | EntityFlags.Stationary) || !self.groundentity) return null;
+  if (Math.abs(enemy.origin.z - self.origin.z) <= STEP * 2 && sees(enemy)) {
+    routes.delete(self);
+    return null;
+  }
+
+  let route = routes.get(self);
+  if (!route || sys.timeSeconds >= route.until || route.next >= route.points.length) {
+    // spread the searches of a crowd over different frames
+    const points = findPath(self, enemy.origin, sys);
+    const end = points[points.length - 1];
+    // a search that fell short costs the most and changes least, so it waits longer
+    const short = !end || Math.hypot(end.x - enemy.origin.x, end.y - enemy.origin.y) > CELL * 2;
+    route = { points, next: 0, until: sys.timeSeconds + REPLAN_SECONDS * (short ? 3 : 1) + (self.index % 8) * 0.05 };
+    routes.set(self, route);
+  }
+  while (route.next < route.points.length - 1) {
+    const p = route.points[route.next]!;
+    if (Math.hypot(p.x - self.origin.x, p.y - self.origin.y) > CELL * 0.75) break;
+    route.next++;
+  }
+  return route.points[route.next] ?? null;
+}
+
+/** The idle monsters near enough to hear `caller` when it spots a player. */
+export function monstersToAlert(caller: Entity, sys: EntitySystem): Entity[] {
+  const heard: Entity[] = [];
+  sys.forEachEntity((e) => {
+    if (e === caller || !e.inUse || !(e.svflags & ServerFlags.Monster) || e.enemy || e.health <= 0 || e.deadflag !== DeadFlag.Alive) return;
+    // an ambusher waits to see for itself
+    if (e.spawnflags & 1) return;
+    if (Math.hypot(e.origin.x - caller.origin.x, e.origin.y - caller.origin.y, e.origin.z - caller.origin.z) > ALERT_RADIUS) return;
+    if (sys.imports.inPHS && !sys.imports.inPHS(caller.origin, e.origin)) return;
+    heard.push(e);
+  });
+  return heard;
+}

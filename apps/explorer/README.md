@@ -66,6 +66,8 @@ can be linked.
   CL_CheckPredictionError), with a packet strip and id's code beside the port's.
 - `/deathmatch` (`src/screens/DeathmatchScreen.tsx`, `src/play/arena.ts`): monster deathmatch. The
   setup goes to `/play` in the address (`enemies=soldier:2,gunner:1&skill=1&weapons=all`).
+- Smarter monsters (`packages/game/src/ai/smart.ts`, off by default): `?smart=1` on `/play`, a switch on
+  `/deathmatch` and the monsters lab, `smartMonsters` on the game, local host and dedicated server.
 - `src/labs/monsters/`: the monsters lab (`/labs/monsters`): an arena compiled in the browser
   (`buildArena` from bsp-tools: floor, walls, a ring of pillars, lights) and the real game run on it
   through `LocalHost` (`run.ts`), with a roster of monsters held in the URL (`roster.ts`: kind, place,

@@ -148,6 +148,7 @@ export function parseRouteTextToReplay(text: string): ReplaySession {
             ...(meta.god ? { god: true } : {}),
             ...(meta.initialState ? { initialState: meta.initialState } : {}),
             ...(meta.ruleset ? { ruleset: meta.ruleset } : {}),
+            ...(meta.smartMonsters ? { smartMonsters: true } : {}),
             ...(meta.tickMs !== undefined ? { tickMs: meta.tickMs } : {}),
             ...(meta.source ? { source: meta.source } : {}),
             ...(meta.mapHash ? { mapHash: meta.mapHash } : {}),

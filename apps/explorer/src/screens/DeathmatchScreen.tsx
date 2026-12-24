@@ -1,7 +1,7 @@
 // Sets up a monster deathmatch and hands it to /play in the address: the map, where to start, which
 // monsters and how many, how hard, and what to carry.
 import * as React from 'react';
-import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton } from 'strata-react';
+import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton, Switch } from 'strata-react';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
@@ -56,6 +56,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [enemies, setEnemies] = React.useState<Record<string, number>>({ light: 2, soldier: 2, infantry: 1 });
   const [skill, setSkill] = React.useState(1);
   const [weapons, setWeapons] = React.useState<'all' | 'blaster'>('all');
+  const [smart, setSmart] = React.useState(true);
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -81,7 +82,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = total > 0 && (where === 'random' || pose !== null);
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}) });
 
   return (
     <div className="grid gap-4">
@@ -145,6 +146,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
+      <Switch label="Smarter monsters" detail="Not id's: they find their way to you and call each other." on={smart} onChange={setSmart} />
       <ChoiceGroup
         legend="Weapons"
         name="weapons"

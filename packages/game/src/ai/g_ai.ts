@@ -6,6 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
+import { monstersToAlert } from './smart.js';
 import { saveableState } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
@@ -423,6 +424,18 @@ export function HuntTarget(self: Entity, sys: EntitySystem, animateState = true)
 }
 
 /** FoundTarget: tell other monsters, then hunt the enemy or run to the combat point. */
+/** Set while the called monsters are being woken, so that they do not call further and wake the whole level. */
+let calling = false;
+
+function callOthers(self: Entity, enemy: Entity, sys: EntitySystem): void {
+  calling = true;
+  for (const other of monstersToAlert(self, sys)) {
+    other.enemy = enemy;
+    FoundTarget(other, sys);
+  }
+  calling = false;
+}
+
 export function FoundTarget(self: Entity, sys: EntitySystem): void {
   const enemy = self.enemy;
   if (!enemy) return;
@@ -451,6 +464,9 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   if (sys.ruleset !== 'v321') {
     mi.attack_finished = Math.round(((mi.attack_finished ?? 0) + (sys.skill === 0 ? 0.4 : sys.skill === 1 ? 0.2 : 0)) * 1000) / 1000;
   }
+
+  // this port's smarter monsters: the first to spot a player calls those nearby
+  if (sys.smartMonsters && enemy.client && !mi.trail_time && !calling) callOthers(self, enemy, sys);
 
   mi.last_sighting = copy(enemy.origin);
   if (sys.ruleset !== 'v321') mi.saved_goal = copy(enemy.origin);
