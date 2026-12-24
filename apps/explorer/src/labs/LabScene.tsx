@@ -1,17 +1,18 @@
 // A lab's 3D stage: a map drawn by the engine's own WebGL renderer (prepareWorld, uploadWorld,
 // renderFrame, as /play does), with whatever the lab draws in it as lines and boxes through the
-// renderer's collisionVis. The camera orbits (orbit.ts): drag or the arrow keys turn it, Ctrl or
-// Cmd with the wheel and + and - zoom, 0 puts it back; plain wheel scrolls the pane, so what is
-// below stays reachable. It draws only when something changes (the drawing, the camera or the
-// size, or the time a lab gives it); nothing moves on its own, so there is no animation loop: a
-// lab that animates passes a new `timeSeconds`. Without WebGL 2 it says so, and the lab's figures
-// carry the same facts.
+// renderer's collisionVis. The canvas, the camera's controls (drag, touch, keys, wheel, Reset) and a
+// lost context are strata-react's SceneViewport, the same as every other app's 3D view; Quake's own
+// part is here: its axes, the camera kept out of walls, and following a player. It draws only when
+// something changes (the drawing, the camera or the size, or the time a lab gives it); nothing moves
+// on its own, so there is no animation loop: a lab that animates passes a new `timeSeconds`. Without
+// WebGL 2 it says so, and the lab's figures carry the same facts.
 // A lab that plays a recording (the demo player) also gives it `entities` (brush models and MD2s,
 // as /play draws them, with the first-person weapon) and `follow`: the camera's target (and, for a
 // camera that turns with the player, their angles) moves with the recording while the person's own
 // drag and zoom are kept on top of it, so they can look round while it plays.
 import * as React from 'react';
-import { Alert, Button, Skeleton } from 'strata-react';
+import { Alert, Skeleton } from 'strata-react';
+import { SceneViewport, type OrbitCamera, type SceneFrame } from 'strata-react/scene';
 import {
   Camera,
   DebugMode,
@@ -33,7 +34,9 @@ import type { BspMap } from '@quake2ts/formats/bsp';
 import { traceBox, type CollisionModel } from '@quake2ts/shared/bsp/collision';
 import { MASK_SOLID } from '@quake2ts/shared/bsp/contents';
 import { useLibrary } from '../library/context';
-import { clipEye, describeOrbit, dragOrbit, flyOrbit, keyOrbit, orbitEye, zoomOrbit, type Orbit, type Vec } from './orbit';
+import { MAX_DISTANCE, MIN_DISTANCE, clipEye, describeOrbit, following, fromCamera, ownTurn, toCamera, type LabFollow, type Orbit, type Vec } from './orbit';
+
+export type { LabFollow } from './orbit';
 
 /** A colour for the lab's lines, 0 to 1 per channel. */
 export type LineColour = { r: number; g: number; b: number; a: number };
@@ -73,14 +76,7 @@ export interface LabEntities {
   };
 }
 
-/** A target that moves (a recorded player), and angles the person's own turn is added to. */
-export interface LabFollow {
-  readonly target: Vec;
-  readonly yaw?: number;
-  readonly pitch?: number;
-}
-
-const NO_MODELS: ReadonlyMap<string, Md2Model> = new Map();
+const NO_MD2S: ReadonlyMap<string, Md2Model> = new Map();
 
 const NO_PORTALS: ReadonlyArray<readonly [number, boolean]> = [];
 const NO_STYLES: ReadonlyArray<readonly [number, string | null]> = [];
@@ -104,8 +100,21 @@ export type SceneLook = 'lit' | 'lightmap' | 'fullbright';
 /** The camera's own small box, so it stops a little short of a wall rather than in it. */
 const CAMERA_BOX = { mins: { x: -4, y: -4, z: -4 }, maxs: { x: 4, y: 4, z: 4 } };
 
-type Scene = { gl: WebGL2RenderingContext; renderer: Renderer; world: WorldRenderState; camera: Camera; particles: ParticleSystem };
-type SceneState = { status: 'loading' } | { status: 'ready'; scene: Scene } | { status: 'failed'; reason: string };
+type PreparedWorld = Awaited<ReturnType<typeof prepareWorld>>;
+type PreparedModels = Awaited<ReturnType<typeof prepareModels>>;
+type SceneState = { status: 'loading' } | { status: 'ready'; prepared: PreparedWorld } | { status: 'failed'; reason: string };
+/** What lives on one GL context: made again when the viewport restores a lost one, or for another map. */
+type Scene = { context: number; prepared: PreparedWorld; models: PreparedModels | null; renderer: Renderer; world: WorldRenderState; camera: Camera; particles: ParticleSystem };
+
+// As far as id's GL renderer draws (R_SetupGL: zFar 4096); the camera's own 1000 cut off a big
+// room's far wall, and the frustum culled every leaf past it.
+const FOV = 75;
+const NEAR = 0.1;
+const FAR = 4096;
+/** World units a second the free camera flies, about as fast as a player runs; Shift is three times that. */
+const FLY_SPEED = 320;
+
+const failed = (e: unknown): SceneState => ({ status: 'failed', reason: `The map could not be drawn: ${e instanceof Error ? e.message : String(e)}.` });
 
 export interface LabSceneProps {
   /** Names the stage: "The runs in 3D". */
@@ -156,77 +165,44 @@ export interface LabSceneProps {
 
 export function LabScene({ label, shows, legend, map, model, home, draw, standAt = false, portals = NO_PORTALS, lightStyles = NO_STYLES, timeSeconds = 0, look = 'lit', entities, follow, particles, lights, fly = false, onTurn }: LabSceneProps) {
   const { library } = useLibrary();
-  const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const [state, setState] = React.useState<SceneState>({ status: 'loading' });
   const [orbit, setOrbit] = React.useState<Orbit>(home);
-  const [size, setSize] = React.useState({ width: 0, height: 0 });
-  const [models, setModels] = React.useState<ReadonlyMap<string, Md2Model>>(NO_MODELS);
-  const drag = React.useRef<{ x: number; y: number } | null>(null);
+  const [models, setModels] = React.useState<PreparedModels | null>(null);
+  const scene = React.useRef<Scene | null>(null);
 
-  // Set up the renderer and the world once per map.
+  // Read the world's files once per map; its GPU side is made in `render`, on the viewport's context.
   React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
     let cancelled = false;
-    const gl = canvas.getContext('webgl2', { antialias: true });
-    if (!gl) {
-      setState({ status: 'failed', reason: 'This browser has no WebGL 2, which the 3D view is drawn with. The figures below say the same.' });
-      return;
-    }
-    (async () => {
-      try {
-        const files = { readFile: async (path: string) => new Uint8Array(await library.read(path)) };
-        const prepared = await prepareWorld(map, files);
-        if (cancelled) return;
-        const renderer = createRenderer(gl);
-        const world = renderer.uploadWorld(prepared);
-        const camera = new Camera(canvas.width || 1, canvas.height || 1);
-        // As far as id's GL renderer draws (R_SetupGL: zFar 4096); the camera's own 1000 cut off a
-        // big room's far wall, and the frustum culled every leaf past it.
-        camera.setPerspective(75, (canvas.width || 1) / (canvas.height || 1), 0.1, 4096);
-        // The lab's own particles: it places every one each frame, so nothing here moves them.
-        const own = new ParticleSystem(4096, new RandomGenerator({ seed: 1 }));
-        setState({ status: 'ready', scene: { gl, renderer, world, camera, particles: own } });
-      } catch (e) {
-        if (!cancelled) setState({ status: 'failed', reason: `The map could not be drawn: ${e instanceof Error ? e.message : String(e)}.` });
-      }
-    })();
+    const files = { readFile: async (path: string) => new Uint8Array(await library.read(path)) };
+    prepareWorld(map, files).then(
+      (prepared) => {
+        if (!cancelled) setState({ status: 'ready', prepared });
+      },
+      (e: unknown) => {
+        if (!cancelled) setState(failed(e));
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [map, library]);
 
-  // Load the entities' models once the world is up; one that fails to load is left undrawn.
+  // Load the entities' models; one that fails to load is left undrawn.
   const wanted = entities?.models;
   React.useEffect(() => {
-    if (state.status !== 'ready' || !wanted?.length) return;
+    if (!wanted?.length) return;
     let cancelled = false;
     const files = { readFile: async (path: string) => new Uint8Array(await library.read(path)) };
     prepareModels(files, wanted).then(
       (prepared) => {
-        if (cancelled) return;
-        state.scene.renderer.uploadModels(state.scene.world, prepared);
-        setModels(prepared.models);
+        if (!cancelled) setModels(prepared);
       },
       () => undefined,
     );
     return () => {
       cancelled = true;
     };
-  }, [state, wanted, library]);
-
-  // Size the drawing buffer to the canvas's box, in device pixels.
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const box = entry!.contentRect;
-      const ratio = window.devicePixelRatio || 1;
-      setSize({ width: Math.round(box.width * ratio), height: Math.round(box.height * ratio) });
-    });
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
+  }, [wanted, library]);
 
   React.useEffect(() => setOrbit(home), [home]);
 
@@ -235,42 +211,39 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
   turned.current = onTurn;
   React.useEffect(() => turned.current?.(orbit), [orbit]);
 
-  // The orbit the camera is at: the person's own, moved onto what it follows.
-  const view: Orbit = follow
-    ? {
-        ...orbit,
-        target: follow.target,
-        yaw: orbit.yaw + (follow.yaw ?? 0),
-        pitch: Math.min(89, Math.max(-89, orbit.pitch + (follow.pitch ?? 0))),
+  // The camera the viewport shows is the person's own orbit moved onto what it follows, and what they do
+  // to it goes back to their own part.
+  const camera = React.useMemo(() => toCamera(following(orbit, follow), standAt), [orbit, follow, standAt]);
+  const homeCamera = React.useMemo(() => toCamera(following(home, follow), standAt), [home, follow, standAt]);
+
+  // A new function when anything drawn changes, which is what makes the viewport draw again.
+  const render = React.useCallback((gl: WebGL2RenderingContext, frame: SceneFrame) => {
+    if (state.status !== 'ready') return;
+    const { prepared } = state;
+    let made = scene.current;
+    if (!made || made.context !== frame.context || made.prepared !== prepared) {
+      try {
+        const renderer = createRenderer(gl);
+        // The lab's own particles: it places every one each frame, so nothing here moves them.
+        const own = new ParticleSystem(4096, new RandomGenerator({ seed: 1 }));
+        made = { context: frame.context, prepared, models: null, renderer, world: renderer.uploadWorld(prepared), camera: new Camera(frame.width, frame.height), particles: own };
+      } catch (e) {
+        setState(failed(e));
+        return;
       }
-    : orbit;
-
-  // Ctrl or Cmd with the wheel (and a trackpad pinch, which arrives as one) zooms the camera. A
-  // native listener, since React's wheel listener is passive and cannot stop the page zooming too.
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const onWheel = (e: WheelEvent) => {
-      if (standAt || (!e.ctrlKey && !e.metaKey)) return;
-      e.preventDefault();
-      setOrbit((o) => zoomOrbit(o, e.deltaY > 0 ? 1.1 : 0.9));
-    };
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onWheel);
-  }, [state.status, standAt]);
-
-  // Draw whenever the drawing, the camera or the size change.
-  React.useEffect(() => {
-    if (state.status !== 'ready' || !size.width || !size.height) return;
-    const { gl, renderer, world, camera } = state.scene;
-    const canvas = gl.canvas as HTMLCanvasElement;
-    canvas.width = size.width;
-    canvas.height = size.height;
-    camera.setAspectRatio(size.width / size.height);
+      scene.current = made;
+    }
+    const { renderer, world, camera } = made;
+    if (models && made.models !== models) {
+      renderer.uploadModels(world, models);
+      made.models = models;
+    }
+    camera.setPerspective(FOV, frame.width / frame.height, NEAR, FAR);
+    const view = fromCamera(frame.camera);
     // The camera stays inside the level (see clipEye): the renderer draws only what its cluster sees.
     const eye = standAt
       ? view.target
-      : clipEye(view.target, orbitEye(view), (from, to) =>
+      : clipEye(view.target, { x: frame.eye[0], y: frame.eye[1], z: frame.eye[2] }, (from, to) =>
           traceBox({ model, start: from, end: to, mins: CAMERA_BOX.mins, maxs: CAMERA_BOX.maxs, contentMask: MASK_SOLID }).fraction,
         );
     for (const [number, open] of portals) renderer.setAreaPortalState(number, open);
@@ -285,13 +258,12 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
     });
     let own: ParticleSystem | undefined;
     if (particles) {
-      own = state.scene.particles;
+      own = made.particles;
       own.killAll();
       for (const p of particles) own.spawn({ position: p.origin, color: p.colour, size: 2, lifetime: 1, gravity: 0, fade: false });
     }
     const dlights: DLight[] | undefined = lights?.map((l) => ({ origin: l.origin, color: l.colour, intensity: l.intensity, die: Infinity }));
-    gl.viewport(0, 0, size.width, size.height);
-    const drawn = entities ? modelEntitiesFromEntities(entities.sources, entities.modelName, { models, timeSeconds }) : [];
+    const drawn = entities ? modelEntitiesFromEntities(entities.sources, entities.modelName, { models: models?.models ?? NO_MD2S, timeSeconds }) : [];
     const weapon = entities?.weapon
       ? viewWeaponEntity({
           ...entities.weapon,
@@ -305,68 +277,51 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
             y: (entities.weapon.angles?.y ?? camera.angles[1]) + (entities.weapon.angleOffset?.y ?? 0),
             z: (entities.weapon.angles?.z ?? camera.angles[2]) + (entities.weapon.angleOffset?.z ?? 0),
           },
-          models,
+          models: models?.models ?? NO_MD2S,
         })
       : undefined;
     if (weapon) drawn.push(weapon);
     const brushModels = entities ? brushModelsFromEntities(entities.sources, entities.modelName) : undefined;
     renderer.renderFrame({ camera, world, clearColor: [0, 0, 0, 1], timeSeconds, brushModels, particles: own, dlights }, drawn);
-  }, [state, size, view.target, view.yaw, view.pitch, view.distance, draw, model, standAt, portals, lightStyles, timeSeconds, look, entities, models, particles, lights]);
+  }, [state, draw, model, standAt, portals, lightStyles, timeSeconds, look, entities, models, particles, lights]);
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (standAt && ['+', '=', '-', '_'].includes(e.key)) return;
-    const next = (fly && !e.ctrlKey && !e.metaKey && !e.altKey ? flyOrbit(orbit, e.key, e.shiftKey) : null) ?? keyOrbit(orbit, e.key, home);
-    if (!next) return;
-    e.preventDefault();
-    setOrbit(next);
-  };
+  const describe = (c: OrbitCamera) => describeOrbit(fromCamera(c), standAt);
+  const keys = fly
+    ? 'W, A, S and D fly, Q and E go down and up, Shift goes faster; drag or the arrow keys look around, 0 to go back.'
+    : standAt
+      ? 'Drag or use the arrow keys to look around, 0 to go back.'
+      : 'Drag or use the arrow keys to turn, Shift with them to move, Control and the wheel or plus and minus to zoom, 0 to go back.';
 
   return (
     <section aria-label={label} className="grid gap-2">
+      <p className="sr-only">
+        {shows} {keys}
+      </p>
       {state.status === 'failed' ? (
         <Alert tone="info" title="No 3D view">
           {state.reason}
         </Alert>
       ) : (
         <div className="relative">
-          {state.status === 'loading' ? <Skeleton className="absolute inset-0 h-full w-full" /> : null}
-          <canvas
-            ref={canvasRef}
-            tabIndex={0}
-            role="img"
-            aria-label={
-              fly
-                ? `${shows} ${describeOrbit(view, true)} W, A, S and D fly, Q and E go down and up, Shift goes faster; drag or the arrow keys look around, 0 to go back.`
-                : standAt
-                ? `${shows} ${describeOrbit(view, true)} Drag or use the arrow keys to look around, 0 to go back.`
-                : `${shows} ${describeOrbit(view)} Drag or use the arrow keys to turn, Control and the wheel or plus and minus to zoom, 0 to go back.`
-            }
-            className="block aspect-video w-full cursor-grab touch-none rounded-surface bg-muted active:cursor-grabbing"
-            onKeyDown={onKeyDown}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              drag.current = { x: e.clientX, y: e.clientY };
-            }}
-            onPointerMove={(e) => {
-              if (!drag.current) return;
-              const dx = e.clientX - drag.current.x;
-              const dy = e.clientY - drag.current.y;
-              drag.current = { x: e.clientX, y: e.clientY };
-              setOrbit((o) => dragOrbit(o, dx, dy));
-            }}
-            onPointerUp={() => (drag.current = null)}
-            onPointerCancel={() => (drag.current = null)}
+          <SceneViewport
+            label={label}
+            camera={camera}
+            onCameraChange={(next) => setOrbit((own) => ownTurn(fromCamera(next, standAt ? own.distance : next.distance), follow, own))}
+            home={homeCamera}
+            render={render}
+            mode={fly ? 'fly' : standAt ? 'look' : 'orbit'}
+            up="z"
+            describe={describe}
+            fov={FOV}
+            near={NEAR}
+            far={FAR}
+            limits={standAt ? undefined : { minDistance: MIN_DISTANCE, maxDistance: MAX_DISTANCE }}
+            flySpeed={FLY_SPEED}
           />
+          {state.status === 'loading' ? <Skeleton className="pointer-events-none absolute inset-0 h-full w-full" /> : null}
         </div>
       )}
-      {state.status === 'ready' ? (
-        <div className="flex flex-wrap items-center gap-3 type-body-sm text-muted-foreground">
-          <span>{legend}</span>
-          <Button size="sm" variant="ghost" className="ms-auto" onPress={() => setOrbit(home)}>
-            Back to the first view
-          </Button>
-        </div>
-      ) : null}
+      {state.status === 'ready' ? <div className="type-body-sm text-muted-foreground">{legend}</div> : null}
     </section>
   );
 }

@@ -1,8 +1,10 @@
 // The labs' 3D camera: an orbit around a target, in Quake's axes (x forward, y left,
 // z up; positive pitch looks down), framed on what a lab draws so all of it is in view.
-// Pure, so the framing and the controls are tested without WebGL. strata-react#370
-// (SceneViewport) is meant to take the input side over; until then LabScene maps keys and drags
-// to these functions itself.
+// Pure, so the framing is tested without WebGL. The input (drags, keys, wheel, touch) is
+// strata-react's SceneViewport; its camera turns right and looks up with positive angles, where
+// Quake's turn left and look down, so `toCamera` and `fromCamera` are the one place that is said.
+import type { OrbitCamera } from 'strata-react/scene';
+
 export type Vec = { readonly x: number; readonly y: number; readonly z: number };
 
 export interface Orbit {
@@ -16,14 +18,34 @@ export interface Orbit {
 }
 
 const RAD = Math.PI / 180;
-const MIN_DISTANCE = 64;
-const MAX_DISTANCE = 8192;
+export const MIN_DISTANCE = 64;
+export const MAX_DISTANCE = 8192;
 
-/** Where the camera is for an orbit. */
-export function orbitEye(o: Orbit): Vec {
-  const cp = Math.cos(o.pitch * RAD);
-  const forward = { x: cp * Math.cos(o.yaw * RAD), y: cp * Math.sin(o.yaw * RAD), z: -Math.sin(o.pitch * RAD) };
-  return { x: o.target.x - forward.x * o.distance, y: o.target.y - forward.y * o.distance, z: o.target.z - forward.z * o.distance };
+/** The viewport's camera for an orbit; `standing` puts the eye at the target. */
+export function toCamera(o: Orbit, standing = false): OrbitCamera {
+  return { target: [o.target.x, o.target.y, o.target.z], distance: standing ? 0 : o.distance, yaw: -o.yaw, pitch: -o.pitch };
+}
+
+/** The orbit the viewport's camera is at. A standing eye has no distance of its own, so `distance` says what to keep. */
+export function fromCamera(c: OrbitCamera, distance = c.distance): Orbit {
+  return { target: { x: c.target[0], y: c.target[1], z: c.target[2] }, yaw: -c.yaw, pitch: -c.pitch, distance };
+}
+
+/** A target that moves (a recorded player), and angles the person's own turn is added to. */
+export interface LabFollow {
+  readonly target: Vec;
+  readonly yaw?: number;
+  readonly pitch?: number;
+}
+
+/** The person's own orbit, moved onto what the camera follows. */
+export function following(o: Orbit, follow: LabFollow | undefined): Orbit {
+  return follow ? { ...o, target: follow.target, yaw: o.yaw + (follow.yaw ?? 0), pitch: clampPitch(o.pitch + (follow.pitch ?? 0)) } : o;
+}
+
+/** The person's own part of an orbit that follows something: what is left once the followed target and angles are taken off. */
+export function ownTurn(seen: Orbit, follow: LabFollow | undefined, own: Orbit): Orbit {
+  return follow ? { ...seen, target: own.target, yaw: seen.yaw - (follow.yaw ?? 0), pitch: seen.pitch - (follow.pitch ?? 0) } : seen;
 }
 
 /**
@@ -45,72 +67,6 @@ export function framePoints(points: readonly Vec[]): Orbit {
 
 const clampDistance = (d: number) => Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, d));
 const clampPitch = (p: number) => Math.min(89, Math.max(-89, p));
-
-/** Turns the orbit by a drag of (dx, dy) pixels: across turns around, down looks further down. */
-export function dragOrbit(o: Orbit, dx: number, dy: number): Orbit {
-  return { ...o, yaw: o.yaw - dx * 0.4, pitch: clampPitch(o.pitch + dy * 0.4) };
-}
-
-/** Moves in (factor below 1) or out (above 1). */
-export function zoomOrbit(o: Orbit, factor: number): Orbit {
-  return { ...o, distance: clampDistance(o.distance * factor) };
-}
-
-/** The orbit after a key, or null for a key the view does not use. `home` is what 0 returns to. */
-export function keyOrbit(o: Orbit, key: string, home: Orbit): Orbit | null {
-  switch (key) {
-    case 'ArrowLeft':
-      return { ...o, yaw: o.yaw + 10 };
-    case 'ArrowRight':
-      return { ...o, yaw: o.yaw - 10 };
-    case 'ArrowUp':
-      return { ...o, pitch: clampPitch(o.pitch + 5) };
-    case 'ArrowDown':
-      return { ...o, pitch: clampPitch(o.pitch - 5) };
-    case '+':
-    case '=':
-      return zoomOrbit(o, 0.8);
-    case '-':
-    case '_':
-      return zoomOrbit(o, 1.25);
-    case '0':
-    case 'Home':
-      return home;
-    default:
-      return null;
-  }
-}
-
-/** How far one press of a flying key moves the camera, in world units. */
-export const FLY_STEP = 32;
-
-/**
- * A free camera's move for a key, or null for a key that does not fly: W and S along the way it
- * looks, A and D to the side, E and Q straight up and down. Shift moves four times as far.
- */
-export function flyOrbit(o: Orbit, key: string, fast = false): Orbit | null {
-  const step = fast ? FLY_STEP * 4 : FLY_STEP;
-  const cp = Math.cos(o.pitch * RAD);
-  const forward = { x: cp * Math.cos(o.yaw * RAD), y: cp * Math.sin(o.yaw * RAD), z: -Math.sin(o.pitch * RAD) };
-  const right = { x: Math.sin(o.yaw * RAD), y: -Math.cos(o.yaw * RAD), z: 0 };
-  const along = (v: Vec, n: number): Orbit => ({ ...o, target: { x: o.target.x + v.x * n, y: o.target.y + v.y * n, z: o.target.z + v.z * n } });
-  switch (key.toLowerCase()) {
-    case 'w':
-      return along(forward, step);
-    case 's':
-      return along(forward, -step);
-    case 'd':
-      return along(right, step);
-    case 'a':
-      return along(right, -step);
-    case 'e':
-      return along({ x: 0, y: 0, z: 1 }, step);
-    case 'q':
-      return along({ x: 0, y: 0, z: 1 }, -step);
-    default:
-      return null;
-  }
-}
 
 /** The view in words, for the canvas's description; `standing` for a camera at the target looking out. */
 export function describeOrbit(o: Orbit, standing = false): string {
