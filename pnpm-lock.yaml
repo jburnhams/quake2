@@ -359,6 +359,25 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@6.0.3)
 
+  packages/bot:
+    dependencies:
+      '@quake2ts/formats':
+        specifier: workspace:*
+        version: link:../formats
+      '@quake2ts/game':
+        specifier: workspace:*
+        version: link:../game
+      '@quake2ts/server':
+        specifier: workspace:*
+        version: link:../server
+      '@quake2ts/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1(@napi-rs/canvas@1.2.1))(msw@3.0.9(@types/node@26.6.11)(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
   packages/bsp-tools:
     dependencies:
       '@quake2ts/shared':
