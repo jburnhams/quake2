@@ -6,6 +6,8 @@ export type BuiltinReplayEntry = {
   map: string;
   file: string;
   hasDm2: boolean;
+  /** Set on runs the bot planned (packages/bot/scripts/preplan.ts). */
+  bot?: { aim: string; gameSeconds: number; kills: number; monsters: number; health: number };
 };
 
 /** Fetches the built-in replay manifest (`replays/manifest.json`), optionally filtering to entries with embedded `.dm2`. */

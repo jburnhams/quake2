@@ -14,6 +14,7 @@ execFileSync('sh', [fileURLToPath(new URL('../../scripts/fetch-id-source.sh', im
 export default defineConfig({
   base: process.env.EXPLORER_BASE ?? '/',
   plugins: [react(), tailwindcss()],
+  worker: { format: 'es' },
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.test.{ts,tsx}'],
