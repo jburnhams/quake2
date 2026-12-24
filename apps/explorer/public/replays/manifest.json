@@ -8,21 +8,21 @@
   },
   {
     "id": "trial-q2dq2-demo1",
-    "label": "Quake II Done Quick 2 — Outer Base (demo1)",
+    "label": "Quake II Done Quick 2 \u2014 Outer Base (demo1)",
     "map": "demo1",
     "file": "trial-q2dq2-demo1.q2rep.json",
     "hasDm2": true
   },
   {
     "id": "trial-q2dq2-demo2",
-    "label": "Quake II Done Quick 2 — Installation (demo2)",
+    "label": "Quake II Done Quick 2 \u2014 Installation (demo2)",
     "map": "demo2",
     "file": "trial-q2dq2-demo2.q2rep.json",
     "hasDm2": true
   },
   {
     "id": "trial-q2dq2-demo3",
-    "label": "Quake II Done Quick 2 — Comm Center (demo3)",
+    "label": "Quake II Done Quick 2 \u2014 Comm Center (demo3)",
     "map": "demo3",
     "file": "trial-q2dq2-demo3.q2rep.json",
     "hasDm2": true
@@ -33,5 +33,89 @@
     "map": "demo3",
     "file": "trial-demo1-proto25.q2rep.json",
     "hasDm2": false
+  },
+  {
+    "id": "bot-demo1-fastest",
+    "label": "Bot, demo1, fastest: 19 s, 6 of 21 killed",
+    "map": "demo1",
+    "file": "bot-demo1-fastest.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "fastest",
+      "gameSeconds": 18.5,
+      "kills": 6,
+      "monsters": 21,
+      "health": 98
+    }
+  },
+  {
+    "id": "bot-demo1-most-kills",
+    "label": "Bot, demo1, most kills: 160 s, 21 of 21 killed",
+    "map": "demo1",
+    "file": "bot-demo1-most-kills.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "most kills",
+      "gameSeconds": 159.9,
+      "kills": 21,
+      "monsters": 21,
+      "health": 100
+    }
+  },
+  {
+    "id": "bot-demo1-safest",
+    "label": "Bot, demo1, safest: 115 s, 11 of 21 killed",
+    "map": "demo1",
+    "file": "bot-demo1-safest.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "safest",
+      "gameSeconds": 115.4,
+      "kills": 11,
+      "monsters": 21,
+      "health": 109
+    }
+  },
+  {
+    "id": "bot-demo3-fastest",
+    "label": "Bot, demo3, fastest: 73 s, 13 of 40 killed",
+    "map": "demo3",
+    "file": "bot-demo3-fastest.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "fastest",
+      "gameSeconds": 73.375,
+      "kills": 13,
+      "monsters": 40,
+      "health": 52
+    }
+  },
+  {
+    "id": "bot-demo3-most-kills",
+    "label": "Bot, demo3, most kills: 236 s, 40 of 40 killed",
+    "map": "demo3",
+    "file": "bot-demo3-most-kills.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "most kills",
+      "gameSeconds": 236.425,
+      "kills": 40,
+      "monsters": 40,
+      "health": 68
+    }
+  },
+  {
+    "id": "bot-demo3-safest",
+    "label": "Bot, demo3, safest: 126 s, 21 of 40 killed",
+    "map": "demo3",
+    "file": "bot-demo3-safest.q2rep",
+    "hasDm2": false,
+    "bot": {
+      "aim": "safest",
+      "gameSeconds": 125.925,
+      "kills": 21,
+      "monsters": 40,
+      "health": 104
+    }
   }
 ]
