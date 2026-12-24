@@ -1182,7 +1182,13 @@ export class EntitySystem {
     };
   }
 
+  /** Throws unless restore() can take the snapshot's entity slots; changes nothing. */
+  validateSnapshot(snapshot: EntitySystemSnapshot): void {
+    this.pool.validate(snapshot.pool);
+  }
+
   restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry, hostTimeSeconds = snapshot.timeSeconds): void {
+    this.validateSnapshot(snapshot);
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
     this.targetNameIndex.clear();

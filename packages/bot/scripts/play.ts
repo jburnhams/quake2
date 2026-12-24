@@ -7,7 +7,6 @@
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseBsp } from '@quake2ts/formats/bsp';
 import { serializeReplay } from '@quake2ts/shared';
 import { buildLevel, planRoute } from '../src/map/index.js';
 import { buildTrack, searchRoute } from '../src/plan/index.js';
@@ -17,11 +16,10 @@ import { openPak } from './common.js';
 const map = process.argv[2] ?? 'demo1';
 const seed = Number(process.argv[3] ?? 1);
 const out = process.argv[4] ?? join(tmpdir(), `bot-${map}-${seed}.q2rep`);
-const spawnpoint = ({ demo2: 'base1', demo3: 'base2a' } as Record<string, string>)[map];
 const readFile = openPak();
 
 let t = performance.now();
-const level = buildLevel(readFile(`maps/${map}.bsp`)!.slice().buffer as ArrayBuffer, { skill: 1, spawnpoint });
+const level = buildLevel(readFile(`maps/${map}.bsp`)!.slice().buffer as ArrayBuffer, { skill: 1 });
 const exit = level.goals.exits[0]!;
 const route = planRoute(level, exit.id);
 const track = buildTrack(level, route);

@@ -115,6 +115,10 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
   });
 
   if (!track.points.length) throw new Error('There is no route to follow (planRoute got nowhere)');
+  const unsupported = track.legs.find((l) => l.action === 'shoot' || l.action === 'kill');
+  if (unsupported) {
+    throw new Error(`The route needs to ${unsupported.action} ${unsupported.classname} #${unsupported.entity}, which the follower cannot do yet`);
+  }
   const began = performance.now();
   const wall = () => (performance.now() - began) / 1000;
   const follow: FollowState = { index: 0, leg: 0 };
@@ -147,13 +151,14 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     const before = status(sim, track, follow);
     const threatened = visibleTarget(sim, 2000) !== undefined;
     // nothing to fight: the ways that differ only in fighting are the same way
-    const fixed = threatened ? FIXED : FIXED.filter((p) => !p.range && !p.stance).concat({});
+    const fixed = threatened ? FIXED : FIXED.filter((p) => p.range === undefined && p.stance === undefined);
     const ways: Policy[] = [last, ...fixed.map((p) => ({ ...DEFAULT_POLICY, ...p })), ...Array.from({ length: mutations }, mutate)];
     let chosen: { policy: Policy; score: number } | undefined;
     const tried = new Set<string>();
     for (const policy of ways) {
       const key = JSON.stringify(policy);
       if (tried.has(key)) continue;
+      if (chosen && wall() >= maxWallSeconds) break;
       tried.add(key);
       sim.restore(checkpoint);
       Object.assign(follow, start);

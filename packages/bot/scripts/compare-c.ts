@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { deserializeReplay } from '@quake2ts/shared';
-import { createBotSim, createTapeHost, playFrame } from '../src/sim/index.js';
+import { assertBotCommand, createBotSim, createTapeHost, playFrame } from '../src/sim/index.js';
 import { drive, openPak, ROOT } from './common.js';
 
 const BIN = process.env.Q2GAME321_BIN ?? resolve(ROOT, 'oracle/build/q2game321');
@@ -22,15 +22,27 @@ const source = process.argv[2]?.endsWith('.q2rep') ? deserializeReplay(readFileS
 const args = process.argv.slice(source ? 3 : 2);
 const ownSpawn = args[source ? 0 : 2] === 'spawn';
 
+/** A longer cmd can run two server frames in one step, and only the second could be sampled. */
+function checkMsec(msec: number): void {
+  if (msec > 100) throw new RangeError(`cmdMsec must be at most 100 (one server frame), got ${msec}`);
+}
+
 /** The inputs: the given tape, or scripted play made here. */
 function scripted() {
   const seconds = Number(args[0] ?? 20);
   const cmdMsec = Number(args[1] ?? 25);
+  checkMsec(cmdMsec);
   const sim = createBotSim({ readFile, map: 'demo1', cmdMsec });
   for (let elapsed = 0; elapsed < seconds * 1000; elapsed += cmdMsec) drive(sim, 1, cmdMsec);
   return sim.tape();
 }
 const tape = source ?? scripted();
+// before either game sees it: a tape from elsewhere could run any console command in them
+if (tape.metadata.ruleset !== 'v321') throw new Error(`The C host is 3.21: cannot compare a "${tape.metadata.ruleset ?? 'rerelease'}" tape`);
+for (const frame of tape.frames) {
+  checkMsec(frame.cmd.msec);
+  frame.commands?.forEach(assertBotCommand);
+}
 const map = tape.metadata.map;
 const skill = tape.metadata.skill ?? 1;
 
@@ -40,8 +52,6 @@ const start = `start=${spawn.origin.x},${spawn.origin.y},${spawn.origin.z},${spa
 const ts: Array<{ origin: number[]; health: number }> = [];
 let elapsed = 0;
 for (const frame of tape.frames) {
-  // a longer cmd can run two server frames in one step, and only the second could be sampled
-  if (frame.cmd.msec > 100) throw new RangeError(`cmdMsec must be at most 100 (one server frame), got ${frame.cmd.msec}`);
   playFrame(host, frame);
   elapsed += frame.cmd.msec;
   while (ts.length < Math.floor(elapsed / 100)) {
@@ -66,7 +76,7 @@ writeFileSync(
 );
 // wall time includes the C host's own map load and its per-frame JSON dump
 const started = performance.now();
-execFileSync(BIN, [bsp, map, String(tape.frames.length), out, `route=${route}`, 'god=0', `skill=${skill}`, ...(ownSpawn ? [] : [start])], { stdio: ['ignore', 'ignore', 'pipe'] });
+execFileSync(BIN, [bsp, map, String(tape.frames.length), out, `route=${route}`, 'god=0', `skill=${skill}`, `deathmatch=${tape.metadata.deathmatch ? 1 : 0}`, ...(ownSpawn ? [] : [start])], { stdio: ['ignore', 'ignore', 'pipe'] });
 const cMs = performance.now() - started;
 
 const c = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { player: { origin: number[]; health: number } });

@@ -33,13 +33,13 @@ export interface FollowState {
 
 const BLASTER_SPEED = 1000;
 
-// best first; [weapon, its ammo, console name]
-const WEAPONS: readonly [WeaponId, AmmoType | null, string][] = [
-  [WeaponId.SuperShotgun, AmmoType.Shells, 'super shotgun'],
-  [WeaponId.Chaingun, AmmoType.Bullets, 'chaingun'],
-  [WeaponId.Machinegun, AmmoType.Bullets, 'machinegun'],
-  [WeaponId.Shotgun, AmmoType.Shells, 'shotgun'],
-  [WeaponId.Blaster, null, 'blaster'],
+// best first; [weapon, its ammo, what one shot takes, console name]
+const WEAPONS: readonly [WeaponId, AmmoType | null, number, string][] = [
+  [WeaponId.SuperShotgun, AmmoType.Shells, 2, 'super shotgun'],
+  [WeaponId.Chaingun, AmmoType.Bullets, 1, 'chaingun'],
+  [WeaponId.Machinegun, AmmoType.Bullets, 1, 'machinegun'],
+  [WeaponId.Shotgun, AmmoType.Shells, 1, 'shotgun'],
+  [WeaponId.Blaster, null, 0, 'blaster'],
 ];
 
 /** The nearest monster that can be shot from here. */
@@ -92,32 +92,31 @@ export function updateFollow(sim: BotSim, track: Track, state: FollowState): voi
 }
 
 /**
- * Whether the thing at the end of a leg is done: a button has left its rest, an item or a
- * once-only trigger is gone, a repeating trigger has the player in it. The level ending does all.
- * Legs that shoot or kill are not handled yet and never finish.
+ * Whether the thing at the end of a leg is done: a button has left its rest, an item is gone, a
+ * trigger is gone or the player has set it off (being inside is not enough: it may want the player
+ * facing its way, or not be switched on yet). The level ending does all. searchRoute refuses
+ * routes with legs that shoot or kill.
  */
 export function legDone(sim: BotSim, leg: TrackLeg): boolean {
   const { game } = sim.host.map;
   if (game.entities.level.intermissiontime) return true;
   if (leg.action === 'shoot' || leg.action === 'kill') return false;
-  const player = sim.host.player!;
   const [x, y, z] = leg.target;
   let found: Entity | undefined;
   game.entities.forEachEntity((e) => {
-    if (!e.inUse || e.classname !== leg.classname || e.solid === Solid.Not) return;
+    if (!e.inUse || e.classname !== leg.classname) return;
+    // a taken item stays, hidden
+    if (leg.action === 'pickup' && e.solid === Solid.Not) return;
     // by model for a brush entity; an item lands below where the map puts it
     if (leg.model ? e.model === leg.model : Math.hypot(e.origin.x - x, e.origin.y - y) < 48 && Math.abs(e.origin.z - z) < 160) found = e;
   });
   if (!found) return true;
+  if (leg.action === 'pickup') return false;
   if (leg.classname === 'func_button') {
     const { origin, pos1 } = found;
     return origin.x !== pos1.x || origin.y !== pos1.y || origin.z !== pos1.z;
   }
-  if (leg.action === 'pickup' || leg.classname === 'trigger_once') return false;
-  return [0, 1, 2].every((k) => {
-    const axis = (['x', 'y', 'z'] as const)[k]!;
-    return player.absmin[axis] <= found!.absmax[axis] && player.absmax[axis] >= found!.absmin[axis];
-  });
+  return found.activator === sim.host.player;
 }
 
 /** Units along the track: the last point reached, and on towards the next. */
@@ -201,21 +200,24 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
       else if (policy.stance === 'retreat') [speed, moveYaw] = [1, yaw + 180];
       else if (policy.stance === 'circle') [speed, moveYaw] = [1, yaw + (Math.floor(tick / policy.period) % 2 ? 90 : -90)];
     }
-    const best = WEAPONS.find(([id, ammo]) => inventory.ownedWeapons.has(id) && (ammo === null || (inventory.ammo.counts[ammo] ?? 0) > 0));
+    const best = WEAPONS.find(([id, ammo, needs]) => inventory.ownedWeapons.has(id) && (ammo === null || (inventory.ammo.counts[ammo] ?? 0) >= needs));
     // asked now and then, as a request stands while the old weapon is put away
-    if (best && best[0] !== inventory.currentWeapon && tick % 40 === 0) commands.push(`use ${best[2]}`);
+    if (best && best[0] !== inventory.currentWeapon && tick % 40 === 0) commands.push(`use ${best[3]}`);
   }
   if (policy.weave && (goal.kind === 'walk' || goal.kind === 'drop')) side = policy.weave * (Math.floor(tick / policy.period) % 2 ? 1 : -1);
 
   const relative = ((moveYaw - yaw) * Math.PI) / 180;
   const jump = goal.kind === 'jump' ? player.groundentity && tick % 4 < 2 : policy.hop && tick % policy.hop < 2 && goal.kind === 'walk';
+  // ladders and water are left by the jump and crouch keys; a swimmer with neither sinks
+  const dz = target[2] - origin.z;
+  const climb = goal.kind === 'ladder' || goal.kind === 'swim' ? (dz > 8 ? 300 : dz < -8 ? -300 : 10) : undefined;
   sim.step(
     {
       angles: sim.look(pitch, yaw),
       forwardmove: 400 * speed * Math.cos(relative),
       // right is negative yaw
       sidemove: -400 * speed * Math.sin(relative) + 400 * side,
-      upmove: jump ? 300 : goal.crouched ? -300 : 0,
+      upmove: climb ?? (jump ? 300 : goal.crouched ? -300 : 0),
       buttons,
     },
     commands,

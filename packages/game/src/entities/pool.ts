@@ -217,7 +217,8 @@ export class EntityPool implements Iterable<Entity> {
     return { capacity: this.entities.length, activeOrder, numEdicts: this.numEdicts, freeTimes };
   }
 
-  restore(snapshot: EntityPoolSnapshot): void {
+  /** Throws unless restore() can take the snapshot; changes nothing. */
+  validate(snapshot: EntityPoolSnapshot): void {
     if (snapshot.capacity !== this.entities.length) {
       throw new Error(`Snapshot capacity ${snapshot.capacity} does not match pool capacity ${this.entities.length}`);
     }
@@ -235,6 +236,17 @@ export class EntityPool implements Iterable<Entity> {
     if (!seen.has(WORLD_INDEX)) {
       throw new Error('Snapshot must include the world entity as active');
     }
+    const { numEdicts = 0 } = snapshot;
+    if (!Number.isInteger(numEdicts) || numEdicts < 0 || numEdicts > this.entities.length) {
+      throw new Error(`Invalid numEdicts ${numEdicts} in snapshot`);
+    }
+    for (const [index] of snapshot.freeTimes ?? []) {
+      if (!this.entities[index]) throw new Error(`Invalid entity index ${index} in freeTimes`);
+    }
+  }
+
+  restore(snapshot: EntityPoolSnapshot): void {
+    this.validate(snapshot);
 
     let top = this.reservedSlots + 1;
     for (const index of snapshot.activeOrder) top = Math.max(top, index + 1);

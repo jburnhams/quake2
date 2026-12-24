@@ -25,4 +25,13 @@ describe('EntityPool.restore', () => {
     fresh.restore(full.createSnapshot());
     expect(fresh.createSnapshot()).toEqual(full.createSnapshot());
   });
+
+  it('refuses a bad edict count without spoiling later loads', () => {
+    const pool = new EntityPool(16);
+    const good = pool.createSnapshot();
+    for (const numEdicts of [17, -1, 1.5]) expect(() => pool.restore({ ...good, numEdicts })).toThrow('numEdicts');
+    expect(() => pool.restore({ ...good, freeTimes: [[99, 1, 1]] })).toThrow('freeTimes');
+    pool.restore(good);
+    expect(pool.createSnapshot()).toEqual(good);
+  });
 });
