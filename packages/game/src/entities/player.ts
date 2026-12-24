@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 import { Entity, MoveType, Solid, DeadFlag } from './entity.js';
 import { createPlayerInventory, WeaponId, clearExpiredPowerups, PowerupId, resetInventory } from '../inventory/playerInventory.js';
 import { createPlayerWeaponStates } from '../combat/weapons/state.js';
@@ -77,7 +78,7 @@ function LookAtKiller(self: Entity, inflictor: Entity | null, attacker: Entity |
 const DEG_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 
 /** 3.21 p_client.c player_die's static death-animation counter, scoped per game instance. */
-const deathAnimCounter321 = new WeakMap<EntitySystem, number>();
+const deathAnimCounter321 = saveableMap('deathAnimCounter321', new WeakMap<EntitySystem, number>());
 
 /** ThrowClientHead: the player (or a body in the queue) becomes its head. */
 function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {

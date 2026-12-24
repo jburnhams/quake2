@@ -34,6 +34,9 @@ import {
   monster_muzzleflash,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_hover.h: the frames this file names. */
 const FRAME = {
@@ -236,7 +239,7 @@ function hover_dead(self: Entity, sys: EntitySystem): void {
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: -8 };
   self.movetype = MoveType.Toss;
-  self.think = (s) => hover_deadthink(s, sys);
+  self.think = hover_dead_think(sys);
   self.nextthink = timeAfter(sys, (sys.frameTimeSeconds || 0.025) * 1000);
   self.timestamp = timeAfter(sys, 15000);
   sys.linkentity(self);
@@ -294,15 +297,15 @@ export function SP_monster_hover(self: Entity, context: SpawnContext): void {
   self.mass = 150;
 
   const mi = self.monsterinfo;
-  self.pain = (s, _other, _kick, damage, mod) => hover_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, _damage, _point, mod) => hover_die(s, mod, sys);
+  self.pain = SP_monster_hover_pain(sys);
+  self.die = SP_monster_hover_die(sys);
 
-  mi.stand = (s) => hover_stand(s, sys);
-  mi.walk = (s) => hover_walk(s, sys);
-  mi.run = (s) => hover_run(s, sys);
-  mi.attack = (s) => hover_start_attack(s, sys);
-  mi.sight = (s, other) => hover_sight(s, other, sys);
-  mi.search = (s) => hover_search(s, sys);
+  mi.stand = SP_monster_hover_stand(sys);
+  mi.walk = SP_monster_hover_walk(sys);
+  mi.run = SP_monster_hover_run(sys);
+  mi.attack = SP_monster_hover_attack(sys);
+  mi.sight = SP_monster_hover_sight(sys);
+  mi.search = SP_monster_hover_search(sys);
   mi.setskin = hover_setskin;
 
   // PGM
@@ -347,3 +350,16 @@ export function registerHoverSpawns(registry: SpawnRegistry): void {
   registry.register('monster_hover', SP_monster_hover);
   registry.register('monster_daedalus', SP_monster_hover);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const hover_dead_think = bound('entities/monsters/hover:hover_dead_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => hover_deadthink(s, sys));
+const SP_monster_hover_pain = bound('entities/monsters/hover:SP_monster_hover_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => hover_pain(s, damage, mod, sys));
+const SP_monster_hover_die = bound('entities/monsters/hover:SP_monster_hover_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, _damage, _point, mod) => hover_die(s, mod, sys));
+const SP_monster_hover_stand = bound('entities/monsters/hover:SP_monster_hover_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => hover_stand(s, sys));
+const SP_monster_hover_walk = bound('entities/monsters/hover:SP_monster_hover_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => hover_walk(s, sys));
+const SP_monster_hover_run = bound('entities/monsters/hover:SP_monster_hover_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => hover_run(s, sys));
+const SP_monster_hover_attack = bound('entities/monsters/hover:SP_monster_hover_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => hover_start_attack(s, sys));
+const SP_monster_hover_sight = bound('entities/monsters/hover:SP_monster_hover_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => hover_sight(s, other, sys));
+const SP_monster_hover_search = bound('entities/monsters/hover:SP_monster_hover_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => hover_search(s, sys));
+
+saveables('entities/monsters/hover', { runEnd, hover_dying, hover_setskin, SP_monster_hover, hover_move_stand, hover_move_pain3, hover_move_pain2, hover_move_pain1, hover_move_walk, hover_move_run, hover_move_death1, hover_move_start_attack, hover_move_attack1, hover_move_end_attack, hover_move_attack2 });

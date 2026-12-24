@@ -4,6 +4,7 @@ import { SpawnRegistry, SpawnContext } from '../spawn.js';
 import { scaleVec3 } from '@quake2ts/shared';
 import { funcTrainFind, trainUse } from '../train.js';
 import { moveinfo } from '../movers.js';
+import { bound } from '../../save/saveable.js';
 
 // ============================================================================
 // MISC VIPER
@@ -11,7 +12,7 @@ import { moveinfo } from '../movers.js';
 
 function miscFlyerUse(self: Entity, activator: Entity | null | undefined, context: EntitySystem): void {
     self.svflags &= ~ServerFlags.NoClient;
-    self.use = (ent, _other, act) => trainUse(ent, act ?? null, context);
+    self.use = miscFlyerUse_use(context);
     trainUse(self, activator ?? null, context);
 }
 
@@ -32,9 +33,9 @@ export function registerMiscViper(registry: SpawnRegistry) {
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
 
-        entity.think = (self) => funcTrainFind(self, sys);
+        entity.think = registerMiscViper_think(sys);
         entity.nextthink = sys.timeSeconds + 0.1;
-        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
+        entity.use = registerMiscViper_use(sys);
 
         entity.svflags |= ServerFlags.NoClient;
         const mi = moveinfo(entity);
@@ -67,9 +68,9 @@ export function registerMiscStroggShip(registry: SpawnRegistry) {
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
 
-        entity.think = (self) => funcTrainFind(self, sys);
+        entity.think = registerMiscStroggShip_think(sys);
         entity.nextthink = sys.timeSeconds + 0.1;
-        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
+        entity.use = registerMiscStroggShip_use(sys);
 
         entity.svflags |= ServerFlags.NoClient;
         const mi = moveinfo(entity);
@@ -96,9 +97,9 @@ export function registerMiscStroggShip(registry: SpawnRegistry) {
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
 
-        entity.think = (self) => funcTrainFind(self, sys);
+        entity.think = registerMiscStroggShip_think2(sys);
         entity.nextthink = sys.timeSeconds + 0.1;
-        entity.use = (self, _other, activator) => miscFlyerUse(self, activator, sys);
+        entity.use = registerMiscStroggShip_use2(sys);
 
         entity.svflags |= ServerFlags.NoClient;
         const mi = moveinfo(entity);
@@ -159,10 +160,10 @@ function misc_viper_bomb_use(self: Entity, other: Entity | null, activator: Enti
     // Prethink simulation via think for now? Or hook into system prethink?
     // entity.ts doesn't have prethink.
     // We'll use think with 0.1 delay or similar.
-    self.think = (ent) => misc_viper_bomb_prethink(ent, context);
+    self.think = misc_viper_bomb_use_think(context);
     self.nextthink = context.timeSeconds + 0.1;
 
-    self.touch = (s, o) => misc_viper_bomb_touch(s, o, context);
+    self.touch = misc_viper_bomb_use_touch(context);
     self.activator = activator;
     self.timestamp = context.timeSeconds;
 }
@@ -177,7 +178,7 @@ export function registerMiscViperBomb(registry: SpawnRegistry) {
 
         if (!entity.dmg) entity.dmg = 1000;
 
-        entity.use = (self, other, activator) => misc_viper_bomb_use(self, other, activator ?? null, context.entities);
+        entity.use = registerMiscViperBomb_use(context.entities);
         entity.svflags |= ServerFlags.NoClient;
 
         context.entities.linkentity(entity);
@@ -198,3 +199,15 @@ export function registerMiscBigViper(registry: SpawnRegistry) {
         context.entities.linkentity(entity);
     });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const miscFlyerUse_use = bound('entities/misc/flyers:miscFlyerUse_use', (context: EntitySystem): NonNullable<Entity['use']> => (ent, _other, act) => trainUse(ent, act ?? null, context));
+const registerMiscViper_think = bound('entities/misc/flyers:registerMiscViper_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => funcTrainFind(self, sys));
+const registerMiscViper_use = bound('entities/misc/flyers:registerMiscViper_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => miscFlyerUse(self, activator, sys));
+const registerMiscStroggShip_think = bound('entities/misc/flyers:registerMiscStroggShip_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => funcTrainFind(self, sys));
+const registerMiscStroggShip_use = bound('entities/misc/flyers:registerMiscStroggShip_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => miscFlyerUse(self, activator, sys));
+const registerMiscStroggShip_think2 = bound('entities/misc/flyers:registerMiscStroggShip_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => funcTrainFind(self, sys));
+const registerMiscStroggShip_use2 = bound('entities/misc/flyers:registerMiscStroggShip_use2', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => miscFlyerUse(self, activator, sys));
+const misc_viper_bomb_use_think = bound('entities/misc/flyers:misc_viper_bomb_use_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => misc_viper_bomb_prethink(ent, context));
+const misc_viper_bomb_use_touch = bound('entities/misc/flyers:misc_viper_bomb_use_touch', (context: EntitySystem): NonNullable<Entity['touch']> => (s, o) => misc_viper_bomb_touch(s, o, context));
+const registerMiscViperBomb_use = bound('entities/misc/flyers:registerMiscViperBomb_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => misc_viper_bomb_use(self, other, activator ?? null, sys));

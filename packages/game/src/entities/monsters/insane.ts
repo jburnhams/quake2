@@ -7,6 +7,9 @@ import { Entity, MonsterFrame, MonsterMove, MoveType, ServerFlags, Solid, DeadFl
 import { ai_stand, ai_walk, ai_move, AIFlags } from '../../ai/index.js';
 import { GIB_HEAD, M_CheckGib, ThrowGibs, gibOrganic321, monster_dead, monster_footstep as footstep } from './support.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { EntitySystem } from '../system.js';
+import type { PainCallback } from '../entity.js';
 
 const SPAWNFLAG_INSANE_CRAWL = 4;
 const SPAWNFLAG_INSANE_CRUCIFIED = 8;
@@ -532,8 +535,8 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
     self.mass = 300;
     self.takedamage = true;
 
-    self.pain = (s: Entity) => insane_pain(s, sys);
-    self.die = (s, _inflictor, _attacker, damage, _point, mod) => insane_die(s, damage, mod, sys);
+    self.pain = SP_misc_insane_pain(sys);
+    self.die = SP_misc_insane_die(sys);
 
     const mi = self.monsterinfo;
     mi.stand = insane_stand;
@@ -579,3 +582,9 @@ export function SP_misc_insane(self: Entity, context: SpawnContext) {
 export function registerInsaneSpawns(registry: SpawnRegistry): void {
     registry.register('misc_insane', SP_misc_insane);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_misc_insane_pain = bound('entities/monsters/insane:SP_misc_insane_pain', (sys: EntitySystem): PainCallback => (s: Entity) => insane_pain(s, sys));
+const SP_misc_insane_die = bound('entities/monsters/insane:SP_misc_insane_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => insane_die(s, damage, mod, sys));
+
+saveables('entities/monsters/insane', { insane_fist, insane_shake, insane_moan, insane_scream, monster_footstep, insane_checkdown, insane_checkup, insane_onground, insane_cross_func, insane_stand, insane_walk, insane_run, insane_dead, SP_misc_insane, insane_move_stand_normal, insane_move_stand_insane, insane_move_uptodown, insane_move_downtoup, insane_move_jumpdown, insane_move_down, insane_move_walk_normal, insane_move_run_normal, insane_move_walk_insane, insane_move_run_insane, insane_move_stand_pain, insane_move_stand_death, insane_move_crawl, insane_move_runcrawl, insane_move_crawl_pain, insane_move_crawl_death, insane_move_cross, insane_move_struggle_cross });

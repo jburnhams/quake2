@@ -42,6 +42,9 @@ import {
   monster_duck_up,
   monster_footstep,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -274,7 +277,7 @@ function berserk_jump_takeoff(self: Entity, sys: EntitySystem): void {
   self.groundentity = null;
   self.monsterinfo.aiflags |= AIFlags.Ducked;
   self.monsterinfo.attack_finished = Math.round((sys.timeSeconds + 3) * 1000) / 1000;
-  self.touch = (e) => berserk_jump_touch(e, sys);
+  self.touch = berserk_jump_takeoff_touch(sys);
   berserk_high_gravity(self, sys);
 }
 
@@ -581,8 +584,8 @@ export function SP_monster_berserk(self: Entity, context: SpawnContext): void {
   self.gib_health = -60;
   self.mass = 250;
 
-  self.pain = (s, other, kick, damage, mod) => berserk_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => berserk_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_berserk_pain(sys);
+  self.die = SP_monster_berserk_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = berserk_stand;
@@ -590,15 +593,15 @@ export function SP_monster_berserk(self: Entity, context: SpawnContext): void {
   mi.run = berserk_run;
   if (sys.ruleset !== 'v321') {
     // pmm / rerelease leap attack & dodge callbacks (1998 m_berserk.c has only melee, no attack/dodge/duck/blocked).
-    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-    mi.duck = (s, eta) => berserk_duck(s, eta, sys);
-    mi.unduck = (s) => monster_duck_up(s, sys);
-    mi.sidestep = (s) => berserk_sidestep(s, sys);
-    mi.blocked = (s, dist) => berserk_blocked(s, dist, sys); // PGM
+    mi.dodge = SP_monster_berserk_dodge(sys);
+    mi.duck = SP_monster_berserk_duck(sys);
+    mi.unduck = SP_monster_berserk_unduck(sys);
+    mi.sidestep = SP_monster_berserk_sidestep(sys);
+    mi.blocked = SP_monster_berserk_blocked(sys); // PGM
     mi.attack = berserk_attack;
   }
   mi.melee = berserk_melee;
-  mi.sight = (s) => berserk_sight(s, sys);
+  mi.sight = SP_monster_berserk_sight(sys);
   mi.search = berserk_search;
   mi.setskin = berserk_setskin;
 
@@ -618,3 +621,16 @@ export function SP_monster_berserk(self: Entity, context: SpawnContext): void {
 export function registerBerserkSpawns(registry: SpawnRegistry): void {
   registry.register('monster_berserk', SP_monster_berserk);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const berserk_jump_takeoff_touch = bound('entities/monsters/berserk:berserk_jump_takeoff_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e) => berserk_jump_touch(e, sys));
+const SP_monster_berserk_pain = bound('entities/monsters/berserk:SP_monster_berserk_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => berserk_pain(s, other, kick, damage, mod, sys));
+const SP_monster_berserk_die = bound('entities/monsters/berserk:SP_monster_berserk_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => berserk_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_berserk_dodge = bound('entities/monsters/berserk:SP_monster_berserk_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_berserk_duck = bound('entities/monsters/berserk:SP_monster_berserk_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s, eta) => berserk_duck(s, eta, sys));
+const SP_monster_berserk_unduck = bound('entities/monsters/berserk:SP_monster_berserk_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_berserk_sidestep = bound('entities/monsters/berserk:SP_monster_berserk_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => berserk_sidestep(s, sys));
+const SP_monster_berserk_blocked = bound('entities/monsters/berserk:SP_monster_berserk_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => berserk_blocked(s, dist, sys));
+const SP_monster_berserk_sight = bound('entities/monsters/berserk:SP_monster_berserk_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => berserk_sight(s, sys));
+
+saveables('entities/monsters/berserk', { runEnd, berserk_search, berserk_stand, berserk_walk, berserk_run, berserk_attack_spike, berserk_swing, berserk_attack_club, berserk_high_gravity, berserk_jump_takeoff, berserk_check_landing, berserk_melee, berserk_run_attack_speed, berserk_run_swing, berserk_attack, berserk_setskin, berserk_dead, berserk_shrink, berserk_jump_now, berserk_jump2_now, berserk_jump_wait_land, SP_monster_berserk, berserk_move_stand, berserk_move_stand_fidget, berserk_move_walk, berserk_move_run1, berserk_move_attack_spike, berserk_move_attack_club, berserk_move_attack_club_v321, berserk_move_attack_strike, berserk_move_run_attack1, berserk_move_pain1, berserk_move_pain2, berserk_move_death1, berserk_move_death2, berserk_move_jump, berserk_move_jump2, berserk_move_duck2 });

@@ -19,6 +19,8 @@ import { SPAWNFLAG_PATH_CORNER_TELEPORT } from './paths.js';
 import type { SpawnFunction } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
+import { saveables, bound, saveable } from '../save/saveable.js';
+import type { MoveInfo } from './entity.js';
 
 export const SPAWNFLAG_TRAIN_START_ON = 1;
 export const SPAWNFLAG_TRAIN_TOGGLE = 2;
@@ -98,7 +100,7 @@ export function trainWait(self: Entity, sys: EntitySystem): void {
   if (mi.wait) {
     if (mi.wait > 0) {
       self.nextthink = sys.timeSeconds + mi.wait;
-      self.think = (e) => trainNext(e, sys);
+      self.think = trainWait_think(sys);
     } else if (self.spawnflags & SPAWNFLAG_TRAIN_TOGGLE) {
       // 3.21 calls train_next first (a train that waits for ever "toggles" onto its next corner, then stops)
       if (sys.ruleset === 'v321') trainNext(self, sys);
@@ -159,7 +161,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_TOP;
   mi.start_origin = { ...self.origin };
   mi.end_origin = { ...dest };
-  moveCalc(self, dest, (e) => trainWait(e, sys), sys);
+  moveCalc(self, dest, trainWaitDone(sys), sys);
   self.spawnflags |= SPAWNFLAG_TRAIN_START_ON;
 
   // PGM
@@ -176,7 +178,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
       emi.accel = mi.accel;
       emi.decel = mi.decel;
       e.movetype = MoveType.Push;
-      moveCalc(e, dst, () => {}, sys); // train_piece_wait
+      moveCalc(e, dst, trainPieceWait, sys);
     }
   }
   // PGM
@@ -190,7 +192,7 @@ function trainResume(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_TOP;
   mi.start_origin = { ...self.origin };
   mi.end_origin = { ...dest };
-  moveCalc(self, dest, (e) => trainWait(e, sys), sys);
+  moveCalc(self, dest, trainWaitDone(sys), sys);
   self.spawnflags |= SPAWNFLAG_TRAIN_START_ON;
 }
 
@@ -208,7 +210,7 @@ export function funcTrainFind(self: Entity, sys: EntitySystem): void {
 
   if (self.spawnflags & SPAWNFLAG_TRAIN_START_ON) {
     self.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
-    self.think = (e) => trainNext(e, sys);
+    self.think = funcTrainFind_think(sys);
     self.activator = self;
   }
 }
@@ -235,7 +237,7 @@ export const SP_func_train: SpawnFunction = (self, context) => {
   self.movetype = MoveType.Push;
   self.angles = { ...ZERO };
   const mi = moveinfo(self);
-  mi.blocked = (e, other) => trainBlocked(e, other, sys);
+  mi.blocked = SP_func_train_blocked(sys);
   if (self.spawnflags & SPAWNFLAG_TRAIN_BLOCK_STOPS) self.dmg = 0;
   else if (!self.dmg) self.dmg = 100;
   self.solid = Solid.Bsp;
@@ -252,7 +254,7 @@ export const SP_func_train: SpawnFunction = (self, context) => {
   mi.speed = self.speed;
   mi.accel = mi.decel = mi.speed;
 
-  self.use = (e, _other, activator) => trainUse(e, activator ?? null, sys);
+  self.use = SP_func_train_use(sys);
 
   sys.linkentity(self);
 
@@ -260,6 +262,20 @@ export const SP_func_train: SpawnFunction = (self, context) => {
     // start trains on the second frame, to make sure their targets have had
     // a chance to spawn
     self.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
-    self.think = (e) => funcTrainFind(e, sys);
+    self.think = SP_func_train_think(sys);
   }
 };
+
+// Callbacks entities hold, named so a save can restore them.
+const trainWait_think = bound('entities/train:trainWait_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => trainNext(e, sys));
+const funcTrainFind_think = bound('entities/train:funcTrainFind_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => trainNext(e, sys));
+const SP_func_train_blocked = bound('entities/train:SP_func_train_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (e, other) => trainBlocked(e, other, sys));
+const SP_func_train_use = bound('entities/train:SP_func_train_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => trainUse(e, activator ?? null, sys));
+const SP_func_train_think = bound('entities/train:SP_func_train_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => funcTrainFind(e, sys));
+
+saveables('entities/train', { SP_func_train });
+
+// Thinks, named so a save can restore them.
+const trainWaitDone = bound('entities/train:trainWaitDone', (sys: EntitySystem) => (e: Entity) => trainWait(e, sys));
+/** train_piece_wait: a team piece does nothing on arrival. */
+const trainPieceWait = saveable('entities/train:trainPieceWait', () => {});

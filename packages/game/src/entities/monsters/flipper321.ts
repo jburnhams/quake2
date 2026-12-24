@@ -26,6 +26,9 @@ import { DamageMod } from '../../combat/damageMods.js';
 import { EntitySystem } from '../system.js';
 import { T_Damage, Damageable } from '../../combat/damage.js';
 import { monster_fire_hit } from './attack.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 const MELEE_DISTANCE = 80;
@@ -306,22 +309,15 @@ export function SP_monster_flipper321(self: Entity, context: SpawnContext): void
   self.mass = 100;
   self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => flipper_pain(ent, other, kick, dmg, sys);
-  self.die = (ent, infl, att, dmg, pt) => flipper_die(ent, infl, att, dmg, pt, sys);
+  self.pain = SP_monster_flipper321_pain(sys);
+  self.die = SP_monster_flipper321_die(sys);
 
   self.monsterinfo.stand = flipper_stand;
   self.monsterinfo.walk = flipper_walk;
-  self.monsterinfo.run = (ent) => {
-    ent.monsterinfo.current_move = start_run_move;
-  };
+  self.monsterinfo.run = SP_monster_flipper321_run;
   self.monsterinfo.melee = flipper_melee;
-  self.monsterinfo.sight = (s, o) => {
-      sys.sound?.(s, 2, 'flipper/flpsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.setskin = (s) => {
-      if (s.health < Math.trunc(s.max_health / 2)) s.skin = 1;
-      else s.skin = 0;
-  };
+  self.monsterinfo.sight = SP_monster_flipper321_sight(sys);
+  self.monsterinfo.setskin = SP_monster_flipper321_setskin;
 
   sys.linkentity(self);
 
@@ -330,3 +326,19 @@ export function SP_monster_flipper321(self: Entity, context: SpawnContext): void
 
   swimmonster_start(self, sys);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_flipper321_pain = bound('entities/monsters/flipper321:SP_monster_flipper321_pain', (sys: EntitySystem): PainCallback => (ent, other, kick, dmg) => flipper_pain(ent, other, kick, dmg, sys));
+const SP_monster_flipper321_die = bound('entities/monsters/flipper321:SP_monster_flipper321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (ent, infl, att, dmg, pt) => flipper_die(ent, infl, att, dmg, pt, sys));
+const SP_monster_flipper321_run = saveable<NonNullable<MonsterInfo['run']>>('entities/monsters/flipper321:SP_monster_flipper321_run', (ent) => {
+    ent.monsterinfo.current_move = start_run_move;
+  });
+const SP_monster_flipper321_sight = bound('entities/monsters/flipper321:SP_monster_flipper321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, o) => {
+      sys.sound?.(s, 2, 'flipper/flpsght1.wav', 1, 1, 0);
+  });
+const SP_monster_flipper321_setskin = saveable<NonNullable<MonsterInfo['setskin']>>('entities/monsters/flipper321:SP_monster_flipper321_setskin', (s) => {
+      if (s.health < Math.trunc(s.max_health / 2)) s.skin = 1;
+      else s.skin = 0;
+  });
+
+saveables('entities/monsters/flipper321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, flipper_stand, flipper_walk, flipper_run_loop, flipper_run, flipper_bite, flipper_preattack, flipper_melee, flipper_dead, stand_move, walk_move, start_run_move, run_start_move, run_loop_move, attack_move, pain1_move, pain2_move, death_move });

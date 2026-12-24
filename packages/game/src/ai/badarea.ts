@@ -12,6 +12,7 @@ import { fsub } from '../fvec.js';
 import { AIFlags } from './constants.js';
 import { FoundTarget } from './g_ai.js';
 import { cleanupHealTarget } from './monster.js';
+import { bound, saveable } from '../save/saveable.js';
 
 const f = Math.fround;
 const TESLA_DAMAGE_RADIUS = 128;
@@ -23,13 +24,13 @@ export function SpawnBadArea(mins: Vec3, maxs: Vec3, lifespan: number, owner: En
   badarea.origin = origin;
   badarea.maxs = fsub(maxs, origin);
   badarea.mins = fsub(mins, origin);
-  badarea.touch = () => {};
+  badarea.touch = SpawnBadArea_touch;
   badarea.movetype = MoveType.None;
   badarea.solid = Solid.Trigger;
   badarea.classname = 'bad_area';
   sys.linkentity(badarea);
   if (lifespan) {
-    badarea.think = (e: Entity) => sys.free(e);
+    badarea.think = SpawnBadArea_think(sys);
     sys.scheduleThink(badarea, Math.round((sys.timeSeconds + lifespan) * 1000) / 1000);
   }
   badarea.owner = owner;
@@ -86,3 +87,7 @@ export function TargetTesla(self: Entity | null, tesla: Entity | null, sys: Enti
     }
   }
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SpawnBadArea_touch = saveable<NonNullable<Entity['touch']>>('ai/badarea:SpawnBadArea_touch', () => {});
+const SpawnBadArea_think = bound('ai/badarea:SpawnBadArea_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));

@@ -46,6 +46,7 @@ import { P_ProjectShot } from './projectSource.js';
 import { fireState } from './runThink.js';
 import { WeaponStateEnum } from './state.js';
 import { ChangeWeapon, NoAmmoWeaponChange } from './switching.js';
+import { saveables } from '../../save/saveable.js';
 
 const f = Math.fround;
 const PIf = f(Math.PI);
@@ -1351,3 +1352,5 @@ export function Weapon_ChainFist(ent: Entity, sys: EntitySystem): void {
   else if (client.weaponstate === WeaponStateEnum.WEAPON_DROPPING) client.weapon_sound = 0;
   else if (itemOfWeapon(client.inventory.currentWeapon) === ItemId.IT_WEAPON_CHAINFIST) client.weapon_sound = sys.soundIndex('weapons/sawidle.wav');
 }
+
+saveables('combat/weapons/p_weapon', { weapon_grenade_fire, Weapon_Grenade, weapon_grenadelauncher_fire, Weapon_GrenadeLauncher, Weapon_RocketLauncher_Fire, Weapon_RocketLauncher, Weapon_Blaster_Fire, Weapon_Blaster, Weapon_HyperBlaster_Fire, Weapon_HyperBlaster, Machinegun_Fire, Weapon_Machinegun, Chaingun_Fire, Weapon_Chaingun, weapon_shotgun_fire, Weapon_Shotgun, weapon_supershotgun_fire, Weapon_SuperShotgun, weapon_railgun_fire, Weapon_Railgun, Weapon_Ionripper, Weapon_Phalanx, Weapon_ProxLauncher, weapon_tesla_fire, Weapon_Tesla, weapon_trap_fire, Weapon_Trap, Weapon_ETF_Rifle, Weapon_Heatbeam, Weapon_Disintegrator, weapon_bfg_fire, Weapon_BFG, Weapon_ChainFist });

@@ -5,6 +5,9 @@ import { throwGibs, GIB_ORGANIC } from '../gibs.js';
 import { Vec3, addVec3, scaleVec3, MASK_SHOT, ZERO_VEC3, normalizeVec3, subtractVec3 } from '@quake2ts/shared';
 import { EntitySystem } from '../system.js';
 import { DamageMod } from '../../combat/damageMods.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -81,32 +84,15 @@ export function createMonsterSpawn(config: MonsterConfig) {
     self.mass = config.mass;
     self.takedamage = true;
 
-    self.pain = (self, other, kick, damage) => {
-      // Placeholder pain
-    };
+    self.pain = createMonsterSpawn_pain;
 
-    self.die = (self, inflictor, attacker, damage, point, mod = DamageMod.UNKNOWN) => {
-        self.deadflag = DeadFlag.Dead;
-        self.solid = Solid.Not;
-
-        if (self.health < -40) {
-            throwGibs(context.entities, self.origin, damage, GIB_ORGANIC, mod);
-            context.entities.free(self);
-            return;
-        }
-
-        // For now, just remove after a delay
-        self.think = (self) => {
-            context.entities.free(self);
-        };
-        self.nextthink = context.entities.timeSeconds + 5;
-    };
+    self.die = createMonsterSpawn_die(context.entities);
 
     // Use generic moves for now
-    self.monsterinfo.stand = (self, context) => { self.monsterinfo.current_move = generic_stand_move; };
-    self.monsterinfo.walk = (self, context) => { self.monsterinfo.current_move = generic_walk_move; };
-    self.monsterinfo.run = (self, context) => { self.monsterinfo.current_move = generic_run_move; };
-    self.monsterinfo.attack = (self, context) => { self.monsterinfo.current_move = generic_run_move; }; // No attack move yet
+    self.monsterinfo.stand = createMonsterSpawn_stand;
+    self.monsterinfo.walk = createMonsterSpawn_walk;
+    self.monsterinfo.run = createMonsterSpawn_run;
+    self.monsterinfo.attack = createMonsterSpawn_attack; // No attack move yet
 
     self.think = monsterThinkFor(context.entities);
 
@@ -204,3 +190,29 @@ export function M_AdjustBlindfireTarget(self: Entity, start: Vec3, target: Vec3,
 
   return null;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const createMonsterSpawn_pain = saveable<PainCallback>('entities/monsters/common:createMonsterSpawn_pain', (self, other, kick, damage) => {
+      // Placeholder pain
+    });
+const createMonsterSpawn_die = bound('entities/monsters/common:createMonsterSpawn_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage, point, mod = DamageMod.UNKNOWN) => {
+        self.deadflag = DeadFlag.Dead;
+        self.solid = Solid.Not;
+
+        if (self.health < -40) {
+            throwGibs(sys, self.origin, damage, GIB_ORGANIC, mod);
+            sys.free(self);
+            return;
+        }
+
+        // For now, just remove after a delay
+        self.think = createMonsterSpawn_remove(sys);
+        self.nextthink = sys.timeSeconds + 5;
+    });
+const createMonsterSpawn_stand = saveable<NonNullable<MonsterInfo['stand']>>('entities/monsters/common:createMonsterSpawn_stand', (self, context) => { self.monsterinfo.current_move = generic_stand_move; });
+const createMonsterSpawn_walk = saveable<NonNullable<MonsterInfo['walk']>>('entities/monsters/common:createMonsterSpawn_walk', (self, context) => { self.monsterinfo.current_move = generic_walk_move; });
+const createMonsterSpawn_run = saveable<NonNullable<MonsterInfo['run']>>('entities/monsters/common:createMonsterSpawn_run', (self, context) => { self.monsterinfo.current_move = generic_run_move; });
+const createMonsterSpawn_attack = saveable<NonNullable<MonsterInfo['attack']>>('entities/monsters/common:createMonsterSpawn_attack', (self, context) => { self.monsterinfo.current_move = generic_run_move; });
+
+saveables('entities/monsters/common', { generic_ai_stand, generic_ai_walk, generic_ai_run, generic_stand_move, generic_walk_move, generic_run_move });
+const createMonsterSpawn_remove = bound('entities/monsters/common:createMonsterSpawn_remove', (sys: EntitySystem) => (self: Entity) => sys.free(self));

@@ -14,6 +14,7 @@ import { Entity, MoveType, Solid } from './entity.js';
 import { ItemFlag, precacheItem } from './items/spawnItem.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
+import { saveables } from '../save/saveable.js';
 
 /** game_style_t */
 const GAME_STYLE_PVE = 0;
@@ -240,3 +241,5 @@ export function SP_worldspawn(self: Entity, context: SpawnContext): void {
 export function registerWorldSpawn(registry: SpawnRegistry): void {
   registry.register('worldspawn', SP_worldspawn);
 }
+
+saveables('entities/worldspawn', { SP_worldspawn });

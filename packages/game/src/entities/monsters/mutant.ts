@@ -36,6 +36,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -244,7 +247,7 @@ function mutant_jump_takeoff(self: Entity, sys: EntitySystem): void {
   self.monsterinfo.aiflags |= AIFlags.Ducked;
   self.monsterinfo.attack_finished = v321 ? sys.timeSeconds + 3 : timeAfter(sys, 3000);
   if (!v321) self.style = 1;
-  self.touch = (e, other) => mutant_jump_touch(e, other, sys);
+  self.touch = mutant_jump_takeoff_touch(sys);
 }
 
 function mutant_check_landing(self: Entity, sys: EntitySystem): void {
@@ -489,8 +492,8 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   self.mass = 300;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, _damage, mod) => mutant_pain(s, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => mutant_die(s, damage, mod, sys);
+  self.pain = SP_monster_mutant_pain(sys);
+  self.die = SP_monster_mutant_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = mutant_stand;
@@ -498,13 +501,13 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
   mi.run = mutant_run;
   mi.attack = mutant_jump;
   mi.melee = mutant_melee;
-  mi.sight = (s) => mutant_sight(s, sys);
+  mi.sight = SP_monster_mutant_sight(sys);
   mi.search = mutant_search;
   mi.idle = mutant_idle;
   mi.checkattack = mutant_checkattack;
   if (!v321) {
     mi.stinky = true;
-    mi.blocked = (s, dist) => mutant_blocked(s, dist, sys); // PGM
+    mi.blocked = SP_monster_mutant_blocked(sys); // PGM
     mi.setskin = mutant_setskin;
   }
 
@@ -526,3 +529,12 @@ export function SP_monster_mutant(self: Entity, context: SpawnContext): void {
 export function registerMutantSpawns(registry: SpawnRegistry): void {
   registry.register('monster_mutant', SP_monster_mutant);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const mutant_jump_takeoff_touch = bound('entities/monsters/mutant:mutant_jump_takeoff_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other) => mutant_jump_touch(e, other, sys));
+const SP_monster_mutant_pain = bound('entities/monsters/mutant:SP_monster_mutant_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => mutant_pain(s, mod, sys));
+const SP_monster_mutant_die = bound('entities/monsters/mutant:SP_monster_mutant_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => mutant_die(s, damage, mod, sys));
+const SP_monster_mutant_sight = bound('entities/monsters/mutant:SP_monster_mutant_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => mutant_sight(s, sys));
+const SP_monster_mutant_blocked = bound('entities/monsters/mutant:SP_monster_mutant_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => mutant_blocked(s, dist, sys));
+
+saveables('entities/monsters/mutant', { runEnd, mutant_step, mutant_search, mutant_stand, mutant_idle_loop, mutant_idle, mutant_walk, mutant_run, mutant_hit_left, mutant_hit_right, mutant_check_refire, mutant_melee, mutant_jump_takeoff, mutant_check_landing, mutant_jump, mutant_checkattack, mutant_setskin, mutant_dead, mutant_shrink, ai_move_slide_right, ai_move_slide_left, mutant_jump_down_now, mutant_jump_up_now, mutant_jump_wait_land, SP_monster_mutant, mutant_move_stand, mutant_move_idle, mutant_move_walk, mutant_move_start_walk, mutant_move_run, mutant_move_attack, mutant_move_jump, mutant_move_pain1, mutant_move_pain2, mutant_move_pain3, mutant_move_death1_321, mutant_move_death2_321, mutant_move_death1, mutant_move_death2, mutant_move_jump_up, mutant_move_jump_down });

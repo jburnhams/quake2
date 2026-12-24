@@ -33,6 +33,7 @@ import { vectoyaw } from './m_move.js';
 import { monsterThinkFor } from './monster.js';
 import { foundTarget } from './targeting.js';
 import { M_CheckAttack } from './g_ai.js';
+import { bound } from '../save/saveable.js';
 
 /** COMBAT_MELEE, COMBAT_MIXED */
 const COMBAT_MELEE = 1;
@@ -283,7 +284,7 @@ export function monster_start(self: Entity, sys: EntitySystem): boolean {
   self.svflags |= ServerFlags.Monster;
   self.takedamage = true;
   self.air_finished = Math.round((sys.timeSeconds + 12) * 1000) / 1000;
-  self.use = (s, other, activator) => monster_use(s, other, activator ?? null, sys);
+  self.use = monster_start_use(sys);
   self.max_health = self.health;
   self.clipmask = sys.ruleset === 'v321' ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
   self.deadflag = 0;
@@ -484,13 +485,7 @@ export function monster_triggered_start(self: Entity, sys: EntitySystem): void {
   self.movetype = MoveType.None;
   self.svflags |= ServerFlags.NoClient;
   self.nextthink = 0;
-  self.use = (s, _other, activator) => {
-    // A one frame delay so we don't telefrag whoever activated us.
-    s.think = (e) => monster_triggered_spawn(e, sys);
-    s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
-    if (activator?.client) s.enemy = activator;
-    s.use = (e, other, act) => monster_use(e, other, act ?? null, sys);
-  };
+  self.use = monster_triggered_start_use(sys);
 }
 
 /** stationarymonster_triggered_start and _spawn: no lift off the floor, no movement. */
@@ -499,13 +494,7 @@ function stationarymonster_triggered_start(self: Entity, sys: EntitySystem): voi
   self.movetype = MoveType.None;
   self.svflags |= ServerFlags.NoClient;
   self.nextthink = 0;
-  self.use = (s, _other, activator) => {
-    // a one frame delay so we don't telefrag whoever activated us
-    s.think = (e) => stationarymonster_triggered_spawn(e, sys);
-    s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
-    if (activator?.client) s.enemy = activator;
-    s.use = (e, other, act) => monster_use(e, other, act ?? null, sys);
-  };
+  self.use = stationarymonster_triggered_start_use(sys);
 }
 
 function stationarymonster_triggered_spawn(self: Entity, sys: EntitySystem): void {
@@ -562,28 +551,51 @@ const FL_STATIONARY = 1 << 18;
 
 /** walkmonster_start */
 export function walkmonster_start(self: Entity, sys: EntitySystem): void {
-  self.think = (s) => walkmonster_start_go(s, sys);
+  self.think = walkmonster_start_think(sys);
   monster_start(self, sys);
 }
 
 /** flymonster_start */
 export function flymonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= EntityFlags.Fly;
-  self.think = (s) => flymonster_start_go(s, sys);
+  self.think = flymonster_start_think(sys);
   monster_start(self, sys);
 }
 
 /** swimmonster_start */
 export function swimmonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= EntityFlags.Swim;
-  self.think = (s) => swimmonster_start_go(s, sys);
+  self.think = swimmonster_start_think(sys);
   monster_start(self, sys);
 }
 
 /** stationarymonster_start */
 export function stationarymonster_start(self: Entity, sys: EntitySystem): void {
   self.flags |= FL_STATIONARY;
-  self.think = (s) => stationarymonster_start_go(s, sys);
+  self.think = stationarymonster_start_think(sys);
   monster_start(self, sys);
   self.viewheight = 0;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const monster_start_use = bound('ai/monsterStart:monster_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => monster_use(s, other, activator ?? null, sys));
+const monster_triggered_start_use = bound('ai/monsterStart:monster_triggered_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, _other, activator) => {
+    // A one frame delay so we don't telefrag whoever activated us.
+    s.think = monster_triggered_spawn_think(sys);
+    s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
+    if (activator?.client) s.enemy = activator;
+    s.use = monster_start_use(sys);
+  });
+const stationarymonster_triggered_start_use = bound('ai/monsterStart:stationarymonster_triggered_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, _other, activator) => {
+    // a one frame delay so we don't telefrag whoever activated us
+    s.think = stationarymonster_triggered_spawn_think(sys);
+    s.nextthink = sys.timeSeconds + FRAME_TIME(sys);
+    if (activator?.client) s.enemy = activator;
+    s.use = monster_start_use(sys);
+  });
+const walkmonster_start_think = bound('ai/monsterStart:walkmonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => walkmonster_start_go(s, sys));
+const flymonster_start_think = bound('ai/monsterStart:flymonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => flymonster_start_go(s, sys));
+const swimmonster_start_think = bound('ai/monsterStart:swimmonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => swimmonster_start_go(s, sys));
+const stationarymonster_start_think = bound('ai/monsterStart:stationarymonster_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => stationarymonster_start_go(s, sys));
+const monster_triggered_spawn_think = bound('ai/monsterStart:monster_triggered_spawn', (sys: EntitySystem) => (e: Entity) => monster_triggered_spawn(e, sys));
+const stationarymonster_triggered_spawn_think = bound('ai/monsterStart:stationarymonster_triggered_spawn', (sys: EntitySystem) => (e: Entity) => stationarymonster_triggered_spawn(e, sys));

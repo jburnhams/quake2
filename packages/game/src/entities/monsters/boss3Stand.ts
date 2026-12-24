@@ -7,6 +7,7 @@ import { MulticastType } from '../../imports.js';
 import { Entity, EntityFlags, MoveType, Solid } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
 
 /** m_boss32.h */
 const FRAME_stand201 = 414;
@@ -60,8 +61,8 @@ export function SP_monster_boss3_stand(self: Entity, context: SpawnContext): voi
   self.mins = { x: -32, y: -32, z: 0 };
   self.maxs = { x: 32, y: 32, z: 90 };
 
-  self.use = (s, other, activator) => Use_Boss3(s, other, activator ?? null, sys);
-  self.think = (s, sSys) => Think_Boss3Stand(s, sSys ?? sys);
+  self.use = SP_monster_boss3_stand_use(sys);
+  self.think = SP_monster_boss3_stand_think(sys);
   self.nextthink = roundTime(sys.timeSeconds + FRAMETIME);
   sys.linkentity(self);
 }
@@ -85,7 +86,7 @@ export function commander_body_use(
   _activator: Entity | null,
   sys: EntitySystem,
 ): void {
-  self.think = (s, sSys) => commander_body_think(s, sSys ?? sys);
+  self.think = commander_body_use_think(sys);
   self.nextthink = roundTime(sys.timeSeconds + FRAMETIME);
   sys.sound(self, SoundChannel.Body, 'tank/pain.wav', 1, ATTN_NORM, 0);
 }
@@ -103,7 +104,7 @@ export function SP_monster_commander_body(self: Entity, context: SpawnContext): 
   self.modelindex = sys.modelIndex(self.model);
   self.mins = { x: -32, y: -32, z: 0 };
   self.maxs = { x: 32, y: 32, z: 48 };
-  self.use = (s, other, activator) => commander_body_use(s, other, activator ?? null, sys);
+  self.use = SP_monster_commander_body_use(sys);
   self.takedamage = true;
   self.flags = EntityFlags.GodMode;
   self.renderfx |= RenderFx.FrameLerp;
@@ -112,7 +113,7 @@ export function SP_monster_commander_body(self: Entity, context: SpawnContext): 
   sys.soundIndex('tank/thud.wav');
   sys.soundIndex('tank/pain.wav');
 
-  self.think = (s) => commander_body_drop(s);
+  self.think = SP_monster_commander_body_think;
   self.nextthink = roundTime(sys.timeSeconds + 5 * FRAMETIME);
 }
 
@@ -120,3 +121,12 @@ export function registerBoss3PropSpawns(registry: SpawnRegistry): void {
   registry.register('monster_boss3_stand', SP_monster_boss3_stand);
   registry.register('monster_commander_body', SP_monster_commander_body);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_boss3_stand_use = bound('entities/monsters/boss3Stand:SP_monster_boss3_stand_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => Use_Boss3(s, other, activator ?? null, sys));
+const SP_monster_boss3_stand_think = bound('entities/monsters/boss3Stand:SP_monster_boss3_stand_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s, sSys) => Think_Boss3Stand(s, sSys ?? sys));
+const commander_body_use_think = bound('entities/monsters/boss3Stand:commander_body_use_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s, sSys) => commander_body_think(s, sSys ?? sys));
+const SP_monster_commander_body_use = bound('entities/monsters/boss3Stand:SP_monster_commander_body_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => commander_body_use(s, other, activator ?? null, sys));
+const SP_monster_commander_body_think = saveable<NonNullable<Entity['think']>>('entities/monsters/boss3Stand:SP_monster_commander_body_think', (s) => commander_body_drop(s));
+
+saveables('entities/monsters/boss3Stand', { SP_monster_boss3_stand, SP_monster_commander_body });

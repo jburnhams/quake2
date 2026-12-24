@@ -122,6 +122,14 @@ function parseLevelState(raw: unknown): LevelFrameState {
   };
 }
 
+function parseGlibcState(raw: unknown): { head: number; ring: readonly number[] } {
+  const glibc = ensureObject(raw, 'rng.glibc');
+  const head = ensureNumber(glibc.head, 'rng.glibc.head');
+  const ring = ensureNumberArray(glibc.ring, 'rng.glibc.ring');
+  if (!Number.isInteger(head) || head < 0 || head >= ring.length || ring.length !== 34) throw new Error('rng.glibc is not a rand() state');
+  return { head, ring };
+}
+
 function parseRngState(raw: unknown): RandomGeneratorState {
   if (raw === undefined) {
     return new RandomGenerator().getState();
@@ -135,6 +143,8 @@ function parseRngState(raw: unknown): RandomGeneratorState {
       index: ensureNumber(mt.index, 'rng.mt.index'),
       state,
     },
+    // 3.21's rand() (Glibc321Random)
+    ...(rng.glibc !== undefined ? { glibc: parseGlibcState(rng.glibc) } : {}),
   };
 }
 
@@ -245,6 +255,9 @@ function parseEntities(raw: unknown): SerializedEntityState[] {
     return {
       index: ensureNumber(entity.index, `entities[${idx}].index`),
       fields: parseEntityFields(entity.fields),
+      ...(entity.extra !== undefined
+        ? { extra: ensureObject(entity.extra, `entities[${idx}].extra`) as SerializedEntityState['extra'] }
+        : {}),
     };
   });
 }
@@ -258,8 +271,8 @@ function parsePool(raw: unknown): EntitySystemSnapshot['pool'] {
     ...(pool.freeTimes !== undefined
       ? {
           freeTimes: (Array.isArray(pool.freeTimes) ? pool.freeTimes : ensureNumberArray(pool.freeTimes, 'pool.freeTimes')).map((pair, i) => {
-            const [index, time] = ensureNumberArray(pair, `pool.freeTimes[${i}]`);
-            return [index, time] as const;
+            const [index, time, spawnCount] = ensureNumberArray(pair, `pool.freeTimes[${i}]`);
+            return [index, time, spawnCount] as const;
           }),
         }
       : {}),
@@ -290,6 +303,7 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
     awareness: parseAwareness(snapshot.awareness),
     crossLevelFlags: ensureNumberOrDefault(snapshot.crossLevelFlags, 'entities.crossLevelFlags', 0),
     crossUnitFlags: ensureNumberOrDefault(snapshot.crossUnitFlags, 'entities.crossUnitFlags', 0),
+    ...(snapshot.modules !== undefined ? { modules: ensureObject(snapshot.modules, 'entities.modules') as EntitySystemSnapshot['modules'] } : {}),
     ...(snapshot.levelGravity !== undefined
       ? { levelGravity: ensureNumber(snapshot.levelGravity, 'entities.levelGravity') }
       : {}),
@@ -381,12 +395,7 @@ function applyCvars(entries: readonly CvarSaveEntry[], registry: CvarRegistry | 
 }
 
 function cloneRngState(state: RandomGeneratorState): RandomGeneratorState {
-  return {
-    mt: {
-      index: state.mt.index,
-      state: [...state.mt.state],
-    },
-  };
+  return structuredClone(state);
 }
 
 function hashValue(hash: number, value: unknown): number {

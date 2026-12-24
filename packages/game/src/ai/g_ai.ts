@@ -6,6 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
+import { saveableState } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
 import {
@@ -31,6 +32,7 @@ import type { EntitySystem } from '../entities/system.js';
 import { G_PickTarget } from '../entities/utils.js';
 import { AIFlags, AttackState, ID_AI_SENSES, RANGE_MELEE, RANGE_MID, RANGE_NEAR, SPAWNFLAG_MONSTER_AMBUSH, type AiSenses } from './constants.js';
 import { FacingIdeal, M_ChangeYaw, M_MoveToGoal, M_walkmove, SV_CloseEnough, vectoyaw } from './m_move.js';
+import { saveables } from '../save/saveable.js';
 
 const MAX_SIDESTEP = 8;
 const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -55,6 +57,14 @@ export function resetAiStatics(): void {
   enemy_infront = false;
   enemy_yaw = 0;
 }
+
+saveableState({
+  name: 'aiStatics',
+  get: () => ({ enemy_vis, enemy_infront, enemy_yaw }),
+  set: (_sys, value) => {
+    ({ enemy_vis, enemy_infront, enemy_yaw } = (value as ReturnType<typeof lastCheckAttack> | undefined) ?? { enemy_vis: false, enemy_infront: false, enemy_yaw: 0 });
+  },
+});
 
 /** For tests: what the last ai_checkattack found. */
 export function lastCheckAttack() {
@@ -1361,3 +1371,5 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   if (!self.inUse) return; // PGM - g_touchtrigger free problem
   self.goalentity = save;
 }
+
+saveables('ai/g_ai', { ai_move, ai_stand, ai_walk, ai_charge, ai_turn, sourceVisible, M_CheckAttack, ai_run });

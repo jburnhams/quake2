@@ -32,6 +32,9 @@ import {
   monster_fire_blaster,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_flyer.h: the frames this file names. */
 const FRAME = {
@@ -377,17 +380,17 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
   self.health = 50 * context.health_multiplier;
   self.mass = 50;
 
-  self.pain = (s, other, kick, damage, mod) => flyer_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => flyer_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_flyer_pain(sys);
+  self.die = SP_monster_flyer_die(sys);
 
-  mi.stand = (s) => flyer_stand(s, sys);
-  mi.walk = (s) => flyer_walk(s, sys);
-  mi.run = (s) => flyer_run(s, sys);
-  mi.attack = (s) => flyer_attack(s, sys);
-  mi.melee = (s) => flyer_melee(s, sys);
-  mi.sight = (s, other) => flyer_sight(s, other, sys);
-  mi.idle = (s) => flyer_idle(s, sys);
-  if (sys.ruleset !== 'v321') mi.blocked = (s, dist) => flyer_blocked(s, dist, sys);
+  mi.stand = SP_monster_flyer_stand(sys);
+  mi.walk = SP_monster_flyer_walk(sys);
+  mi.run = SP_monster_flyer_run(sys);
+  mi.attack = SP_monster_flyer_attack(sys);
+  mi.melee = SP_monster_flyer_melee(sys);
+  mi.sight = SP_monster_flyer_sight(sys);
+  mi.idle = SP_monster_flyer_idle(sys);
+  if (sys.ruleset !== 'v321') mi.blocked = SP_monster_flyer_blocked(sys);
   mi.setskin = flyer_setskin;
 
   sys.linkentity(self);
@@ -399,12 +402,12 @@ export function SP_monster_flyer(self: Entity, context: SpawnContext): void {
     // PMM - normal flyer has mass of 50
     self.mass = 100;
     self.yaw_speed = 5;
-    self.touch = (s) => kamikaze_touch(s, sys);
+    self.touch = SP_monster_flyer_touch(sys);
   } else if (sys.ruleset !== 'v321') {
     mi.aiflags |= AIFlags.AlternateFly;
     mi.fly_buzzard = true;
     flyer_set_fly_parameters(self, false);
-    self.touch = (s, other, _plane, _surf, _touching, trace) => flyer_touch(s, other, trace?.endpos ?? s.origin, sys);
+    self.touch = SP_monster_flyer_touch2(sys);
   }
 
   // m_flyer.c:581-586 - fix a map bug in jail5.bsp
@@ -435,3 +438,19 @@ export function registerFlyerSpawns(registry: SpawnRegistry): void {
   registry.register('monster_flyer', SP_monster_flyer);
   registry.register('monster_kamikaze', SP_monster_kamikaze);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_flyer_pain = bound('entities/monsters/flyer:SP_monster_flyer_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => flyer_pain(s, other, kick, damage, mod, sys));
+const SP_monster_flyer_die = bound('entities/monsters/flyer:SP_monster_flyer_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => flyer_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_flyer_stand = bound('entities/monsters/flyer:SP_monster_flyer_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => flyer_stand(s, sys));
+const SP_monster_flyer_walk = bound('entities/monsters/flyer:SP_monster_flyer_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => flyer_walk(s, sys));
+const SP_monster_flyer_run = bound('entities/monsters/flyer:SP_monster_flyer_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => flyer_run(s, sys));
+const SP_monster_flyer_attack = bound('entities/monsters/flyer:SP_monster_flyer_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => flyer_attack(s, sys));
+const SP_monster_flyer_melee = bound('entities/monsters/flyer:SP_monster_flyer_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => flyer_melee(s, sys));
+const SP_monster_flyer_sight = bound('entities/monsters/flyer:SP_monster_flyer_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => flyer_sight(s, other, sys));
+const SP_monster_flyer_idle = bound('entities/monsters/flyer:SP_monster_flyer_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => flyer_idle(s, sys));
+const SP_monster_flyer_blocked = bound('entities/monsters/flyer:SP_monster_flyer_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => flyer_blocked(s, dist, sys));
+const SP_monster_flyer_touch = bound('entities/monsters/flyer:SP_monster_flyer_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (s) => kamikaze_touch(s, sys));
+const SP_monster_flyer_touch2 = bound('entities/monsters/flyer:SP_monster_flyer_touch2', (sys: EntitySystem): NonNullable<Entity['touch']> => (s, other, _plane, _surf, _touching, trace) => flyer_touch(s, other, trace?.endpos ?? s.origin, sys));
+
+saveables('entities/monsters/flyer', { flyer_pop_blades, runEnd, flyer_fireleft, flyer_fireright, flyer_slash_left, flyer_slash_right, flyer_setskin, SP_monster_flyer, SP_monster_kamikaze, flyer_move_stand, flyer_move_walk, flyer_move_run, flyer_move_kamikaze, flyer_move_pain3, flyer_move_pain2, flyer_move_pain1, flyer_move_attack2, flyer_move_attack3, flyer_move_start_melee, flyer_move_end_melee, flyer_move_loop_melee });

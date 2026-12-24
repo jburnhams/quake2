@@ -65,6 +65,9 @@ import { AI_GetSightClient, FoundTarget, M_CheckAttack_Base, visible as visible_
 import { vectoyaw } from '../../ai/m_move.js';
 import { PredictAim } from '../../ai/rogue.js';
 import { fAngleVectors, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 // Constants - Source: game/m_boss31.c
 const JORG_HEALTH = 3000; // 3.21
 const JORG_MASS = 1000;
@@ -378,7 +381,7 @@ function MakronToss_v321(self: Entity, sys: EntitySystem): void {
   const ent = sys.spawn();
   ent.classname = 'noclass';
   ent.nextthink = timeAfter(sys, 800);
-  ent.think = (spawned, s) => MakronSpawn_v321(spawned, s ?? sys);
+  ent.think = MakronToss_v321_think(sys);
   ent.target = self.target;
   ent.origin = { ...self.origin };
 }
@@ -817,8 +820,8 @@ function SP_monster_jorg_rerelease(self: Entity, context: SpawnContext): void {
   self.mass = JORG_MASS;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, damage, mod) => jorg_pain(s, damage, mod, sys);
-  self.die = (s) => jorg_die(s, sys);
+  self.pain = SP_monster_jorg_rerelease_pain(sys);
+  self.die = SP_monster_jorg_rerelease_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = jorg_stand;
@@ -829,7 +832,7 @@ function SP_monster_jorg_rerelease(self: Entity, context: SpawnContext): void {
   mi.search = jorg_search;
   mi.melee = undefined;
   mi.sight = undefined;
-  mi.checkattack = (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0);
+  mi.checkattack = SP_monster_jorg_rerelease_checkattack;
   mi.setskin = jorg_setskin;
 
   sys.linkentity(self);
@@ -883,18 +886,14 @@ export function SP_monster_jorg(self: Entity, context: SpawnContext): void {
     self.takedamage = true;
     self.viewheight = JORG_VIEWHEIGHT;
 
-    self.pain = (ent, other, kick, dmg) => jorg_pain_v321(ent, other, kick, dmg, sys);
-    self.die = (ent) => jorg_die_v321(ent, sys);
-    self.monsterinfo.stand = (ent) => {
-      ent.monsterinfo.current_move = stand_move_v321;
-    };
-    self.monsterinfo.walk = (ent) => {
-      ent.monsterinfo.current_move = walk_move_v321;
-    };
+    self.pain = SP_monster_jorg_pain(sys);
+    self.die = SP_monster_jorg_die(sys);
+    self.monsterinfo.stand = SP_monster_jorg_stand;
+    self.monsterinfo.walk = SP_monster_jorg_walk;
     self.monsterinfo.run = jorg_run_v321;
     self.monsterinfo.dodge = undefined;
-    self.monsterinfo.attack = (ent) => jorg_attack_v321(ent, sys);
-    self.monsterinfo.search = (ent) => jorg_search_v321(ent, sys);
+    self.monsterinfo.attack = SP_monster_jorg_attack(sys);
+    self.monsterinfo.search = SP_monster_jorg_search(sys);
     self.monsterinfo.melee = undefined;
     self.monsterinfo.sight = undefined;
     self.monsterinfo.checkattack = Jorg_CheckAttack_v321;
@@ -913,3 +912,21 @@ export function SP_monster_jorg(self: Entity, context: SpawnContext): void {
 export function registerJorgSpawns(registry: SpawnRegistry): void {
   registry.register('monster_jorg', SP_monster_jorg);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const MakronToss_v321_think = bound('entities/monsters/jorg:MakronToss_v321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (spawned, s) => MakronSpawn_v321(spawned, s ?? sys));
+const SP_monster_jorg_rerelease_pain = bound('entities/monsters/jorg:SP_monster_jorg_rerelease_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => jorg_pain(s, damage, mod, sys));
+const SP_monster_jorg_rerelease_die = bound('entities/monsters/jorg:SP_monster_jorg_rerelease_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s) => jorg_die(s, sys));
+const SP_monster_jorg_rerelease_checkattack = saveable<NonNullable<MonsterInfo['checkattack']>>('entities/monsters/jorg:SP_monster_jorg_rerelease_checkattack', (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0));
+const SP_monster_jorg_pain = bound('entities/monsters/jorg:SP_monster_jorg_pain', (sys: EntitySystem): PainCallback => (ent, other, kick, dmg) => jorg_pain_v321(ent, other, kick, dmg, sys));
+const SP_monster_jorg_die = bound('entities/monsters/jorg:SP_monster_jorg_die', (sys: EntitySystem): NonNullable<Entity['die']> => (ent) => jorg_die_v321(ent, sys));
+const SP_monster_jorg_stand = saveable<NonNullable<MonsterInfo['stand']>>('entities/monsters/jorg:SP_monster_jorg_stand', (ent) => {
+      ent.monsterinfo.current_move = stand_move_v321;
+    });
+const SP_monster_jorg_walk = saveable<NonNullable<MonsterInfo['walk']>>('entities/monsters/jorg:SP_monster_jorg_walk', (ent) => {
+      ent.monsterinfo.current_move = walk_move_v321;
+    });
+const SP_monster_jorg_attack = bound('entities/monsters/jorg:SP_monster_jorg_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (ent) => jorg_attack_v321(ent, sys));
+const SP_monster_jorg_search = bound('entities/monsters/jorg:SP_monster_jorg_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (ent) => jorg_search_v321(ent, sys));
+
+saveables('entities/monsters/jorg', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, jorg_idle_v321, jorg_step_left_v321, jorg_step_right_v321, jorg_run_v321, jorg_attack1_v321, jorg_reattack1_v321, jorg_firebullet_v321, jorg_bfg_v321, jorg_dead_v321, Jorg_CheckAttack_v321, MakronToss_v321, jorg_idle, jorg_death_hit, jorg_step_left, jorg_step_right, jorg_search, jorg_stand, jorg_walk, jorg_run, runEnd, jorg_reattack1, jorg_attack1, jorg_setskin, jorgBFG, jorg_firebullet, jorg_attack, jorg_dead, SP_monster_jorg, stand_move_v321, walk_move_v321, run_move_v321, attack1_start_move_v321, attack1_move_v321, attack1_end_move_v321, attack2_move_v321, pain1_move_v321, pain2_move_v321, pain3_move_v321, death_move_v321, jorg_move_stand, jorg_move_run, jorg_move_walk, jorg_move_pain3, jorg_move_pain2, jorg_move_pain1, jorg_move_death, jorg_move_attack2, jorg_move_start_attack1, jorg_move_attack1, jorg_move_end_attack1 });

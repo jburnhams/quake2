@@ -42,6 +42,9 @@ import {
   monster_duck_up,
   monster_footstep,
   timeAfter, gibOrganic321 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_brain.h: the frames this file names. */
 const FRAME = {
@@ -587,31 +590,31 @@ export function SP_monster_brain(self: Entity, context: SpawnContext): void {
   self.gib_health = -150;
   self.mass = 400;
 
-  self.pain = (s, other, kick, damage, mod) => brain_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => brain_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_brain_pain(sys);
+  self.die = SP_monster_brain_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => brain_stand(s, sys);
-  mi.walk = (s) => brain_walk(s, sys);
-  mi.run = (s) => brain_run(s, sys);
+  mi.stand = SP_monster_brain_stand(sys);
+  mi.walk = SP_monster_brain_walk(sys);
+  mi.run = SP_monster_brain_run(sys);
   if (sys.ruleset === 'v321') {
-    mi.dodge = (s, attacker, eta) => brain_dodge321(s, attacker, eta, sys);
+    mi.dodge = SP_monster_brain_dodge(sys);
   } else {
     // PMM
-    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-    mi.duck = (s, eta) => brain_duck(s, eta, sys);
-    mi.unduck = (s) => monster_duck_up(s, sys);
+    mi.dodge = SP_monster_brain_dodge2(sys);
+    mi.duck = SP_monster_brain_duck(sys);
+    mi.unduck = SP_monster_brain_unduck(sys);
     // pmm
   }
   // RAFAEL
   if (sys.ruleset !== 'v321') {
-    mi.attack = (s) => brain_attack(s, sys);
+    mi.attack = SP_monster_brain_attack(sys);
   }
   // RAFAEL
-  mi.melee = (s) => brain_melee(s, sys);
-  mi.sight = (s, other) => brain_sight(s, other, sys);
-  mi.search = (s) => brain_search(s, sys);
-  mi.idle = (s) => brain_idle(s, sys);
+  mi.melee = SP_monster_brain_melee(sys);
+  mi.sight = SP_monster_brain_sight(sys);
+  mi.search = SP_monster_brain_search(sys);
+  mi.idle = SP_monster_brain_idle(sys);
   mi.setskin = brain_setskin;
 
   if (!('power_armor_type' in context.keyValues)) mi.power_armor_type = ItemId.IT_ITEM_POWER_SCREEN;
@@ -628,3 +631,21 @@ export function SP_monster_brain(self: Entity, context: SpawnContext): void {
 export function registerBrainSpawns(registry: SpawnRegistry): void {
   registry.register('monster_brain', SP_monster_brain);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_brain_pain = bound('entities/monsters/brain:SP_monster_brain_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => brain_pain(s, other, kick, damage, mod, sys));
+const SP_monster_brain_die = bound('entities/monsters/brain:SP_monster_brain_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => brain_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_brain_stand = bound('entities/monsters/brain:SP_monster_brain_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => brain_stand(s, sys));
+const SP_monster_brain_walk = bound('entities/monsters/brain:SP_monster_brain_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => brain_walk(s, sys));
+const SP_monster_brain_run = bound('entities/monsters/brain:SP_monster_brain_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => brain_run(s, sys));
+const SP_monster_brain_dodge = bound('entities/monsters/brain:SP_monster_brain_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta) => brain_dodge321(s, attacker, eta, sys));
+const SP_monster_brain_dodge2 = bound('entities/monsters/brain:SP_monster_brain_dodge2', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_brain_duck = bound('entities/monsters/brain:SP_monster_brain_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s, eta) => brain_duck(s, eta, sys));
+const SP_monster_brain_unduck = bound('entities/monsters/brain:SP_monster_brain_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_brain_attack = bound('entities/monsters/brain:SP_monster_brain_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => brain_attack(s, sys));
+const SP_monster_brain_melee = bound('entities/monsters/brain:SP_monster_brain_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => brain_melee(s, sys));
+const SP_monster_brain_sight = bound('entities/monsters/brain:SP_monster_brain_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => brain_sight(s, other, sys));
+const SP_monster_brain_search = bound('entities/monsters/brain:SP_monster_brain_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => brain_search(s, sys));
+const SP_monster_brain_idle = bound('entities/monsters/brain:SP_monster_brain_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => brain_idle(s, sys));
+
+saveables('entities/monsters/brain', { runEnd, brain_duck_down321, brain_shrink, deadEnd, brain_swing_right, brain_hit_right, brain_swing_left, brain_hit_left, brain_chest_open, brain_tentacle_attack, brain_chest_closed, brain_tounge_attack, brain_right_eye_laser_update, brain_left_eye_laser_update, brain_laserbeam, brain_laserbeam_reattack, brain_setskin, SP_monster_brain, brain_move_stand, brain_move_idle, brain_move_walk1, brain_move_pain3, brain_move_pain2, brain_move_pain1, brain_move_duck, brain_move_duck321, brain_move_death2, brain_move_death1, brain_move_attack1, brain_move_attack2, brain_move_attack3, brain_move_attack4, brain_move_run });

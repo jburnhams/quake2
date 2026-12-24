@@ -44,6 +44,8 @@ import {
   monster_fire_blaster,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
 
 const f = Math.fround;
 
@@ -109,14 +111,14 @@ function spawn_goal(self: Entity, sys: EntitySystem): Entity {
   ent.classname = 'bot_goal';
   ent.solid = Solid.BoundingBox;
   ent.owner = self;
-  ent.think = (e) => bot_goal_check(e, sys);
+  ent.think = spawn_goal_think(sys);
   return ent;
 }
 
 /** Let a goal go: it frees itself in 100 ms. */
 function drop_goal(goal: Entity, sys: EntitySystem): void {
   goal.nextthink = timeAfter(sys, 100);
-  goal.think = (e) => sys.free(e);
+  goal.think = drop_goal_think(sys);
 }
 
 function fixbot_FindDeadMonster(self: Entity, sys: EntitySystem): Entity | null {
@@ -690,8 +692,8 @@ export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
   self.mass = 150;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, damage) => fixbot_pain(s, damage, sys);
-  self.die = (s) => fixbot_die(s, sys);
+  self.pain = SP_monster_fixbot_pain(sys);
+  self.die = SP_monster_fixbot_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = fixbot_stand;
@@ -712,3 +714,11 @@ export function SP_monster_fixbot(self: Entity, context: SpawnContext): void {
 export function registerFixbotSpawns(registry: SpawnRegistry): void {
   registry.register('monster_fixbot', SP_monster_fixbot);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const spawn_goal_think = bound('entities/monsters/fixbot:spawn_goal_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => bot_goal_check(e, sys));
+const drop_goal_think = bound('entities/monsters/fixbot:drop_goal_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => sys.free(e));
+const SP_monster_fixbot_pain = bound('entities/monsters/fixbot:SP_monster_fixbot_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage) => fixbot_pain(s, damage, sys));
+const SP_monster_fixbot_die = bound('entities/monsters/fixbot:SP_monster_fixbot_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s) => fixbot_die(s, sys));
+
+saveables('entities/monsters/fixbot', { change_to_roam, roam_goal, use_scanner, fly_vertical, fly_vertical2, ai_facing, run, M_MoveToGoalAi, fixbot_laser_update, fixbot_fire_laser, weldstate, ai_move2, fixbot_fire_welder, fixbot_fire_blaster, fixbot_stand, fixbot_run, fixbot_walk, fixbot_attack, SP_monster_fixbot, fixbot_move_landing, fixbot_move_stand, fixbot_move_stand2, fixbot_move_roamgoal, fixbot_move_turn, fixbot_move_takeoff, fixbot_move_paina, fixbot_move_painb, fixbot_move_pain3, fixbot_move_forward, fixbot_move_walk, fixbot_move_run, fixbot_move_laserattack, fixbot_move_attack2, fixbot_move_weld_start, fixbot_move_weld, fixbot_move_weld_end });

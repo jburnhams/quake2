@@ -447,6 +447,9 @@ export class Entity {
   lip = 0;
   state = 0;
   style = 0;
+  /** A switchable light's patterns when on and off (SP_light's style_on and style_off). */
+  style_on?: string;
+  style_off?: string;
   /** The parasite's proboscis tip (and the tip's segment, on the tip). */
   proboscus: Entity | null = null;
   /** move_origin: where a stuck proboscis sits, relative to what it sticks to (and turret attachment offset). */
@@ -457,6 +460,10 @@ export class Entity {
   /** s.sound: the sound the entity loops (a sound index); `sounds` is the map's style key. */
   sound = 0;
   noise_index = 0;
+  /** st.noise's sound, by name (the port's sound call takes the name). */
+  noise_name?: string;
+  /** moveinfo.sound_start/middle/end of a door, plat or button, by name. */
+  mover_sounds?: { start?: string; middle?: string; end?: string };
   attenuation = 0;
   volume = 0;
   fly_sound_debounce_time = 0;
@@ -677,6 +684,8 @@ export class Entity {
     this.sounds = 0;
     this.sound = 0;
     this.noise_index = 0;
+    this.noise_name = undefined;
+    this.mover_sounds = undefined;
     this.fly_sound_debounce_time = 0;
     this.last_move_time = 0;
     this.damage_debounce_time = 0;
@@ -735,6 +744,8 @@ export class Entity {
     this.dmg_radius = 0;
     this.random = 0;
     this.style = 0;
+    this.style_on = undefined;
+    this.style_off = undefined;
     this.proboscus = null;
     this.move_origin = copyVec3();
     this.move_angles = copyVec3();

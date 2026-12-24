@@ -12,6 +12,7 @@ import { Vec3, copyVec3, scaleVec3, addVec3, subtractVec3, normalizeVec3, dotVec
 import { angleVectors } from '@quake2ts/shared';
 import { T_Damage, T_RadiusDamage } from '../../combat/damage.js';
 import { DamageMod } from '../../combat/damageMods.js';
+import { saveables, bound } from '../../save/saveable.js';
 
 // Grapple constants
 const GRAPPLE_SPEED = 1200;
@@ -81,10 +82,7 @@ function fire_grapple(player: Entity, sys: EntitySystem) {
 
     (grapple as GrappleEntity).grappleState = 'fly';
 
-    grapple.touch = (self, other, plane, surface) => {
-        if (!other) return;
-        Grapple_Touch(self as GrappleEntity, other, plane, surface, sys);
-    };
+    grapple.touch = fire_grapple_touch(sys);
 
     player.grapple = grapple;
 
@@ -137,3 +135,11 @@ export function ResetGrapple(player: Entity, sys: EntitySystem) {
         player.grapple = undefined;
     }
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const fire_grapple_touch = bound('modes/ctf/grapple:fire_grapple_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane, surface) => {
+        if (!other) return;
+        Grapple_Touch(self as GrappleEntity, other, plane, surface, sys);
+    });
+
+saveables('modes/ctf/grapple', { Grapple_Think });

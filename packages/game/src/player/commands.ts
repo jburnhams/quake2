@@ -21,12 +21,13 @@ import { MoveType, ServerFlags, Solid, type Entity } from '../entities/entity.js
 import { EntityFlags } from '../entities/enums.js';
 import { ItemFlag, spawnItem } from '../entities/items/spawnItem.js';
 import {
-  Add_Ammo, IF_ANY, SelectNextItem, SelectPrevItem, SPAWNFLAG_ITEM_DROPPED, SPAWNFLAG_ITEM_DROPPED_PLAYER, Touch_Item, ValidateSelectedItem,
+  Add_Ammo, IF_ANY, SelectNextItem, SelectPrevItem, SPAWNFLAG_ITEM_DROPPED, SPAWNFLAG_ITEM_DROPPED_PLAYER, Touch_Item, touchItem, ValidateSelectedItem,
 } from '../entities/items/touch.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ITEMLIST, ItemId, type ItemDef } from '../items/itemlist.js';
 import { itemCount, itemOfWeapon, setItemCount, weaponOfItem } from './hud.js';
 import { angleVectorsF } from './view.js';
+import { saveables, bound } from '../save/saveable.js';
 
 const RF_NO_LOD = 1 << 25;
 
@@ -287,10 +288,7 @@ export function Drop_Item(ent: Entity, item: ItemDef, sys: EntitySystem): Entity
   dropped.solid = Solid.Trigger;
   dropped.movetype = MoveType.Toss;
   // drop_temp_touch: not by the one who dropped it
-  dropped.touch = (self, other) => {
-    if (other === self.owner) return;
-    Touch_Item(self, other, sys);
-  };
+  dropped.touch = Drop_Item_touch(sys);
   dropped.owner = ent;
 
   let forward: Vec3;
@@ -314,14 +312,7 @@ export function Drop_Item(ent: Entity, item: ItemDef, sys: EntitySystem): Entity
   dropped.velocity = { x: forward.x * 100, y: forward.y * 100, z: 300 };
 
   // drop_make_touchable
-  dropped.think = (self) => {
-    self.touch = (s, other) => Touch_Item(s, other, sys);
-    if (sys.deathmatch) {
-      self.nextthink = sys.timeSeconds + 29;
-      self.think = (e) => sys.free(e);
-      sys.scheduleThink(self, self.nextthink);
-    }
-  };
+  dropped.think = Drop_Item_think(sys);
   dropped.nextthink = sys.timeSeconds + 1;
   sys.scheduleThink(dropped, dropped.nextthink);
 
@@ -389,7 +380,7 @@ function useItem(ent: Entity, it: ItemDef, sys: EntitySystem): void {
 function spawnAndTouch(ent: Entity, it: ItemDef, sys: EntitySystem): void {
   const itEnt = sys.spawn();
   itEnt.classname = it.classname ?? '';
-  spawnItem(itEnt, it, sys, (self, other) => Touch_Item(self, other, sys));
+  spawnItem(itEnt, it, sys, touchItem(sys));
   // since some items don't actually spawn when you say to
   if (!itEnt.inUse) return;
   Touch_Item(itEnt, ent, sys);
@@ -649,3 +640,21 @@ export function ClientCommand(ent: Entity, words: readonly string[], sys: Entity
       return;
   }
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const Drop_Item_touch = bound('player/commands:Drop_Item_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => {
+    if (other === self.owner) return;
+    Touch_Item(self, other, sys);
+  });
+const Drop_Item_think = bound('player/commands:Drop_Item_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
+    self.touch = touchItem(sys);
+    if (sys.deathmatch) {
+      self.nextthink = sys.timeSeconds + 29;
+      self.think = freeThink(sys);
+      sys.scheduleThink(self, self.nextthink);
+    }
+  });
+
+saveables('player/commands', { Drop_General });
+
+const freeThink = bound('player/commands:free', (sys: EntitySystem) => (e: Entity) => sys.free(e));

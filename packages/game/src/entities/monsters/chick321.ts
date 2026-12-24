@@ -27,6 +27,9 @@ import {
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
 import { EntitySystem } from '../system.js';
 import { fAngleVectors, flength, fnormalized, fsub } from '../../fvec.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -494,21 +497,29 @@ export function SP_monster_chick321(self: Entity, context: SpawnContext): void {
   self.mass = 200;
   self.takedamage = true;
 
-  self.pain = (ent, other, kick, dmg) => chick_pain(ent, other, kick, dmg, sys);
-  self.die = (ent, infl, att, dmg, pt) => chick_die(ent, infl, att, dmg, pt, sys);
+  self.pain = SP_monster_chick321_pain(sys);
+  self.die = SP_monster_chick321_die(sys);
 
   self.monsterinfo.stand = chick_stand;
   self.monsterinfo.walk = chick_walk;
   self.monsterinfo.run = chick_run;
-  self.monsterinfo.dodge = (s, attacker, eta) => chick_dodge(s, attacker, eta, sys);
+  self.monsterinfo.dodge = SP_monster_chick321_dodge(sys);
   self.monsterinfo.attack = chick_attack;
   self.monsterinfo.melee = chick_melee;
-  self.monsterinfo.sight = (s, o) => {
-      sys.sound?.(s, 2, 'chick/chksght1.wav', 1, 1, 0);
-  };
+  self.monsterinfo.sight = SP_monster_chick321_sight(sys);
 
   sys.linkentity(self);
 
   chick_stand(self);
   walkmonster_start(self, sys);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_chick321_pain = bound('entities/monsters/chick321:SP_monster_chick321_pain', (sys: EntitySystem): PainCallback => (ent, other, kick, dmg) => chick_pain(ent, other, kick, dmg, sys));
+const SP_monster_chick321_die = bound('entities/monsters/chick321:SP_monster_chick321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (ent, infl, att, dmg, pt) => chick_die(ent, infl, att, dmg, pt, sys));
+const SP_monster_chick321_dodge = bound('entities/monsters/chick321:SP_monster_chick321_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta) => chick_dodge(s, attacker, eta, sys));
+const SP_monster_chick321_sight = bound('entities/monsters/chick321:SP_monster_chick321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, o) => {
+      sys.sound?.(s, 2, 'chick/chksght1.wav', 1, 1, 0);
+  });
+
+saveables('entities/monsters/chick321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, chick_stand, chick_walk, chick_run, chick_fidget, chick_slash, chick_rocket, chick_preattack1, chick_reload, chick_attack1, chick_reslash, chick_slash_start, chick_attack, chick_melee, chick_dead, stand_move, walk_move, start_run_move, run_move, start_attack1_move, attack1_move, end_attack1_move, start_slash_move, slash_move, end_slash_move, pain1_move, pain2_move, pain3_move, death1_move, death2_move, fidget_move, duck_move });

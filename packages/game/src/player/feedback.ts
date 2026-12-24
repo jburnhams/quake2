@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 /**
  * P_DamageFeedback and SV_CalcBlend, ported from the rerelease p_view.cpp, with G_AddBlend from
  * q_std.h.
@@ -96,7 +97,7 @@ const PAIN_SOUNDS = [
  * long as the game DLL; here it lives as long as the game's entity system, so two games in one
  * process (the oracle's runs) each start from the first.
  */
-const painAnims = new WeakMap<EntitySystem, number>();
+const painAnims = saveableMap('painAnims', new WeakMap<EntitySystem, number>());
 
 /** P_DamageFeedback: handles colour blends and view kicks. */
 export function P_DamageFeedback(player: Entity, forward: Vec3, right: Vec3, sys: EntitySystem): void {

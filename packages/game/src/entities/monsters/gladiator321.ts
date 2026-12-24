@@ -11,6 +11,8 @@ import { EntitySystem } from '../system.js';
 import { DeadFlag, ServerFlags, Entity, MonsterFrame, MonsterMove, MoveType, Solid } from '../entity.js';
 import { SpawnContext } from '../spawn.js';
 import { ItemId } from '../../items/itemlist.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { MonsterInfo } from '../entity.js';
 
 // Wrappers for AI functions
 function monster_ai_stand(self: Entity, dist: number, context: any): void {
@@ -275,7 +277,51 @@ export function SP_monster_gladiator321(self: Entity, context: SpawnContext): vo
   self.takedamage = true;
 
   // 3.21 m_gladiator.c:241-269
-  self.pain = () => {
+  self.pain = gladiator321_pain(sys);
+
+  // 3.21 m_gladiator.c gladiator_die: the corpse stays solid
+  self.die = SP_monster_gladiator321_die(sys);
+
+  self.monsterinfo.stand = gladiator_stand;
+  self.monsterinfo.walk = gladiator_walk;
+  self.monsterinfo.run = gladiator_run;
+  self.monsterinfo.attack = SP_monster_gladiator321_attack(sys);
+  self.monsterinfo.melee = gladiator_melee_start;
+  self.monsterinfo.idle = SP_monster_gladiator321_idle(sys);
+  self.monsterinfo.sight = SP_monster_gladiator321_sight(sys);
+  self.monsterinfo.search = SP_monster_gladiator321_search(sys);
+
+  sys.linkentity(self);
+  gladiator_stand(self);
+  walkmonster_start(self, sys);
+}
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_gladiator321_die = bound('entities/monsters/gladiator321:SP_monster_gladiator321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (_self, _inflictor, _attacker, damage) => {
+    if (_self.health <= (_self.gib_health ?? 0)) {
+      gibOrganic321(_self, damage, sys);
+      return;
+    }
+    if (_self.deadflag) return;
+    sys.sound(_self, 2, 'gladiator/glddeth2.wav', 1, 1, 0);
+    _self.deadflag = DeadFlag.Dead;
+    _self.takedamage = true;
+    _self.monsterinfo.current_move = gladiator_move_death321;
+  });
+const SP_monster_gladiator321_attack = bound('entities/monsters/gladiator321:SP_monster_gladiator321_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (ent) => gladiator_attack(ent, sys));
+const SP_monster_gladiator321_idle = bound('entities/monsters/gladiator321:SP_monster_gladiator321_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldidle1.wav', 1, 2, 0);
+  });
+const SP_monster_gladiator321_sight = bound('entities/monsters/gladiator321:SP_monster_gladiator321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/sight.wav', 1, 1, 0);
+  });
+const SP_monster_gladiator321_search = bound('entities/monsters/gladiator321:SP_monster_gladiator321_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (ent) => {
+    sys.sound?.(ent, 2, 'gladiator/gldsrch1.wav', 1, 1, 0);
+  });
+
+saveables('entities/monsters/gladiator321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, gladiator_stand, gladiator_walk, gladiator_run, gladiator_melee_start, gladiator_cleaver_swing, gladiator_melee, gladiator_fire_railgun, gladiator_dead321, stand_move, walk_move, run_move, attack_melee_move_v321, attack_gun_move, pain_move_v321, pain_air_move_v321, gladiator_move_death321 });
+
+const gladiator321_pain = bound('entities/monsters/gladiator321:pain', (sys: EntitySystem) => (self: Entity) => {
     if (self.health < Math.trunc(self.max_health / 2)) {
       self.skin = 1;
     }
@@ -300,37 +346,4 @@ export function SP_monster_gladiator321(self: Entity, context: SpawnContext): vo
     }
 
     self.monsterinfo.current_move = self.velocity.z > 100 ? pain_air_move_v321 : pain_move_v321;
-  };
-
-  // 3.21 m_gladiator.c gladiator_die: the corpse stays solid
-  self.die = (_self, _inflictor, _attacker, damage) => {
-    if (self.health <= (self.gib_health ?? 0)) {
-      gibOrganic321(self, damage, sys);
-      return;
-    }
-    if (self.deadflag) return;
-    sys.sound(self, 2, 'gladiator/glddeth2.wav', 1, 1, 0);
-    self.deadflag = DeadFlag.Dead;
-    self.takedamage = true;
-    self.monsterinfo.current_move = gladiator_move_death321;
-  };
-
-  self.monsterinfo.stand = gladiator_stand;
-  self.monsterinfo.walk = gladiator_walk;
-  self.monsterinfo.run = gladiator_run;
-  self.monsterinfo.attack = (ent) => gladiator_attack(ent, sys);
-  self.monsterinfo.melee = gladiator_melee_start;
-  self.monsterinfo.idle = (ent) => {
-    sys.sound?.(ent, 2, 'gladiator/gldidle1.wav', 1, 2, 0);
-  };
-  self.monsterinfo.sight = (ent) => {
-    sys.sound?.(ent, 2, 'gladiator/sight.wav', 1, 1, 0);
-  };
-  self.monsterinfo.search = (ent) => {
-    sys.sound?.(ent, 2, 'gladiator/gldsrch1.wav', 1, 1, 0);
-  };
-
-  sys.linkentity(self);
-  gladiator_stand(self);
-  walkmonster_start(self, sys);
-}
+  });

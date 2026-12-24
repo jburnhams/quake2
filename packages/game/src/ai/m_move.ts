@@ -36,6 +36,7 @@ import { MASK_MONSTERSOLID_321 } from './m_move321.js';
 import { SV_flystep } from './movement.js';
 import { G_TouchProjectiles } from '../physics/toss.js';
 import { fAngleVectors, fadd, fdot, flength, fnormalized, fscale, fsub } from '../fvec.js';
+import { saveables } from '../save/saveable.js';
 
 /** SlideClipVelocity (q_vec3.h) in float32: slide along a plane, zeroing components under STOP_EPSILON (0.1f). */
 function slideClipVelocityF(v: Vec3, normal: Vec3, overbounce: number): Vec3 {
@@ -786,3 +787,5 @@ export function ai_check_move(self: Entity, dist: number, sys: EntitySystem): bo
   sys.linkentity(self);
   return true;
 }
+
+saveables('ai/m_move', { anglemod321, anglemodf });

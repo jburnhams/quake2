@@ -4,6 +4,7 @@
  * does the moving), with the rerelease's 40 Hz acceleration curve; AngleMove_Calc does the
  * same for angles. Doors, plats, buttons and trains are built on these.
  */
+import { bound } from '../save/saveable.js';
 import type { Vec3 } from '@quake2ts/shared';
 import { fadd, flength, fnormalized, fscale, fsub } from '../fvec.js';
 import { Entity, EntityFlags, type MoveInfo } from './entity.js';
@@ -50,7 +51,7 @@ function moveFinal(ent: Entity, sys: EntitySystem): void {
     sys.ruleset === 'v321'
       ? scale(mi.dir!, f(f(mi.remaining_distance ?? 0) / frameTime(sys)))
       : scale(sub(mi.dest!, ent.origin), f(1 / frameTime(sys)));
-  ent.think = () => moveDone(ent);
+  ent.think = moveDoneThink(sys);
   ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
@@ -67,7 +68,7 @@ function moveBegin(ent: Entity, sys: EntitySystem): void {
   const frames = Math.floor(f(f(remaining / speed) / ft));
   mi.remaining_distance = f(remaining - f(f(frames * speed) * ft));
   ent.nextthink = afterFrames(sys, frames);
-  ent.think = () => moveFinal(ent, sys);
+  ent.think = moveFinalThink(sys);
 }
 
 /** The entity G_RunFrame is running now is this mover's team captain. */
@@ -237,7 +238,7 @@ function thinkAccelMove321(ent: Entity, sys: EntitySystem): void {
   }
   ent.velocity = scale(mi.dir!, f((mi.current_speed ?? 0) * 10));
   ent.nextthink = sys.timeSeconds + tickTime(sys);
-  ent.think = () => thinkAccelMove321(ent, sys);
+  ent.think = thinkAccelMove321Think(sys);
 }
 
 /** Think_AccelMove_MoveInfo: steps the 10 Hz acceleration; false when the move ends next step. */
@@ -300,7 +301,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
       moveBegin(ent, sys);
     } else {
       ent.nextthink = sys.timeSeconds + tickTime(sys);
-      ent.think = () => moveBegin(ent, sys);
+      ent.think = moveBeginThink(sys);
     }
     return;
   }
@@ -308,7 +309,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
   if (sys.ruleset === 'v321') {
     // 3.21 accelerative: Think_AccelMove every FRAMETIME.
     mi.current_speed = 0;
-    ent.think = () => thinkAccelMove321(ent, sys);
+    ent.think = thinkAccelMove321Think(sys);
     ent.nextthink = sys.timeSeconds + tickTime(sys);
     return;
   }
@@ -335,7 +336,7 @@ export function moveCalc(ent: Entity, dest: Vec3, endfunc: (ent: Entity) => void
   mi.curve_ref = { ...ent.origin };
   mi.curve_positions = distances;
   mi.num_frames_done = 0;
-  ent.think = () => accelMoveNew(ent, sys);
+  ent.think = accelMoveNewThink(sys);
   ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
@@ -357,7 +358,7 @@ function angleMoveFinal(ent: Entity, sys: EntitySystem): void {
     return;
   }
   ent.avelocity = scale(move, f(1 / frameTime(sys)));
-  ent.think = () => angleMoveDone(ent);
+  ent.think = angleMoveDoneThink(sys);
   ent.nextthink = sys.timeSeconds + tickTime(sys);
 }
 
@@ -380,10 +381,10 @@ function angleMoveBegin(ent: Entity, sys: EntitySystem): void {
   ent.avelocity = scale(destdelta, f(1 / traveltime));
   if ((mi.speed ?? 0) >= ent.speed) {
     ent.nextthink = afterFrames(sys, frames);
-    ent.think = () => angleMoveFinal(ent, sys);
+    ent.think = angleMoveFinalThink(sys);
   } else {
     ent.nextthink = sys.timeSeconds + tickTime(sys);
-    ent.think = () => angleMoveBegin(ent, sys);
+    ent.think = angleMoveBeginThink(sys);
   }
 }
 
@@ -398,6 +399,16 @@ export function angleMoveCalc(ent: Entity, endfunc: (ent: Entity) => void, sys: 
     angleMoveBegin(ent, sys);
   } else {
     ent.nextthink = sys.timeSeconds + tickTime(sys);
-    ent.think = () => angleMoveBegin(ent, sys);
+    ent.think = angleMoveBeginThink(sys);
   }
 }
+
+// Thinks, named so a save can restore them.
+const moveDoneThink = bound('entities/movers:moveDone', (_sys: EntitySystem) => (e: Entity) => moveDone(e));
+const moveFinalThink = bound('entities/movers:moveFinal', (sys: EntitySystem) => (e: Entity) => moveFinal(e, sys));
+const moveBeginThink = bound('entities/movers:moveBegin', (sys: EntitySystem) => (e: Entity) => moveBegin(e, sys));
+const thinkAccelMove321Think = bound('entities/movers:thinkAccelMove321', (sys: EntitySystem) => (e: Entity) => thinkAccelMove321(e, sys));
+const accelMoveNewThink = bound('entities/movers:accelMoveNew', (sys: EntitySystem) => (e: Entity) => accelMoveNew(e, sys));
+const angleMoveDoneThink = bound('entities/movers:angleMoveDone', (_sys: EntitySystem) => (e: Entity) => angleMoveDone(e));
+const angleMoveFinalThink = bound('entities/movers:angleMoveFinal', (sys: EntitySystem) => (e: Entity) => angleMoveFinal(e, sys));
+const angleMoveBeginThink = bound('entities/movers:angleMoveBegin', (sys: EntitySystem) => (e: Entity) => angleMoveBegin(e, sys));

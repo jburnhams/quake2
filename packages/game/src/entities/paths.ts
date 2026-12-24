@@ -10,6 +10,7 @@ import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
 import { AIFlags } from '../ai/constants.js';
 import { vectoyaw } from '../ai/m_move.js';
+import { bound } from '../save/saveable.js';
 
 export const SPAWNFLAG_PATH_CORNER_TELEPORT = 1;
 export const SPAWNFLAG_POINT_COMBAT_HOLD = 1;
@@ -138,7 +139,7 @@ export function registerPathSpawns(registry: SpawnRegistry) {
     }
     const sys = context.entities;
     entity.solid = Solid.Trigger;
-    entity.touch = (self, other) => path_corner_touch(self, other, sys);
+    entity.touch = registerPathSpawns_touch(sys);
     entity.mins = { x: -8, y: -8, z: -8 };
     entity.maxs = { x: 8, y: 8, z: 8 };
     entity.svflags |= ServerFlags.NoClient;
@@ -152,7 +153,7 @@ export function registerPathSpawns(registry: SpawnRegistry) {
       return;
     }
     entity.solid = Solid.Trigger;
-    entity.touch = (self, other) => point_combat_touch(self, other, sys);
+    entity.touch = registerPathSpawns_touch2(sys);
     entity.mins = { x: -8, y: -8, z: -16 };
     entity.maxs = { x: 8, y: 8, z: 16 };
     entity.svflags = ServerFlags.NoClient;
@@ -171,10 +172,15 @@ export function registerPathSpawns(registry: SpawnRegistry) {
       return;
     }
     entity.solid = Solid.Trigger;
-    entity.touch = (self, other) => hint_path_touch(self, other, sys);
+    entity.touch = registerPathSpawns_touch3(sys);
     entity.mins = { x: -8, y: -8, z: -8 };
     entity.maxs = { x: 8, y: 8, z: 8 };
     entity.svflags |= ServerFlags.NoClient;
     sys.linkentity(entity);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerPathSpawns_touch = bound('entities/paths:registerPathSpawns_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => path_corner_touch(self, other, sys));
+const registerPathSpawns_touch2 = bound('entities/paths:registerPathSpawns_touch2', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => point_combat_touch(self, other, sys));
+const registerPathSpawns_touch3 = bound('entities/paths:registerPathSpawns_touch3', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => hint_path_touch(self, other, sys));

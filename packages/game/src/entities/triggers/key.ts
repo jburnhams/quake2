@@ -8,6 +8,7 @@ import { findItemByClassname } from '../items/spawnItem.js';
 import { Entity } from '../entity.js';
 import type { EntitySystem } from '../system.js';
 import type { SpawnRegistry } from '../spawn.js';
+import { bound } from '../../save/saveable.js';
 
 const CHAN_AUTO = 0;
 const ATTN_NORM = 1;
@@ -58,6 +59,9 @@ export function registerTriggerKey(registry: SpawnRegistry): void {
     sys.soundIndex('misc/keytry.wav');
     sys.soundIndex('misc/keyuse.wav');
 
-    self.use = (e, _other, activator) => triggerKeyUse(e, activator ?? null, sys);
+    self.use = registerTriggerKey_use(sys);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerTriggerKey_use = bound('entities/triggers/key:registerTriggerKey_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => triggerKeyUse(e, activator ?? null, sys));

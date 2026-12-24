@@ -31,6 +31,9 @@ import {
   monster_fire_blaster,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_float.h: the frames this file names. */
 const FRAME = {
@@ -230,16 +233,16 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
   self.gib_health = -80;
   self.mass = 300;
 
-  self.pain = (s, _other, _kick, _damage, mod) => floater_pain(s, mod, sys);
-  self.die = (s) => floater_die(s, sys);
+  self.pain = SP_monster_floater_pain(sys);
+  self.die = SP_monster_floater_die(sys);
 
-  mi.stand = (s) => floater_stand(s, sys);
-  mi.walk = (s) => floater_walk(s, sys);
-  mi.run = (s) => floater_run(s, sys);
-  mi.attack = (s) => floater_attack(s, sys);
-  mi.melee = (s) => floater_melee(s, sys);
-  mi.sight = (s, other) => floater_sight(s, other, sys);
-  mi.idle = (s) => floater_idle(s, sys);
+  mi.stand = SP_monster_floater_stand(sys);
+  mi.walk = SP_monster_floater_walk(sys);
+  mi.run = SP_monster_floater_run(sys);
+  mi.attack = SP_monster_floater_attack(sys);
+  mi.melee = SP_monster_floater_melee(sys);
+  mi.sight = SP_monster_floater_sight(sys);
+  mi.idle = SP_monster_floater_idle(sys);
   mi.setskin = floater_setskin;
 
   sys.linkentity(self);
@@ -264,3 +267,16 @@ export function SP_monster_floater(self: Entity, context: SpawnContext): void {
 export function registerFloaterSpawns(registry: SpawnRegistry): void {
   registry.register('monster_floater', SP_monster_floater);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_floater_pain = bound('entities/monsters/floater:SP_monster_floater_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => floater_pain(s, mod, sys));
+const SP_monster_floater_die = bound('entities/monsters/floater:SP_monster_floater_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s) => floater_die(s, sys));
+const SP_monster_floater_stand = bound('entities/monsters/floater:SP_monster_floater_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => floater_stand(s, sys));
+const SP_monster_floater_walk = bound('entities/monsters/floater:SP_monster_floater_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => floater_walk(s, sys));
+const SP_monster_floater_run = bound('entities/monsters/floater:SP_monster_floater_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => floater_run(s, sys));
+const SP_monster_floater_attack = bound('entities/monsters/floater:SP_monster_floater_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => floater_attack(s, sys));
+const SP_monster_floater_melee = bound('entities/monsters/floater:SP_monster_floater_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => floater_melee(s, sys));
+const SP_monster_floater_sight = bound('entities/monsters/floater:SP_monster_floater_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => floater_sight(s, other, sys));
+const SP_monster_floater_idle = bound('entities/monsters/floater:SP_monster_floater_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => floater_idle(s, sys));
+
+saveables('entities/monsters/floater', { runEnd, floater_fire_blaster, floater_wham, floater_zap, floater_setskin, SP_monster_floater, floater_move_stand1, floater_move_stand2, floater_move_pop, floater_move_disguise, floater_move_attack1, floater_move_attack1a, floater_move_attack2, floater_move_attack3, floater_move_pain1, floater_move_pain2, floater_move_walk, floater_move_run });

@@ -25,6 +25,9 @@ import {
   monster_dead,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_WEAPON = 1;
 const CHAN_VOICE = 2;
@@ -186,15 +189,15 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
   self.gib_health = -30;
   self.mass = 100;
 
-  self.pain = (s, _other, _kick, _damage, mod) => flipper_pain(s, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => flipper_die(s, damage, mod, sys);
+  self.pain = SP_monster_flipper_pain(sys);
+  self.die = SP_monster_flipper_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => flipper_stand(s, sys);
-  mi.walk = (s) => flipper_walk(s, sys);
-  mi.run = (s) => flipper_start_run(s, sys);
-  mi.melee = (s) => flipper_melee(s, sys);
-  mi.sight = (s) => flipper_sight(s, sys);
+  mi.stand = SP_monster_flipper_stand(sys);
+  mi.walk = SP_monster_flipper_walk(sys);
+  mi.run = SP_monster_flipper_run(sys);
+  mi.melee = SP_monster_flipper_melee(sys);
+  mi.sight = SP_monster_flipper_sight(sys);
   mi.setskin = flipper_setskin;
 
   sys.linkentity(self);
@@ -211,3 +214,14 @@ export function SP_monster_flipper(self: Entity, context: SpawnContext): void {
 export function registerFlipperSpawns(registry: SpawnRegistry): void {
   registry.register('monster_flipper', SP_monster_flipper);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_flipper_pain = bound('entities/monsters/flipper:SP_monster_flipper_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => flipper_pain(s, mod, sys));
+const SP_monster_flipper_die = bound('entities/monsters/flipper:SP_monster_flipper_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => flipper_die(s, damage, mod, sys));
+const SP_monster_flipper_stand = bound('entities/monsters/flipper:SP_monster_flipper_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => flipper_stand(s, sys));
+const SP_monster_flipper_walk = bound('entities/monsters/flipper:SP_monster_flipper_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => flipper_walk(s, sys));
+const SP_monster_flipper_run = bound('entities/monsters/flipper:SP_monster_flipper_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => flipper_start_run(s, sys));
+const SP_monster_flipper_melee = bound('entities/monsters/flipper:SP_monster_flipper_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => flipper_melee(s, sys));
+const SP_monster_flipper_sight = bound('entities/monsters/flipper:SP_monster_flipper_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => flipper_sight(s, sys));
+
+saveables('entities/monsters/flipper', { flipper_run_loop, flipper_run, flipper_bite, flipper_preattack, flipper_setskin, flipper_dead, SP_monster_flipper, flipper_move_stand, flipper_move_run_loop, flipper_move_run_start, flipper_move_walk, flipper_move_start_run, flipper_move_pain2, flipper_move_pain1, flipper_move_attack, flipper_move_death });

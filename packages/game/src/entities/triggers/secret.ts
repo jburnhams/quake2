@@ -2,6 +2,7 @@ import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { SpawnRegistry } from '../spawn.js';
 import { EntitySystem } from '../system.js';
 import { setMovedir } from '../utils.js';
+import { bound, saveable } from '../../save/saveable.js';
 
 const SECRET_SPAWNFLAGS = {
   Once: 1 << 0,
@@ -46,12 +47,16 @@ export function registerTriggerSecret(registry: SpawnRegistry): void {
 
     if (entity.targetname) {
        entity.solid = Solid.Not;
-       entity.use = (self) => {
-          self.solid = Solid.Trigger;
-          self.use = undefined; // one-shot enable?
-       };
+       entity.use = registerTriggerSecret_use;
     }
 
-    entity.touch = (self, other) => triggerSecretTouch(self, other, context.entities);
+    entity.touch = registerTriggerSecret_touch(context.entities);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerTriggerSecret_use = saveable<NonNullable<Entity['use']>>('entities/triggers/secret:registerTriggerSecret_use', (self) => {
+          self.solid = Solid.Trigger;
+          self.use = undefined; // one-shot enable?
+       });
+const registerTriggerSecret_touch = bound('entities/triggers/secret:registerTriggerSecret_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => triggerSecretTouch(self, other, sys));

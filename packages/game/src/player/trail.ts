@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 /**
  * The player trail (rerelease p_trail.cpp): a two-way list of the last eight places the player
  * stood where it lost sight of the last one, which monsters that lose the player follow.
@@ -59,7 +60,7 @@ export function PlayerTrail_Destroy(player: Entity | null, sys: EntitySystem): v
 
 /** 3.21's trail: eight edicts spawned once when the level is (PlayerTrail_Init), written round and round. */
 interface Trail321 { nodes: Entity[]; head: number }
-const trails321 = new WeakMap<EntitySystem, Trail321>();
+const trails321 = saveableMap('trails321', new WeakMap<EntitySystem, Trail321>());
 
 /** PlayerTrail_Init (3.21 p_trail.c): the end of SpawnEntities takes eight edicts, which is what moves every later spawn's number. */
 export function PlayerTrail_Init321(sys: EntitySystem): void {

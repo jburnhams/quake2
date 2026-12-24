@@ -2,6 +2,7 @@
 import { RenderFx, type Vec3 } from '@quake2ts/shared';
 import { Entity, MoveType, Solid } from './entity.js';
 import type { EntitySystem } from './system.js';
+import { saveables } from '../save/saveable.js';
 
 const f = Math.fround;
 const SPAWNGROW_LIFESPAN_MS = 1000;
@@ -101,3 +102,5 @@ export function SpawnGrow_Spawn(sys: EntitySystem, startpos: Vec3, start_size: n
   beam.old_origin = SpawnGro_laser_pos(beam, sys);
   sys.linkentity(beam);
 }
+
+saveables('entities/spawngro', { spawngrow_think, SpawnGro_laser_think });

@@ -26,7 +26,9 @@ import { AmmoItemId } from '../inventory/ammo.js';
 import { Entity } from './entity.js';
 import { ITEMLIST, type ItemDef } from '../items/itemlist.js';
 import { spawnItem, findItemByClassname, ITEM_CLASSNAME_ALIASES } from './items/spawnItem.js';
-import { portedPickup, Touch_Item } from './items/touch.js';
+import { bound } from '../save/saveable.js';
+import type { EntitySystem } from './system.js';
+import { portedPickup, touchItem } from './items/touch.js';
 
 /** The port's pickup for an item: the touch its own pickup entity has, if it has one. */
 function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
@@ -43,6 +45,26 @@ function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
     return pickups;
 }
 
+/** Each game's own pickups: a legacy touch is bound to the GameExports its item was registered with. */
+const gamePickups = new WeakMap<EntitySystem, Map<string, () => Partial<Entity>>>();
+const legacyTouches = new Map<string, (sys: EntitySystem) => NonNullable<Entity['touch']>>();
+
+function legacyTouch(classname: string, pickups: Map<string, () => Partial<Entity>>, sys: EntitySystem): Entity['touch'] {
+    gamePickups.set(sys, pickups);
+    return legacyTouches.get(classname)?.(sys);
+}
+
+// named for every item up front, so a save can restore one before any has spawned
+for (const id of [
+    ...[WEAPON_ITEMS, HEALTH_ITEMS, ARMOR_ITEMS, POWERUP_ITEMS, POWER_ARMOR_ITEMS, FLAG_ITEMS].flatMap((items) => Object.values(items).map((i) => i.id)),
+    ...Object.values(KEY_ITEMS).map((i) => `${i.id}_key`),
+    ...Object.values(AmmoItemId),
+]) {
+    if (!legacyTouches.has(id)) {
+        legacyTouches.set(id, bound(`entities/items:${id}`, (sys) => gamePickups.get(sys)?.get(id)?.().touch as NonNullable<Entity['touch']>));
+    }
+}
+
 /**
  * ED_CallSpawn's item half: every classname in itemlist (and its three old aliases) spawns
  * through SpawnItem. A touch is Touch_Item for the items whose pickup is ported (entities/items/touch.ts),
@@ -50,12 +72,14 @@ function legacyPickups(game: GameExports): Map<string, () => Partial<Entity>> {
  */
 export function registerItemSpawns(game: GameExports, registry: SpawnRegistry) {
     const pickups = legacyPickups(game);
+    // (the audit registers with a stub game)
+    if (game.entities) gamePickups.set(game.entities, pickups);
     const register = (classname: string, def: ItemDef) => {
         registry.register(classname, (entity: Entity, context) => {
             const ported = portedPickup(def);
             const touch: Entity['touch'] = ported
-                ? (self, other) => Touch_Item(self, other, context.entities)
-                : pickups.get(def.classname ?? '')?.().touch;
+                ? touchItem(context.entities)
+                : legacyTouch(def.classname ?? '', pickups, context.entities);
             spawnItem(entity, def, context.entities, touch);
         });
     };

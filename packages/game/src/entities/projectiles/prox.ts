@@ -29,6 +29,7 @@ import { MulticastType } from '../../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface, EntityEffects } from '../entity.js';
 import { EntityFlags } from '../enums.js';
 import type { EntitySystem } from '../system.js';
+import { bound } from '../../save/saveable.js';
 
 const f = Math.fround;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
@@ -69,10 +70,8 @@ function Prox_Explode(ent: Entity, sys: EntitySystem): void {
 }
 
 /** `think = Prox_Explode` (the C compares the think pointer to know the mine is set to blow). */
-const blowing = new WeakSet<Entity>();
 function explodeIn(prox: Entity, delay: number, sys: EntitySystem): void {
-  blowing.add(prox);
-  prox.think = (e: Entity) => Prox_Explode(e, sys);
+  prox.think = explodeIn_think(sys);
   sys.scheduleThink(prox, at(sys.timeSeconds, delay));
 }
 
@@ -97,7 +96,7 @@ function Prox_Field_Touch(ent: Entity, other: Entity | null, sys: EntitySystem):
   if (!sys.deathmatch && other.client) return;
   if (other === prox) return; // don't set self off
 
-  if (blowing.has(prox)) return; // we're set to blow!
+  if (prox.think === explodeIn_think(sys)) return; // we're set to blow!
 
   if (prox.teamchain === ent) {
     sys.sound(ent, CHAN_VOICE, 'weapons/proxwarn.wav', 1, ATTN_NORM, 0);
@@ -116,7 +115,7 @@ function prox_seek(ent: Entity, sys: EntitySystem): void {
   } else {
     ent.frame++;
     if (ent.frame > 13) ent.frame = 9;
-    ent.think = (e: Entity) => prox_seek(e, sys);
+    ent.think = prox_seek_think(sys);
     sys.scheduleThink(ent, at(sys.timeSeconds, 0.1));
   }
 }
@@ -128,7 +127,7 @@ function prox_open(ent: Entity, sys: EntitySystem): void {
     ent.sound = 0;
     if (sys.deathmatch) ent.owner = null;
 
-    if (ent.teamchain) ent.teamchain.touch = (e, other) => Prox_Field_Touch(e, other, sys);
+    if (ent.teamchain) ent.teamchain.touch = prox_open_touch(sys);
     for (const search of findradius(ent.origin, PROX_DAMAGE_RADIUS + 10, sys)) {
       if (!search.classname) continue; // tag token and other weird shit
       const cn = search.classname;
@@ -151,12 +150,12 @@ function prox_open(ent: Entity, sys: EntitySystem): void {
       default: ent.wait = at(sys.timeSeconds, PROX_TIME_TO_LIVE); break;
     }
 
-    ent.think = (e: Entity) => prox_seek(e, sys);
+    ent.think = prox_open_think(sys);
     sys.scheduleThink(ent, at(sys.timeSeconds, 0.2));
   } else {
     if (ent.frame === 0) sys.sound(ent, CHAN_VOICE, 'weapons/proxopen.wav', 1, ATTN_NORM, 0);
     ent.frame++;
-    ent.think = (e: Entity) => prox_open(e, sys);
+    ent.think = prox_open_think2(sys);
     sys.scheduleThink(ent, at(sys.timeSeconds, 0.1));
   }
 }
@@ -235,10 +234,10 @@ function prox_land(ent: Entity, other: Entity | null, plane: CollisionPlane | nu
   ent.angles = dir;
   ent.takedamage = true;
   ent.movetype = movetype; // either bounce or none, depending on whether we stuck to something
-  ent.die = (self, inflictor) => prox_die(self, inflictor, sys);
+  ent.die = prox_land_die(sys);
   ent.teamchain = field;
   ent.health = PROX_HEALTH;
-  ent.think = (e: Entity) => prox_open(e, sys);
+  ent.think = prox_land_think(sys);
   sys.scheduleThink(ent, sys.timeSeconds);
   ent.touch = undefined;
   ent.solid = Solid.BoundingBox;
@@ -264,7 +263,6 @@ export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_m
   const { right, up } = fAngleVectors(dir);
 
   const prox = sys.spawn();
-  blowing.delete(prox); // a freed slot is reused as the same object
   prox.origin = { ...start };
   prox.velocity = fscale(aimdir, speed);
 
@@ -288,8 +286,8 @@ export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_m
   prox.modelindex = sys.modelIndex('models/weapons/g_prox/tris.md2');
   prox.owner = self;
   prox.teammaster = self;
-  prox.touch = (e, other, plane, surf) => prox_land(e, other, plane, surf, sys);
-  prox.think = (e: Entity) => Prox_Think(e, sys);
+  prox.touch = fire_prox_touch(sys);
+  prox.think = fire_prox_think(sys);
   sys.scheduleThink(prox, sys.timeSeconds);
   prox.dmg = PROX_DAMAGE * prox_damage_multiplier;
   prox.classname = 'prox_mine';
@@ -310,3 +308,14 @@ export function fire_prox(self: Entity, start: Vec3, aimdir: Vec3, prox_damage_m
 export function createProxMine(sys: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, speed: number = 600): Entity {
   return fire_prox(owner, start, dir, 1, speed, sys);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const explodeIn_think = bound('entities/projectiles/prox:explodeIn_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Prox_Explode(e, sys));
+const prox_seek_think = bound('entities/projectiles/prox:prox_seek_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => prox_seek(e, sys));
+const prox_open_touch = bound('entities/projectiles/prox:prox_open_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other) => Prox_Field_Touch(e, other, sys));
+const prox_open_think = bound('entities/projectiles/prox:prox_open_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => prox_seek(e, sys));
+const prox_open_think2 = bound('entities/projectiles/prox:prox_open_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => prox_open(e, sys));
+const prox_land_die = bound('entities/projectiles/prox:prox_land_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor) => prox_die(self, inflictor, sys));
+const prox_land_think = bound('entities/projectiles/prox:prox_land_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => prox_open(e, sys));
+const fire_prox_touch = bound('entities/projectiles/prox:fire_prox_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => prox_land(e, other, plane, surf, sys));
+const fire_prox_think = bound('entities/projectiles/prox:fire_prox_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Prox_Think(e, sys));

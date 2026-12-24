@@ -47,6 +47,9 @@ import {
   monster_muzzleflash,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_medic.h: the frames this file names. */
 const FRAME = {
@@ -971,23 +974,23 @@ export function SP_monster_medic(self: Entity, context: SpawnContext): void {
     sys.modelIndex('models/items/spawngro3/tris.md2');
   }
 
-  self.pain = (s, _other, _kick, damage, mod) => medic_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => medic_die(s, damage, mod, sys);
+  self.pain = SP_monster_medic_pain(sys);
+  self.die = SP_monster_medic_die(sys);
 
-  mi.stand = (s) => medic_stand(s, sys);
-  mi.walk = (s) => medic_walk(s, sys);
-  mi.run = (s) => medic_run(s, sys);
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s) => medic_duck(s, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => medic_sidestep(s, sys);
-  mi.blocked = (s, dist) => blocked_checkplat(sys, s, dist);
-  mi.attack = (s) => medic_attack(s, sys);
+  mi.stand = SP_monster_medic_stand(sys);
+  mi.walk = SP_monster_medic_walk(sys);
+  mi.run = SP_monster_medic_run(sys);
+  mi.dodge = SP_monster_medic_dodge(sys);
+  mi.duck = SP_monster_medic_duck(sys);
+  mi.unduck = SP_monster_medic_unduck(sys);
+  mi.sidestep = SP_monster_medic_sidestep(sys);
+  mi.blocked = SP_monster_medic_blocked(sys);
+  mi.attack = SP_monster_medic_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s, other) => medic_sight(s, other, sys);
-  mi.idle = (s) => medic_idle(s, sys);
-  mi.search = (s) => medic_search(s, sys);
-  mi.checkattack = (s) => medic_checkattack(s, sys);
+  mi.sight = SP_monster_medic_sight(sys);
+  mi.idle = SP_monster_medic_idle(sys);
+  mi.search = SP_monster_medic_search(sys);
+  mi.checkattack = SP_monster_medic_checkattack(sys);
   mi.setskin = medic_setskin;
 
   sys.linkentity(self);
@@ -1029,3 +1032,22 @@ export function registerMedicSpawns(registry: SpawnRegistry): void {
   registry.register('monster_medic', SP_monster_medic);
   registry.register('monster_medic_commander', SP_monster_medic_commander);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_medic_pain = bound('entities/monsters/medic:SP_monster_medic_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => medic_pain(s, damage, mod, sys));
+const SP_monster_medic_die = bound('entities/monsters/medic:SP_monster_medic_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => medic_die(s, damage, mod, sys));
+const SP_monster_medic_stand = bound('entities/monsters/medic:SP_monster_medic_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => medic_stand(s, sys));
+const SP_monster_medic_walk = bound('entities/monsters/medic:SP_monster_medic_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => medic_walk(s, sys));
+const SP_monster_medic_run = bound('entities/monsters/medic:SP_monster_medic_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => medic_run(s, sys));
+const SP_monster_medic_dodge = bound('entities/monsters/medic:SP_monster_medic_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_medic_duck = bound('entities/monsters/medic:SP_monster_medic_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s) => medic_duck(s, sys));
+const SP_monster_medic_unduck = bound('entities/monsters/medic:SP_monster_medic_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_medic_sidestep = bound('entities/monsters/medic:SP_monster_medic_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => medic_sidestep(s, sys));
+const SP_monster_medic_blocked = bound('entities/monsters/medic:SP_monster_medic_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => blocked_checkplat(sys, s, dist));
+const SP_monster_medic_attack = bound('entities/monsters/medic:SP_monster_medic_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => medic_attack(s, sys));
+const SP_monster_medic_sight = bound('entities/monsters/medic:SP_monster_medic_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => medic_sight(s, other, sys));
+const SP_monster_medic_idle = bound('entities/monsters/medic:SP_monster_medic_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => medic_idle(s, sys));
+const SP_monster_medic_search = bound('entities/monsters/medic:SP_monster_medic_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => medic_search(s, sys));
+const SP_monster_medic_checkattack = bound('entities/monsters/medic:SP_monster_medic_checkattack', (sys: EntitySystem): NonNullable<MonsterInfo['checkattack']> => (s) => medic_checkattack(s, sys));
+
+saveables('entities/monsters/medic', { medic_idle, runEnd, medic_setskin, medic_fire_blaster, medic_shrink, medic_quick_attack, medic_continue, medic_hook_launch, medic_cable_attack, medic_hook_retract, medic_start_spawn, medic_determine_spawn, medic_spawngrows, medic_finish_spawn, SP_monster_medic, SP_monster_medic_commander, medic_move_stand, medic_move_walk, medic_move_run, medic_move_pain1, medic_move_pain2, medic_move_death, medic_move_duck, medic_move_attackHyperBlaster, medic_move_attackBlaster, medic_move_attackCable, medic_move_callReinforcements });

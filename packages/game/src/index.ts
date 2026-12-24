@@ -209,6 +209,8 @@ import { GameImports } from './imports.js';
 export type { GameImports }; // Export GameImports type
 import { checkPlayerFlagDrop } from './modes/ctf/integration.js';
 import { createDefaultSpawnRegistry, registerDefaultSpawns, SpawnRegistry } from './entities/spawn.js';
+import { bound } from './save/saveable.js';
+import type { PainCallback } from './entities/entity.js';
 
 /** A new client as a local player's ClientConnect makes it, before ClientBegin (single player, or the local host's deathmatch). */
 export function createLocalPlayerClient(userinfo?: string): PlayerClient {
@@ -500,6 +502,7 @@ export function createGame(
 
   // Initialize ScriptHookRegistry
   const hookRegistry = new ScriptHookRegistry();
+    hookRegistries.set(entities, hookRegistry);
 
   /**
    * ClientThink (p_client.cpp): latch the buttons, run the player move from the client's pmove
@@ -741,19 +744,11 @@ export function createGame(
        // Initial spawn logic delegated to respawn (reusing code)
        this.respawn(player);
 
-       player.die = (self, inflictor, attacker, damage, point, mod) => {
-           // Hook: onPlayerDeath
-           hookRegistry.onPlayerDeath(self, inflictor, attacker, damage);
-           player_die(self, inflictor, attacker, damage, point, mod, entities);
-       };
+       player.die = createGame_die(entities);
 
-       player.pain = (self, other, kick, damage) => {
-           player_pain(self, other, kick, damage, entities.timeSeconds, entities);
-       };
+       player.pain = createGame_pain(entities);
 
-       player.think = (self) => {
-           player_think(self, entities);
-       };
+       player.think = createGame_think(entities);
        player.nextthink = entities.timeSeconds + 0.1;
        entities.scheduleThink(player, player.nextthink);
 
@@ -767,8 +762,9 @@ export function createGame(
        // PutClientInServer: clear velocity, find a spawn point, then the entity and the view.
        ent.velocity = { x: 0, y: 0, z: 0 };
        const spawnPoint = SelectSpawnPoint(entities);
-       // SelectSpawnPoint: a deathmatch spot is 9 units above its origin, a single-player one at it.
-       const spawnOrigin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch ? 9 : 0) } : { x: 0, y: 0, z: 0 };
+       // SelectSpawnPoint: a deathmatch spot is 9 units above its origin, a single-player one at it
+       // (3.21's raises every spot by 9).
+       const spawnOrigin = spawnPoint ? { ...spawnPoint.origin, z: spawnPoint.origin.z + (deathmatch || entities.ruleset === 'v321' ? 9 : 0) } : { x: 0, y: 0, z: 0 };
        const spawnAngles = spawnPoint ? { ...spawnPoint.angles } : { x: 0, y: 0, z: 0 };
 
        // clear everything but the persistant data (the port keeps the inventory on the client)
@@ -1144,3 +1140,18 @@ export function createGame(
 
   return gameExports;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const createGame_pain = bound('index:createGame_pain', (entities: EntitySystem): PainCallback => (self, other, kick, damage) => {
+           player_pain(self, other, kick, damage, entities.timeSeconds, entities);
+       });
+const createGame_think = bound('index:createGame_think', (entities: EntitySystem): NonNullable<Entity['think']> => (self) => {
+           player_think(self, entities);
+       });
+
+const hookRegistries = new WeakMap<EntitySystem, ScriptHookRegistry>();
+const createGame_die = bound('index:playerDie', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage, point, mod) => {
+  // Hook: onPlayerDeath
+  hookRegistries.get(sys)?.onPlayerDeath(self, inflictor, attacker, damage);
+  player_die(self, inflictor, attacker, damage, point, mod, sys);
+});

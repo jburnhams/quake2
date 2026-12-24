@@ -4,6 +4,7 @@
  * hurting each one, until it meets something else; it sparks there the first frame and whenever it
  * swings. old_origin is where the beam ends, for the client to draw it.
  */
+import { setWarnSink, warnFor } from './warn.js';
 import {
   CONTENTS_DEADMONSTER,
   CONTENTS_MONSTER,
@@ -25,6 +26,7 @@ import { Entity, MoveType, ServerFlags, Solid } from './entity.js';
 import { EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
 import type { SpawnRegistry } from './spawn.js';
+import { bound } from '../save/saveable.js';
 
 export const SPAWNFLAG_LASER_ON = 0x0001;
 const SPAWNFLAG_LASER_RED = 0x0002;
@@ -206,8 +208,8 @@ function target_laser_start(self: Entity, sys: EntitySystem, warn: (msg: string)
       self.angles = { x: 0, y: 0, z: 0 };
     }
   }
-  self.use = (e, _other, activator) => target_laser_use(e, activator ?? null, sys);
-  self.think = (e) => target_laser_think(e, sys);
+  self.use = target_laser_start_use(sys);
+  self.think = target_laser_start_think(sys);
 
   if (!self.dmg) self.dmg = 1;
 
@@ -223,9 +225,14 @@ export function registerTargetLaser(registry: SpawnRegistry): void {
   // SP_target_laser: let everything else get spawned before we start firing
   registry.register('target_laser', (self, context) => {
     const sys = context.entities;
-    const warn = context.warn.bind(context);
-    self.think = (e) => target_laser_start(e, sys, warn);
+    setWarnSink(sys, context.warn.bind(context));
+    self.think = targetLaserStartThink(sys);
     // FL_TRAP_LASER_FIELD is bit 33, past the port's 32-bit flags
     self.nextthink = sys.timeSeconds + 1;
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const target_laser_start_use = bound('entities/laser:target_laser_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => target_laser_use(e, activator ?? null, sys));
+const target_laser_start_think = bound('entities/laser:target_laser_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => target_laser_think(e, sys));
+const targetLaserStartThink = bound('entities/laser:targetLaserStartThink', (sys: EntitySystem) => (e: Entity) => target_laser_start(e, sys, warnFor(sys)));

@@ -36,6 +36,8 @@ import { EntitySystem } from '../system.js';
 import { createBlasterBolt } from '../projectiles.js';
 import { monster_fire_blaster } from './attack.js';
 import { fAngleVectors } from '../../fvec.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -192,7 +194,7 @@ function roam_goal(self: Entity, context: EntitySystem): void {
     ent.classname = 'bot_goal';
     ent.solid = Solid.BoundingBox;
     ent.owner = self;
-    ent.think = (e) => bot_goal_check(e, context);
+    ent.think = roam_goal_think(context);
     ent.nextthink = context.timeSeconds + 0.001;
     context.linkentity(ent);
 
@@ -250,7 +252,7 @@ function use_scanner(self: Entity, context: EntitySystem): void {
             if (self.goalentity && self.goalentity.classname === 'bot_goal') {
                 const oldGoal = self.goalentity;
                 oldGoal.nextthink = context.timeSeconds + 0.1;
-                oldGoal.think = (e) => context.free(e);
+                oldGoal.think = use_scanner_think(context);
             }
             self.goalentity = self.enemy = ent;
             const len = lengthVec3(subtractVec3(self.origin, ent.origin));
@@ -274,7 +276,7 @@ function use_scanner(self: Entity, context: EntitySystem): void {
         } else {
             const oldGoal = self.goalentity;
             oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = (e) => context.free(e);
+            oldGoal.think = use_scanner_think(context);
             self.goalentity = self.enemy = null;
             self.monsterinfo.current_move = fixbot_move_stand;
         }
@@ -289,7 +291,7 @@ function use_scanner(self: Entity, context: EntitySystem): void {
         } else {
             const oldGoal = self.goalentity;
             oldGoal.nextthink = context.timeSeconds + 0.1;
-            oldGoal.think = (e) => context.free(e);
+            oldGoal.think = use_scanner_think(context);
             self.goalentity = self.enemy = null;
             self.monsterinfo.current_move = fixbot_move_stand;
         }
@@ -631,8 +633,8 @@ export function SP_monster_fixbot321(self: Entity, context: SpawnContext): void 
     self.max_health = self.health;
     self.mass = 150;
 
-    self.pain = (e, o, k, d) => fixbot_pain(e, o, k, d, sys);
-    self.die = (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys);
+    self.pain = SP_monster_fixbot321_pain(sys);
+    self.die = SP_monster_fixbot321_die(sys);
 
     self.monsterinfo.stand = fixbot_stand;
     self.monsterinfo.walk = fixbot_walk;
@@ -649,3 +651,11 @@ export function SP_monster_fixbot321(self: Entity, context: SpawnContext): void 
     self.flags |= EntityFlags.Fly;
 }
 
+
+// Callbacks entities hold, named so a save can restore them.
+const roam_goal_think = bound('entities/monsters/fixbot321:roam_goal_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => bot_goal_check(e, context));
+const use_scanner_think = bound('entities/monsters/fixbot321:use_scanner_think', (context: EntitySystem): NonNullable<Entity['think']> => (e) => context.free(e));
+const SP_monster_fixbot321_pain = bound('entities/monsters/fixbot321:SP_monster_fixbot321_pain', (sys: EntitySystem): PainCallback => (e, o, k, d) => fixbot_pain(e, o, k, d, sys));
+const SP_monster_fixbot321_die = bound('entities/monsters/fixbot321:SP_monster_fixbot321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, i, a, d, p, m) => fixbot_die(e, i, a, d, p, m, sys));
+
+saveables('entities/monsters/fixbot321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, change_to_roam, roam_goal, ai_facing, ai_movetogoal, use_scanner, fixbot_fire_blaster_func, fixbot_fire_laser, ai_move2, fixbot_fire_welder, fixbot_stand, fixbot_walk, fixbot_run, fixbot_start_attack, fixbot_attack, weldstate, fixbot_move_stand, fixbot_move_stand2, fixbot_move_roamgoal, fixbot_move_turn, fixbot_move_forward, fixbot_move_walk, fixbot_move_run, fixbot_move_attack2, fixbot_move_laserattack, fixbot_move_weld_start, fixbot_move_weld, fixbot_move_weld_end, fixbot_move_start_attack, fixbot_move_pain3, fixbot_move_painb, fixbot_move_paina });

@@ -3,6 +3,7 @@ import { EntitySystem } from './system.js';
 import { scaleVec3, normalizeVec3, subtractVec3, addVec3, copyVec3, ZERO_VEC3, lengthVec3, Vec3, ConfigStringIndex, PmType } from '@quake2ts/shared';
 import { G_PickTarget } from './utils.js';
 import { MoveClientToIntermission } from '../player/intermission.js';
+import { bound } from '../save/saveable.js';
 
 export { MoveClientToIntermission };
 
@@ -180,7 +181,7 @@ export function useTargetCamera(self: Entity, other: Entity | null, activator: E
         // dummy.clipmask = activator.clipmask;
         dummy.origin = { ...activator.origin };
         dummy.angles = { ...activator.angles };
-        dummy.think = (ent) => target_camera_dummy_think(ent, context);
+        dummy.think = useTargetCamera_think(context);
         dummy.nextthink = context.timeSeconds + 0.1;
         dummy.solid = Solid.BoundingBox;
         dummy.movetype = MoveType.Step;
@@ -206,7 +207,7 @@ export function useTargetCamera(self: Entity, other: Entity | null, activator: E
     });
 
     self.activator = activator || null;
-    self.think = (ent) => update_target_camera(ent, context);
+    self.think = useTargetCamera_think2(context);
     self.nextthink = context.timeSeconds + Math.max(self.wait || 0, 0.1);
 
     // self.moveinfo struct needed on Entity
@@ -222,7 +223,12 @@ export function useTargetCamera(self: Entity, other: Entity | null, activator: E
 
 export function registerTargetCamera(registry: any) {
     registry.register('target_camera', (entity: Entity, context: any) => {
-        entity.use = (self, other, activator) => useTargetCamera(self, other, activator ?? null, context.entities);
+        entity.use = targetCameraUse(context.entities);
         entity.svflags |= ServerFlags.NoClient;
     });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const useTargetCamera_think = bound('entities/camera:useTargetCamera_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => target_camera_dummy_think(ent, context));
+const useTargetCamera_think2 = bound('entities/camera:useTargetCamera_think2', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => update_target_camera(ent, context));
+const targetCameraUse = bound('entities/camera:targetCameraUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => useTargetCamera(self, other, activator ?? null, sys));

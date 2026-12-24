@@ -32,6 +32,9 @@ import {
   monster_dead,
   timeAfter,
 } from './support.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_AUTO = 0;
 const CHAN_WEAPON = 1;
@@ -353,20 +356,20 @@ export function SP_monster_shambler(self: Entity, context: SpawnContext): void {
   self.gib_health = -60;
   self.mass = 500;
 
-  self.pain = (s, _other, _kick, damage, mod) => shambler_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => shambler_die(s, damage, mod, sys);
+  self.pain = SP_monster_shambler_pain(sys);
+  self.die = SP_monster_shambler_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => shambler_stand(s, sys);
-  mi.walk = (s) => shambler_walk(s, sys);
-  mi.run = (s) => shambler_run(s, sys);
+  mi.stand = SP_monster_shambler_stand(sys);
+  mi.walk = SP_monster_shambler_walk(sys);
+  mi.run = SP_monster_shambler_run(sys);
   mi.dodge = undefined;
-  mi.attack = (s) => shambler_attack(s, sys);
-  mi.melee = (s) => shambler_melee(s, sys);
-  mi.sight = (s) => shambler_sight(s, sys);
-  mi.idle = (s) => shambler_idle(s, sys);
+  mi.attack = SP_monster_shambler_attack(sys);
+  mi.melee = SP_monster_shambler_melee(sys);
+  mi.sight = SP_monster_shambler_sight(sys);
+  mi.idle = SP_monster_shambler_idle(sys);
   mi.blocked = undefined;
-  mi.setskin = () => {};
+  mi.setskin = SP_monster_shambler_setskin;
 
   sys.linkentity(self);
 
@@ -381,3 +384,17 @@ export function SP_monster_shambler(self: Entity, context: SpawnContext): void {
 export function registerShamblerSpawns(registry: SpawnRegistry): void {
   registry.register('monster_shambler', SP_monster_shambler);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_shambler_pain = bound('entities/monsters/shambler:SP_monster_shambler_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => shambler_pain(s, damage, mod, sys));
+const SP_monster_shambler_die = bound('entities/monsters/shambler:SP_monster_shambler_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => shambler_die(s, damage, mod, sys));
+const SP_monster_shambler_stand = bound('entities/monsters/shambler:SP_monster_shambler_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => shambler_stand(s, sys));
+const SP_monster_shambler_walk = bound('entities/monsters/shambler:SP_monster_shambler_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => shambler_walk(s, sys));
+const SP_monster_shambler_run = bound('entities/monsters/shambler:SP_monster_shambler_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => shambler_run(s, sys));
+const SP_monster_shambler_attack = bound('entities/monsters/shambler:SP_monster_shambler_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => shambler_attack(s, sys));
+const SP_monster_shambler_melee = bound('entities/monsters/shambler:SP_monster_shambler_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => shambler_melee(s, sys));
+const SP_monster_shambler_sight = bound('entities/monsters/shambler:SP_monster_shambler_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => shambler_sight(s, sys));
+const SP_monster_shambler_idle = bound('entities/monsters/shambler:SP_monster_shambler_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => shambler_idle(s, sys));
+const SP_monster_shambler_setskin = saveable<NonNullable<MonsterInfo['setskin']>>('entities/monsters/shambler:SP_monster_shambler_setskin', () => {});
+
+saveables('entities/monsters/shambler', { shambler_lightning_update, shambler_windup, shambler_maybe_idle, shambler_run, ShamblerSaveLoc, ShamblerCastLightning, shambler_melee1, shambler_melee2, sham_smash10, ShamClaw, sham_swingl9, sham_swingr9, shambler_dead, shambler_shrink, SP_monster_shambler, shambler_move_stand, shambler_move_walk, shambler_move_run, shambler_move_pain, shambler_attack_magic, shambler_attack_smash, shambler_attack_swingl, shambler_attack_swingr, shambler_move_death });

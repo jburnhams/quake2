@@ -13,6 +13,9 @@ import { DeadFlag, Entity, MoveType, ServerFlags, Solid, type MonsterFrame, type
 import type { SpawnContext } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
 import { M_ProjectFlashSource, duck_down321, duck_hold321, duck_up321, gibOrganic321, monster_fire_blaster } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const FRAME = {
   walk1: 0, walk12: 11, wait1: 12, wait90: 101, run1: 102, run6: 107, paina1: 108, paina8: 115, painb1: 116, painb15: 130,
@@ -351,17 +354,17 @@ export function SP_monster_medic321(self: Entity, context: SpawnContext): void {
   self.mass = 400;
   self.takedamage = true;
 
-  self.pain = (s: Entity) => medic_pain(s, sys);
-  self.die = (s, _inflictor, _attacker, damage) => medic_die(s, damage, sys);
+  self.pain = SP_monster_medic321_pain(sys);
+  self.die = SP_monster_medic321_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = medic_stand;
   mi.walk = medic_walk;
   mi.run = medic_run;
-  mi.dodge = (s, attacker) => medic_dodge(s, attacker, sys);
+  mi.dodge = SP_monster_medic321_dodge(sys);
   mi.attack = medic_attack;
   mi.melee = undefined;
-  mi.sight = (s) => medic_sight(s, sys);
+  mi.sight = SP_monster_medic321_sight(sys);
   mi.idle = medic_idle;
   mi.search = medic_search;
   mi.checkattack = medic_checkattack;
@@ -373,3 +376,11 @@ export function SP_monster_medic321(self: Entity, context: SpawnContext): void {
 
   walkmonster_start(self, sys);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_medic321_pain = bound('entities/monsters/medic321:SP_monster_medic321_pain', (sys: EntitySystem): PainCallback => (s: Entity) => medic_pain(s, sys));
+const SP_monster_medic321_die = bound('entities/monsters/medic321:SP_monster_medic321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage) => medic_die(s, damage, sys));
+const SP_monster_medic321_dodge = bound('entities/monsters/medic321:SP_monster_medic321_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker) => medic_dodge(s, attacker, sys));
+const SP_monster_medic321_sight = bound('entities/monsters/medic321:SP_monster_medic321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => medic_sight(s, sys));
+
+saveables('entities/monsters/medic321', { medic_idle, medic_search, medic_stand, medic_walk, medic_run, runEnd, medic_fire_blaster, medic_dead, medic_continue, medic_hook_launch, medic_cable_attack, medic_hook_retract, medic_attack, medic_checkattack, medic_move_stand, medic_move_walk, medic_move_run, medic_move_pain1, medic_move_pain2, medic_move_death, medic_move_duck, medic_move_attackHyperBlaster, medic_move_attackBlaster, medic_move_attackCable });

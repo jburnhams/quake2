@@ -42,6 +42,9 @@ import {
   randomTime,
   timeAfter,
 } from '../support.js';
+import { saveables, bound } from '../../../save/saveable.js';
+import type { PainCallback } from '../../entity.js';
+import type { MonsterInfo } from '../../entity.js';
 
 /** m_rogue_carrier.h: the frames this file names. */
 const FRAME = {
@@ -679,16 +682,16 @@ export function SP_monster_carrier(self: Entity, context: SpawnContext): void {
   const mi = self.monsterinfo;
   mi.aiflags |= AIFlags.IgnoreShots;
 
-  self.pain = (s, _other, _kick, damage, mod) => carrier_pain(s, damage, mod, sys);
-  self.die = (s) => carrier_die(s, sys);
+  self.pain = SP_monster_carrier_pain(sys);
+  self.die = SP_monster_carrier_die(sys);
 
   mi.melee = undefined;
-  mi.stand = (s) => carrier_stand(s, sys);
-  mi.walk = (s) => carrier_walk(s, sys);
-  mi.run = (s) => carrier_run(s, sys);
-  mi.attack = (s) => carrier_attack(s, sys);
-  mi.sight = (s) => sys.sound(s, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
-  mi.checkattack = (s) => Carrier_CheckAttack(s, sys);
+  mi.stand = SP_monster_carrier_stand(sys);
+  mi.walk = SP_monster_carrier_walk(sys);
+  mi.run = SP_monster_carrier_run(sys);
+  mi.attack = SP_monster_carrier_attack(sys);
+  mi.sight = SP_monster_carrier_sight(sys);
+  mi.checkattack = SP_monster_carrier_checkattack(sys);
   mi.setskin = carrier_setskin;
   sys.linkentity(self);
 
@@ -721,3 +724,15 @@ export function SP_monster_carrier(self: Entity, context: SpawnContext): void {
 export function registerCarrierSpawns(registry: SpawnRegistry): void {
   registry.register('monster_carrier', SP_monster_carrier);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_carrier_pain = bound('entities/monsters/rogue/carrier:SP_monster_carrier_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => carrier_pain(s, damage, mod, sys));
+const SP_monster_carrier_die = bound('entities/monsters/rogue/carrier:SP_monster_carrier_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s) => carrier_die(s, sys));
+const SP_monster_carrier_stand = bound('entities/monsters/rogue/carrier:SP_monster_carrier_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => carrier_stand(s, sys));
+const SP_monster_carrier_walk = bound('entities/monsters/rogue/carrier:SP_monster_carrier_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => carrier_walk(s, sys));
+const SP_monster_carrier_run = bound('entities/monsters/rogue/carrier:SP_monster_carrier_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => carrier_run(s, sys));
+const SP_monster_carrier_attack = bound('entities/monsters/rogue/carrier:SP_monster_carrier_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => carrier_attack(s, sys));
+const SP_monster_carrier_sight = bound('entities/monsters/rogue/carrier:SP_monster_carrier_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => sys.sound(s, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0));
+const SP_monster_carrier_checkattack = bound('entities/monsters/rogue/carrier:SP_monster_carrier_checkattack', (sys: EntitySystem): NonNullable<MonsterInfo['checkattack']> => (s) => Carrier_CheckAttack(s, sys));
+
+saveables('entities/monsters/rogue/carrier', { CarrierCoopCheck, CarrierGrenade, CarrierRocket, CarrierMachineGun, carrier_prep_spawn, carrier_spawn_check, carrier_ready_spawn, carrier_start_spawn, CarrierSpool, CarrierRail, CarrierSaveLoc, carrier_run, carrier_attack_mg, carrier_reattack_mg, carrier_attack_gren, carrier_reattack_gren, carrier_setskin, carrier_dead, SP_monster_carrier, carrier_move_stand, carrier_move_walk, carrier_move_run, carrier_move_attack_pre_mg, carrier_move_attack_mg, carrier_move_attack_post_mg, carrier_move_attack_pre_gren, carrier_move_attack_gren, carrier_move_attack_post_gren, carrier_move_attack_rocket, carrier_move_attack_rail, carrier_move_spawn, carrier_move_pain_heavy, carrier_move_pain_light, carrier_move_death });

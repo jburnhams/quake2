@@ -1,3 +1,4 @@
+import { saveableMap } from '../save/saveable.js';
 /**
  * ClientEndServerFrame, ported from the rerelease p_view.cpp, with the weapon kick helpers of
  * p_weapon.cpp (P_AddWeaponKick, P_CurrentKickAngles, P_CurrentKickOrigin) and P_FallingDamage
@@ -232,7 +233,7 @@ interface Frame {
  * the bob carries on through a jump. Kept per game, as each id process has its own: a second
  * game in this process must not change it.
  */
-const bobmoves = new WeakMap<EntitySystem, number>();
+const bobmoves = saveableMap('bobmove', new WeakMap<EntitySystem, number>());
 
 /** SV_CalcRoll */
 function calcRoll(velocity: Vec3, fr: Frame): number {

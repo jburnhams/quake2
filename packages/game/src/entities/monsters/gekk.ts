@@ -34,6 +34,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -346,8 +349,8 @@ function fire_loogie(self: Entity, start: Vec3, dir: Vec3, damage: number, speed
   loogie.renderfx |= 8; // RF_FULLBRIGHT
   loogie.modelindex = sys.modelIndex('models/objects/loogy/tris.md2');
   loogie.owner = self;
-  loogie.touch = (e, other, plane, surf) => loogie_touch(e, other, plane, surf, sys);
-  loogie.think = (e: Entity) => sys.free(e);
+  loogie.touch = fire_loogie_touch(sys);
+  loogie.think = fire_loogie_think(sys);
   sys.scheduleThink(loogie, timeAfter(sys, 2000));
   loogie.dmg = damage;
   loogie.svflags |= ServerFlags.Projectile;
@@ -470,7 +473,7 @@ function leapOff(self: Entity, sys: EntitySystem, far: [number, number], near: [
   self.groundentity = null;
   self.monsterinfo.aiflags |= AIFlags.Ducked;
   self.monsterinfo.attack_finished = timeAfter(sys, 3000);
-  self.touch = (e, other) => gekk_jump_touch(e, other, sys);
+  self.touch = leapOff_touch(sys);
   self.style = 1;
 }
 
@@ -718,17 +721,17 @@ export function SP_monster_gekk(self: Entity, context: SpawnContext): void {
   self.mass = 300;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, _damage, mod) => gekk_pain(s, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => gekk_die(s, damage, mod, sys);
+  self.pain = SP_monster_gekk_pain(sys);
+  self.die = SP_monster_gekk_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = gekk_stand;
   mi.walk = gekk_walk;
   mi.run = gekk_run_start;
-  mi.dodge = () => {}; // [Paril-KEX] "this dodge is bad": compiled out
+  mi.dodge = SP_monster_gekk_dodge; // [Paril-KEX] "this dodge is bad": compiled out
   mi.attack = gekk_attack;
   mi.melee = gekk_melee;
-  mi.sight = (s) => gekk_sight(s, sys);
+  mi.sight = SP_monster_gekk_sight(sys);
   mi.search = gekk_search;
   mi.idle = gekk_idle;
   mi.checkattack = gekk_checkattack;
@@ -747,7 +750,7 @@ export function SP_monster_gekk(self: Entity, context: SpawnContext): void {
   mi.can_jump = !(self.spawnflags & SPAWNFLAG_GEKK_NOJUMPING);
   mi.drop_height = 256;
   mi.jump_height = 68;
-  mi.blocked = (s, dist) => gekk_blocked(s, dist, sys);
+  mi.blocked = SP_monster_gekk_blocked(sys);
 
   // gekk_set_fly_parameters: only melee, so get in close
   mi.fly_thrusters = false;
@@ -771,3 +774,15 @@ function land_to_water(self: Entity, sys: EntitySystem): void {
 export function registerGekkSpawns(registry: SpawnRegistry): void {
   registry.register('monster_gekk', SP_monster_gekk);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const fire_loogie_touch = bound('entities/monsters/gekk:fire_loogie_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => loogie_touch(e, other, plane, surf, sys));
+const fire_loogie_think = bound('entities/monsters/gekk:fire_loogie_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));
+const leapOff_touch = bound('entities/monsters/gekk:leapOff_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other) => gekk_jump_touch(e, other, sys));
+const SP_monster_gekk_pain = bound('entities/monsters/gekk:SP_monster_gekk_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => gekk_pain(s, mod, sys));
+const SP_monster_gekk_die = bound('entities/monsters/gekk:SP_monster_gekk_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => gekk_die(s, damage, mod, sys));
+const SP_monster_gekk_dodge = saveable<NonNullable<MonsterInfo['dodge']>>('entities/monsters/gekk:SP_monster_gekk_dodge', () => {});
+const SP_monster_gekk_sight = bound('entities/monsters/gekk:SP_monster_gekk_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => gekk_sight(s, sys));
+const SP_monster_gekk_blocked = bound('entities/monsters/gekk:SP_monster_gekk_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => gekk_blocked(s, dist, sys));
+
+saveables('entities/monsters/gekk', { runStart, gekk_checkattack, gekk_step, gekk_search, gekk_setskin, ai_stand_gekk, gekk_swim_loop, gekk_stand, gekk_chant, gekk_idle_loop, gekk_idle, underwater, gekk_walk, gekk_run_start, gekk_hit_left, gekk_hit_right, gekk_check_refire, loogie, reloogie, gekk_bite, gekk_melee, gekk_attack, gekk_dead, gekk_gibfest, isgibfest, gekk_shrink, gekk_jump_wait_land, SP_monster_gekk, gekk_move_stand, gekk_move_standunderwater, gekk_move_swim_loop, gekk_move_swim_start, gekk_move_idle, gekk_move_idle2, gekk_move_chant, gekk_move_walk, gekk_move_run, gekk_move_run_start, gekk_move_spit, gekk_move_attack1, gekk_move_attack2, gekk_move_leapatk, gekk_move_leapatk2, gekk_move_attack, gekk_move_pain, gekk_move_pain1, gekk_move_pain2, gekk_move_death1, gekk_move_death3, gekk_move_death4, gekk_move_wdeath, gekk_move_jump_up, gekk_move_jump_down });

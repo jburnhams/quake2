@@ -26,12 +26,14 @@ import { G_MonsterKilled } from '../ai/monsterPain.js';
 import { AIFlags } from '../ai/constants.js';
 import { lengthVec3, subtractVec3, ServerCommand, RenderFx } from '@quake2ts/shared';
 import type { AnyCallback, CallbackRegistry } from './callbacks.js';
+import { decodeValue, encodeValue, type SaveValue } from '../save/codec.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
 import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { ItemDef } from '../items/itemlist.js';
 import { SpatialGrid } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
+import { bound, saveableStates } from '../save/saveable.js';
 
 interface Bounds {
   min: Vec3;
@@ -82,11 +84,18 @@ type SerializableFieldDescriptor = EntityFieldDescriptor<SerializableFieldName>;
 const SERIALIZABLE_FIELDS = ENTITY_FIELD_METADATA.filter(
   (field) => field.save || field.type === 'callback',
 ) as SerializableFieldDescriptor[];
+const UNSAVED_KEYS = new Set<string>([
+  ...SERIALIZABLE_FIELDS.filter((f) => f.type !== 'callback').map((f) => f.name),
+  // set by the pool and by linking
+  'index', 'inUse', 'linkPrevious', 'linkNext',
+]);
 const DESCRIPTORS = new Map(SERIALIZABLE_FIELDS.map((descriptor) => [descriptor.name, descriptor]));
 
 export interface SerializedEntityState {
   readonly index: number;
   readonly fields: Partial<Record<SerializableFieldName, SerializableEntityFieldValue>>;
+  /** Every other field of the entity (absent in saves before version 3). */
+  readonly extra?: Record<string, SaveValue>;
 }
 
 export interface SerializedTargetAwareness {
@@ -109,6 +118,8 @@ export interface EntitySystemSnapshot {
   readonly crossLevelFlags: number;
   readonly crossUnitFlags: number;
   readonly levelGravity?: number;
+  /** Per-game module state (saveableMap). */
+  readonly modules?: Record<string, SaveValue>;
   readonly level: LevelState;
 }
 
@@ -915,11 +926,7 @@ export class EntitySystem {
       delayed.message = entity.message;
       delayed.target = entity.target;
       delayed.killtarget = entity.killtarget;
-      delayed.think = (self) => {
-        // Think_Delay
-        this.useTargets(self, self.activator);
-        this.free(self);
-      };
+      delayed.think = delayedUseThink(this);
       this.scheduleThink(delayed, this.currentTimeSeconds + entity.delay);
       return;
     }
@@ -1040,7 +1047,11 @@ export class EntitySystem {
     ent.postthink?.(ent, this);
   }
 
+  /** Paths of behaviours the last snapshot could not name (empty when a load will have them all). */
+  readonly unsaveable = new Set<string>();
+
   createSnapshot(): EntitySystemSnapshot {
+    this.unsaveable.clear();
     const entities: SerializedEntityState[] = [];
     for (const entity of this.pool) {
       const fields: Partial<Record<SerializableFieldName, SerializableEntityFieldValue>> = {};
@@ -1064,9 +1075,17 @@ export class EntitySystem {
             break;
         }
       }
+      // Everything the field table does not list, so nothing added to Entity is silently dropped.
+      const extra: Record<string, SaveValue> = {};
+      for (const [name, value] of Object.entries(entity)) {
+        if (UNSAVED_KEYS.has(name)) continue;
+        const encoded = encodeValue(value, this.unsaveable, name);
+        if (encoded !== undefined) extra[name] = encoded;
+      }
       entities.push({
         index: entity.index,
         fields,
+        extra,
       });
     }
 
@@ -1087,6 +1106,10 @@ export class EntitySystem {
       },
       crossLevelFlags: this.crossLevelFlags,
       crossUnitFlags: this.crossUnitFlags,
+      modules: Object.fromEntries(saveableStates.flatMap((state) => {
+        const encoded = encodeValue(state.get(this), this.unsaveable, state.name);
+        return encoded === undefined ? [] : [[state.name, encoded]];
+      })),
       levelGravity: this.levelGravity,
       level: {
         next_auto_save: this.level.next_auto_save,
@@ -1113,6 +1136,7 @@ export class EntitySystem {
   restore(snapshot: EntitySystemSnapshot, callbackRegistry?: CallbackRegistry, hostTimeSeconds = snapshot.timeSeconds): void {
     this.spatialGrid.clear(); // Clear grid before restoring
     this.linkedEntities.clear();
+    this.targetNameIndex.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
     this.hostTimeSeconds = hostTimeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
@@ -1130,7 +1154,10 @@ export class EntitySystem {
         if (this.level.help1changed === undefined) this.level.help1changed = 0;
         if (this.level.help2changed === undefined) this.level.help2changed = 0;
     }
+    // out of the host's collision world before the slots are cleared
+    for (const entity of this.pool) if (entity !== this.pool.world) this.imports.unlinkentity?.(entity);
     this.pool.restore(snapshot.pool);
+    this.pool.now = snapshot.timeSeconds;
 
     const indexToEntity = new Map<number, Entity>();
     for (const entity of this.pool) {
@@ -1204,11 +1231,49 @@ export class EntitySystem {
       this.linkedEntities.add(entity);
     }
 
+    const lookup = (index: number) => indexToEntity.get(index) ?? this.pool.getByIndex(index) ?? null;
+    for (const serialized of snapshot.entities) {
+      const entity = indexToEntity.get(serialized.index);
+      if (!entity) continue;
+      // what the save does not mention was not set
+      if (serialized.extra) {
+        const own = entity as unknown as Record<string, unknown>;
+        for (const name of Object.keys(own)) {
+          const named = serialized.fields[name as SerializableFieldName]; // by a caller's CallbackRegistry
+          if (!UNSAVED_KEYS.has(name) && name !== 'client' && !(name in serialized.extra) && !named && own[name] !== undefined) own[name] = undefined;
+        }
+      }
+      for (const [name, value] of Object.entries(serialized.extra ?? {})) {
+        const decoded = decodeValue(value, this, lookup);
+        const target = entity as unknown as Record<string, unknown>;
+        // the client object is the host's too: fill it rather than replace it
+        if (name === 'client' && target.client && decoded) {
+          const client = target.client as Record<string, unknown>;
+          for (const key of Object.keys(client)) if (!(key in (decoded as object))) client[key] = undefined;
+          Object.assign(client, decoded);
+        }
+        else target[name] = decoded;
+      }
+      this.registerTarget(entity);
+    }
+
+    for (const state of saveableStates) {
+      const value = snapshot.modules?.[state.name];
+      state.set(this, value === undefined ? undefined : decodeValue(value, this, lookup));
+    }
+
     for (const ref of pendingEntityRefs) {
       const target = ref.targetIndex === null ? null : indexToEntity.get(ref.targetIndex) ?? null;
       assignField(ref.entity, ref.name, target as Entity[SerializableFieldName]);
     }
 
+    // and back in where the save has them, without the link itself changing anything it saved
+    for (const entity of this.pool) {
+      if (entity === this.pool.world || !entity.linkcount) continue;
+      const { linkcount, size, absmin, absmax } = entity;
+      this.imports.linkentity(entity);
+      Object.assign(entity, { linkcount, size, absmin, absmax });
+    }
   }
 
 
@@ -1284,3 +1349,9 @@ export class EntitySystem {
   }
 
 }
+
+/** Think_Delay, on the edict G_UseTargets makes for a delayed firing. */
+const delayedUseThink = bound('entities/system:delayedUse', (sys) => (self: Entity) => {
+  sys.useTargets(self, self.activator);
+  sys.free(self);
+});

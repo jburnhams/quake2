@@ -1,5 +1,6 @@
 import { Entity, Solid } from '../entity.js';
 import type { SpawnRegistry } from '../spawn.js';
+import { bound } from '../../save/saveable.js';
 import { ATTN_NORM, ATTN_STATIC, ATTN_NONE } from '@quake2ts/shared';
 
 const SPEAKER_SPAWNFLAGS = {
@@ -62,7 +63,9 @@ export function registerTargetSpeaker(registry: SpawnRegistry) {
         entity.sound = entity.noise_index;
     }
 
-    entity.use = (self, other, activator) => targetSpeakerUse(self, other, activator ?? null, context);
+    entity.use = speakerUse(context.entities);
     entity.solid = Solid.Not;
   });
 }
+
+const speakerUse = bound('entities/target/speaker:use', (entities): NonNullable<Entity['use']> => (self, other, activator) => targetSpeakerUse(self, other, activator ?? null, { entities }));

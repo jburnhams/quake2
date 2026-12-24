@@ -21,6 +21,7 @@ import { ServerFlags, Solid, type Entity } from '../entity.js';
 import { EntityFlags } from '../enums.js';
 import type { EntitySystem } from '../system.js';
 import { doRespawn, ItemFlag } from './spawnItem.js';
+import { saveables, bound } from '../../save/saveable.js';
 
 /** SPAWNFLAG_ITEM_* the game sets at run time (g_local.h). */
 export const SPAWNFLAG_ITEM_DROPPED = 0x00010000;
@@ -43,13 +44,11 @@ const ARMOR_TYPE: Partial<Record<number, ArmorType>> = {
 
 type Pickup = (ent: Entity, other: Entity, sys: EntitySystem) => boolean;
 
-/** The thinks SetRespawn gives: ent->think == DoRespawn. */
-const respawnThinks = new WeakSet<NonNullable<Entity['think']>>();
 
 /** SetRespawn: hide the item (unless told not to) and bring it back after the delay (DoRespawn). */
 export function SetRespawn(ent: Entity, delay: number, sys: EntitySystem, hideSelf = true): void {
   // already respawning
-  if (ent.think && respawnThinks.has(ent.think) && ent.nextthink >= sys.timeSeconds) return;
+  if (ent.think === SetRespawn_think(sys) && ent.nextthink >= sys.timeSeconds) return;
   ent.flags |= EntityFlags.Respawn;
   if (hideSelf) {
     ent.svflags |= ServerFlags.NoClient | ServerFlags.Respawning;
@@ -57,8 +56,7 @@ export function SetRespawn(ent: Entity, delay: number, sys: EntitySystem, hideSe
     sys.linkentity(ent);
   }
   ent.nextthink = sys.timeSeconds + delay;
-  ent.think = (self) => doRespawn(self, sys);
-  respawnThinks.add(ent.think);
+  ent.think = SetRespawn_think(sys);
   sys.scheduleThink(ent, ent.nextthink);
 }
 
@@ -74,17 +72,7 @@ function Pickup_Health321(ent: Entity, other: Entity, sys: EntitySystem): boolea
   other.health += item.quantity;
   if (!(style & HEALTH_IGNORE_MAX) && other.health > other.max_health) other.health = other.max_health;
   if (style & HEALTH_TIMED) {
-    ent.think = (self) => {
-      const owner = self.owner!;
-      if (owner.health > owner.max_health) {
-        self.nextthink = sys.timeSeconds + 1;
-        sys.scheduleThink(self, self.nextthink);
-        owner.health -= 1;
-        return;
-      }
-      if (!(self.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(self, 20, sys);
-      else sys.free(self);
-    };
+    ent.think = Pickup_Health321_think(sys);
     ent.nextthink = sys.timeSeconds + 5;
     sys.scheduleThink(ent, ent.nextthink);
     ent.owner = other;
@@ -119,7 +107,7 @@ const Pickup_Health: Pickup = (ent, other, sys) => {
       // mega health doesn't need to be special in SP since it never respawns
       (other.client!.pers as { megahealth_time?: number }).megahealth_time = 5;
     } else {
-      ent.think = (self) => megaHealthThink(self, sys);
+      ent.think = Pickup_Health_think(sys);
       ent.nextthink = sys.timeSeconds + 5;
       sys.scheduleThink(ent, ent.nextthink);
       ent.owner = other;
@@ -544,3 +532,23 @@ export function Touch_Item(ent: Entity, other: Entity | null, sys: EntitySystem)
     }
   }
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SetRespawn_think = bound('entities/items/touch:SetRespawn_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => doRespawn(self, sys));
+const Pickup_Health321_think = bound('entities/items/touch:Pickup_Health321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
+      const owner = self.owner!;
+      if (owner.health > owner.max_health) {
+        self.nextthink = sys.timeSeconds + 1;
+        sys.scheduleThink(self, self.nextthink);
+        owner.health -= 1;
+        return;
+      }
+      if (!(self.spawnflags & SPAWNFLAG_ITEM_DROPPED) && sys.deathmatch) SetRespawn(self, 20, sys);
+      else sys.free(self);
+    });
+const Pickup_Health_think = bound('entities/items/touch:Pickup_Health_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => megaHealthThink(self, sys));
+
+saveables('entities/items/touch', { Pickup_Health, Pickup_Armor, Pickup_Ammo, Pickup_Weapon, Pickup_Powerup, Pickup_General, Pickup_LegacyHead, Pickup_Bandolier, Pickup_Pack, Pickup_Key, Pickup_PowerArmor });
+
+/** Touch_Item as an entity holds it. */
+export const touchItem = bound('entities/items/touch:touchItem', (sys) => (self: Entity, other: Entity | null) => Touch_Item(self, other, sys));

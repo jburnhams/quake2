@@ -22,6 +22,7 @@ import { MulticastType } from '../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface } from './entity.js';
 import { EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
+import { bound } from '../save/saveable.js';
 
 const f = Math.fround;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
@@ -61,9 +62,9 @@ export function fire_flechette(self: Entity, start: Vec3, dir: Vec3, damage: num
   flechette.renderfx = 8; // RF_FULLBRIGHT
   flechette.modelindex = sys.modelIndex('models/proj/flechette/tris.md2');
   flechette.owner = self;
-  flechette.touch = (e, other, plane, surf) => flechette_touch(e, other, plane, surf, sys);
+  flechette.touch = fire_flechette_touch(sys);
   // gtime_t::from_sec(8000.f / speed): whole milliseconds
-  flechette.think = (e: Entity) => sys.free(e);
+  flechette.think = fire_flechette_think(sys);
   sys.scheduleThink(flechette, at(sys.timeSeconds, Math.trunc(f(f(8000 / speed) * 1000)) / 1000));
   flechette.dmg = damage;
   flechette.dmg_radius = f(kick);
@@ -77,3 +78,7 @@ export function fire_flechette(self: Entity, start: Vec3, dir: Vec3, damage: num
   }
   return flechette;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const fire_flechette_touch = bound('entities/flechette:fire_flechette_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => flechette_touch(e, other, plane, surf, sys));
+const fire_flechette_think = bound('entities/flechette:fire_flechette_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));

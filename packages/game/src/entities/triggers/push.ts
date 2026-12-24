@@ -1,6 +1,7 @@
 import { ServerCommand, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
+import { bound } from '../../save/saveable.js';
 import { MulticastType } from '../../imports.js';
-import { Entity, MoveType, Solid, type TouchCallback } from '../entity.js';
+import { Entity, MoveType, Solid } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { initTrigger } from './common.js';
@@ -51,14 +52,14 @@ function toggleSolid(self: Entity): void {
   self.solid = self.solid === Solid.Not ? Solid.Trigger : Solid.Not;
 }
 
-function triggerPushInactive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
+function triggerPushInactive(self: Entity, entities: EntitySystem): void {
   if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
     return;
   }
 
-  self.touch = touchHandler;
-  self.think = (entity) => triggerPushActive(entity, entities, touchHandler);
+  self.touch = pushTouch(entities);
+  self.think = pushActiveThink(entities);
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
   self.delay = Math.fround(self.nextthink + self.wait);
 }
@@ -86,7 +87,7 @@ function triggerEffect(self: Entity, entities: EntitySystem): void {
   }
 }
 
-function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: TouchCallback): void {
+function triggerPushActive(self: Entity, entities: EntitySystem): void {
   if (self.delay > Math.fround(entities.timeSeconds)) {
     entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
     triggerEffect(self, entities);
@@ -94,7 +95,7 @@ function triggerPushActive(self: Entity, entities: EntitySystem, touchHandler: T
   }
 
   self.touch = undefined;
-  self.think = (entity) => triggerPushInactive(entity, entities, touchHandler);
+  self.think = pushInactiveThink(entities);
   entities.scheduleThink(self, entities.timeSeconds + THINK_INTERVAL);
   self.delay = Math.fround(self.nextthink + self.wait);
 }
@@ -107,7 +108,7 @@ export function registerTriggerPush(registry: SpawnRegistry): void {
     // SP_trigger_push precaches the wind sound unless it is silent; a missing index shifts every later one
     if (!(entity.spawnflags & PUSH_SPAWNFLAGS.Silent)) context.entities.soundIndex('misc/windfly.wav');
 
-    const touchHandler: TouchCallback = (self, other) => triggerPushTouch(self, other, context.entities);
+    const touchHandler = pushTouch(context.entities);
     entity.touch = touchHandler;
 
     if (!entity.speed) {
@@ -118,16 +119,13 @@ export function registerTriggerPush(registry: SpawnRegistry): void {
       if (!entity.wait) {
         entity.wait = 10;
       }
-      entity.think = (self) => triggerPushActive(self, context.entities, touchHandler);
+      entity.think = pushActiveThink(context.entities);
       context.entities.scheduleThink(entity, context.entities.timeSeconds + THINK_INTERVAL);
       entity.delay = Math.fround(entity.nextthink + entity.wait);
     }
 
     if (entity.targetname) {
-      entity.use = (self) => {
-        toggleSolid(self);
-        self.touch = self.solid === Solid.Trigger ? touchHandler : undefined;
-      };
+      entity.use = pushUse(context.entities);
       if (entity.spawnflags & PUSH_SPAWNFLAGS.StartOff) {
         entity.solid = Solid.Not;
         entity.touch = undefined;
@@ -140,3 +138,12 @@ export function registerTriggerPush(registry: SpawnRegistry): void {
     }
   });
 }
+
+// Thinks, named so a save can restore them.
+const pushTouch = bound('entities/triggers/push:touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => triggerPushTouch(self, other, sys));
+const pushActiveThink = bound('entities/triggers/push:active', (sys: EntitySystem) => (e: Entity) => triggerPushActive(e, sys));
+const pushInactiveThink = bound('entities/triggers/push:inactive', (sys: EntitySystem) => (e: Entity) => triggerPushInactive(e, sys));
+const pushUse = bound('entities/triggers/push:use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+  toggleSolid(self);
+  self.touch = self.solid === Solid.Trigger ? pushTouch(sys) : undefined;
+});

@@ -1,4 +1,5 @@
-import { Entity, MoveType, Solid, ServerFlags, type TouchCallback } from '../entity.js';
+import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
+import { saveable, saveables } from '../../save/saveable.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { initTrigger } from './common.js';
@@ -38,8 +39,7 @@ export function registerTriggerGravity(registry: SpawnRegistry): void {
     initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
     entity.gravity = Number.parseFloat(gravityText) || 0;
 
-    const touchHandler: TouchCallback = (self, other) => gravityTouch(self, other);
-    entity.touch = touchHandler;
+    entity.touch = gravityTouch;
 
     if (entity.spawnflags & GRAVITY_SPAWNFLAGS.StartOff) {
       entity.solid = Solid.Not;
@@ -47,10 +47,14 @@ export function registerTriggerGravity(registry: SpawnRegistry): void {
     }
 
     if (entity.spawnflags & GRAVITY_SPAWNFLAGS.Toggle) {
-      entity.use = (self) => {
-        toggleSolid(self);
-        self.touch = self.solid === Solid.Trigger ? touchHandler : undefined;
-      };
+      entity.use = gravityUse;
     }
   });
 }
+
+// Thinks, named so a save can restore them.
+const gravityUse = saveable<NonNullable<Entity['use']>>('entities/triggers/gravity:use', (self) => {
+  toggleSolid(self);
+  self.touch = self.solid === Solid.Trigger ? gravityTouch : undefined;
+});
+saveables('entities/triggers/gravity', { gravityTouch });

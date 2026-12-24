@@ -1,4 +1,5 @@
-import { Entity, EntityFlags, Solid, ServerFlags, type TouchCallback } from '../entity.js';
+import { Entity, EntityFlags, Solid, ServerFlags } from '../entity.js';
+import { bound } from '../../save/saveable.js';
 import { T_Damage, DamageFlags, DamageMod, type Damageable } from '../../combat/index.js';
 
 const ZERO = { x: 0, y: 0, z: 0 };
@@ -91,7 +92,7 @@ export function registerTriggerHurt(registry: SpawnRegistry): void {
 
     entity.noise_index = context.entities.soundIndex('world/electro.wav');
     entity.dmg = entity.dmg || 5;
-    const touchHandler: TouchCallback = (self, other) => hurtTouch(self, other, context.entities);
+    const touchHandler = hurtTouchFor(context.entities);
     entity.touch = touchHandler;
 
     if (entity.spawnflags & HURT_SPAWNFLAGS.StartOff) {
@@ -100,10 +101,14 @@ export function registerTriggerHurt(registry: SpawnRegistry): void {
     }
 
     if (entity.spawnflags & HURT_SPAWNFLAGS.Toggle) {
-      entity.use = (self) => {
-        toggleSolid(self);
-        self.touch = self.solid === Solid.Trigger ? touchHandler : undefined;
-      };
+      entity.use = hurtUse(context.entities);
     }
   });
 }
+
+// Thinks, named so a save can restore them.
+const hurtTouchFor = bound('entities/triggers/hurt:touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => hurtTouch(self, other, sys));
+const hurtUse = bound('entities/triggers/hurt:use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+  toggleSolid(self);
+  self.touch = self.solid === Solid.Trigger ? hurtTouchFor(sys) : undefined;
+});

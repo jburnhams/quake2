@@ -8,6 +8,7 @@ import { MoveType, Solid } from './entity.js';
 import { EntityEffects } from './enums.js';
 import { MulticastType } from '../imports.js';
 import type { EntitySystem } from './system.js';
+import { saveables, bound } from '../save/saveable.js';
 
 /*QUAKED light (0 1 0) (-8 -8 -8) (8 8 8) START_OFF ALLOW_IN_DM
 Non-displayed light.
@@ -42,15 +43,9 @@ export function SP_light(self: Entity, context: SpawnContext): void {
     const off = styleString(context.keyValues['style_off'], 'a');
     const { configstring } = context.entities.imports;
 
-    self.use = (light) => {
-      if (light.spawnflags & SPAWNFLAG_LIGHT_START_OFF) {
-        configstring(ConfigStringIndex.Lights + light.style, on);
-        light.spawnflags &= ~SPAWNFLAG_LIGHT_START_OFF;
-      } else {
-        configstring(ConfigStringIndex.Lights + light.style, off);
-        light.spawnflags |= SPAWNFLAG_LIGHT_START_OFF;
-      }
-    };
+    self.style_on = on;
+    self.style_off = off;
+    self.use = switchableLightUse(context.entities);
 
     configstring(ConfigStringIndex.Lights + self.style, self.spawnflags & SPAWNFLAG_LIGHT_START_OFF ? off : on);
   }
@@ -89,7 +84,7 @@ function rotatingLightKilled(self: Entity, sys: EntitySystem): void {
 
   self.effects &= ~EntityEffects.SpinningLights;
   self.use = undefined;
-  self.think = (e) => sys.free(e);
+  self.think = rotatingLightKilled_think(sys);
   sys.scheduleThink(self, sys.timeSeconds + 0.1);
 }
 
@@ -99,7 +94,7 @@ function rotatingLightUse(self: Entity, sys: EntitySystem): void {
     self.effects |= EntityEffects.SpinningLights;
 
     if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_ALARM) {
-      self.think = (e) => rotatingLightAlarm(e, sys);
+      self.think = rotatingLightUse_think(sys);
       sys.scheduleThink(self, sys.timeSeconds + 0.1);
     }
   } else {
@@ -116,7 +111,7 @@ export function SP_rotating_light(self: Entity, context: SpawnContext): void {
   sys.setModel(self, 'models/objects/light/tris.md2');
   self.frame = 0;
 
-  self.use = (ent) => rotatingLightUse(ent, sys);
+  self.use = SP_rotating_light_use(sys);
 
   if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_START_OFF) {
     self.effects &= ~EntityEffects.SpinningLights;
@@ -132,7 +127,7 @@ export function SP_rotating_light(self: Entity, context: SpawnContext): void {
     self.health = 10;
   }
   self.max_health = self.health;
-  self.die = (ent) => rotatingLightKilled(ent, sys);
+  self.die = SP_rotating_light_die(sys);
   self.takedamage = true;
 
   if (self.spawnflags & SPAWNFLAG_ROTATING_LIGHT_ALARM) {
@@ -159,3 +154,23 @@ export function registerLightSpawns(registry: SpawnRegistry) {
       entity.solid = Solid.Not;
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const rotatingLightKilled_think = bound('entities/lights:rotatingLightKilled_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => sys.free(e));
+const rotatingLightUse_think = bound('entities/lights:rotatingLightUse_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => rotatingLightAlarm(e, sys));
+const SP_rotating_light_use = bound('entities/lights:SP_rotating_light_use', (sys: EntitySystem): NonNullable<Entity['use']> => (ent) => rotatingLightUse(ent, sys));
+const SP_rotating_light_die = bound('entities/lights:SP_rotating_light_die', (sys: EntitySystem): NonNullable<Entity['die']> => (ent) => rotatingLightKilled(ent, sys));
+
+saveables('entities/lights', { SP_light, SP_rotating_light });
+
+// Thinks, named so a save can restore them.
+const switchableLightUse = bound('entities/lights:switchableLightUse', (sys: EntitySystem): NonNullable<Entity['use']> => (light) => {
+  const { configstring } = sys.imports;
+  if (light.spawnflags & SPAWNFLAG_LIGHT_START_OFF) {
+    configstring(ConfigStringIndex.Lights + light.style, light.style_on!);
+    light.spawnflags &= ~SPAWNFLAG_LIGHT_START_OFF;
+  } else {
+    configstring(ConfigStringIndex.Lights + light.style, light.style_off!);
+    light.spawnflags |= SPAWNFLAG_LIGHT_START_OFF;
+  }
+});

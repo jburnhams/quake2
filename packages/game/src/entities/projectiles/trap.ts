@@ -16,6 +16,7 @@ import { EntityFlags } from '../enums.js';
 import { SP_item_foodcube } from '../items/foodcube.js';
 import { becomeExplosion1 } from '../train.js';
 import type { EntitySystem } from '../system.js';
+import { bound } from '../../save/saveable.js';
 
 const f = Math.fround;
 const PIf = f(Math.PI);
@@ -119,7 +120,7 @@ export function Trap_Think(ent: Entity, sys: EntitySystem): void {
     ent.frame++;
     if (ent.frame === 8) {
       sys.scheduleThink(ent, at(sys.timeSeconds, 1));
-      ent.think = (self) => sys.free(self);
+      ent.think = Trap_Think_think(sys);
       ent.effects &= ~EntityEffects.Trap;
 
       const cube = sys.spawn();
@@ -223,7 +224,7 @@ export function Trap_Think(ent: Entity, sys: EntitySystem): void {
   for (const gib of gibs) {
     if (!gib.inUse || flength(fsub(gib.origin, ent.origin)) > 128) continue;
     gib.movetype = MoveType.None;
-    gib.think = (self) => Trap_Gib_Think(self, sys);
+    gib.think = Trap_Think_think2(sys);
     gib.owner = ent;
     Trap_Gib_Think(gib, sys);
   }
@@ -247,12 +248,12 @@ export function fire_trap(self: Entity, start: Vec3, aimdir: Vec3, speed: number
   trap.takedamage = true;
   trap.mins = { x: -4, y: -4, z: 0 };
   trap.maxs = { x: 4, y: 4, z: 8 };
-  trap.die = (e) => becomeExplosion1(e, sys);
+  trap.die = fire_trap_die(sys);
   trap.health = 20;
   trap.modelindex = sys.modelIndex('models/weapons/z_trap/tris.md2');
   trap.owner = self;
   trap.teammaster = self;
-  trap.think = (e) => Trap_Think(e, sys);
+  trap.think = fire_trap_think(sys);
   sys.scheduleThink(trap, at(sys.timeSeconds, 1));
   trap.classname = 'food_cube_trap';
   trap.sound = sys.soundIndex('weapons/traploop.wav');
@@ -265,3 +266,9 @@ export function fire_trap(self: Entity, start: Vec3, aimdir: Vec3, speed: number
   trap.timestamp = at(sys.timeSeconds, 30);
   return trap;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const Trap_Think_think = bound('entities/projectiles/trap:Trap_Think_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => sys.free(self));
+const Trap_Think_think2 = bound('entities/projectiles/trap:Trap_Think_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => Trap_Gib_Think(self, sys));
+const fire_trap_die = bound('entities/projectiles/trap:fire_trap_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e) => becomeExplosion1(e, sys));
+const fire_trap_think = bound('entities/projectiles/trap:fire_trap_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => Trap_Think(e, sys));

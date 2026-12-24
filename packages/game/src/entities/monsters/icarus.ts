@@ -21,6 +21,9 @@ import { throwGibs, GIB_METALLIC } from '../gibs.js';
 import { monster_fire_blaster } from './attack.js';
 import { normalizeVec3, subtractVec3, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { EntitySystem } from '../system.js';
+import type { PainCallback } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -195,31 +198,9 @@ export function SP_monster_icarus(self: Entity, context: SpawnContext): void {
   self.flags |= EntityFlags.Fly;
   self.viewheight = 18;
 
-  self.pain = (self, other, kick, damage) => {
-    if (self.health < (self.max_health / 2)) {
-      self.monsterinfo.current_move = pain_move;
-    }
+  self.pain = SP_monster_icarus_pain(context.entities);
 
-    if (context.entities.rng.frandom() < 0.5) {
-       context.entities.sound?.(self, 0, 'icarus/icrpain1.wav', 1, 1, 0);
-    } else {
-       context.entities.sound?.(self, 0, 'icarus/icrpain2.wav', 1, 1, 0);
-    }
-  };
-
-  self.die = (self, inflictor, attacker, damage, point) => {
-    self.deadflag = DeadFlag.Dead;
-    self.solid = Solid.Not;
-
-    if (self.health < -40) {
-        throwGibs(context.entities, self.origin, damage, GIB_METALLIC);
-        context.entities.free(self);
-        return;
-    }
-
-    context.entities.sound?.(self, 0, 'icarus/icrdeth1.wav', 1, 1, 0);
-    icarus_die(self);
-  };
+  self.die = SP_monster_icarus_die(context.entities);
 
   self.monsterinfo.stand = icarus_stand;
   self.monsterinfo.walk = icarus_walk;
@@ -234,3 +215,31 @@ export function SP_monster_icarus(self: Entity, context: SpawnContext): void {
 export function registerIcarusSpawns(registry: SpawnRegistry): void {
   registry.register('monster_icarus', SP_monster_icarus);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_icarus_pain = bound('entities/monsters/icarus:SP_monster_icarus_pain', (sys: EntitySystem): PainCallback => (self, other, kick, damage) => {
+    if (self.health < (self.max_health / 2)) {
+      self.monsterinfo.current_move = pain_move;
+    }
+
+    if (sys.rng.frandom() < 0.5) {
+       sys.sound?.(self, 0, 'icarus/icrpain1.wav', 1, 1, 0);
+    } else {
+       sys.sound?.(self, 0, 'icarus/icrpain2.wav', 1, 1, 0);
+    }
+  });
+const SP_monster_icarus_die = bound('entities/monsters/icarus:SP_monster_icarus_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage, point) => {
+    self.deadflag = DeadFlag.Dead;
+    self.solid = Solid.Not;
+
+    if (self.health < -40) {
+        throwGibs(sys, self.origin, damage, GIB_METALLIC);
+        sys.free(self);
+        return;
+    }
+
+    sys.sound?.(self, 0, 'icarus/icrdeth1.wav', 1, 1, 0);
+    icarus_die(self);
+  });
+
+saveables('entities/monsters/icarus', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, icarus_stand, icarus_walk, icarus_run, icarus_attack, icarus_fire, icarus_dead, SP_monster_icarus, stand_move, walk_move, run_move, attack_move, pain_move, death_move });

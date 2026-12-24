@@ -115,6 +115,19 @@ export interface LoadedMap {
 const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
+/** The host's half of a save (LocalHost.snapshotTiming). */
+export interface HostSnapshot {
+  readonly frameNumber: number;
+  readonly timeMs: number;
+  readonly clientMsecAccum: number;
+  readonly sentFrame: boolean;
+  readonly configstrings: readonly (readonly [number, string])[];
+  readonly models: readonly string[];
+  readonly sounds: readonly string[];
+  readonly images: readonly string[];
+  readonly portals: readonly number[];
+}
+
 export class LocalHost {
   private current: LoadedMap | null = null;
   private frameNumber = 0;
@@ -527,22 +540,37 @@ export class LocalHost {
     for (let i = 0; i < frames; i++) this.frame(cmd);
   }
 
-  /** Snapshots host frame/clock counters alongside `game.createSave()` for exact rewind/replay. */
-  snapshotTiming(): { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean } {
+  /**
+   * What `game.createSave()` leaves to the host, for a load that carries on exactly: the frame and
+   * clock counters, the configstrings and name indices the saved numbers refer to, and which area
+   * portals are open. Plain JSON.
+   */
+  snapshotTiming(): HostSnapshot {
     return {
       frameNumber: this.frameNumber,
       timeMs: this.timeMs,
       clientMsecAccum: this.clientMsecAccum,
       sentFrame: this.sentFrame,
+      configstrings: [...this.configstrings],
+      models: [...this.models],
+      sounds: [...this.sounds],
+      images: [...this.images],
+      portals: [...(this.map.model.areaState?.portalOpen ?? [])],
     };
   }
 
-  /** Restores host frame/clock counters alongside `game.loadSave()`. */
-  restoreTiming(t: { frameNumber: number; timeMs: number; clientMsecAccum: number; sentFrame: boolean }): void {
+  /** Restores what snapshotTiming() took, alongside `game.loadSave()` on the same map. */
+  restoreTiming(t: HostSnapshot): void {
     this.frameNumber = t.frameNumber;
     this.timeMs = t.timeMs;
     this.clientMsecAccum = t.clientMsecAccum;
     this.sentFrame = t.sentFrame;
+    this.configstrings.clear();
+    for (const [index, value] of t.configstrings) this.configstrings.set(index, value);
+    this.models = [...t.models];
+    this.sounds = [...t.sounds];
+    this.images = [...t.images];
+    t.portals.forEach((open, portal) => setAreaPortalState(this.map.model, portal, open !== 0));
   }
 
   /** Where the player's feet are: origin plus mins.z. */

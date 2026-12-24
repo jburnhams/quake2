@@ -40,6 +40,9 @@ import {
   monster_fire_rocket,
   randomTime,
   timeAfter, ThrowGib321, ThrowHead321, GIB_NONE } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_tank.h: the frames this file names. */
 const FRAME = {
@@ -692,17 +695,17 @@ export function SP_monster_tank(self: Entity, context: SpawnContext): void {
 
   self.mass = 500;
 
-  self.pain = (s, other, kick, damage, mod) => tank_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => tank_die(s, inflictor, attacker, damage, point, mod, sys);
-  mi.stand = (s) => tank_stand(s, sys);
-  mi.walk = (s) => tank_walk(s, sys);
-  mi.run = (s) => tank_run(s, sys);
+  self.pain = SP_monster_tank_pain(sys);
+  self.die = SP_monster_tank_die(sys);
+  mi.stand = SP_monster_tank_stand(sys);
+  mi.walk = SP_monster_tank_walk(sys);
+  mi.run = SP_monster_tank_run(sys);
   mi.dodge = undefined;
-  mi.attack = (s) => tank_attack(s, sys);
+  mi.attack = SP_monster_tank_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s, other) => tank_sight(s, other, sys);
-  mi.idle = (s) => tank_idle(s, sys);
-  mi.blocked = (s, dist) => tank_blocked(s, dist, sys); // PGM
+  mi.sight = SP_monster_tank_sight(sys);
+  mi.idle = SP_monster_tank_idle(sys);
+  mi.blocked = SP_monster_tank_blocked(sys); // PGM
   mi.setskin = tank_setskin;
 
   sys.linkentity(self);
@@ -723,3 +726,16 @@ export function SP_monster_tank(self: Entity, context: SpawnContext): void {
 export function registerTankSpawns(registry: SpawnRegistry): void {
   registry.register('monster_tank', SP_monster_tank);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_tank_pain = bound('entities/monsters/tank:SP_monster_tank_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => tank_pain(s, other, kick, damage, mod, sys));
+const SP_monster_tank_die = bound('entities/monsters/tank:SP_monster_tank_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => tank_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_tank_stand = bound('entities/monsters/tank:SP_monster_tank_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => tank_stand(s, sys));
+const SP_monster_tank_walk = bound('entities/monsters/tank:SP_monster_tank_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => tank_walk(s, sys));
+const SP_monster_tank_run = bound('entities/monsters/tank:SP_monster_tank_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => tank_run(s, sys));
+const SP_monster_tank_attack = bound('entities/monsters/tank:SP_monster_tank_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => tank_attack(s, sys));
+const SP_monster_tank_sight = bound('entities/monsters/tank:SP_monster_tank_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => tank_sight(s, other, sys));
+const SP_monster_tank_idle = bound('entities/monsters/tank:SP_monster_tank_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => tank_idle(s, sys));
+const SP_monster_tank_blocked = bound('entities/monsters/tank:SP_monster_tank_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => tank_blocked(s, dist, sys));
+
+saveables('entities/monsters/tank', { tank_footstep, tank_thud, tank_windup, runEnd, tank_setskin, TankBlaster, TankStrike, TankRocket, TankMachineGun, reattackBlaster, tank_poststrike, tank_shrink, SP_monster_tank, tank_move_stand, tank_move_walk, tank_move_start_run, tank_move_run, tank_move_pain1, tank_move_pain2, tank_move_pain3, tank_move_attack_blast, tank_move_reattack_blast, tank_move_attack_post_blast, tank_move_attack_strike, tank_move_attack_pre_rocket, tank_move_attack_fire_rocket, tank_move_attack_post_rocket, tank_move_attack_chain, tank_move_death });

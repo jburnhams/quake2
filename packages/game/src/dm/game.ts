@@ -11,6 +11,7 @@ import { MulticastType } from '../imports.js';
 import { T_Damage, Damageable } from '../combat/damage.js';
 import { DamageMod } from '../combat/damageMods.js';
 import { DamageFlags } from '../combat/damageFlags.js';
+import { bound } from '../save/saveable.js';
 
 export function PutClientInServer(ent: Entity, sys: EntitySystem) {
     // Locate a spawn point
@@ -81,7 +82,7 @@ export function PutClientInServer(ent: Entity, sys: EntitySystem) {
 
     // Initial think
     ent.nextthink = sys.timeSeconds + 0.1;
-    ent.think = (s) => P_PlayerThink(s, sys);
+    ent.think = PutClientInServer_think(sys);
     sys.scheduleThink(ent, ent.nextthink);
 }
 
@@ -140,3 +141,6 @@ export function SelectSpawnPoint(ent: Entity, sys: EntitySystem) {
 export function KillBox(ent: Entity, sys: EntitySystem, fromSpawning = false, mod: DamageMod = DamageMod.TELEFRAG): void {
     sys.killBox(ent, fromSpawning, mod);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const PutClientInServer_think = bound('dm/game:PutClientInServer_think', (sys: EntitySystem): NonNullable<Entity['think']> => (s) => P_PlayerThink(s, sys));

@@ -16,6 +16,8 @@ import { EntityEffects } from './enums.js';
 import { moveinfo } from './movers.js';
 import type { SpawnFunction } from './spawn.js';
 import type { EntitySystem } from './system.js';
+import { saveables, bound } from '../save/saveable.js';
+import type { MoveInfo } from './entity.js';
 
 export const SPAWNFLAG_ROTATING_START_ON = 1;
 export const SPAWNFLAG_ROTATING_REVERSE = 2;
@@ -64,7 +66,7 @@ function rotatingAccel(self: Entity, sys: EntitySystem): void {
   } else {
     current += self.accel;
     self.avelocity = scale(self.movedir, current);
-    self.think = (e) => rotatingAccel(e, sys);
+    self.think = rotatingAccel_think(sys);
     self.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
   }
 }
@@ -80,7 +82,7 @@ function rotatingDecel(self: Entity, sys: EntitySystem): void {
   } else {
     current -= self.decel;
     self.avelocity = scale(self.movedir, current);
-    self.think = (e) => rotatingDecel(e, sys);
+    self.think = rotatingDecel_think(sys);
     self.nextthink = sys.timeSeconds + sys.frameTimeSeconds;
   }
 }
@@ -122,7 +124,7 @@ function rotatingUse(self: Entity, sys: EntitySystem): void {
       self.avelocity = scale(self.movedir, self.speed);
       sys.useTargets(self, self);
     }
-    if (self.spawnflags & SPAWNFLAG_ROTATING_TOUCH_PAIN) self.touch = (e, other) => rotatingTouch(e, other, sys);
+    if (self.spawnflags & SPAWNFLAG_ROTATING_TOUCH_PAIN) self.touch = rotatingUse_touch(sys);
     // PGM
   }
 }
@@ -152,8 +154,8 @@ export const SP_func_rotating: SpawnFunction = (ent, context) => {
   if (!ent.speed) ent.speed = 100;
   if (st.dmg === undefined) ent.dmg = 2;
 
-  ent.use = (self) => rotatingUse(self, sys);
-  if (ent.dmg) moveinfo(ent).blocked = (self, other) => rotatingBlocked(self, other, sys);
+  ent.use = SP_func_rotating_use(sys);
+  if (ent.dmg) moveinfo(ent).blocked = SP_func_rotating_blocked(sys);
 
   if (ent.spawnflags & SPAWNFLAG_ROTATING_START_ON) rotatingUse(ent, sys);
 
@@ -173,3 +175,12 @@ export const SP_func_rotating: SpawnFunction = (ent, context) => {
   if (ent.model) sys.setModel(ent, ent.model);
   sys.linkentity(ent);
 };
+
+// Callbacks entities hold, named so a save can restore them.
+const rotatingAccel_think = bound('entities/rotating:rotatingAccel_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => rotatingAccel(e, sys));
+const rotatingDecel_think = bound('entities/rotating:rotatingDecel_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => rotatingDecel(e, sys));
+const rotatingUse_touch = bound('entities/rotating:rotatingUse_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other) => rotatingTouch(e, other, sys));
+const SP_func_rotating_use = bound('entities/rotating:SP_func_rotating_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => rotatingUse(self, sys));
+const SP_func_rotating_blocked = bound('entities/rotating:SP_func_rotating_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => rotatingBlocked(self, other, sys));
+
+saveables('entities/rotating', { SP_func_rotating });

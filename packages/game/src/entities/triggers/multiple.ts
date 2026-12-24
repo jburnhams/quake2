@@ -12,11 +12,14 @@ import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { isZeroVector } from '../utils.js';
 import { initTrigger, TRIGGER_SPAWNFLAGS, FRAME_TIME_SECONDS } from './common.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
 
 /** multi_wait: the wait time has passed, so set back up for another activation. */
 function multiWait(self: Entity): void {
   self.nextthink = 0;
 }
+
+const multiWaitThink = saveable('entities/triggers/multiple:multiWait', multiWait);
 
 /**
  * multi_trigger: the trigger was just activated. ent.activator should be set to the activator so
@@ -28,13 +31,13 @@ export function multiTrigger(self: Entity, entities: EntitySystem): void {
   entities.useTargets(self, self.activator);
 
   if (self.wait > 0) {
-    self.think = multiWait;
+    self.think = multiWaitThink;
     entities.scheduleThink(self, entities.timeSeconds + self.wait);
   } else {
     // we can't just remove (self) here, because this is a touch function called while looping
     // through area links...
     self.touch = undefined;
-    self.think = (entity) => entities.free(entity);
+    self.think = multiTrigger_think(entities);
     entities.scheduleThink(self, entities.timeSeconds + FRAME_TIME_SECONDS);
   }
 }
@@ -78,7 +81,7 @@ function touchMulti(self: Entity, other: Entity | null, entities: EntitySystem):
 /** trigger_enable */
 function triggerEnable(self: Entity, entities: EntitySystem): void {
   self.solid = Solid.Trigger;
-  self.use = (s, _other, activator) => useMulti(s, activator ?? null, entities);
+  self.use = useMultiHandler(entities);
   entities.linkentity(self);
 }
 
@@ -111,20 +114,20 @@ function spawnTriggerMultiple(entity: Entity, entities: EntitySystem, keyValues:
   initTrigger(entity, keyValues, entities.ruleset === 'v321');
 
   if (entity.spawnflags & TRIGGER_SPAWNFLAGS.Latched) {
-    entity.think = (self) => latchedTriggerThink(self, entities);
+    entity.think = spawnTriggerMultiple_think(entities);
     entity.nextthink = entities.timeSeconds + 0.001;
     entities.scheduleThink(entity, entity.nextthink);
-    entity.use = (self, _other, activator) => useMulti(self, activator ?? null, entities);
+    entity.use = useMultiHandler(entities);
     return;
   }
-  entity.touch = (self, other) => touchMulti(self, other, entities);
+  entity.touch = spawnTriggerMultiple_touch(entities);
 
   if (entity.spawnflags & (TRIGGER_SPAWNFLAGS.Triggered | TRIGGER_SPAWNFLAGS.Toggle)) {
     entity.solid = Solid.Not;
-    entity.use = (self) => triggerEnable(self, entities);
+    entity.use = useMultiHandler2(entities);
   } else {
     entity.solid = Solid.Trigger;
-    entity.use = (self, _other, activator) => useMulti(self, activator ?? null, entities);
+    entity.use = useMultiHandler(entities);
   }
 
   if (entity.spawnflags & TRIGGER_SPAWNFLAGS.Clip) entity.solid = Solid.Bsp;
@@ -145,3 +148,10 @@ export function registerTriggerMultiple(registry: SpawnRegistry): void {
     spawnTriggerMultiple(entity, context.entities, context.keyValues);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const multiTrigger_think = bound('entities/triggers/multiple:multiTrigger_think', (entities: EntitySystem): NonNullable<Entity['think']> => (entity) => entities.free(entity));
+const spawnTriggerMultiple_think = bound('entities/triggers/multiple:spawnTriggerMultiple_think', (entities: EntitySystem): NonNullable<Entity['think']> => (self) => latchedTriggerThink(self, entities));
+const useMultiHandler = bound('entities/triggers/multiple:useMultiHandler', (entities: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => useMulti(self, activator ?? null, entities));
+const spawnTriggerMultiple_touch = bound('entities/triggers/multiple:spawnTriggerMultiple_touch', (entities: EntitySystem): NonNullable<Entity['touch']> => (self, other) => touchMulti(self, other, entities));
+const useMultiHandler2 = bound('entities/triggers/multiple:useMultiHandler2', (entities: EntitySystem): NonNullable<Entity['use']> => (self) => triggerEnable(self, entities));

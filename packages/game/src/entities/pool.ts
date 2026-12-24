@@ -10,7 +10,7 @@ export interface EntityPoolSnapshot {
   /** globals.num_edicts: one past the highest slot ever handed out. */
   readonly numEdicts?: number;
   /** When each free slot below numEdicts was freed (seconds of level time), as [index, freetime]. */
-  readonly freeTimes?: readonly (readonly [number, number])[];
+  readonly freeTimes?: readonly (readonly [number, number, number?])[];
   /** Kept for older snapshots; unused. */
   readonly freeList?: readonly number[];
   readonly pendingFree?: readonly number[];
@@ -187,10 +187,10 @@ export class EntityPool implements Iterable<Entity> {
 
   createSnapshot(): EntityPoolSnapshot {
     const activeOrder = Array.from(this, (entity) => entity.index);
-    const freeTimes: [number, number][] = [];
+    const freeTimes: [number, number, number][] = [];
     for (let i = 1; i < this.numEdicts; i += 1) {
       const e = this.entities[i];
-      if (!e.inUse && e.freetime) freeTimes.push([i, e.freetime]);
+      if (!e.inUse && (e.freetime || e.spawn_count)) freeTimes.push([i, e.freetime, e.spawn_count]);
     }
     return { capacity: this.entities.length, activeOrder, numEdicts: this.numEdicts, freeTimes };
   }
@@ -222,7 +222,9 @@ export class EntityPool implements Iterable<Entity> {
       this.entities[index].inUse = true;
       top = Math.max(top, index + 1);
     }
-    for (const [index, time] of snapshot.freeTimes ?? []) {
+    for (const entity of this.entities) entity.freetime = 0;
+    for (const [index, time, spawnCount] of snapshot.freeTimes ?? []) {
+      this.entities[index].spawn_count = spawnCount ?? 0;
       this.entities[index].freetime = time;
     }
     this.numEdicts = Math.max(top, snapshot.numEdicts ?? 0);

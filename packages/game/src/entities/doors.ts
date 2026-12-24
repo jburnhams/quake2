@@ -26,6 +26,8 @@ import { becomeExplosion1 } from './train.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { setMovedir } from './utils.js';
+import { saveables, bound, saveable } from '../save/saveable.js';
+import type { MoveInfo } from './entity.js';
 
 export const SPAWNFLAG_DOOR_START_OPEN = 1;
 export const SPAWNFLAG_DOOR_CRUSHER = 4;
@@ -57,7 +59,6 @@ interface MoverSounds {
   middle?: string;
   end?: string;
 }
-const moverSounds = new WeakMap<Entity, MoverSounds>();
 
 /** G_SetMoveinfoSounds: a "noise_*" key overrides the default; "" or "0" means none. */
 /** G_SetMoveinfoSounds: each sound is precached (G_GetMoveinfoSoundIndex), start, middle, end. */
@@ -72,10 +73,10 @@ function setMoveinfoSounds(ent: Entity, sys: EntitySystem, keys: Record<string, 
   const s = pick(start, keys.noise_start);
   const m = pick(middle, keys.noise_middle);
   const e = pick(end, keys.noise_end);
-  moverSounds.set(ent, { start: s, middle: m, end: e });
+  ent.mover_sounds = { start: s, middle: m, end: e };
 }
 
-const sounds = (ent: Entity): MoverSounds => moverSounds.get(ent) ?? {};
+const sounds = (ent: Entity): MoverSounds => ent.mover_sounds ?? {};
 /** moveinfo.sound_middle as s.sound holds it: the looping sound while the mover moves. */
 const middleSound = (ent: Entity, sys: EntitySystem): number => {
   const middle = sounds(ent).middle;
@@ -126,7 +127,7 @@ export function doorHitTop(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_TOP;
   if (self.spawnflags & SPAWNFLAG_DOOR_TOGGLE) return;
   if ((mi.wait ?? 0) >= 0) {
-    self.think = (e) => doorGoDown(e, sys);
+    self.think = doorHitTop_think(sys);
     self.nextthink = sys.timeSeconds + (mi.wait ?? 0);
   }
   if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, false, sys);
@@ -155,9 +156,9 @@ export function doorGoDown(self: Entity, sys: EntitySystem): void {
   }
   mi.state = STATE_DOWN;
   if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
-    moveCalc(self, mi.start_origin!, (e) => doorHitBottom(e, sys), sys);
+    moveCalc(self, mi.start_origin!, doorHitBottomDone(sys), sys);
   } else if (self.classname === 'func_door_rotating') {
-    angleMoveCalc(self, (e) => doorHitBottom(e, sys), sys);
+    angleMoveCalc(self, doorHitBottomDone(sys), sys);
   }
   if (self.spawnflags & SPAWNFLAG_DOOR_START_OPEN) doorUseAreaportals(self, true, sys);
 }
@@ -177,9 +178,9 @@ export function doorGoUp(self: Entity, activator: Entity | null, sys: EntitySyst
   self.sound = middleSound(self, sys);
   mi.state = STATE_UP;
   if (self.classname === 'func_door' || self.classname === 'func_water' || self.classname === 'func_door_secret') {
-    moveCalc(self, mi.end_origin!, (e) => doorHitTop(e, sys), sys);
+    moveCalc(self, mi.end_origin!, doorHitTopDone(sys), sys);
   } else if (self.classname === 'func_door_rotating') {
-    angleMoveCalc(self, (e) => doorHitTop(e, sys), sys);
+    angleMoveCalc(self, doorHitTopDone(sys), sys);
   }
   sys.useTargets(self, activator);
   if (!(self.spawnflags & SPAWNFLAG_DOOR_START_OPEN)) doorUseAreaportals(self, true, sys);
@@ -234,7 +235,7 @@ function smartWaterGoUp(self: Entity, sys: EntitySystem): void {
     doorUseAreaportals(self, true, sys);
     mi.state = STATE_UP;
   }
-  self.think = (e) => smartWaterGoUp(e, sys);
+  self.think = smartWaterGoUp_think(sys);
   self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
 }
 
@@ -342,7 +343,7 @@ function spawnDoorTrigger(ent: Entity, sys: EntitySystem): void {
   other.owner = ent;
   other.solid = Solid.Trigger;
   other.movetype = MoveType.None;
-  other.touch = (self, toucher) => touchDoorTrigger(self, toucher, sys);
+  other.touch = spawnDoorTrigger_touch(sys);
   sys.linkentity(other);
 
   calcMoveSpeed(ent);
@@ -425,8 +426,8 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
   if (ent.model) sys.setModel(ent, ent.model);
 
   const mi = moveinfo(ent);
-  mi.blocked = (self, other) => doorBlocked(self, other, sys);
-  ent.use = (self, other, activator) => doorUse(self, other, activator ?? null, sys);
+  mi.blocked = SP_func_door_blocked(sys);
+  ent.use = SP_func_door_use(sys);
 
   if (!ent.speed) ent.speed = 100;
   if (sys.deathmatch) ent.speed *= 2;
@@ -453,12 +454,12 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
 
   if (ent.health) {
     ent.takedamage = true;
-    ent.die = (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys);
+    ent.die = SP_func_door_die(sys);
     ent.max_health = ent.health;
   } else if (ent.targetname) {
     if (ent.message) {
       sys.soundIndex('misc/talk.wav');
-      ent.touch = (self, other) => doorTouch(self, other, sys);
+      ent.touch = SP_func_door_touch(sys);
     }
     ent.flags |= EntityFlags.Locked;
   }
@@ -483,15 +484,11 @@ export const SP_func_door: SpawnFunction = (ent, context) => {
   ent.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
   if (ent.spawnflags & SPAWNFLAG_DOOR_START_OPEN) {
     // Think_DoorActivateAreaPortal
-    ent.think = (self) => {
-      doorUseAreaportals(self, true, sys);
-      if (self.health || self.targetname) calcMoveSpeed(self);
-      else spawnDoorTrigger(self, sys);
-    };
+    ent.think = SP_func_door_think(sys);
   } else if (ent.health || ent.targetname) {
-    ent.think = (self) => calcMoveSpeed(self);
+    ent.think = SP_func_door_think2;
   } else {
-    ent.think = (self) => spawnDoorTrigger(self, sys);
+    ent.think = SP_func_door_think3(sys);
   }
 };
 
@@ -520,7 +517,7 @@ function buttonWait(self: Entity, sys: EntitySystem): void {
   sys.useTargets(self, self.activator);
   if ((mi.wait ?? 0) >= 0) {
     self.nextthink = sys.timeSeconds + (mi.wait ?? 0);
-    self.think = (e) => buttonReturn(e, sys);
+    self.think = buttonWait_think(sys);
   }
 }
 
@@ -530,7 +527,7 @@ export function buttonFire(self: Entity, sys: EntitySystem): void {
   mi.state = STATE_UP;
   const start = sounds(self).start;
   if (start && !(self.flags & EntityFlags.TeamSlave)) sys.sound(self, MOVER_CHANNEL, start, 1, ATTN_STATIC, 0);
-  moveCalc(self, mi.end_origin!, (e) => buttonWait(e, sys), sys);
+  moveCalc(self, mi.end_origin!, buttonWaitDone(sys), sys);
 }
 
 export const SP_func_button: SpawnFunction = (ent, context) => {
@@ -556,27 +553,15 @@ export const SP_func_button: SpawnFunction = (ent, context) => {
   const dist = moveDistance(ent.movedir, s, lip);
   ent.pos2 = add(ent.pos1, scale(ent.movedir, dist));
 
-  ent.use = (self, _other, activator) => {
-    self.activator = activator ?? null;
-    buttonFire(self, sys);
-  };
+  ent.use = SP_func_button_use(sys);
   ent.effects |= EntityEffects.Anim01;
 
   if (ent.health) {
     ent.max_health = ent.health;
-    ent.die = (self, _inflictor, attacker) => {
-      self.activator = attacker ?? null;
-      self.health = self.max_health;
-      self.takedamage = false;
-      buttonFire(self, sys);
-    };
+    ent.die = SP_func_button_die(sys);
     ent.takedamage = true;
   } else if (!ent.targetname) {
-    ent.touch = (self, other) => {
-      if (!other?.client || other.health <= 0) return;
-      self.activator = other;
-      buttonFire(self, sys);
-    };
+    ent.touch = SP_func_button_touch(sys);
   }
 
   const mi = moveinfo(ent);
@@ -602,10 +587,10 @@ function doorActivate(self: Entity, sys: EntitySystem): void {
   self.use = undefined;
   if (self.health) {
     self.takedamage = true;
-    self.die = (e, _inflictor, attacker) => doorKilled(e, attacker ?? null, sys);
+    self.die = doorActivate_die(sys);
     self.max_health = self.health;
   }
-  self.think = self.health ? (e) => calcMoveSpeed(e) : (e) => spawnDoorTrigger(e, sys);
+  self.think = self.health ? SP_func_door_rotating_think : SP_func_door_rotating_think2(sys);
   self.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
 }
 
@@ -643,8 +628,8 @@ export const SP_func_door_rotating: SpawnFunction = (ent, context) => {
   ent.svflags |= ServerFlags.Door;
   if (ent.model) sys.setModel(ent, ent.model);
 
-  mi.blocked = (self, other) => doorBlocked(self, other, sys);
-  ent.use = (self, other, activator) => doorUse(self, other, activator ?? null, sys);
+  mi.blocked = SP_func_door_rotating_blocked(sys);
+  ent.use = SP_func_door_rotating_use(sys);
 
   if (!ent.speed) ent.speed = 100;
   if (!ent.accel) ent.accel = ent.speed;
@@ -676,13 +661,13 @@ export const SP_func_door_rotating: SpawnFunction = (ent, context) => {
 
   if (ent.health) {
     ent.takedamage = true;
-    ent.die = (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys);
+    ent.die = SP_func_door_rotating_die(sys);
     ent.max_health = ent.health;
   }
 
   if (ent.targetname && ent.message) {
     sys.soundIndex('misc/talk.wav');
-    ent.touch = (self, other) => doorTouch(self, other, sys);
+    ent.touch = SP_func_door_rotating_touch(sys);
   }
 
   mi.state = STATE_BOTTOM;
@@ -704,8 +689,8 @@ export const SP_func_door_rotating: SpawnFunction = (ent, context) => {
   sys.linkentity(ent);
 
   ent.nextthink = sys.timeSeconds + (sys.frameTimeSeconds || 0.025);
-  if (ent.health || ent.targetname) ent.think = (self) => calcMoveSpeed(self);
-  else ent.think = (self) => spawnDoorTrigger(self, sys);
+  if (ent.health || ent.targetname) ent.think = SP_func_door_rotating_think;
+  else ent.think = SP_func_door_rotating_think2(sys);
 
   // PGM
   if (ent.spawnflags & SPAWNFLAG_DOOR_ROTATING_INACTIVE) {
@@ -713,7 +698,7 @@ export const SP_func_door_rotating: SpawnFunction = (ent, context) => {
     ent.die = undefined;
     ent.think = undefined;
     ent.nextthink = 0;
-    ent.use = (self) => doorActivate(self, sys);
+    ent.use = SP_func_door_rotating_use2(sys);
   }
 };
 
@@ -778,13 +763,13 @@ export const SP_func_water: SpawnFunction = (self, context) => {
   // ROGUE: smart water
   if (self.spawnflags & SPAWNFLAG_WATER_SMART) {
     if (!self.accel) self.accel = 20;
-    mi.blocked = (e, other) => smartWaterBlocked(e, other, sys);
+    mi.blocked = SP_func_water_blocked(sys);
   }
 
   if (!self.wait) self.wait = -1;
   mi.wait = self.wait;
 
-  self.use = (e, other, activator) => doorUse(e, other, activator ?? null, sys);
+  self.use = SP_func_water_use(sys);
 
   if (self.wait === -1) self.spawnflags |= SPAWNFLAG_DOOR_TOGGLE;
 
@@ -818,7 +803,7 @@ function platHitTop(ent: Entity, sys: EntitySystem): void {
   platPlay(ent, sounds(ent).end, sys);
   ent.sound = 0;
   moveinfo(ent).state = STATE_TOP;
-  ent.think = (e) => platGoDown(e, sys);
+  ent.think = platHitTop_think(sys);
   ent.nextthink = sys.timeSeconds + 3;
 }
 
@@ -834,7 +819,7 @@ function platGoDown(ent: Entity, sys: EntitySystem): void {
   ent.sound = middleSound(ent, sys);
   const mi = moveinfo(ent);
   mi.state = STATE_DOWN;
-  moveCalc(ent, mi.end_origin!, (e) => platHitBottom(e, sys), sys);
+  moveCalc(ent, mi.end_origin!, platHitBottomDone(sys), sys);
 }
 
 function platGoUp(ent: Entity, sys: EntitySystem): void {
@@ -842,7 +827,7 @@ function platGoUp(ent: Entity, sys: EntitySystem): void {
   ent.sound = middleSound(ent, sys);
   const mi = moveinfo(ent);
   mi.state = STATE_UP;
-  moveCalc(ent, mi.start_origin!, (e) => platHitTop(e, sys), sys);
+  moveCalc(ent, mi.start_origin!, platHitTopDone(sys), sys);
   // 3.21 g_func.c has no danger area: the extra edict shifts every later G_Spawn
   if (sys.ruleset !== 'v321') plat2SpawnDangerArea(ent, sys);
 }
@@ -890,7 +875,7 @@ function touchPlatCenter(trigger: Entity, other: Entity | null, sys: EntitySyste
 /** plat_spawn_inside_trigger: the "start moving" trigger, on top of the plat at its bottom. */
 function platSpawnInsideTrigger(ent: Entity, lip: number, sys: EntitySystem): Entity {
   const trigger = sys.spawn();
-  trigger.touch = (self, other) => touchPlatCenter(self, other, sys);
+  trigger.touch = platSpawnInsideTrigger_touch(sys);
   trigger.movetype = MoveType.None;
   trigger.solid = Solid.Trigger;
   trigger.enemy = ent;
@@ -922,7 +907,7 @@ export const SP_func_plat: SpawnFunction = (ent, context) => {
   if (ent.model) sys.setModel(ent, ent.model);
 
   const mi = moveinfo(ent);
-  mi.blocked = (self, other) => platBlocked(self, other, sys);
+  mi.blocked = SP_func_plat_blocked(sys);
 
   ent.speed = ent.speed ? f(ent.speed * f(0.1)) : 20;
   ent.accel = ent.accel ? f(ent.accel * f(0.1)) : 5;
@@ -938,7 +923,7 @@ export const SP_func_plat: SpawnFunction = (ent, context) => {
     z: height ? f(ent.origin.z - height) : f(ent.origin.z - f(f(ent.maxs.z - ent.mins.z) - lip)),
   };
 
-  ent.use = (self, other) => usePlat(self, other ?? null, sys);
+  ent.use = SP_func_plat_use(sys);
 
   platSpawnInsideTrigger(ent, lip, sys); // the "start moving" trigger
 
@@ -969,3 +954,58 @@ export function registerDoorSpawns(registry: SpawnRegistry): void {
   registry.register('func_water', SP_func_water);
   registry.register('func_plat', SP_func_plat);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const doorHitTop_think = bound('entities/doors:doorHitTop_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => doorGoDown(e, sys));
+const smartWaterGoUp_think = bound('entities/doors:smartWaterGoUp_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => smartWaterGoUp(e, sys));
+const spawnDoorTrigger_touch = bound('entities/doors:spawnDoorTrigger_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, toucher) => touchDoorTrigger(self, toucher, sys));
+const SP_func_door_blocked = bound('entities/doors:SP_func_door_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => doorBlocked(self, other, sys));
+const SP_func_door_use = bound('entities/doors:SP_func_door_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => doorUse(self, other, activator ?? null, sys));
+const SP_func_door_die = bound('entities/doors:SP_func_door_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys));
+const SP_func_door_touch = bound('entities/doors:SP_func_door_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => doorTouch(self, other, sys));
+const SP_func_door_think = bound('entities/doors:SP_func_door_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
+      doorUseAreaportals(self, true, sys);
+      if (self.health || self.targetname) calcMoveSpeed(self);
+      else spawnDoorTrigger(self, sys);
+    });
+const SP_func_door_think2 = saveable<NonNullable<Entity['think']>>('entities/doors:SP_func_door_think2', (self) => calcMoveSpeed(self));
+const SP_func_door_think3 = bound('entities/doors:SP_func_door_think3', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => spawnDoorTrigger(self, sys));
+const buttonWait_think = bound('entities/doors:buttonWait_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => buttonReturn(e, sys));
+const SP_func_button_use = bound('entities/doors:SP_func_button_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => {
+    self.activator = activator ?? null;
+    buttonFire(self, sys);
+  });
+const SP_func_button_die = bound('entities/doors:SP_func_button_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, _inflictor, attacker) => {
+      self.activator = attacker ?? null;
+      self.health = self.max_health;
+      self.takedamage = false;
+      buttonFire(self, sys);
+    });
+const SP_func_button_touch = bound('entities/doors:SP_func_button_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => {
+      if (!other?.client || other.health <= 0) return;
+      self.activator = other;
+      buttonFire(self, sys);
+    });
+const doorActivate_die = bound('entities/doors:doorActivate_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, _inflictor, attacker) => doorKilled(e, attacker ?? null, sys));
+const SP_func_door_rotating_blocked = bound('entities/doors:SP_func_door_rotating_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => doorBlocked(self, other, sys));
+const SP_func_door_rotating_use = bound('entities/doors:SP_func_door_rotating_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => doorUse(self, other, activator ?? null, sys));
+const SP_func_door_rotating_die = bound('entities/doors:SP_func_door_rotating_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, _inflictor, attacker) => doorKilled(self, attacker ?? null, sys));
+const SP_func_door_rotating_touch = bound('entities/doors:SP_func_door_rotating_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => doorTouch(self, other, sys));
+const SP_func_door_rotating_think = saveable<NonNullable<Entity['think']>>('entities/doors:SP_func_door_rotating_think', (self) => calcMoveSpeed(self));
+const SP_func_door_rotating_think2 = bound('entities/doors:SP_func_door_rotating_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => spawnDoorTrigger(self, sys));
+const SP_func_door_rotating_use2 = bound('entities/doors:SP_func_door_rotating_use2', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => doorActivate(self, sys));
+const SP_func_water_blocked = bound('entities/doors:SP_func_water_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (e, other) => smartWaterBlocked(e, other, sys));
+const SP_func_water_use = bound('entities/doors:SP_func_water_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, other, activator) => doorUse(e, other, activator ?? null, sys));
+const platHitTop_think = bound('entities/doors:platHitTop_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => platGoDown(e, sys));
+const platSpawnInsideTrigger_touch = bound('entities/doors:platSpawnInsideTrigger_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => touchPlatCenter(self, other, sys));
+const SP_func_plat_blocked = bound('entities/doors:SP_func_plat_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => platBlocked(self, other, sys));
+const SP_func_plat_use = bound('entities/doors:SP_func_plat_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other) => usePlat(self, other ?? null, sys));
+
+saveables('entities/doors', { SP_func_door, buttonDone, SP_func_button, SP_func_door_rotating, SP_func_water, SP_func_plat });
+
+// Thinks, named so a save can restore them.
+const doorHitBottomDone = bound('entities/doors:doorHitBottomDone', (sys: EntitySystem) => (e: Entity) => doorHitBottom(e, sys));
+const doorHitTopDone = bound('entities/doors:doorHitTopDone', (sys: EntitySystem) => (e: Entity) => doorHitTop(e, sys));
+const buttonWaitDone = bound('entities/doors:buttonWaitDone', (sys: EntitySystem) => (e: Entity) => buttonWait(e, sys));
+const platHitBottomDone = bound('entities/doors:platHitBottomDone', (sys: EntitySystem) => (e: Entity) => platHitBottom(e, sys));
+const platHitTopDone = bound('entities/doors:platHitTopDone', (sys: EntitySystem) => (e: Entity) => platHitTop(e, sys));

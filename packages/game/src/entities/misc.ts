@@ -16,6 +16,7 @@ import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, regis
 import { registerMiscViperMissile } from './misc/viperMissile.js';
 import { registerMiscSatelliteDish, registerMiscBlackhole, registerMiscEasterTank, registerMiscEasterChick, registerMiscEasterChick2 } from './misc/decorative.js';
 import { registerFuncClock, registerTargetString, registerTargetCharacter, registerMiscFlare, registerMiscHologram, registerMiscFireball, registerInfoLandmark, registerInfoWorldText, registerMiscPlayerMannequin, registerMiscModel } from './misc/more_misc.js';
+import { saveables, bound } from '../save/saveable.js';
 
 
 // ============================================================================
@@ -73,60 +74,17 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
 
     if (!entity.dmg) entity.dmg = 100;
 
-    const func_object_touch_321 = (self: Entity, other: Entity | null, plane?: CollisionPlane | null) => {
-        if (!other || other === self) return;
-        // g_misc.c: only squash thing we fall on top of
-        if (!plane || !plane.normal || plane.normal.z < 1.0) return;
-        if (!other.takedamage) return;
-        const sys = context.entities;
-        const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
-        T_Damage(
-            other as any,
-            self as any,
-            self as any,
-            ZERO_VEC3,
-            self.origin,
-            ZERO_VEC3,
-            self.dmg,
-            1,
-            0,
-            DamageMod.CRUSH,
-            sys.timeSeconds,
-            multicast,
-            undefined,
-            sys,
-        );
-    };
-
-    const func_object_release = (self: Entity, ctx: EntitySystem) => {
-        self.movetype = MoveType.Toss;
-        self.touch = isV321 ? func_object_touch_321 : func_object_touch;
-    };
-
-    // Need to bind context for think
-    const thinkWrapper = (self: Entity) => func_object_release(self, context.entities);
 
     if (!(entity.spawnflags & SPAWNFLAGS_OBJECT_TRIGGER_SPAWN)) {
         entity.solid = Solid.Bsp;
         entity.movetype = MoveType.Push;
-        entity.think = thinkWrapper;
+        entity.think = funcObjectReleaseThink(context.entities);
         // 3.21 g_misc.c: level.time + 2 * FRAMETIME (0.2s); keep 0.1s for rerelease.
         context.entities.scheduleThink(entity, context.entities.timeSeconds + (isV321 ? 0.2 : 0.1));
     } else {
         entity.solid = Solid.Not;
         entity.movetype = MoveType.Push;
-        entity.use = (self, other, activator) => {
-            self.solid = Solid.Bsp;
-            self.svflags &= ~ServerFlags.NoClient;
-            self.use = undefined;
-            if (isV321) {
-                context.entities.killBox(self);
-                func_object_release(self, context.entities);
-            } else {
-                func_object_release(self, context.entities);
-                context.entities.killBox(self);
-            }
-        };
+        entity.use = funcObjectUse(context.entities);
         entity.svflags |= ServerFlags.NoClient;
     }
 
@@ -164,13 +122,13 @@ function objectRepairFx(ent: Entity, sys: EntitySystem): void {
 
 function objectRepairDead(ent: Entity, sys: EntitySystem): void {
     sys.useTargets(ent, ent);
-    ent.think = (e) => objectRepairFx(e, sys);
+    ent.think = objectRepairDead_think(sys);
     sys.scheduleThink(ent, sys.timeSeconds + 0.1);
 }
 
 function objectRepairSparks(ent: Entity, sys: EntitySystem): void {
     if (ent.health <= 0) {
-        ent.think = (e) => objectRepairDead(e, sys);
+        ent.think = objectRepairSparks_think(sys);
         sys.scheduleThink(ent, sys.timeSeconds + 0.1);
         return;
     }
@@ -194,7 +152,7 @@ export const SP_object_repair: SpawnFunction = (ent, context) => {
     ent.classname = 'object_repair';
     ent.mins = { x: -8, y: -8, z: 8 };
     ent.maxs = { x: 8, y: 8, z: 8 };
-    ent.think = (e) => objectRepairSparks(e, sys);
+    ent.think = SP_object_repair_think(sys);
     sys.scheduleThink(ent, sys.timeSeconds + 1.0);
     ent.health = 100;
     if (!ent.delay) ent.delay = 1.0;
@@ -232,7 +190,7 @@ function spawn_gib(entity: Entity, model: string, context: { entities: EntitySys
         const y = Math.fround(rng.frandom() * 200);
         const z = Math.fround(rng.frandom() * 200);
         entity.avelocity = { x, y, z };
-        entity.think = (self) => context.entities.free(self);
+        entity.think = gibFree(context.entities);
         context.entities.scheduleThink(entity, context.entities.timeSeconds + 30);
         context.entities.linkentity(entity);
         return;
@@ -242,7 +200,7 @@ function spawn_gib(entity: Entity, model: string, context: { entities: EntitySys
     const z = rng.frandomMax(200);
     entity.avelocity = { x, y, z };
 
-    entity.think = (self) => context.entities.free(self);
+    entity.think = gibFree(context.entities);
     context.entities.scheduleThink(entity, context.entities.timeSeconds + 10);
     context.entities.linkentity(entity);
 }
@@ -255,7 +213,6 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   registry.register('misc_teleporter', (entity, context) => {
     const sys = context.entities;
     const SPAWNFLAG_TELEPORTER_NO_SOUND = 1;
-    const SPAWNFLAG_TELEPORTER_NO_EFFECT = 2;
     const SPAWNFLAG_TELEPORTER_N64_EFFECT = 4;
 
     sys.setModel(entity, 'models/objects/dmspot/tris.md2');
@@ -280,60 +237,12 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     trig.origin = { ...entity.origin };
     trig.mins = { x: -8, y: -8, z: 8 };
     trig.maxs = { x: 8, y: 8, z: 24 };
-    trig.touch = (self, other) => {
-      if (!other || !other.client || !self.target) return;
-      const dest = sys.pickTarget(self.target);
-      if (!dest) return;
-      sys.imports.unlinkentity?.(other);
-      const destOrigin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
-      other.origin = { ...destOrigin };
-      other.old_origin = { ...destOrigin };
-      other.velocity = { x: 0, y: 0, z: 0 };
-      other.client.pm_time = sys.ruleset === 'v321' ? 20 : 160;
-      other.client.pm_flags |= PmFlag.TimeTeleport;
-      const ev = (self.owner && (self.owner.spawnflags & SPAWNFLAG_TELEPORTER_NO_EFFECT))
-        ? EntityEvent.OtherTeleport
-        : EntityEvent.PlayerTeleport;
-      if (self.owner) self.owner.event = ev;
-      other.event = ev;
-      const cmdAngles = other.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
-      other.client.delta_angles = {
-        x: dest.angles.x - cmdAngles.x,
-        y: dest.angles.y - cmdAngles.y,
-        z: dest.angles.z - cmdAngles.z,
-      };
-      const facing = { x: 0, y: dest.angles.y, z: 0 };
-      other.angles = { ...facing };
-      if (other.client.ps) other.client.ps.viewangles = { ...facing };
-      other.client.v_angle = { ...facing };
-      sys.linkentity(other);
-    };
+    trig.touch = teleporterTouch(sys);
     sys.linkentity(trig);
   });
 
   registry.register('misc_nuke', (entity, context) => {
-    entity.use = (self, _other, activator) => {
-      const sys = context.entities;
-      sys.forEachEntity((ent) => {
-        if (!ent.inUse || !ent.takedamage) return;
-        T_Damage(
-          ent as unknown as Parameters<typeof T_Damage>[0],
-          self as unknown as Parameters<typeof T_Damage>[1],
-          (activator ?? self) as unknown as Parameters<typeof T_Damage>[2],
-          ZERO_VEC3,
-          ent.origin,
-          ZERO_VEC3,
-          100000,
-          0,
-          DamageFlags.NO_PROTECTION,
-          DamageMod.TELEFRAG,
-          sys.timeSeconds,
-          undefined,
-          undefined,
-          sys,
-        );
-      });
-    };
+    entity.use = registerMiscSpawns_use(context.entities);
   });
 
   registry.register('misc_teleporter_dest', (entity, context) => {
@@ -355,10 +264,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     entity.frame = sys.rng.irandom(16);
     sys.linkentity(entity);
 
-    entity.think = (self) => {
-      self.frame = (self.frame + 1) % 16;
-      self.nextthink = sys.timeSeconds + 0.1;
-    };
+    entity.think = registerMiscSpawns_think(sys);
     entity.nextthink = sys.timeSeconds + 0.1;
   });
 
@@ -384,22 +290,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     // nb: SVF_MONSTER is here so it bleeds
     entity.svflags |= ServerFlags.Monster | ServerFlags.DeadMonster;
     // misc_deadsoldier_die: enough damage (health below -30) gibs it
-    entity.die = (self, _inflictor, _attacker, damage) => {
-      const sys = context.entities;
-      const classic = sys.ruleset === 'v321';
-      if (self.health > (classic ? -80 : -30)) return;
-      sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
-      if (classic) {
-        // 3.21: four ThrowGib calls, then ThrowHead
-        for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
-        ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
-        return;
-      }
-      ThrowGibs(self, damage, [
-        { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
-        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
-      ], sys);
-    };
+    entity.die = registerMiscSpawns_die(context.entities);
     entity.monsterinfo.aiflags |= AIFlags.GoodGuy | AIFlags.DoNotCount;
     context.entities.linkentity(entity);
   });
@@ -439,3 +330,128 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   registerMiscPlayerMannequin(registry);
   registerMiscModel(registry);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const objectRepairDead_think = bound('entities/misc:objectRepairDead_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairFx(e, sys));
+const objectRepairSparks_think = bound('entities/misc:objectRepairSparks_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairDead(e, sys));
+const SP_object_repair_think = bound('entities/misc:SP_object_repair_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairSparks(e, sys));
+const registerMiscSpawns_use = bound('entities/misc:registerMiscSpawns_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => {
+      sys.forEachEntity((ent) => {
+        if (!ent.inUse || !ent.takedamage) return;
+        T_Damage(
+          ent as unknown as Parameters<typeof T_Damage>[0],
+          self as unknown as Parameters<typeof T_Damage>[1],
+          (activator ?? self) as unknown as Parameters<typeof T_Damage>[2],
+          ZERO_VEC3,
+          ent.origin,
+          ZERO_VEC3,
+          100000,
+          0,
+          DamageFlags.NO_PROTECTION,
+          DamageMod.TELEFRAG,
+          sys.timeSeconds,
+          undefined,
+          undefined,
+          sys,
+        );
+      });
+    });
+const registerMiscSpawns_think = bound('entities/misc:registerMiscSpawns_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
+      self.frame = (self.frame + 1) % 16;
+      self.nextthink = sys.timeSeconds + 0.1;
+    });
+const registerMiscSpawns_die = bound('entities/misc:registerMiscSpawns_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, _inflictor, _attacker, damage) => {
+      const classic = sys.ruleset === 'v321';
+      if (self.health > (classic ? -80 : -30)) return;
+      sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      if (classic) {
+        // 3.21: four ThrowGib calls, then ThrowHead
+        for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+        ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+        return;
+      }
+      ThrowGibs(self, damage, [
+        { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
+      ], sys);
+    });
+
+saveables('entities/misc', { func_object_touch, SP_func_object, SP_object_repair, gib_die });
+
+// Thinks, named so a save can restore them.
+const TELEPORTER_NO_EFFECT = 2;
+
+function funcObjectRelease(self: Entity, sys: EntitySystem): void {
+  self.movetype = MoveType.Toss;
+  self.touch = sys.ruleset === 'v321' ? funcObjectTouch321(sys) : func_object_touch;
+}
+
+const funcObjectReleaseThink = bound('entities/misc:funcObjectReleaseThink', (sys: EntitySystem) => (e: Entity) => funcObjectRelease(e, sys));
+
+const funcObjectUse = bound('entities/misc:funcObjectUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+  self.solid = Solid.Bsp;
+  self.svflags &= ~ServerFlags.NoClient;
+  self.use = undefined;
+  if (sys.ruleset === 'v321') {
+    sys.killBox(self);
+    funcObjectRelease(self, sys);
+  } else {
+    funcObjectRelease(self, sys);
+    sys.killBox(self);
+  }
+});
+
+const gibFree = bound('entities/misc:gibFree', (sys: EntitySystem) => (self: Entity) => sys.free(self));
+
+const teleporterTouch = bound('entities/misc:teleporterTouch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => {
+  if (!other || !other.client || !self.target) return;
+  const dest = sys.pickTarget(self.target);
+  if (!dest) return;
+  sys.imports.unlinkentity?.(other);
+  const destOrigin = { x: dest.origin.x, y: dest.origin.y, z: dest.origin.z + 10 };
+  other.origin = { ...destOrigin };
+  other.old_origin = { ...destOrigin };
+  other.velocity = { x: 0, y: 0, z: 0 };
+  other.client.pm_time = sys.ruleset === 'v321' ? 20 : 160;
+  other.client.pm_flags |= PmFlag.TimeTeleport;
+  const ev = (self.owner && (self.owner.spawnflags & TELEPORTER_NO_EFFECT))
+    ? EntityEvent.OtherTeleport
+    : EntityEvent.PlayerTeleport;
+  if (self.owner) self.owner.event = ev;
+  other.event = ev;
+  const cmdAngles = other.client.cmd_angles ?? { x: 0, y: 0, z: 0 };
+  other.client.delta_angles = {
+    x: dest.angles.x - cmdAngles.x,
+    y: dest.angles.y - cmdAngles.y,
+    z: dest.angles.z - cmdAngles.z,
+  };
+  const facing = { x: 0, y: dest.angles.y, z: 0 };
+  other.angles = { ...facing };
+  if (other.client.ps) other.client.ps.viewangles = { ...facing };
+  other.client.v_angle = { ...facing };
+  sys.linkentity(other);
+});
+
+const funcObjectTouch321 = bound('entities/misc:funcObjectTouch321', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane) => {
+  if (!other || other === self) return;
+  // g_misc.c: only squash thing we fall on top of
+  if (!plane || !plane.normal || plane.normal.z < 1.0) return;
+  if (!other.takedamage) return;
+  const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
+  T_Damage(
+      other as any,
+      self as any,
+      self as any,
+      ZERO_VEC3,
+      self.origin,
+      ZERO_VEC3,
+      self.dmg,
+      1,
+      0,
+      DamageMod.CRUSH,
+      sys.timeSeconds,
+      multicast,
+      undefined,
+      sys,
+  );
+});

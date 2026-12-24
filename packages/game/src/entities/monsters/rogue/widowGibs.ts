@@ -9,6 +9,7 @@ import { MulticastType } from '../../../imports.js';
 import { Entity, EntityEffects, EntityFlags, MoveType, Solid } from '../../entity.js';
 import type { EntitySystem } from '../../system.js';
 import { GIB_METALLIC, GIB_NONE, randomTime, timeAfter } from '../support.js';
+import { bound } from '../../../save/saveable.js';
 
 const CHAN_VOICE = 2;
 const ATTN_NORM = 1;
@@ -66,13 +67,11 @@ export function ThrowWidowGib(self: Entity, gibname: string, damage: number, typ
   gib.effects |= EntityEffects.Gib;
   gib.flags |= EntityFlags.NoKnockback;
   gib.takedamage = true;
-  gib.die = (g, _inflictor, _attacker, _damage, _point, mod) => {
-    if (mod === DamageMod.CRUSH) sys.free(g);
-  };
+  gib.die = ThrowWidowGib_die(sys);
   gib.renderfx |= RenderFx.IrVisible;
   gib.renderfx &= ~RenderFx.DotShadow;
 
-  gib.think = (g) => sys.free(g);
+  gib.think = ThrowWidowGib_think(sys);
   // sized gibs last longer
   const [lo, hi] = fade ? (sized ? [20000, 35000] : [5000, 15000]) : sized ? [60000, 75000] : [25000, 35000];
   gib.nextthink = timeAfter(sys, randomTime(sys, lo!, hi!) * 1000);
@@ -106,7 +105,7 @@ export function ThrowWidowGib(self: Entity, gibname: string, damage: number, typ
     ClipGibVelocity(gib);
     gib.velocity = { ...gib.velocity, z: Math.max(sys.rng.frandomRange(350, 450), gib.velocity.z) };
     gib.gravity = 0.25;
-    gib.touch = (g) => widow_gib_touch(g, sys);
+    gib.touch = ThrowWidowGib_touch(sys);
     gib.owner = self;
     if (gibname === 'models/monsters/blackwidow2/gib2/tris.md2') {
       gib.mins = { x: -10, y: -10, z: 0 };
@@ -214,8 +213,16 @@ export function Widowlegs_Spawn(startpos: Vec3, angles: Vec3, sys: EntitySystem)
   ent.classname = 'widowlegs';
 
   ent.modelindex = sys.modelIndex('models/monsters/legs/tris.md2');
-  ent.think = (e) => widowlegs_think(e, sys);
+  ent.think = Widowlegs_Spawn_think(sys);
 
   ent.nextthink = timeAfter(sys, 100);
   sys.linkentity(ent);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const ThrowWidowGib_die = bound('entities/monsters/rogue/widowGibs:ThrowWidowGib_die', (sys: EntitySystem): NonNullable<Entity['die']> => (g, _inflictor, _attacker, _damage, _point, mod) => {
+    if (mod === DamageMod.CRUSH) sys.free(g);
+  });
+const ThrowWidowGib_think = bound('entities/monsters/rogue/widowGibs:ThrowWidowGib_think', (sys: EntitySystem): NonNullable<Entity['think']> => (g) => sys.free(g));
+const ThrowWidowGib_touch = bound('entities/monsters/rogue/widowGibs:ThrowWidowGib_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (g) => widow_gib_touch(g, sys));
+const Widowlegs_Spawn_think = bound('entities/monsters/rogue/widowGibs:Widowlegs_Spawn_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => widowlegs_think(e, sys));

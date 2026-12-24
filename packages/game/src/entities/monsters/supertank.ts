@@ -41,6 +41,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -365,8 +368,8 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
   self.mass = 800;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, damage, mod) => supertank_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, _damage, _point, mod) => supertank_die(s, mod, sys);
+  self.pain = SP_monster_supertank_pain(sys);
+  self.die = SP_monster_supertank_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = supertank_stand;
@@ -377,7 +380,7 @@ export function SP_monster_supertank(self: Entity, context: SpawnContext): void 
   mi.melee = undefined;
   mi.sight = undefined;
   if (!v321) {
-    mi.blocked = (s, dist) => blocked_checkplat(sys, s, dist);
+    mi.blocked = SP_monster_supertank_blocked(sys);
     mi.setskin = supertank_setskin;
   }
 
@@ -408,3 +411,10 @@ export function registerSupertankSpawns(registry: SpawnRegistry): void {
     self.classname = 'monster_boss5';
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_supertank_pain = bound('entities/monsters/supertank:SP_monster_supertank_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => supertank_pain(s, damage, mod, sys));
+const SP_monster_supertank_die = bound('entities/monsters/supertank:SP_monster_supertank_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, _damage, _point, mod) => supertank_die(s, mod, sys));
+const SP_monster_supertank_blocked = bound('entities/monsters/supertank:SP_monster_supertank_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => blocked_checkplat(sys, s, dist));
+
+saveables('entities/monsters/supertank', { TreadSound, supertank_search, supertank_stand, supertank_walk, supertank_run, runEnd, supertankRocket, supertankMachineGun, supertankGrenade, supertank_reattack1, supertank_attack, supertank_setskin, supertank_dead_321, supertank_dead, BossLoop, SP_monster_supertank, supertank_move_stand, supertank_move_run, supertank_move_forward, supertank_move_attack1, supertank_move_end_attack1, supertank_move_attack2_321, supertank_move_attack2, supertank_move_attack4, supertank_move_pain1, supertank_move_pain2, supertank_move_pain3, supertank_move_death_321, supertank_move_death });

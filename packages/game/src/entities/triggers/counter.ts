@@ -2,6 +2,7 @@ import { Entity } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { multiTrigger } from './multiple.js';
+import { bound } from '../../save/saveable.js';
 
 const COUNTER_SPAWNFLAGS = {
   NoMessage: 1 << 0,
@@ -39,6 +40,9 @@ export function registerTriggerCounter(registry: SpawnRegistry): void {
     }
 
     // (no message of its own: multi_trigger's G_UseTargets prints only one the map gave it)
-    entity.use = (self, other, activator) => counterUse(self, other, activator ?? other, context.entities);
+    entity.use = registerTriggerCounter_use(context.entities);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerTriggerCounter_use = bound('entities/triggers/counter:registerTriggerCounter_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => counterUse(self, other, activator ?? other, sys));

@@ -38,6 +38,9 @@ import {
   monster_footstep,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_AUTO = 0;
 const CHAN_WEAPON = 1;
@@ -311,19 +314,19 @@ export function SP_monster_gladiator(self: Entity, context: SpawnContext): void 
   self.mins = { x: -32, y: -32, z: -24 };
   self.maxs = { x: 32, y: 32, z: 42 };
 
-  self.pain = (s, _other, _kick, _damage, mod) => gladiator_pain(s, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => gladiator_die(s, damage, mod, sys);
+  self.pain = SP_monster_gladiator_pain(sys);
+  self.die = SP_monster_gladiator_die(sys);
 
-  mi.stand = (s) => gladiator_stand(s, sys);
-  mi.walk = (s) => gladiator_walk(s, sys);
-  mi.run = (s) => gladiator_run(s, sys);
+  mi.stand = SP_monster_gladiator_stand(sys);
+  mi.walk = SP_monster_gladiator_walk(sys);
+  mi.run = SP_monster_gladiator_run(sys);
   mi.dodge = undefined;
-  mi.attack = (s) => gladiator_attack(s, sys);
-  mi.melee = (s) => gladiator_melee(s, sys);
-  mi.sight = (s) => gladiator_sight(s, sys);
-  mi.idle = (s) => gladiator_idle(s, sys);
-  mi.search = (s) => gladiator_search(s, sys);
-  mi.blocked = (s, dist) => blocked_checkplat(sys, s, dist);
+  mi.attack = SP_monster_gladiator_attack(sys);
+  mi.melee = SP_monster_gladiator_melee(sys);
+  mi.sight = SP_monster_gladiator_sight(sys);
+  mi.idle = SP_monster_gladiator_idle(sys);
+  mi.search = SP_monster_gladiator_search(sys);
+  mi.blocked = SP_monster_gladiator_blocked(sys);
   mi.setskin = gladiator_setskin;
 
   sys.linkentity(self);
@@ -337,3 +340,18 @@ export function registerGladiatorSpawns(registry: SpawnRegistry): void {
   registry.register('monster_gladiator', SP_monster_gladiator);
   registry.register('monster_gladb', SP_monster_gladiator);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_gladiator_pain = bound('entities/monsters/gladiator:SP_monster_gladiator_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => gladiator_pain(s, mod, sys));
+const SP_monster_gladiator_die = bound('entities/monsters/gladiator:SP_monster_gladiator_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => gladiator_die(s, damage, mod, sys));
+const SP_monster_gladiator_stand = bound('entities/monsters/gladiator:SP_monster_gladiator_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => gladiator_stand(s, sys));
+const SP_monster_gladiator_walk = bound('entities/monsters/gladiator:SP_monster_gladiator_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => gladiator_walk(s, sys));
+const SP_monster_gladiator_run = bound('entities/monsters/gladiator:SP_monster_gladiator_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => gladiator_run(s, sys));
+const SP_monster_gladiator_attack = bound('entities/monsters/gladiator:SP_monster_gladiator_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => gladiator_attack(s, sys));
+const SP_monster_gladiator_melee = bound('entities/monsters/gladiator:SP_monster_gladiator_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => gladiator_melee(s, sys));
+const SP_monster_gladiator_sight = bound('entities/monsters/gladiator:SP_monster_gladiator_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => gladiator_sight(s, sys));
+const SP_monster_gladiator_idle = bound('entities/monsters/gladiator:SP_monster_gladiator_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => gladiator_idle(s, sys));
+const SP_monster_gladiator_search = bound('entities/monsters/gladiator:SP_monster_gladiator_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => gladiator_search(s, sys));
+const SP_monster_gladiator_blocked = bound('entities/monsters/gladiator:SP_monster_gladiator_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => blocked_checkplat(sys, s, dist));
+
+saveables('entities/monsters/gladiator', { gladiator_cleaver_swing, gladiator_run, GladiatorMelee, GladiatorGun, gladbGun, gladbGun_check, gladiator_setskin, gladiator_dead, gladiator_shrink, SP_monster_gladiator, gladiator_move_stand, gladiator_move_walk, gladiator_move_run, gladiator_move_attack_melee, gladiator_move_attack_gun, gladb_move_attack_gun, gladiator_move_pain, gladiator_move_pain_air, gladiator_move_death });
