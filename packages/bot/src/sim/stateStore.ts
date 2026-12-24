@@ -1,8 +1,10 @@
 /**
- * How a sim branches. The game cannot yet save and load its whole state exactly, so the store
- * here replays the command tape on a fresh host; a faster snapshot implements StateStore.
+ * How a sim branches. SnapshotStateStore keeps the game in memory, as a save (game.createSave)
+ * plus what the host holds besides; ReplayStateStore keeps only the command tape and replays it
+ * on a fresh host, which is slower the longer the tape is but depends on nothing being saveable.
  */
-import type { LocalHost } from '@quake2ts/server';
+import type { GameSaveFile } from '@quake2ts/game';
+import type { HostOrderSnapshot, HostSnapshot, LocalHost } from '@quake2ts/server';
 import type { ReplayFrame } from '@quake2ts/shared';
 import { playFrame } from './tape.js';
 import { assertBotCommand } from './usercmd.js';
@@ -49,5 +51,52 @@ export class ReplayStateStore implements StateStore {
     }
     for (let i = from; i < frames.length; i++) playFrame(host, frames[i]!);
     return { host, frames: frames.slice() };
+  }
+}
+
+interface Snapshot {
+  readonly save: GameSaveFile;
+  readonly timing: HostSnapshot;
+  readonly order: HostOrderSnapshot;
+}
+
+/**
+ * Restores in about the time of one save load, however long the tape, into the running host.
+ *
+ * What a save cannot name (entities.unsaveable: today the Zaero and SMD mod monsters'
+ * behaviours) it cannot restore, so a checkpoint taken while any exists is replayed instead.
+ */
+export class SnapshotStateStore implements StateStore {
+  private readonly replay: ReplayStateStore;
+  // kept off the checkpoint, so a caller cannot edit them
+  private readonly snapshots = new WeakMap<Checkpoint, Snapshot>();
+
+  constructor(freshHost: () => LocalHost) {
+    this.replay = new ReplayStateStore(freshHost);
+  }
+
+  capture(state: SimState): Checkpoint {
+    const checkpoint = this.replay.capture(state);
+    const { host } = state;
+    const { game, name } = host.map;
+    const save = game.createSave(name, game.skill, 0, { checksum: false });
+    if (game.entities.unsaveable.size === 0) {
+      this.snapshots.set(checkpoint, { save, timing: host.snapshotTiming(), order: host.snapshotOrder() });
+    }
+    return checkpoint;
+  }
+
+  restore(state: SimState, checkpoint: Checkpoint): SimState {
+    const snapshot = this.snapshots.get(checkpoint);
+    if (!snapshot) return this.replay.restore(state, checkpoint);
+    const { host } = state;
+    host.map.game.loadSave(snapshot.save);
+    host.restoreTiming(snapshot.timing);
+    host.restoreOrder(snapshot.order);
+    // a step leaves these empty; a caller who ran the host directly may not have
+    host.takeEffects();
+    host.takeSounds();
+    host.takeEntityEvents();
+    return { host, frames: checkpoint.frames.slice() };
   }
 }

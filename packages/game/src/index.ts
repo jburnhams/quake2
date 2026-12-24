@@ -156,7 +156,7 @@ export interface GameExports extends GameSimulation<GameStateSnapshot>, CustomEn
   configstring(index: number, value: string): void;
   serverCommand(cmd: string): void;
   setLagCompensation?(active: boolean, client?: Entity, lagMs?: number): void;
-  createSave(mapName: string, difficulty: number, playtimeSeconds: number): GameSaveFile;
+  createSave(mapName: string, difficulty: number, playtimeSeconds: number, options?: { checksum?: boolean }): GameSaveFile;
   loadSave(save: GameSaveFile): void;
   serialize(): SerializedGameState;
   loadState(state: SerializedGameState): void;
@@ -973,12 +973,13 @@ export function createGame(
       return levelClock.current.timeSeconds;
     },
     random: rng,
-    createSave(mapName: string, difficulty: number, playtimeSeconds: number): GameSaveFile {
+    createSave(mapName: string, difficulty: number, playtimeSeconds: number, options?: { checksum?: boolean }): GameSaveFile {
       const player = entities.find((e) => e.classname === 'player');
       return createSaveFile({
         map: mapName,
         difficulty,
         playtimeSeconds,
+        checksum: options?.checksum,
         levelState: levelClock.snapshot(),
         entitySystem: entities,
         rngState: rng.getState(),

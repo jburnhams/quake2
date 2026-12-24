@@ -226,6 +226,7 @@ export class EntityPool implements Iterable<Entity> {
     for (const [index, time, spawnCount] of snapshot.freeTimes ?? []) {
       this.entities[index].spawn_count = spawnCount ?? 0;
       this.entities[index].freetime = time;
+      this.entities[index].classname = 'freed';
     }
     this.numEdicts = Math.max(top, snapshot.numEdicts ?? 0);
   }

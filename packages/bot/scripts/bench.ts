@@ -2,7 +2,8 @@
  * TS sim throughput on demo1: `node_modules/.bin/tsx packages/bot/scripts/bench.ts`.
  * Speeds are game-seconds simulated per wall-second, on one thread.
  */
-import { createBotSim, createTapeHost } from '../src/sim/index.js';
+import type { LocalHost } from '@quake2ts/server';
+import { createBotSim, createTapeHost, ReplayStateStore } from '../src/sim/index.js';
 import { drive, openPak, withoutMonsters } from './common.js';
 
 const readFile = openPak();
@@ -50,18 +51,24 @@ for (const monsters of [true, false]) {
   console.log(`observe(): ${(observeMs / 1000).toFixed(3)} ms`);
 }
 
-// restore by replay: branch off, so the store has to rebuild
+// the in-memory snapshot against replaying the tape, branching off so both have to rebuild
 for (const seconds of [1, 10, 30, 60]) {
-  const sim = create(true);
-  const start = sim.checkpoint();
-  drive(sim, seconds * 40);
-  const cp = sim.checkpoint();
-  const ms = Array.from({ length: 3 }, () => {
-    sim.restore(start);
-    drive(sim, 1);
-    return time(() => sim.restore(cp));
-  });
-  console.log(`restore at ${seconds} s of tape: ${median(ms).toFixed(0)} ms`);
+  for (const [name, stateStore] of [['snapshot', undefined], ['replay', (fresh: () => LocalHost) => new ReplayStateStore(fresh)]] as const) {
+    const sim = createBotSim({ readFile, map: 'demo1', stateStore });
+    const start = sim.checkpoint();
+    drive(sim, seconds * 40);
+    let cp = sim.checkpoint();
+    const capture: number[] = [];
+    const restore: number[] = [];
+    const runs = name === 'replay' ? 3 : 30;
+    for (let i = 0; i < runs; i++) {
+      capture.push(time(() => (cp = sim.checkpoint())));
+      sim.restore(start);
+      drive(sim, 1);
+      restore.push(time(() => sim.restore(cp)));
+    }
+    console.log(`${name} at ${seconds} s of tape: capture ${median(capture).toFixed(2)} ms, restore ${median(restore).toFixed(2)} ms`);
+  }
 }
 
 // what a map load is made of

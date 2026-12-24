@@ -18,6 +18,7 @@ import {
   MulticastType,
   Solid,
   type Entity,
+  type EntityOrderSnapshot,
   type GameEngine,
   type GameExports,
   type GameImports,
@@ -25,7 +26,7 @@ import {
   type GameStateSnapshot,
 } from '@quake2ts/game';
 import type { GameFrameResult } from '@quake2ts/engine';
-import { AreaType, World } from './world.js';
+import { AreaType, World, type WorldLinks } from './world.js';
 import { tempEntityFields, type TempEntityFields } from './protocol/write.js';
 
 /** Game frames run at 40 Hz, as the rerelease does. */
@@ -126,6 +127,13 @@ export interface HostSnapshot {
   readonly sounds: readonly string[];
   readonly images: readonly string[];
   readonly portals: readonly number[];
+}
+
+/** What a save rebuilds in another order than it had (LocalHost.snapshotOrder). */
+export interface HostOrderSnapshot {
+  readonly world: WorldLinks;
+  readonly entities: EntityOrderSnapshot;
+  readonly serverCommands: readonly string[];
 }
 
 export class LocalHost {
@@ -571,6 +579,24 @@ export class LocalHost {
     this.sounds = [...t.sounds];
     this.images = [...t.images];
     t.portals.forEach((open, portal) => setAreaPortalState(this.map.model, portal, open !== 0));
+  }
+
+  /**
+   * With createSave() and snapshotTiming(), everything an in-memory snapshot needs to play on
+   * exactly: link and target orders, which a load takes from entity indices as id's does, and the
+   * server commands so far. restoreOrder() goes after loadSave() into the same host.
+   */
+  snapshotOrder(): HostOrderSnapshot {
+    const { game, world } = this.map;
+    return { world: world.snapshotLinks(), entities: game.entities.snapshotOrder(), serverCommands: [...this.serverCommands] };
+  }
+
+  restoreOrder(order: HostOrderSnapshot): void {
+    const { game, world } = this.map;
+    game.entities.restoreOrder(order.entities);
+    world.restoreLinks(order.world, (index) => game.entities.getByIndex(index)!);
+    this.serverCommands.length = 0;
+    this.serverCommands.push(...order.serverCommands);
   }
 
   /** Where the player's feet are: origin plus mins.z. */

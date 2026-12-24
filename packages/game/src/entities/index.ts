@@ -21,7 +21,7 @@ export {
   MuzzleFlash,
   ENTITY_FIELD_METADATA,
 } from './entity.js';
-export { EntitySystem, type EntitySystemSnapshot, type SerializedEntityState, type SerializedTargetAwareness, type LevelState } from './system.js';
+export { EntitySystem, type EntitySystemSnapshot, type SerializedEntityState, type SerializedTargetAwareness, type LevelState, type EntityOrderSnapshot } from './system.js';
 export { type EntityPoolSnapshot } from './pool.js';
 export { type ThinkScheduleEntry } from './thinkScheduler.js';
 export {

@@ -123,6 +123,40 @@ export interface EntitySystemSnapshot {
   readonly level: LevelState;
 }
 
+export interface EntityOrderSnapshot {
+  readonly linked: readonly number[];
+  readonly targets: readonly (readonly [string, readonly number[]])[];
+  readonly sounds: readonly (readonly [number, string])[];
+}
+
+/** Level fields set where they are used rather than declared on LevelState; entities by index. */
+interface LevelExtras {
+  total_monsters?: number;
+  killed_monsters?: number;
+  disguise_violation_time?: number;
+  disguise_violator?: Entity | null;
+}
+
+const LEVEL_VALUES = ['mapname', 'total_monsters', 'killed_monsters', 'disguise_violation_time'] as const;
+
+function saveLevelExtras(level: LevelState & LevelExtras): Partial<LevelState> {
+  const out: Record<string, unknown> = {};
+  for (const name of LEVEL_VALUES) if (level[name] !== undefined) out[name] = level[name];
+  if (level.disguise_violator) out.disguise_violator_index = level.disguise_violator.index;
+  if (level.health_bar_entities.some(Boolean)) out.health_bar_indices = level.health_bar_entities.map((e) => e?.index ?? null);
+  return out;
+}
+
+function loadLevelExtras(level: LevelState & LevelExtras, saved: LevelState | undefined, entity: (index: number) => Entity | null): void {
+  const extra = level as unknown as Record<string, unknown>;
+  const violator = (saved as unknown as Record<string, unknown> | undefined)?.disguise_violator_index;
+  const bars = (saved as unknown as Record<string, unknown> | undefined)?.health_bar_indices as (number | null)[] | undefined;
+  delete extra.disguise_violator_index;
+  delete extra.health_bar_indices;
+  if (typeof violator === 'number') level.disguise_violator = entity(violator);
+  if (bars) level.health_bar_entities = bars.map((i) => (i === null ? null : entity(i)));
+}
+
 export interface LevelState {
   next_auto_save: number;
   health_bar_entities: (Entity | null)[];
@@ -1071,7 +1105,8 @@ export class EntitySystem {
             fields[descriptor.name] = value ? this.callbackToName.get(value as AnyCallback) ?? null : null;
             break;
           default:
-            fields[descriptor.name] = (value as SerializableEntityFieldValue) ?? null;
+            // a field never set is left out, so it loads as unset and not as null
+            if (value !== undefined) fields[descriptor.name] = value as SerializableEntityFieldValue;
             break;
         }
       }
@@ -1114,8 +1149,9 @@ export class EntitySystem {
       level: {
         next_auto_save: this.level.next_auto_save,
         health_bar_entities: [null, null, null, null], // Transient
-        intermission_angle: this.level.intermission_angle,
-        intermission_origin: this.level.intermission_origin,
+        intermission_angle: { ...this.level.intermission_angle },
+        intermission_origin: { ...this.level.intermission_origin },
+        ...saveLevelExtras(this.level as LevelState & LevelExtras),
         helpmessage1: this.level.helpmessage1,
         helpmessage2: this.level.helpmessage2,
         help1changed: this.level.help1changed,
@@ -1139,6 +1175,7 @@ export class EntitySystem {
     this.targetNameIndex.clear();
     this.currentTimeSeconds = snapshot.timeSeconds;
     this.hostTimeSeconds = hostTimeSeconds;
+    this.targetAwareness.timeSeconds = snapshot.timeSeconds;
     this.crossLevelFlags = snapshot.crossLevelFlags ?? 0;
     this.crossUnitFlags = snapshot.crossUnitFlags ?? 0;
     if (snapshot.levelGravity !== undefined && Number.isFinite(snapshot.levelGravity)) {
@@ -1232,6 +1269,7 @@ export class EntitySystem {
     }
 
     const lookup = (index: number) => indexToEntity.get(index) ?? this.pool.getByIndex(index) ?? null;
+    loadLevelExtras(this.level as LevelState & LevelExtras, snapshot.level, lookup);
     for (const serialized of snapshot.entities) {
       const entity = indexToEntity.get(serialized.index);
       if (!entity) continue;
@@ -1276,6 +1314,34 @@ export class EntitySystem {
     }
   }
 
+
+  /**
+   * The orders a save does not keep and a load rebuilds by entity index: which entities are
+   * linked, the order each targetname fires in, and the names behind sound indices. For an
+   * in-memory snapshot that has to play on exactly; taken with createSnapshot(), put back after
+   * restore().
+   */
+  snapshotOrder(): EntityOrderSnapshot {
+    return {
+      linked: Array.from(this.linkedEntities, (e) => e.index),
+      targets: Array.from(this.targetNameIndex, ([name, set]) => [name, Array.from(set, (e) => e.index)] as const),
+      sounds: [...this.soundNames],
+    };
+  }
+
+  restoreOrder(order: EntityOrderSnapshot): void {
+    const entity = (index: number) => this.pool.getByIndex(index)!;
+    this.linkedEntities.clear();
+    this.spatialGrid.clear();
+    for (const index of order.linked) {
+      this.linkedEntities.add(entity(index));
+      if (this.spatialGridInUse) this.spatialGrid.update(entity(index));
+    }
+    this.targetNameIndex.clear();
+    for (const [name, indices] of order.targets) this.targetNameIndex.set(name, new Set(indices.map(entity)));
+    this.soundNames.clear();
+    for (const [index, name] of order.sounds) this.soundNames.set(index, name);
+  }
 
   private registerTarget(entity: Entity): void {
     if (!entity.targetname) {
