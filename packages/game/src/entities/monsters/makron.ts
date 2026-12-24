@@ -35,6 +35,9 @@ import {
   monster_fire_railgun,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -269,7 +272,7 @@ function makron_torso(ent: Entity, sys: EntitySystem): void {
   ent.frame = 346;
   ent.model = RIDER;
   ent.modelindex = sys.modelIndex(RIDER);
-  ent.think = (e) => makron_torso_think(e, sys);
+  ent.think = makron_torso_think2(sys);
   ent.nextthink = timeAfter(sys, old ? 200 : 100);
   ent.sound = sys.soundIndex('makron/spine.wav');
   if (!old) {
@@ -405,8 +408,8 @@ export function SP_monster_makron(self: Entity, context: SpawnContext): void {
   self.mass = 500;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, damage, mod) => makron_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => makron_die(s, damage, mod, sys);
+  self.pain = SP_monster_makron_pain(sys);
+  self.die = SP_monster_makron_die(sys);
 
   const mi = self.monsterinfo;
   mi.stand = makron_stand;
@@ -415,7 +418,7 @@ export function SP_monster_makron(self: Entity, context: SpawnContext): void {
   mi.dodge = undefined;
   mi.attack = makron_attack;
   mi.melee = undefined;
-  mi.sight = (s) => makron_sight(s, sys);
+  mi.sight = SP_monster_makron_sight(sys);
   mi.checkattack = old
     ? (s, system) => bossCheckAttack321(s, system, 0.4, 0.2)
     : (s, system) => M_CheckAttack_Base(s, system, f(0.4), f(0.8), f(0.4), f(0.2), 0, 0);
@@ -440,3 +443,11 @@ export function registerMakronSpawns(registry: SpawnRegistry): void {
     context.entities.free(self);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const makron_torso_think2 = bound('entities/monsters/makron:makron_torso_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => makron_torso_think(e, sys));
+const SP_monster_makron_pain = bound('entities/monsters/makron:SP_monster_makron_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => makron_pain(s, damage, mod, sys));
+const SP_monster_makron_die = bound('entities/monsters/makron:SP_monster_makron_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => makron_die(s, damage, mod, sys));
+const SP_monster_makron_sight = bound('entities/monsters/makron:SP_monster_makron_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => makron_sight(s, sys));
+
+saveables('entities/monsters/makron', { makron_hit, makron_popup, makron_step_left, makron_step_right, makron_brainsplorch, makron_prerailgun, makron_taunt, makron_stand, makron_walk, makron_run, runEnd, makronBFG, MakronSaveloc, MakronRailgun, MakronHyperblaster, makron_attack, makron_setskin, makron_dead, makron_move_stand, makron_move_run, makron_move_sight, makron_move_attack3, makron_move_attack4, makron_move_attack5, makron_move_pain4, makron_move_pain5, makron_move_pain6, makron_move_death2 });

@@ -13,6 +13,7 @@ import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { EntityFlags } from '../enums.js';
 import type { EntitySystem } from '../system.js';
 import { ITEMLIST, ItemId, type ItemDef } from '../../items/itemlist.js';
+import { bound } from '../../save/saveable.js';
 
 /** IF_ flags (g_local.h item_flags_t). */
 export const enum ItemFlag {
@@ -145,7 +146,7 @@ export function droptofloor(ent: Entity, sys: EntitySystem): void {
     ent.solid = Solid.Not;
     if (ent === ent.teammaster) {
       ent.nextthink = sys.timeSeconds + 0.1;
-      ent.think = (self) => doRespawn(self, sys);
+      ent.think = droptofloor_think(sys);
       sys.scheduleThink(ent, ent.nextthink);
     }
   }
@@ -160,7 +161,7 @@ export function droptofloor(ent: Entity, sys: EntitySystem): void {
   if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) {
     ent.svflags |= ServerFlags.NoClient;
     ent.solid = Solid.Not;
-    ent.use = (self) => useItem(self, sys);
+    ent.use = droptofloor_use(sys);
   }
 
   ent.watertype = sys.pointcontents(ent.origin);
@@ -209,7 +210,7 @@ function setTriggeredSpawn(ent: Entity, sys: EntitySystem): void {
   if (id === ItemId.IT_KEY_POWER_CUBE || id === ItemId.IT_KEY_EXPLOSIVE_CHARGES) return;
   ent.think = undefined;
   ent.nextthink = 0;
-  ent.use = (self) => itemTriggeredSpawn(self, sys);
+  ent.use = setTriggeredSpawn_use(sys);
   ent.svflags |= ServerFlags.NoClient;
   ent.solid = Solid.Not;
 }
@@ -238,7 +239,7 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
     if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) {
       ent.svflags |= ServerFlags.NoClient;
       ent.solid = Solid.Not;
-      ent.use = (self) => useItem(self, sys);
+      ent.use = spawnItem_use(sys);
     }
     if (ent.spawnflags & SPAWNFLAG_ITEM_NO_TOUCH) {
       ent.solid = Solid.BoundingBox;
@@ -273,7 +274,7 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
   ent.item = def.classname!;
   ent.itemTouch = touch;
   ent.nextthink = classic ? Math.fround(sys.timeSeconds + 2 * 0.1) : sys.timeSeconds + 0.05; // items start after other solids
-  ent.think = (self) => droptofloor(self, sys);
+  ent.think = spawnItem_think(sys);
   sys.scheduleThink(ent, ent.nextthink);
   ent.effects = def.world_model_flags;
   ent.renderfx = RenderFx.Glow | RF_NO_LOD;
@@ -281,3 +282,10 @@ export function spawnItem(ent: Entity, def: ItemDef, sys: EntitySystem, touch: I
 
   if (ent.spawnflags & SPAWNFLAG_ITEM_TRIGGER_SPAWN) setTriggeredSpawn(ent, sys);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const droptofloor_think = bound('entities/items/spawnItem:droptofloor_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => doRespawn(self, sys));
+const droptofloor_use = bound('entities/items/spawnItem:droptofloor_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => useItem(self, sys));
+const setTriggeredSpawn_use = bound('entities/items/spawnItem:setTriggeredSpawn_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => itemTriggeredSpawn(self, sys));
+const spawnItem_use = bound('entities/items/spawnItem:spawnItem_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => useItem(self, sys));
+const spawnItem_think = bound('entities/items/spawnItem:spawnItem_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => droptofloor(self, sys));

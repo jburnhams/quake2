@@ -24,6 +24,7 @@ import { MulticastType } from '../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface } from './entity.js';
 import { EntityEffects, EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
+import { bound } from '../save/saveable.js';
 
 const f = Math.fround;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
@@ -71,8 +72,8 @@ export function fire_ionripper(self: Entity, start: Vec3, dir: Vec3, damage: num
   ion.modelindex = sys.modelIndex('models/objects/boomrang/tris.md2');
   ion.sound = sys.soundIndex('misc/lasfly.wav');
   ion.owner = self;
-  ion.touch = (e, other, plane, surf) => ionripper_touch(e, other, plane, surf, sys);
-  ion.think = (e: Entity) => ionripper_sparks(e, sys);
+  ion.touch = fire_ionripper_touch(sys);
+  ion.think = fire_ionripper_think(sys);
   sys.scheduleThink(ion, at(sys.timeSeconds, 3));
   ion.dmg = damage;
   ion.dmg_radius = 100;
@@ -124,8 +125,8 @@ export function fire_plasma(self: Entity, start: Vec3, dir: Vec3, damage: number
   plasma.svflags |= ServerFlags.Projectile;
   plasma.flags |= EntityFlags.Dodge;
   plasma.owner = self;
-  plasma.touch = (e, other, plane, surf) => plasma_touch(e, other, plane, surf, sys);
-  plasma.think = (e: Entity) => sys.free(e);
+  plasma.touch = fire_plasma_touch(sys);
+  plasma.think = fire_plasma_think(sys);
   // gtime_t::from_sec(8000.f / speed): whole milliseconds
   sys.scheduleThink(plasma, at(sys.timeSeconds, Math.trunc(f(f(8000 / speed) * 1000)) / 1000));
   plasma.dmg = damage;
@@ -137,3 +138,9 @@ export function fire_plasma(self: Entity, start: Vec3, dir: Vec3, damage: number
   sys.linkentity(plasma);
   return plasma;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const fire_ionripper_touch = bound('entities/xatrix:fire_ionripper_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => ionripper_touch(e, other, plane, surf, sys));
+const fire_ionripper_think = bound('entities/xatrix:fire_ionripper_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => ionripper_sparks(e, sys));
+const fire_plasma_touch = bound('entities/xatrix:fire_plasma_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => plasma_touch(e, other, plane, surf, sys));
+const fire_plasma_think = bound('entities/xatrix:fire_plasma_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));

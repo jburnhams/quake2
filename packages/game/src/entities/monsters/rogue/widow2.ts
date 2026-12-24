@@ -42,6 +42,9 @@ import {
   M_SlotsLeft, WidowCalcSlots, WidowPowerups, projectSource, realrange, widow_setskin, widow_start_spawn,
   widowSpawnGrows, widowSpawnStalkers,
 } from './widow.js';
+import { saveables, bound } from '../../../save/saveable.js';
+import type { PainCallback } from '../../entity.js';
+import type { MonsterInfo } from '../../entity.js';
 
 /** m_rogue_widow2.h: the frames this file names. */
 const FRAME = {
@@ -364,7 +367,7 @@ function ThrowArm2(self: Entity, sys: EntitySystem): void {
 }
 
 function WidowExplode(self: Entity, sys: EntitySystem): void {
-  self.think = (e) => WidowExplode(e, sys);
+  self.think = WidowExplode_think(sys);
 
   let { x, y, z } = self.origin;
   z = f(z + sys.rng.irandomRange(24, 40));
@@ -706,18 +709,16 @@ export function SP_monster_widow2(self: Entity, context: SpawnContext): void {
   self.flags |= EntityFlags.ImmuneLaser;
   mi.aiflags |= AIFlags.IgnoreShots;
 
-  self.pain = (s, _other, _kick, damage, mod) => widow2_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => widow2_die(s, damage, mod, sys);
+  self.pain = SP_monster_widow2_pain(sys);
+  self.die = SP_monster_widow2_die(sys);
 
-  mi.melee = (s) => widow2_melee(s, sys);
-  mi.stand = (s) => widow2_stand(s, sys);
-  mi.walk = (s) => widow2_walk(s, sys);
-  mi.run = (s) => widow2_run(s, sys);
-  mi.attack = (s) => widow2_attack(s, sys);
-  mi.search = (s) => {
-    if (sys.rng.frandom() < 0.5) sys.sound(s, CHAN_VOICE, sound.search1, 1, ATTN_NONE, 0);
-  };
-  mi.checkattack = (s) => Widow2_CheckAttack(s, sys);
+  mi.melee = SP_monster_widow2_melee(sys);
+  mi.stand = SP_monster_widow2_stand(sys);
+  mi.walk = SP_monster_widow2_walk(sys);
+  mi.run = SP_monster_widow2_run(sys);
+  mi.attack = SP_monster_widow2_attack(sys);
+  mi.search = SP_monster_widow2_search(sys);
+  mi.checkattack = SP_monster_widow2_checkattack(sys);
   mi.setskin = widow_setskin;
   sys.linkentity(self);
 
@@ -732,3 +733,19 @@ export function SP_monster_widow2(self: Entity, context: SpawnContext): void {
 export function registerWidow2Spawns(registry: SpawnRegistry): void {
   registry.register('monster_widow2', SP_monster_widow2);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const WidowExplode_think = bound('entities/monsters/rogue/widow2:WidowExplode_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => WidowExplode(e, sys));
+const SP_monster_widow2_pain = bound('entities/monsters/rogue/widow2:SP_monster_widow2_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => widow2_pain(s, damage, mod, sys));
+const SP_monster_widow2_die = bound('entities/monsters/rogue/widow2:SP_monster_widow2_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => widow2_die(s, damage, mod, sys));
+const SP_monster_widow2_melee = bound('entities/monsters/rogue/widow2:SP_monster_widow2_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => widow2_melee(s, sys));
+const SP_monster_widow2_stand = bound('entities/monsters/rogue/widow2:SP_monster_widow2_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => widow2_stand(s, sys));
+const SP_monster_widow2_walk = bound('entities/monsters/rogue/widow2:SP_monster_widow2_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => widow2_walk(s, sys));
+const SP_monster_widow2_run = bound('entities/monsters/rogue/widow2:SP_monster_widow2_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => widow2_run(s, sys));
+const SP_monster_widow2_attack = bound('entities/monsters/rogue/widow2:SP_monster_widow2_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => widow2_attack(s, sys));
+const SP_monster_widow2_search = bound('entities/monsters/rogue/widow2:SP_monster_widow2_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => {
+    if (sys.rng.frandom() < 0.5) sys.sound(s, CHAN_VOICE, sound.search1, 1, ATTN_NONE, 0);
+  });
+const SP_monster_widow2_checkattack = bound('entities/monsters/rogue/widow2:SP_monster_widow2_checkattack', (sys: EntitySystem): NonNullable<MonsterInfo['checkattack']> => (s) => Widow2_CheckAttack(s, sys));
+
+saveables('entities/monsters/rogue/widow2', { f, Widow2Beam, widow2_spawn_check, widow2_ready_spawn, widow2_step, WidowDisrupt, Widow2SaveDisruptLoc, widow2_disrupt_reattack, Widow2Tongue, Widow2TonguePull, Widow2Crunch, Widow2Toss, WidowExplosion1, WidowExplosion2, WidowExplosion3, WidowExplosion4, WidowExplosion5, WidowExplosionLeg, WidowExplode, widow2_start_searching, widow2_keep_searching, widow2_finaldeath, widow2_run, widow2_attack_beam, widow2_reattack_beam, SP_monster_widow2, widow2_move_stand, widow2_move_walk, widow2_move_run, widow2_move_attack_pre_beam, widow2_move_attack_beam, widow2_move_attack_post_beam, widow2_move_attack_disrupt, widow2_move_spawn, widow2_move_tongs, widow2_move_pain, widow2_move_death, widow2_move_dead, widow2_move_really_dead });

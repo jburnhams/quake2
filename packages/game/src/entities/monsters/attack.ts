@@ -13,6 +13,7 @@ import { EntityFlags } from '../enums.js';
 import { AIFlags } from '../../ai/constants.js';
 import { RenderFx } from '@quake2ts/shared';
 import { fAngleVectors, fadd, fscale } from '../../fvec.js';
+import { saveables } from '../../save/saveable.js';
 
 function getDamageScale(skill: number): number {
   if (skill >= 3) return 1.5;
@@ -416,3 +417,5 @@ export function monster_fire_flechette(
 ): void {
     createFlechette(context, self, start, dir, adjustDamage(self, damage, context), speed);
 }
+
+saveables('entities/monsters/attack', { monster_fire_bullet_v2, beam_think });

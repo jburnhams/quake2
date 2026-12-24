@@ -23,6 +23,8 @@ import { fire_rocket } from './projectiles.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
+import { saveables, bound } from '../save/saveable.js';
+import type { MonsterInfo } from './entity.js';
 
 const TURRET_FIRE_FLAG = 65536;
 const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
@@ -224,7 +226,7 @@ export function turret_breach_finish_init(self: Entity, sys: EntitySystem): void
   }
 
   (self.teammaster ?? self).dmg = self.dmg;
-  self.think = (e, s) => turret_breach_think(e, s ?? sys);
+  self.think = turret_breach_finish_init_think(sys);
   self.think(self, sys);
 }
 
@@ -252,9 +254,9 @@ export function SP_turret_breach(self: Entity, context: SpawnContext): void {
   self.ideal_yaw = self.angles.y;
   self.move_angles = { x: 0, y: self.ideal_yaw, z: 0 };
 
-  self.blocked = (s, other) => turret_blocked(s, other, sys);
+  self.blocked = SP_turret_breach_blocked(sys);
 
-  self.think = (e, s) => turret_breach_finish_init(e, s ?? sys);
+  self.think = SP_turret_breach_think(sys);
   self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
   sys.linkentity(self);
 }
@@ -264,7 +266,7 @@ export function SP_turret_base(self: Entity, context: SpawnContext): void {
   self.solid = Solid.Bsp;
   self.movetype = MoveType.Push;
   if (self.model) sys.setModel(self, self.model);
-  self.blocked = (s, other) => turret_blocked(s, other, sys);
+  self.blocked = SP_turret_base_blocked(sys);
   sys.linkentity(self);
 }
 
@@ -355,7 +357,7 @@ export function turret_driver_think(self: Entity, sys: EntitySystem): void {
 }
 
 export function turret_driver_link(self: Entity, sys: EntitySystem): void {
-  self.think = (e, s) => turret_driver_think(e, s ?? sys);
+  self.think = turret_driver_link_think(sys);
   self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
 
   const targetEnt = G_PickTarget(self.target, sys);
@@ -413,9 +415,8 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
   self.mass = 200;
   self.viewheight = 24;
 
-  self.die = (s, inflictor, attacker, damage, point, mod) =>
-    turret_driver_die(s, inflictor, attacker, damage, point, mod, sys);
-  self.monsterinfo.stand = (s, sSys) => infantry_stand(s, sSys ?? sys);
+  self.die = SP_turret_driver_die(sys);
+  self.monsterinfo.stand = SP_turret_driver_stand(sys);
 
   self.flags |= EntityFlags.NoKnockback;
 
@@ -425,7 +426,7 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
   self.svflags |= ServerFlags.Monster;
   self.renderfx |= RenderFx.FrameLerp;
   self.takedamage = true;
-  self.use = (s, other, activator) => monster_use(s, other, activator ?? null, sys);
+  self.use = SP_turret_driver_use(sys);
   self.clipmask = sys.ruleset === 'v321' ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
   self.old_origin = { ...self.origin };
   self.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.Ducked;
@@ -441,7 +442,7 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
     }
   }
 
-  self.think = (e, s) => turret_driver_link(e, s ?? sys);
+  self.think = SP_turret_driver_think(sys);
   self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
 
   sys.linkentity(self);
@@ -452,3 +453,17 @@ export function registerTurretBrushSpawns(registry: SpawnRegistry): void {
   registry.register('turret_base', SP_turret_base);
   registry.register('turret_driver', SP_turret_driver);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const turret_breach_finish_init_think = bound('entities/turret:turret_breach_finish_init_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_breach_think(e, s ?? sys));
+const SP_turret_breach_blocked = bound('entities/turret:SP_turret_breach_blocked', (sys: EntitySystem): NonNullable<Entity['blocked']> => (s, other) => turret_blocked(s, other, sys));
+const SP_turret_breach_think = bound('entities/turret:SP_turret_breach_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_breach_finish_init(e, s ?? sys));
+const SP_turret_base_blocked = bound('entities/turret:SP_turret_base_blocked', (sys: EntitySystem): NonNullable<Entity['blocked']> => (s, other) => turret_blocked(s, other, sys));
+const turret_driver_link_think = bound('entities/turret:turret_driver_link_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_driver_think(e, s ?? sys));
+const SP_turret_driver_die = bound('entities/turret:SP_turret_driver_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) =>
+    turret_driver_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_turret_driver_stand = bound('entities/turret:SP_turret_driver_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s, sSys) => infantry_stand(s, sSys ?? sys));
+const SP_turret_driver_use = bound('entities/turret:SP_turret_driver_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => monster_use(s, other, activator ?? null, sys));
+const SP_turret_driver_think = bound('entities/turret:SP_turret_driver_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_driver_link(e, s ?? sys));
+
+saveables('entities/turret', { SP_turret_breach, SP_turret_base, SP_turret_driver });

@@ -16,6 +16,7 @@ import { T_RadiusDamage as radiusDamage } from '../combat/radius.js';
 import { fadd, fdot, flength, fnormalized, fscale, fsub, fvectoangles, fAngleVectors, vectoangles321 } from '../fvec.js';
 import { fire_bfg } from './bfg.js';
 import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/support.js';
+import { saveables, bound, saveable } from '../save/saveable.js';
 
 
 /** 3.21 g_weapon.c check_dodge: trace ahead for client-fired projectiles and alert a facing monster. */
@@ -190,7 +191,7 @@ export function createGuidedRocket(sys: EntitySystem, owner: Entity, start: Vec3
         sys.free(self);
     };
 
-    rocket.think = (self: Entity, context: EntitySystem) => guidedRocketThink(self, context);
+    rocket.think = createGuidedRocket_think;
     sys.scheduleThink(rocket, sys.timeSeconds + 0.1);
 
     sys.finalizeSpawn(rocket);
@@ -309,7 +310,7 @@ export function createBlasterBolt(sys: EntitySystem, owner: Entity, start: Vec3,
         }
         sys.free(self);
     };
-    bolt.think = (self: Entity) => sys.free(self);
+    bolt.think = createBlasterBolt_think(sys);
     sys.scheduleThink(bolt, sys.timeSeconds + 2);
     bolt.dmg = damage;
     bolt.classname = 'bolt';
@@ -377,9 +378,9 @@ export function fire_blaster2(sys: EntitySystem, owner: Entity, start: Vec3, dir
     bolt.modelindex = sys.modelIndex('models/objects/laser/tris.md2');
     bolt.skin = 2;
     bolt.scale = 2.5;
-    bolt.touch = (self, other, plane, surf) => blaster2_touch(sys, self, other, plane, surf);
+    bolt.touch = fire_blaster2_touch(sys);
     bolt.owner = owner;
-    bolt.think = (self: Entity) => sys.free(self);
+    bolt.think = fire_blaster2_think(sys);
     sys.scheduleThink(bolt, sys.timeSeconds + 2);
     bolt.dmg = damage;
     bolt.classname = 'bolt';
@@ -464,11 +465,7 @@ export function createIonRipper(sys: EntitySystem, owner: Entity, start: Vec3, d
         }
     };
 
-    ion.think = (self: Entity) => {
-        // C++: ionripper_sparks (TE_WELDING_SPARKS)
-        sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, ZERO_VEC3, 0xe4); // 0xe4 is typical color byte?
-        sys.free(self);
-    };
+    ion.think = createIonRipper_think(sys);
 
     sys.scheduleThink(ion, sys.timeSeconds + 3.0); // 3 seconds lifetime
     sys.finalizeSpawn(ion);
@@ -723,7 +720,7 @@ export function fire_grenade321(
   grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
   grenade.owner = self;
   grenade.touch = Grenade_Touch;
-  grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+  grenade.think = fire_grenade321_think(sys);
   sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
   grenade.dmg = damage;
   grenade.dmg_radius = damage_radius;
@@ -761,14 +758,14 @@ export function fire_grenade(
   if (monster) {
     grenade.avelocity = { x: f(sys.rng.crandom() * 360), y: f(sys.rng.crandom() * 360), z: f(sys.rng.crandom() * 360) };
     grenade.modelindex = sys.modelIndex('models/objects/grenade/tris.md2');
-    grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+    grenade.think = fire_grenade_think(sys);
     sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
     grenade.effects += EF_GRENADE_LIGHT;
   } else {
     grenade.modelindex = sys.modelIndex('models/objects/grenade4/tris.md2');
     grenade.angles = fvectoangles(grenade.velocity);
     grenade.timestamp = Math.round((sys.timeSeconds + timer) * 1000) / 1000;
-    grenade.think = (e: Entity) => Grenade4_Think(e, sys);
+    grenade.think = fire_grenade_think2(sys);
     sys.scheduleThink(grenade, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
     grenade.renderfx |= 1; // RF_MINLIGHT
   }
@@ -813,7 +810,7 @@ export function fire_grenade2(
   grenade.modelindex = sys.modelIndex(classic ? 'models/objects/grenade2/tris.md2' : 'models/objects/grenade3/tris.md2');
   grenade.owner = self;
   grenade.touch = Grenade_Touch;
-  grenade.think = (e: Entity) => Grenade_Explode(e, sys);
+  grenade.think = fire_grenade2_think(sys);
   sys.scheduleThink(grenade, Math.round((sys.timeSeconds + timer) * 1000) / 1000);
   grenade.dmg = damage;
   grenade.dmg_radius = damage_radius;
@@ -880,7 +877,7 @@ export function fire_rocket(
   rocket.touch = rocket_touch;
   // gtime_t::from_sec(8000.f / speed): whole milliseconds
   sys.scheduleThink(rocket, Math.round((sys.timeSeconds + Math.trunc(Math.fround(Math.fround(8000 / speed) * 1000)) / 1000) * 1000) / 1000);
-  rocket.think = (e: Entity) => sys.free(e);
+  rocket.think = fire_rocket_think(sys);
   rocket.dmg = damage;
   rocket.radius_dmg = radius_damage;
   rocket.dmg_radius = damage_radius;
@@ -956,7 +953,7 @@ export function fire_heat(
   heat.speed = speed;
   heat.accel = turn_fraction;
 
-  heat.think = (e: Entity) => heat_think(e, sys);
+  heat.think = fire_heat_think(sys);
   sys.scheduleThink(heat, Math.round((sys.timeSeconds + sys.frameTimeSeconds) * 1000) / 1000);
 
   heat.dmg = damage;
@@ -967,3 +964,22 @@ export function fire_heat(
   sys.linkentity(heat);
   return heat;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const createGuidedRocket_think = saveable<NonNullable<Entity['think']>>('entities/projectiles:createGuidedRocket_think', (self: Entity, context: EntitySystem) => guidedRocketThink(self, context));
+const createBlasterBolt_think = bound('entities/projectiles:createBlasterBolt_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => sys.free(self));
+const fire_blaster2_touch = bound('entities/projectiles:fire_blaster2_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane, surf) => blaster2_touch(sys, self, other, plane, surf));
+const fire_blaster2_think = bound('entities/projectiles:fire_blaster2_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => sys.free(self));
+const createIonRipper_think = bound('entities/projectiles:createIonRipper_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self: Entity) => {
+        // C++: ionripper_sparks (TE_WELDING_SPARKS)
+        sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.WELDING_SPARKS, self.origin, ZERO_VEC3, 0xe4); // 0xe4 is typical color byte?
+        sys.free(self);
+    });
+const fire_grenade321_think = bound('entities/projectiles:fire_grenade321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Grenade_Explode(e, sys));
+const fire_grenade_think = bound('entities/projectiles:fire_grenade_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Grenade_Explode(e, sys));
+const fire_grenade_think2 = bound('entities/projectiles:fire_grenade_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Grenade4_Think(e, sys));
+const fire_grenade2_think = bound('entities/projectiles:fire_grenade2_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => Grenade_Explode(e, sys));
+const fire_rocket_think = bound('entities/projectiles:fire_rocket_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));
+const fire_heat_think = bound('entities/projectiles:fire_heat_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => heat_think(e, sys));
+
+saveables('entities/projectiles', { Grenade_Touch, rocket_touch });

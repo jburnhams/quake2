@@ -30,6 +30,9 @@ import {
   monster_fire_blaster,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_WEAPON = 1;
 const CHAN_BODY = 4;
@@ -281,12 +284,12 @@ export function SP_monster_guardian(self: Entity, context: SpawnContext): void {
 
   self.mass = 850;
 
-  self.pain = (s, _other, _kick, damage, mod) => guardian_pain(s, damage, mod, sys);
-  self.die = (s) => guardian_die(s, sys);
-  mi.stand = (s) => guardian_stand(s, sys);
-  mi.walk = (s) => guardian_walk(s, sys);
-  mi.run = (s) => guardian_run(s, sys);
-  mi.attack = (s) => guardian_attack(s, sys);
+  self.pain = SP_monster_guardian_pain(sys);
+  self.die = SP_monster_guardian_die(sys);
+  mi.stand = SP_monster_guardian_stand(sys);
+  mi.walk = SP_monster_guardian_walk(sys);
+  mi.run = SP_monster_guardian_run(sys);
+  mi.attack = SP_monster_guardian_attack(sys);
 
   sys.linkentity(self);
 
@@ -298,3 +301,13 @@ export function SP_monster_guardian(self: Entity, context: SpawnContext): void {
 export function registerGuardianSpawns(registry: SpawnRegistry): void {
   registry.register('monster_guardian', SP_monster_guardian);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_guardian_pain = bound('entities/monsters/guardian:SP_monster_guardian_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => guardian_pain(s, damage, mod, sys));
+const SP_monster_guardian_die = bound('entities/monsters/guardian:SP_monster_guardian_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s) => guardian_die(s, sys));
+const SP_monster_guardian_stand = bound('entities/monsters/guardian:SP_monster_guardian_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => guardian_stand(s, sys));
+const SP_monster_guardian_walk = bound('entities/monsters/guardian:SP_monster_guardian_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => guardian_walk(s, sys));
+const SP_monster_guardian_run = bound('entities/monsters/guardian:SP_monster_guardian_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => guardian_run(s, sys));
+const SP_monster_guardian_attack = bound('entities/monsters/guardian:SP_monster_guardian_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => guardian_attack(s, sys));
+
+saveables('entities/monsters/guardian', { guardian_footstep, guardian_run, guardian_atk1_finish, guardian_atk1_charge, guardian_fire_blaster, guardian_atk1, guardian_atk2_out, guardian_fire_update, guardian_laser_fire, guardian_atk2, guardian_kick, guardian_dead, SP_monster_guardian, guardian_move_stand, guardian_move_walk, guardian_move_run, guardian_move_pain1, guardian_atk1_out, guardian_move_atk1_spin, guardian_move_atk1_in, guardian_move_atk2_out, guardian_move_atk2_fire, guardian_move_atk2_in, guardian_move_kick, guardian_move_death });

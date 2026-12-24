@@ -27,6 +27,9 @@ import { EntityEffects, ServerCommand, TempEntity, Vec3, ZERO_VEC3 } from '@quak
 import { DamageMod } from '../../combat/damageMods.js';
 import { fAngleVectors, fnormalized, fsub } from '../../fvec.js';
 import type { EntitySystem } from '../system.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -287,7 +290,31 @@ export function SP_monster_floater321(self: Entity, context: SpawnContext): void
   self.flags |= EntityFlags.Fly;
   self.viewheight = 18;
 
-  self.pain = (self, other, kick, damage) => {
+  self.pain = SP_monster_floater321_pain(sys);
+
+  self.die = SP_monster_floater321_die(sys);
+
+  self.monsterinfo.stand = SP_monster_floater321_stand(sys);
+  self.monsterinfo.walk = SP_monster_floater321_walk(sys);
+  self.monsterinfo.run = SP_monster_floater321_run(sys);
+  self.monsterinfo.attack = floater_attack_v321;
+  self.monsterinfo.melee = SP_monster_floater321_melee(sys);
+  self.monsterinfo.sight = SP_monster_floater321_sight(sys);
+  self.monsterinfo.idle = SP_monster_floater321_idle(sys);
+
+  // Match C++ SP_monster_floater initial stand animation
+  if (self.spawnflags & 8) {
+    self.monsterinfo.current_move = disguise_move;
+  } else if (sys.rng.frandom() <= 0.5) {
+    self.monsterinfo.current_move = stand_move;
+  } else {
+    self.monsterinfo.current_move = stand2_move;
+  }
+  flymonster_start(self, sys);
+}
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_floater321_pain = bound('entities/monsters/floater321:SP_monster_floater321_pain', (sys: EntitySystem): PainCallback => (self, other, kick, damage) => {
     if (self.health < Math.trunc(self.max_health / 2)) {
       self.skin = 1;
     }
@@ -309,34 +336,22 @@ export function SP_monster_floater321(self: Entity, context: SpawnContext): void
       sys.sound?.(self, 2, 'floater/fltpain2.wav', 1, 1, 0);
       self.monsterinfo.current_move = pain2_move_v321;
     }
-  };
-
-  self.die = (self, inflictor, attacker, damage, point) => {
+  });
+const SP_monster_floater321_die = bound('entities/monsters/floater321:SP_monster_floater321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage, point) => {
     // m_float.c:602-606
     sys.sound?.(self, 2, 'floater/fltdeth1.wav', 1, 1, 0);
     sys.multicast(self.origin, MulticastType.Pvs, ServerCommand.temp_entity, TempEntity.EXPLOSION1, self.origin);
     sys.free(self);
-  };
-
-  self.monsterinfo.stand = (ent) => floater_stand(ent, sys);
-  self.monsterinfo.walk = (ent) => floater_walk(ent, sys);
-  self.monsterinfo.run = (ent) => floater_run_v321(ent, sys);
-  self.monsterinfo.attack = floater_attack_v321;
-  self.monsterinfo.melee = (ent) => floater_melee_v321(ent, sys);
-  self.monsterinfo.sight = (ent) => {
+  });
+const SP_monster_floater321_stand = bound('entities/monsters/floater321:SP_monster_floater321_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (ent) => floater_stand(ent, sys));
+const SP_monster_floater321_walk = bound('entities/monsters/floater321:SP_monster_floater321_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (ent) => floater_walk(ent, sys));
+const SP_monster_floater321_run = bound('entities/monsters/floater321:SP_monster_floater321_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (ent) => floater_run_v321(ent, sys));
+const SP_monster_floater321_melee = bound('entities/monsters/floater321:SP_monster_floater321_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (ent) => floater_melee_v321(ent, sys));
+const SP_monster_floater321_sight = bound('entities/monsters/floater321:SP_monster_floater321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (ent) => {
     sys.sound?.(ent, 2, 'floater/fltsght1.wav', 1, 1, 0);
-  };
-  self.monsterinfo.idle = (ent) => {
+  });
+const SP_monster_floater321_idle = bound('entities/monsters/floater321:SP_monster_floater321_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (ent) => {
     sys.sound?.(ent, 2, 'floater/fltidle1.wav', 1, 2, 0);
-  };
+  });
 
-  // Match C++ SP_monster_floater initial stand animation
-  if (self.spawnflags & 8) {
-    self.monsterinfo.current_move = disguise_move;
-  } else if (sys.rng.frandom() <= 0.5) {
-    self.monsterinfo.current_move = stand_move;
-  } else {
-    self.monsterinfo.current_move = stand2_move;
-  }
-  flymonster_start(self, sys);
-}
+saveables('entities/monsters/floater321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, floater_attack_v321, floater_fire_blaster_v321, floater_run_v321, floater_wham_v321, floater_zap_v321, stand_move, stand2_move, disguise_move, walk_move_v321, run_move_v321, attack1_move_v321, attack2_move_v321, attack3_move_v321, pain1_move_v321, pain2_move_v321 });

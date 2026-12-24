@@ -14,6 +14,7 @@ import { useTargetChangelevel } from '../player/intermission.js';
 import { registerTargetLaser } from './laser.js';
 import { FoundTarget } from '../ai/g_ai.js';
 import { AIFlags } from '../ai/constants.js';
+import { bound, saveable } from '../save/saveable.js';
 
 const ATTN_NONE = 0;
 const ATTN_NORM = 1;
@@ -511,7 +512,7 @@ function useTargetSteam(self: Entity, other: Entity | null, _activator: Entity |
 }
 
 function targetSteamStart(self: Entity, sys: EntitySystem, warn: (msg: string) => void): void {
-  self.use = (ent, other, activator) => useTargetSteam(ent, other ?? null, activator ?? null, sys);
+  self.use = targetSteamStart_use(sys);
 
   if (self.target) {
     const ent = sys.findByTargetName(self.target)[0] ?? null;
@@ -647,7 +648,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
     // G_VerifyTargetted only warns
-    entity.think = () => {};
+    entity.think = registerTargetSpawns_think;
     entity.nextthink = entities.timeSeconds + 0.01;
     entity.use = (self, _other, activator) => {
       entities.sound(self, CHAN_VOICE, keyValues.noise || 'misc/secret.wav', 1, ATTN_NORM, 0);
@@ -689,7 +690,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       return;
     }
     entity.map = keyValues.map;
-    entity.use = (self, other, activator) => useTargetChangelevel(self, other ?? null, activator ?? null, context.entities);
+    entity.use = registerTargetSpawns_use(context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
 
@@ -806,22 +807,11 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
 
   registry.register('target_music', (entity, { entities, keyValues }) => {
       entity.sounds = keyValues.sounds ? parseInt(keyValues.sounds) : 0;
-      entity.use = (self) => {
-          entities.imports.configstring(ConfigStringIndex.CdTrack, `${self.sounds}`);
-      };
+      entity.use = registerTargetSpawns_use2(entities);
   });
 
   registry.register('target_autosave', (entity, context) => {
-    entity.use = (self) => {
-      // TODO: Implement CVar access via imports or engine when available.
-      // Default to 60 seconds.
-      const saveTime = 60;
-
-      if (context.entities.timeSeconds - context.entities.level.next_auto_save > saveTime) {
-          context.entities.imports.serverCommand('autosave\n');
-          context.entities.level.next_auto_save = context.entities.timeSeconds;
-      }
-    };
+    entity.use = registerTargetSpawns_use3(context.entities);
   });
 
   registry.register('target_healthbar', (entity, { entities, warn, free }) => {
@@ -1023,3 +1013,21 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.svflags = ServerFlags.NoClient;
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const targetSteamStart_use = bound('entities/targets:targetSteamStart_use', (sys: EntitySystem): NonNullable<Entity['use']> => (ent, other, activator) => useTargetSteam(ent, other ?? null, activator ?? null, sys));
+const registerTargetSpawns_think = saveable<NonNullable<Entity['think']>>('entities/targets:registerTargetSpawns_think', () => {});
+const registerTargetSpawns_use = bound('entities/targets:registerTargetSpawns_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => useTargetChangelevel(self, other ?? null, activator ?? null, sys));
+const registerTargetSpawns_use2 = bound('entities/targets:registerTargetSpawns_use2', (entities: EntitySystem): NonNullable<Entity['use']> => (self) => {
+          entities.imports.configstring(ConfigStringIndex.CdTrack, `${self.sounds}`);
+      });
+const registerTargetSpawns_use3 = bound('entities/targets:registerTargetSpawns_use3', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+      // TODO: Implement CVar access via imports or engine when available.
+      // Default to 60 seconds.
+      const saveTime = 60;
+
+      if (sys.timeSeconds - sys.level.next_auto_save > saveTime) {
+          sys.imports.serverCommand('autosave\n');
+          sys.level.next_auto_save = sys.timeSeconds;
+      }
+    });

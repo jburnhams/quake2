@@ -2,12 +2,11 @@ import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { FRAME_TIME_SECONDS } from './common.js';
+import { saveable } from '../../save/saveable.js';
 
 function trainResume(train: Entity, entities: EntitySystem): void {
   if (!train.think) {
-    train.think = (self) => {
-      self.nextthink = 0;
-    };
+    train.think = trainResume_think;
   }
   entities.scheduleThink(train, entities.timeSeconds + FRAME_TIME_SECONDS);
 }
@@ -69,3 +68,8 @@ export function registerTriggerElevator(registry: SpawnRegistry): void {
     context.entities.scheduleThink(entity, context.entities.timeSeconds + FRAME_TIME_SECONDS);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const trainResume_think = saveable<NonNullable<Entity['think']>>('entities/triggers/elevator:trainResume_think', (self) => {
+      self.nextthink = 0;
+    });

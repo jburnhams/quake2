@@ -3,6 +3,7 @@ import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
 import { createRandomGenerator, scaleVec3, normalizeVec3, subtractVec3 } from '@quake2ts/shared';
 import { G_PickTarget } from '../utils.js';
+import { bound } from '../../save/saveable.js';
 
 // ============================================================================
 // FUNC CLOCK
@@ -117,10 +118,10 @@ export function registerFuncClock(registry: SpawnRegistry) {
         }
 
         func_clock_reset(entity);
-        entity.think = (self) => func_clock_think(self, context.entities);
+        entity.think = registerFuncClock_think(context.entities);
 
         if (entity.spawnflags & SPAWNFLAG_TIMER_START_OFF) {
-            entity.use = (self, other, activator) => func_clock_use(self, other, activator ?? null, context.entities);
+            entity.use = registerFuncClock_use(context.entities);
         } else {
             entity.nextthink = context.entities.timeSeconds + 1.0;
         }
@@ -172,7 +173,7 @@ function target_string_use(self: Entity, other: Entity | null, activator: Entity
 export function registerTargetString(registry: SpawnRegistry) {
     registry.register('target_string', (entity: Entity, context: SpawnContext) => {
         if (!entity.message) entity.message = "";
-        entity.use = (self, other, activator) => target_string_use(self, other, activator ?? null, context.entities);
+        entity.use = registerTargetString_use(context.entities);
     });
 }
 
@@ -216,10 +217,7 @@ export function registerMiscFlare(registry: SpawnRegistry) {
         entity.maxs = { x: 32, y: 32, z: 32 };
 
         if (entity.targetname) {
-            entity.use = (self) => {
-                self.svflags ^= ServerFlags.NoClient;
-                context.entities.linkentity(self);
-            };
+            entity.use = registerMiscFlare_use(context.entities);
         }
 
         context.entities.linkentity(entity);
@@ -243,7 +241,7 @@ export function registerMiscHologram(registry: SpawnRegistry) {
         entity.mins = { x: -16, y: -16, z: 0 };
         entity.maxs = { x: 16, y: 16, z: 32 };
         // entity.effects |= EF_HOLOGRAM;
-        entity.think = (self) => misc_hologram_think(self, context.entities);
+        entity.think = registerMiscHologram_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + 0.1;
         entity.alpha = 0.5;
         // entity.scale = 0.75;
@@ -287,10 +285,10 @@ function fire_fly(self: Entity, context: EntitySystem) {
     fireball.classname = "fireball";
     fireball.modelindex = context.modelIndex("models/objects/gibs/sm_meat/tris.md2");
     fireball.origin = { ...self.origin };
-    fireball.touch = (s, o) => fire_touch(s, o, context);
+    fireball.touch = fire_fly_touch(context);
     fireball.spawnflags = self.spawnflags;
 
-    fireball.think = (ent) => context.free(ent);
+    fireball.think = fire_fly_think(context);
     fireball.nextthink = context.timeSeconds + 5.0;
 
     context.linkentity(fireball);
@@ -303,7 +301,7 @@ export function registerMiscFireball(registry: SpawnRegistry) {
         // SP_misc_lavaball
         entity.classname = "fireball"; // Actually spawner stays? No, SP_misc_lavaball sets classname to fireball but acts as spawner?
         // Wait, SP_misc_lavaball makes the entity the spawner.
-        entity.think = (self) => fire_fly(self, context.entities);
+        entity.think = registerMiscFireball_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + (context.entities.rng.frandom() * 5.0);
         if (!entity.speed) entity.speed = 185;
     });
@@ -366,3 +364,16 @@ export function registerMiscModel(registry: SpawnRegistry) {
         context.entities.linkentity(entity);
     });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerFuncClock_think = bound('entities/misc/more_misc:registerFuncClock_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => func_clock_think(self, sys));
+const registerFuncClock_use = bound('entities/misc/more_misc:registerFuncClock_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => func_clock_use(self, other, activator ?? null, sys));
+const registerTargetString_use = bound('entities/misc/more_misc:registerTargetString_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => target_string_use(self, other, activator ?? null, sys));
+const registerMiscFlare_use = bound('entities/misc/more_misc:registerMiscFlare_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
+                self.svflags ^= ServerFlags.NoClient;
+                sys.linkentity(self);
+            });
+const registerMiscHologram_think = bound('entities/misc/more_misc:registerMiscHologram_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_hologram_think(self, sys));
+const fire_fly_touch = bound('entities/misc/more_misc:fire_fly_touch', (context: EntitySystem): NonNullable<Entity['touch']> => (s, o) => fire_touch(s, o, context));
+const fire_fly_think = bound('entities/misc/more_misc:fire_fly_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => context.free(ent));
+const registerMiscFireball_think = bound('entities/misc/more_misc:registerMiscFireball_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => fire_fly(self, sys));

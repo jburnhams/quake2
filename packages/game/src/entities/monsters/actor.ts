@@ -8,6 +8,7 @@ import { vectorToYaw as vectoyaw, SoundChannel, ATTN_NORM, ATTN_IDLE, ATTN_STATI
 import { Vec3, subtractVec3 as subVec3, normalizeVec3, scaleVec3, addVec3, copyVec3, lengthVec3 } from '@quake2ts/shared';
 import { setMovedir } from '../utils.js';
 import { fAngleVectors } from '../../fvec.js';
+import { saveables, saveable } from '../../save/saveable.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -487,7 +488,7 @@ export function SP_misc_actor(self: Entity, context: SpawnContext) {
     self.nextthink = context.entities.timeSeconds + MONSTER_TICK;
 
     // actors always start in a dormant state, they *must* be used to get going
-    self.use = (self: Entity, other: Entity | null, activator: Entity | null = null) => actor_use(self, other, activator);
+    self.use = SP_misc_actor_use;
 }
 
 
@@ -614,3 +615,8 @@ export function registerActorSpawns(registry: SpawnRegistry): void {
     registry.register('misc_actor', SP_misc_actor);
     registry.register('target_actor', SP_target_actor);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_misc_actor_use = saveable<NonNullable<Entity['use']>>('entities/monsters/actor:SP_misc_actor_use', (self: Entity, other: Entity | null, activator: Entity | null = null) => actor_use(self, other, activator));
+
+saveables('entities/monsters/actor', { actor_walk, actor_run, actor_pain, actor_dead, actor_die, actor_fire, actor_attack, SP_misc_actor, target_actor_touch, SP_target_actor, actor_move_stand, actor_move_walk, actor_move_run, actor_move_pain1, actor_move_pain2, actor_move_pain3, actor_move_flipoff, actor_move_taunt, actor_move_death1, actor_move_death2, actor_move_attack });

@@ -39,6 +39,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { MonsterInfo } from '../entity.js';
+import type { PainCallback } from '../entity.js';
 
 /** m_rogue_turret.h */
 const FRAME = { stand01: 0, stand02: 1, active01: 2, run01: 8, run02: 9, pow01: 10, pow04: 13 } as const;
@@ -441,14 +444,14 @@ function turret_wall_spawn(turret: Entity, sys: EntitySystem): void {
 
 function turret_monsterinfo(self: Entity, sys: EntitySystem): void {
   const mi = self.monsterinfo;
-  mi.stand = (s) => turret_stand(s, sys);
-  mi.walk = (s) => turret_walk(s, sys);
-  mi.run = (s) => turret_run(s, sys);
+  mi.stand = turret_monsterinfo_stand(sys);
+  mi.walk = turret_monsterinfo_walk(sys);
+  mi.run = turret_monsterinfo_run(sys);
   mi.dodge = undefined;
-  mi.attack = (s) => turret_attack(s, sys);
+  mi.attack = turret_monsterinfo_attack(sys);
   mi.melee = undefined;
-  mi.sight = () => {};
-  mi.search = () => {};
+  mi.sight = turret_monsterinfo_sight;
+  mi.search = turret_monsterinfo_search;
 }
 
 // the wall section calls this too when it stops moving
@@ -619,8 +622,8 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
 
   self.flags |= EntityFlags.Mechanical;
 
-  self.pain = () => {};
-  self.die = (s, _inflictor, _attacker, damage) => turret_die(s, damage, sys);
+  self.pain = SP_monster_turret_pain;
+  self.die = SP_monster_turret_die(sys);
 
   // map designer didn't specify weapon type. set it now.
   if (!(self.spawnflags & SPAWNFLAG_TURRET_WEAPONCHOICE)) self.spawnflags |= SPAWNFLAG_TURRET_BLASTER;
@@ -636,7 +639,7 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
   }
 
   // PMM
-  self.monsterinfo.checkattack = (s) => turret_checkattack(s, sys);
+  self.monsterinfo.checkattack = SP_monster_turret_checkattack(sys);
 
   self.monsterinfo.aiflags |= AIFlags.ManualSteering;
   self.monsterinfo.scale = MODEL_SCALE;
@@ -678,7 +681,7 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
     }
 
     self.takedamage = false;
-    self.use = (s) => turret_activate(s, sys);
+    self.use = SP_monster_turret_use(sys);
     turret_wall_spawn(self, sys);
     const level = sys.level as { total_monsters?: number } | undefined;
     if (level && !(self.monsterinfo.aiflags & AIFlags.DoNotCount)) level.total_monsters = (level.total_monsters ?? 0) + 1;
@@ -719,3 +722,17 @@ export function SP_monster_turret(self: Entity, context: SpawnContext): void {
 export function registerTurretSpawns(registry: SpawnRegistry): void {
   registry.register('monster_turret', SP_monster_turret);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const turret_monsterinfo_stand = bound('entities/monsters/turret:turret_monsterinfo_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => turret_stand(s, sys));
+const turret_monsterinfo_walk = bound('entities/monsters/turret:turret_monsterinfo_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => turret_walk(s, sys));
+const turret_monsterinfo_run = bound('entities/monsters/turret:turret_monsterinfo_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => turret_run(s, sys));
+const turret_monsterinfo_attack = bound('entities/monsters/turret:turret_monsterinfo_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => turret_attack(s, sys));
+const turret_monsterinfo_sight = saveable<NonNullable<MonsterInfo['sight']>>('entities/monsters/turret:turret_monsterinfo_sight', () => {});
+const turret_monsterinfo_search = saveable<NonNullable<MonsterInfo['search']>>('entities/monsters/turret:turret_monsterinfo_search', () => {});
+const SP_monster_turret_pain = saveable<PainCallback>('entities/monsters/turret:SP_monster_turret_pain', () => {});
+const SP_monster_turret_die = bound('entities/monsters/turret:SP_monster_turret_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage) => turret_die(s, damage, sys));
+const SP_monster_turret_checkattack = bound('entities/monsters/turret:SP_monster_turret_checkattack', (sys: EntitySystem): NonNullable<MonsterInfo['checkattack']> => (s) => turret_checkattack(s, sys));
+const SP_monster_turret_use = bound('entities/monsters/turret:SP_monster_turret_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s) => turret_activate(s, sys));
+
+saveables('entities/monsters/turret', { TurretAim, turret_run, TurretFire, TurretFireBlind, SP_monster_turret, turret_move_stand, turret_move_ready_gun, turret_move_seek, turret_move_run, turret_move_fire, turret_move_fire_blind });

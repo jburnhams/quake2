@@ -31,6 +31,9 @@ import {
   brandom,
   monster_dead,
   monster_footstep, gibOrganic321 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const f = Math.fround;
 
@@ -415,12 +418,9 @@ function fire_proboscis(self: Entity, start: Vec3, dir: Vec3, speed: number, sys
   tip.solid = Solid.BoundingBox;
   tip.takedamage = true;
   tip.flags |= EntityFlags.NoDamageEffects | EntityFlags.NoKnockback;
-  tip.die = (e, _inflictor, _attacker, _damage, _point, mod) => {
-    if (mod === DamageMod.CRUSH) proboscis_reset(e, sys);
-  };
+  tip.die = fire_proboscis_die(sys);
   // the physics has moved the tip to the trace's end when it touches something
-  tip.touch = (e, other, plane, _surf, _touching, trace) =>
-    proboscis_touch(e, other, { startsolid: trace?.startsolid ?? false, endpos: { ...(trace?.endpos ?? e.origin) }, plane: plane ?? null }, sys);
+  tip.touch = fire_proboscis_touch(sys);
   tip.think = proboscis_think;
   tip.nextthink = sys.timeSeconds + frameTime(sys); // start doing stuff on next frame
   tip.svflags |= ServerFlags.Projectile;
@@ -759,16 +759,16 @@ export function SP_monster_parasite(self: Entity, context: SpawnContext): void {
   self.gib_health = -50;
   self.mass = 250;
 
-  self.pain = (s, other, kick, damage, mod) => parasite_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => parasite_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_parasite_pain(sys);
+  self.die = SP_monster_parasite_die(sys);
 
   self.monsterinfo.stand = parasite_stand;
   self.monsterinfo.walk = parasite_start_walk;
   self.monsterinfo.run = parasite_start_run;
   self.monsterinfo.attack = parasite_attack;
-  self.monsterinfo.sight = (s) => parasite_sight(s, sys);
+  self.monsterinfo.sight = SP_monster_parasite_sight(sys);
   self.monsterinfo.idle = parasite_idle;
-  self.monsterinfo.blocked = (s, dist) => parasite_blocked(s, dist, sys);
+  self.monsterinfo.blocked = SP_monster_parasite_blocked(sys);
   self.monsterinfo.setskin = parasite_setskin;
 
   sys.linkentity(self);
@@ -786,3 +786,16 @@ export function SP_monster_parasite(self: Entity, context: SpawnContext): void {
 export function registerParasiteSpawns(registry: SpawnRegistry): void {
   registry.register('monster_parasite', SP_monster_parasite);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const fire_proboscis_die = bound('entities/monsters/parasite:fire_proboscis_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, _inflictor, _attacker, _damage, _point, mod) => {
+    if (mod === DamageMod.CRUSH) proboscis_reset(e, sys);
+  });
+const fire_proboscis_touch = bound('entities/monsters/parasite:fire_proboscis_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, _surf, _touching, trace) =>
+    proboscis_touch(e, other, { startsolid: trace?.startsolid ?? false, endpos: { ...(trace?.endpos ?? e.origin) }, plane: plane ?? null }, sys));
+const SP_monster_parasite_pain = bound('entities/monsters/parasite:SP_monster_parasite_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => parasite_pain(s, other, kick, damage, mod, sys));
+const SP_monster_parasite_die = bound('entities/monsters/parasite:SP_monster_parasite_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => parasite_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_parasite_sight = bound('entities/monsters/parasite:SP_monster_parasite_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => parasite_sight(s, sys));
+const SP_monster_parasite_blocked = bound('entities/monsters/parasite:SP_monster_parasite_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => parasite_blocked(s, dist, sys));
+
+saveables('entities/monsters/parasite', { parasite_launch, parasite_reel_in, parasite_tap, parasite_scratch, parasite_idle, parasite_stand, parasite_start_run, parasite_start_walk, proboscis_reset, parasite_break_wait, parasite_break_retract, parasite_break_sound, parasite_charge_proboscis, parasite_break_noise, proboscis_think, proboscis_segment_draw, parasite_fire_proboscis, parasite_proboscis_wait, parasite_proboscis_pull_wait, parasite_drain_attack321, parasite_attack, parasite_jump_down, parasite_jump_up, parasite_jump_wait_land, parasite_dead, parasite_shrink, parasite_setskin, SP_monster_parasite, parasite_move_start_fidget, parasite_move_fidget, parasite_move_end_fidget, parasite_move_stand, parasite_move_run, parasite_move_start_run, parasite_move_walk, parasite_move_start_walk, parasite_move_break, parasite_move_fire_proboscis, parasite_move_drain_321, parasite_move_jump_up, parasite_move_jump_down, parasite_move_death, parasite_move_pain1, parasite_move_pain1_321 });

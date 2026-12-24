@@ -48,6 +48,9 @@ import {
   monster_muzzleflash,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_VOICE = 2;
 const ATTN_NORM = 1;
@@ -752,24 +755,24 @@ export function SP_monster_guncmdr(self: Entity, context: SpawnContext): void {
   self.gib_health = -175;
   self.mass = 255;
 
-  self.pain = (s, other, _kick, damage, mod) => guncmdr_pain(s, other, damage, mod, sys);
-  self.die = (s, inflictor, _attacker, damage, point, mod) => guncmdr_die(s, inflictor, damage, point, mod, sys);
+  self.pain = SP_monster_guncmdr_pain(sys);
+  self.die = SP_monster_guncmdr_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => guncmdr_stand(s, sys);
-  mi.walk = (s) => guncmdr_walk(s, sys);
-  mi.run = (s) => guncmdr_run(s, sys);
+  mi.stand = SP_monster_guncmdr_stand(sys);
+  mi.walk = SP_monster_guncmdr_walk(sys);
+  mi.run = SP_monster_guncmdr_run(sys);
   // pmm
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s) => guncmdr_duck(s, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => guncmdr_sidestep(s, sys);
-  mi.blocked = (s, dist) => guncmdr_blocked(s, dist, sys); // PGM
+  mi.dodge = SP_monster_guncmdr_dodge(sys);
+  mi.duck = SP_monster_guncmdr_duck(sys);
+  mi.unduck = SP_monster_guncmdr_unduck(sys);
+  mi.sidestep = SP_monster_guncmdr_sidestep(sys);
+  mi.blocked = SP_monster_guncmdr_blocked(sys); // PGM
   // pmm
-  mi.attack = (s) => guncmdr_attack(s, sys);
+  mi.attack = SP_monster_guncmdr_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s) => guncmdr_sight(s, sys);
-  mi.search = (s) => guncmdr_search(s, sys);
+  mi.sight = SP_monster_guncmdr_sight(sys);
+  mi.search = SP_monster_guncmdr_search(sys);
   mi.setskin = guncmdr_setskin;
 
   sys.linkentity(self);
@@ -790,3 +793,20 @@ export function SP_monster_guncmdr(self: Entity, context: SpawnContext): void {
 export function registerGunCommanderSpawns(registry: SpawnRegistry): void {
   registry.register('monster_guncmdr', SP_monster_guncmdr);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_guncmdr_pain = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_pain', (sys: EntitySystem): PainCallback => (s, other, _kick, damage, mod) => guncmdr_pain(s, other, damage, mod, sys));
+const SP_monster_guncmdr_die = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, _attacker, damage, point, mod) => guncmdr_die(s, inflictor, damage, point, mod, sys));
+const SP_monster_guncmdr_stand = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => guncmdr_stand(s, sys));
+const SP_monster_guncmdr_walk = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => guncmdr_walk(s, sys));
+const SP_monster_guncmdr_run = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => guncmdr_run(s, sys));
+const SP_monster_guncmdr_dodge = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_guncmdr_duck = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s) => guncmdr_duck(s, sys));
+const SP_monster_guncmdr_unduck = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_guncmdr_sidestep = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => guncmdr_sidestep(s, sys));
+const SP_monster_guncmdr_blocked = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => guncmdr_blocked(s, dist, sys));
+const SP_monster_guncmdr_attack = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => guncmdr_attack(s, sys));
+const SP_monster_guncmdr_sight = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => guncmdr_sight(s, sys));
+const SP_monster_guncmdr_search = bound('entities/monsters/gunnerCommander:SP_monster_guncmdr_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => guncmdr_search(s, sys));
+
+saveables('entities/monsters/gunnerCommander', { guncmdr_idlesound, guncmdr_fidget, guncmdr_stand, guncmdr_run, guncmdr_pain5_to_death1, guncmdr_pain5_to_death2, guncmdr_dead, guncmdr_shrink, guncmdr_pain6_to_death6, guncmdr_setskin, stepShrink, guncmdr_opengun, GunnerCmdrFire, GunnerCmdrGrenade, guncmdr_grenade_mortar_resume, guncmdr_grenade_back_dodge_resume, guncmdr_kick_finished, guncmdr_kick, guncmdr_fire_chain, guncmdr_refire_chain, guncmdr_jump_now, guncmdr_jump2_now, guncmdr_jump_wait_land, GunnerCmdrCounter, SP_monster_guncmdr, guncmdr_move_fidget, guncmdr_move_stand, guncmdr_move_walk, guncmdr_move_run, guncmdr_move_pain1, guncmdr_move_pain2, guncmdr_move_pain3, guncmdr_move_pain4, guncmdr_move_death1, guncmdr_move_death2, guncmdr_move_pain5, guncmdr_move_death6, guncmdr_move_pain6, guncmdr_move_pain7, guncmdr_move_death3, guncmdr_move_death7, guncmdr_move_death4, guncmdr_move_death5, guncmdr_move_attack_chain, guncmdr_move_fire_chain, guncmdr_move_fire_chain_run, guncmdr_move_fire_chain_dodge_right, guncmdr_move_fire_chain_dodge_left, guncmdr_move_endfire_chain, guncmdr_move_attack_mortar, guncmdr_move_attack_mortar_dodge, guncmdr_move_attack_grenade_back, guncmdr_move_attack_grenade_back_dodge_right, guncmdr_move_attack_grenade_back_dodge_left, guncmdr_move_attack_kick, guncmdr_move_jump, guncmdr_move_jump2, guncmdr_move_duck_attack });

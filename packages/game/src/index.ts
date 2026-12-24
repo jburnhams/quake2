@@ -209,6 +209,8 @@ import { GameImports } from './imports.js';
 export type { GameImports }; // Export GameImports type
 import { checkPlayerFlagDrop } from './modes/ctf/integration.js';
 import { createDefaultSpawnRegistry, registerDefaultSpawns, SpawnRegistry } from './entities/spawn.js';
+import { bound } from './save/saveable.js';
+import type { PainCallback } from './entities/entity.js';
 
 /** A new client as a local player's ClientConnect makes it, before ClientBegin (single player, or the local host's deathmatch). */
 export function createLocalPlayerClient(userinfo?: string): PlayerClient {
@@ -748,13 +750,9 @@ export function createGame(
            player_die(self, inflictor, attacker, damage, point, mod, entities);
        };
 
-       player.pain = (self, other, kick, damage) => {
-           player_pain(self, other, kick, damage, entities.timeSeconds, entities);
-       };
+       player.pain = createGame_pain(entities);
 
-       player.think = (self) => {
-           player_think(self, entities);
-       };
+       player.think = createGame_think(entities);
        player.nextthink = entities.timeSeconds + 0.1;
        entities.scheduleThink(player, player.nextthink);
 
@@ -1145,3 +1143,11 @@ export function createGame(
 
   return gameExports;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const createGame_pain = bound('index:createGame_pain', (entities: EntitySystem): PainCallback => (self, other, kick, damage) => {
+           player_pain(self, other, kick, damage, entities.timeSeconds, entities);
+       });
+const createGame_think = bound('index:createGame_think', (entities: EntitySystem): NonNullable<Entity['think']> => (self) => {
+           player_think(self, entities);
+       });

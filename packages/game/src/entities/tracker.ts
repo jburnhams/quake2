@@ -14,6 +14,7 @@ import { MulticastType } from '../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface } from './entity.js';
 import { EntityEffects, EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
+import { bound } from '../save/saveable.js';
 
 const f = Math.fround;
 const ZERO: Vec3 = { x: 0, y: 0, z: 0 };
@@ -70,7 +71,7 @@ function tracker_pain_daemon_spawn(owner: Entity | null, enemy: Entity | null, d
   if (!enemy) return;
   const daemon = sys.spawn();
   daemon.classname = 'pain daemon';
-  daemon.think = (e: Entity) => tracker_pain_daemon_think(e, sys);
+  daemon.think = tracker_pain_daemon_spawn_think(sys);
   sys.scheduleThink(daemon, sys.timeSeconds);
   daemon.timestamp = sys.timeSeconds;
   daemon.owner = owner;
@@ -159,7 +160,7 @@ export function fire_tracker(self: Entity, start: Vec3, dir: Vec3, damage: numbe
   bolt.effects = EntityEffects.Tracker;
   bolt.sound = sys.soundIndex('weapons/disrupt.wav');
   bolt.modelindex = sys.modelIndex('models/proj/disintegrator/tris.md2');
-  bolt.touch = (e, other, plane, surf) => tracker_touch(e, other, plane, surf, sys);
+  bolt.touch = fire_tracker_touch(sys);
   bolt.enemy = enemy;
   bolt.owner = self;
   bolt.dmg = damage;
@@ -167,10 +168,10 @@ export function fire_tracker(self: Entity, start: Vec3, dir: Vec3, damage: numbe
   sys.linkentity(bolt);
 
   if (enemy) {
-    bolt.think = (e: Entity) => tracker_fly(e, sys);
+    bolt.think = fire_tracker_think(sys);
     sys.scheduleThink(bolt, at(sys.timeSeconds, 0.1));
   } else {
-    bolt.think = (e: Entity) => sys.free(e);
+    bolt.think = fire_tracker_think2(sys);
     sys.scheduleThink(bolt, at(sys.timeSeconds, 10));
   }
 
@@ -182,3 +183,9 @@ export function fire_tracker(self: Entity, start: Vec3, dir: Vec3, damage: numbe
   }
   return bolt;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const tracker_pain_daemon_spawn_think = bound('entities/tracker:tracker_pain_daemon_spawn_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => tracker_pain_daemon_think(e, sys));
+const fire_tracker_touch = bound('entities/tracker:fire_tracker_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (e, other, plane, surf) => tracker_touch(e, other, plane, surf, sys));
+const fire_tracker_think = bound('entities/tracker:fire_tracker_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => tracker_fly(e, sys));
+const fire_tracker_think2 = bound('entities/tracker:fire_tracker_think2', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));

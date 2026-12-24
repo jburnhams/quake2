@@ -36,6 +36,7 @@ import { MulticastType } from '../imports.js';
 import { Entity, MoveType, ServerFlags, Solid, type CollisionSurface } from './entity.js';
 import { EntityEffects, EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
+import { saveables, bound } from '../save/saveable.js';
 
 const f = Math.fround;
 const PIf = f(Math.PI);
@@ -88,7 +89,7 @@ function bfg_spawn_laser(self: Entity, sys: EntitySystem): void {
   laser.origin = { ...self.origin };
   laser.old_origin = { ...tr.endpos };
   laser.skin = 0xd0d0d0d0 | 0;
-  laser.think = (e: Entity) => bfg_laser_update(e, sys);
+  laser.think = bfg_spawn_laser_think(sys);
   sys.scheduleThink(laser, at(sys.timeSeconds, 0.001));
   laser.timestamp = at(sys.timeSeconds, 0.3);
   laser.owner = self;
@@ -137,7 +138,7 @@ function bfg_explode(self: Entity, sys: EntitySystem): void {
 
   sys.scheduleThink(self, at(sys.timeSeconds, 0.1));
   self.frame++;
-  if (self.frame === 5) self.think = (e: Entity) => sys.free(e);
+  if (self.frame === 5) self.think = bfg_explode_think(sys);
 }
 
 /** bfg_touch: the core blast on what it hit, 200 radius damage, then the explosion sprite. */
@@ -168,7 +169,7 @@ function bfg_touch(self: Entity, other: Entity | null, plane?: CollisionPlane | 
   self.frame = 0;
   self.sound = 0;
   self.effects &= ~EntityEffects.AnimAllFast;
-  self.think = (e: Entity) => bfg_explode(e, sys);
+  self.think = bfg_touch_think(sys);
   sys.scheduleThink(self, at(sys.timeSeconds, 0.1));
   self.enemy = other;
 
@@ -308,7 +309,7 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   bfg.dmg_radius = damage_radius;
   bfg.classname = 'bfg blast';
   bfg.sound = sys.soundIndex('weapons/bfg__l1a.wav');
-  bfg.think = (e: Entity) => bfg_think(e, sys);
+  bfg.think = fire_bfg_think(sys);
   sys.scheduleThink(bfg, at(sys.timeSeconds, sys.frameTimeSeconds));
   bfg.teammaster = bfg;
   bfg.teamchain = null;
@@ -316,3 +317,11 @@ export function fire_bfg(self: Entity, start: Vec3, dir: Vec3, damage: number, s
   check_dodge321(sys, self, bfg.origin, dir, speed);
   return bfg;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const bfg_spawn_laser_think = bound('entities/bfg:bfg_spawn_laser_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => bfg_laser_update(e, sys));
+const bfg_explode_think = bound('entities/bfg:bfg_explode_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => sys.free(e));
+const bfg_touch_think = bound('entities/bfg:bfg_touch_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => bfg_explode(e, sys));
+const fire_bfg_think = bound('entities/bfg:fire_bfg_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e: Entity) => bfg_think(e, sys));
+
+saveables('entities/bfg', { bfg_touch });

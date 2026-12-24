@@ -5,6 +5,7 @@ import { normalizeVec3, scaleVec3, subtractVec3, addVec3, distance } from '@quak
 import { G_PickTarget } from '../utils.js';
 import { createRocket } from '../projectiles.js';
 import { DamageMod } from '../../combat/damageMods.js';
+import { bound } from '../../save/saveable.js';
 
 // ============================================================================
 // MISC VIPER MISSILE
@@ -28,7 +29,7 @@ function misc_viper_missile_use(self: Entity, other: Entity | null, activator: E
     // Use createRocket directly or monster_fire_rocket if available (usually internal to monsters)
     createRocket(context, self, start, dir, self.dmg || 250, 500, DamageMod.ROCKET);
 
-    self.think = (ent) => context.free(ent);
+    self.think = misc_viper_missile_use_think(context);
     self.nextthink = context.timeSeconds + 0.1;
 }
 
@@ -43,9 +44,13 @@ export function registerMiscViperMissile(registry: SpawnRegistry) {
 
         entity.modelindex = context.entities.modelIndex("models/objects/bomb/tris.md2");
 
-        entity.use = (self, other, activator) => misc_viper_missile_use(self, other, activator ?? null, context.entities);
+        entity.use = registerMiscViperMissile_use(context.entities);
         entity.svflags |= ServerFlags.NoClient;
 
         context.entities.linkentity(entity);
     });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const misc_viper_missile_use_think = bound('entities/misc/viperMissile:misc_viper_missile_use_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => context.free(ent));
+const registerMiscViperMissile_use = bound('entities/misc/viperMissile:registerMiscViperMissile_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => misc_viper_missile_use(self, other, activator ?? null, sys));

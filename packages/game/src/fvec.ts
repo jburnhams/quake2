@@ -3,6 +3,7 @@
  * that feed positions, aims and damage from these stay in step with the rerelease.
  */
 import type { Vec3 } from '@quake2ts/shared';
+import { saveables } from './save/saveable.js';
 
 const f = Math.fround;
 
@@ -111,3 +112,5 @@ export function distanceBetweenBoxes(amin: Vec3, amax: Vec3, bmin: Vec3, bmax: V
   }
   return f(Math.sqrt(d));
 }
+
+saveables('fvec', { fadd, fsub, fscale, flength });

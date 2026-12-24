@@ -55,6 +55,9 @@ import {
   timeAfter,
 } from './support.js';
 import { fAngleVectors, flength, fscale, fsub } from '../../fvec.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_infantry.h: the frames this file names. */
 const FRAME = {
@@ -765,29 +768,29 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
   self.gib_health = context.entities.ruleset === 'v321' ? -40 : -65;
   self.mass = 200;
 
-  self.pain = (s, other, kick, damage, mod) => infantry_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => infantry_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_infantry_pain(sys);
+  self.die = SP_monster_infantry_die(sys);
 
   mi.combat_style = COMBAT_MIXED;
 
-  mi.stand = (s) => infantry_stand(s, sys);
-  mi.walk = (s) => infantry_walk(s, sys);
-  mi.run = (s) => infantry_run(s, sys);
+  mi.stand = SP_monster_infantry_stand(sys);
+  mi.walk = SP_monster_infantry_walk(sys);
+  mi.run = SP_monster_infantry_run(sys);
   if (sys.ruleset === 'v321') {
-    mi.dodge = (s, attacker) => infantry_dodge321(s, attacker, sys);
+    mi.dodge = SP_monster_infantry_dodge(sys);
   } else {
     // pmm
-    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-    mi.duck = (s, eta) => infantry_duck(s, eta, sys);
-    mi.unduck = (s) => monster_duck_up(s, sys);
-    mi.sidestep = (s) => infantry_sidestep(s, sys);
-    mi.blocked = (s, dist) => infantry_blocked(s, dist, sys);
+    mi.dodge = SP_monster_infantry_dodge2(sys);
+    mi.duck = SP_monster_infantry_duck(sys);
+    mi.unduck = SP_monster_infantry_unduck(sys);
+    mi.sidestep = SP_monster_infantry_sidestep(sys);
+    mi.blocked = SP_monster_infantry_blocked(sys);
     // pmm
   }
-  mi.attack = (s) => infantry_attack(s, sys);
+  mi.attack = SP_monster_infantry_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s, other) => infantry_sight(s, other, sys);
-  mi.idle = (s) => infantry_fidget(s, sys);
+  mi.sight = SP_monster_infantry_sight(sys);
+  mi.idle = SP_monster_infantry_idle(sys);
   mi.setskin = infantry_setskin;
 
   sys.linkentity(self);
@@ -804,3 +807,21 @@ export function SP_monster_infantry(self: Entity, context: SpawnContext): void {
 export function registerInfantrySpawns(registry: SpawnRegistry): void {
   registry.register('monster_infantry', SP_monster_infantry);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_infantry_pain = bound('entities/monsters/infantry:SP_monster_infantry_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => infantry_pain(s, other, kick, damage, mod, sys));
+const SP_monster_infantry_die = bound('entities/monsters/infantry:SP_monster_infantry_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => infantry_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_infantry_stand = bound('entities/monsters/infantry:SP_monster_infantry_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => infantry_stand(s, sys));
+const SP_monster_infantry_walk = bound('entities/monsters/infantry:SP_monster_infantry_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => infantry_walk(s, sys));
+const SP_monster_infantry_run = bound('entities/monsters/infantry:SP_monster_infantry_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => infantry_run(s, sys));
+const SP_monster_infantry_dodge = bound('entities/monsters/infantry:SP_monster_infantry_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker) => infantry_dodge321(s, attacker, sys));
+const SP_monster_infantry_dodge2 = bound('entities/monsters/infantry:SP_monster_infantry_dodge2', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_infantry_duck = bound('entities/monsters/infantry:SP_monster_infantry_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s, eta) => infantry_duck(s, eta, sys));
+const SP_monster_infantry_unduck = bound('entities/monsters/infantry:SP_monster_infantry_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_infantry_sidestep = bound('entities/monsters/infantry:SP_monster_infantry_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => infantry_sidestep(s, sys));
+const SP_monster_infantry_blocked = bound('entities/monsters/infantry:SP_monster_infantry_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => infantry_blocked(s, dist, sys));
+const SP_monster_infantry_attack = bound('entities/monsters/infantry:SP_monster_infantry_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => infantry_attack(s, sys));
+const SP_monster_infantry_sight = bound('entities/monsters/infantry:SP_monster_infantry_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => infantry_sight(s, other, sys));
+const SP_monster_infantry_idle = bound('entities/monsters/infantry:SP_monster_infantry_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => infantry_fidget(s, sys));
+
+saveables('entities/monsters/infantry', { runEnd, infantry_setskin, InfantryMachineGun, infantry_shrink, shrinkStep, deadEnd, infantry_set_firetime, infantry_cock_gun, infantry_swing, infantry_smack, infantry_attack4_refire, fireStep, infantry_cock_gun_321, infantry_fire_321, infantry_jump_now, infantry_jump2_now, infantry_jump_wait_land, SP_monster_infantry, infantry_move_stand, infantry_move_fidget, infantry_move_walk, infantry_move_run, infantry_move_run_321, infantry_move_pain1, infantry_move_pain2, infantry_move_death1, infantry_move_death2, infantry_move_death3_v321, infantry_move_death3, infantry_move_duck, infantry_move_duck321, infantry_move_attack1, infantry_move_attack3, infantry_move_attack5, infantry_move_attack2, infantry_move_attack4, infantry_move_attack1_321, infantry_move_jump, infantry_move_jump2 });

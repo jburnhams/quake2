@@ -26,6 +26,9 @@ import {
   monster_fire_railgun,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const CHAN_WEAPON = 1;
 const CHAN_VOICE = 2;
@@ -227,13 +230,13 @@ export function SP_monster_arachnid(self: Entity, context: SpawnContext): void {
 
   self.mass = 450;
 
-  self.pain = (s, _other, _kick, _damage, mod) => arachnid_pain(s, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => arachnid_die(s, damage, mod, sys);
-  mi.stand = (s) => arachnid_stand(s, sys);
-  mi.walk = (s) => arachnid_walk(s, sys);
-  mi.run = (s) => arachnid_run(s, sys);
-  mi.attack = (s) => arachnid_attack(s, sys);
-  mi.sight = (s) => arachnid_sight(s, sys);
+  self.pain = SP_monster_arachnid_pain(sys);
+  self.die = SP_monster_arachnid_die(sys);
+  mi.stand = SP_monster_arachnid_stand(sys);
+  mi.walk = SP_monster_arachnid_walk(sys);
+  mi.run = SP_monster_arachnid_run(sys);
+  mi.attack = SP_monster_arachnid_attack(sys);
+  mi.sight = SP_monster_arachnid_sight(sys);
 
   sys.linkentity(self);
 
@@ -245,3 +248,14 @@ export function SP_monster_arachnid(self: Entity, context: SpawnContext): void {
 export function registerArachnidSpawns(registry: SpawnRegistry): void {
   registry.register('monster_arachnid', SP_monster_arachnid);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_arachnid_pain = bound('entities/monsters/arachnid:SP_monster_arachnid_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, _damage, mod) => arachnid_pain(s, mod, sys));
+const SP_monster_arachnid_die = bound('entities/monsters/arachnid:SP_monster_arachnid_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => arachnid_die(s, damage, mod, sys));
+const SP_monster_arachnid_stand = bound('entities/monsters/arachnid:SP_monster_arachnid_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => arachnid_stand(s, sys));
+const SP_monster_arachnid_walk = bound('entities/monsters/arachnid:SP_monster_arachnid_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => arachnid_walk(s, sys));
+const SP_monster_arachnid_run = bound('entities/monsters/arachnid:SP_monster_arachnid_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => arachnid_run(s, sys));
+const SP_monster_arachnid_attack = bound('entities/monsters/arachnid:SP_monster_arachnid_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => arachnid_attack(s, sys));
+const SP_monster_arachnid_sight = bound('entities/monsters/arachnid:SP_monster_arachnid_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => arachnid_sight(s, sys));
+
+saveables('entities/monsters/arachnid', { arachnid_footstep, arachnid_run, arachnid_charge_rail, arachnid_rail, arachnid_melee_charge, arachnid_melee_hit, arachnid_dead, SP_monster_arachnid, arachnid_move_stand, arachnid_move_walk, arachnid_move_run, arachnid_move_pain1, arachnid_move_pain2, arachnid_attack1, arachnid_attack_up1, arachnid_melee, arachnid_move_death });

@@ -3,6 +3,7 @@ import { SpawnRegistry } from '../spawn.js';
 import { EntitySystem } from '../system.js';
 import { setMovedir } from '../utils.js';
 import { angleVectors, dotVec3, normalizeVec3, subtractVec3 } from '@quake2ts/shared';
+import { bound } from '../../save/saveable.js';
 
 const LOOK_SPAWNFLAGS = {
   LookAway: 1 << 0,
@@ -103,7 +104,10 @@ export function registerTriggerLook(registry: SpawnRegistry): void {
 
     if (!entity.fov) entity.fov = 0.9;
 
-    entity.think = (self) => triggerLookThink(self, context.entities);
+    entity.think = registerTriggerLook_think(context.entities);
     context.entities.scheduleThink(entity, context.entities.timeSeconds + 0.1);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerTriggerLook_think = bound('entities/triggers/look:registerTriggerLook_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => triggerLookThink(self, sys));

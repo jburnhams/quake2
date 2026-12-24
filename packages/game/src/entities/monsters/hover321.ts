@@ -29,6 +29,9 @@ import { EntitySystem } from '../system.js';
 import { ServerCommand, TempEntity, Vec3 } from '@quake2ts/shared';
 import { DamageMod } from '../../combat/damageMods.js';
 import { ItemId } from '../../items/itemlist.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 const MONSTER_TICK = 0.1;
 
@@ -229,7 +232,7 @@ function hover_dead_v321(self: Entity, sys: EntitySystem): void {
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: -8 };
   self.movetype = MoveType.Toss;
-  self.think = (e, s) => hover_deadthink_v321(e, s ?? sys);
+  self.think = hover_dead_v321_think(sys);
   self.nextthink = Math.round((sys.timeSeconds + MONSTER_TICK) * 1000) / 1000;
   self.timestamp = Math.round((sys.timeSeconds + 15) * 1000) / 1000;
   sys.linkentity(self);
@@ -295,7 +298,28 @@ export function SP_monster_hover321(self: Entity, context: SpawnContext): void {
     self.monsterinfo.engine_sound = sys.soundIndex('hover/hovidle1.wav');
   }
 
-  self.pain = (self, other, kick, damage) => {
+  self.pain = SP_monster_hover321_pain(sys);
+
+  self.die = SP_monster_hover321_die(sys);
+
+  self.monsterinfo.stand = hover_stand;
+  self.monsterinfo.walk = hover_walk;
+  self.monsterinfo.run = hover_run;
+  self.monsterinfo.attack = hover_start_attack;
+  self.monsterinfo.sight = SP_monster_hover321_sight(sys);
+  self.monsterinfo.search = SP_monster_hover321_search(sys);
+
+  hover_stand(self);
+  flymonster_start(self, sys);
+
+  if (isDaedalus) {
+    self.skin = 2;
+  }
+}
+
+// Callbacks entities hold, named so a save can restore them.
+const hover_dead_v321_think = bound('entities/monsters/hover321:hover_dead_v321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => hover_deadthink_v321(e, s ?? sys));
+const SP_monster_hover321_pain = bound('entities/monsters/hover321:SP_monster_hover321_pain', (sys: EntitySystem): PainCallback => (self, other, kick, damage) => {
     // m_hover.c:488-519
     if (self.health < Math.trunc(self.max_health / 2)) {
       self.skin = 1;
@@ -323,9 +347,8 @@ export function SP_monster_hover321(self: Entity, context: SpawnContext): void {
       sys.sound?.(self, 2, 'hover/hovpain1.wav', 1, 1, 0);
       self.monsterinfo.current_move = pain1_move_v321;
     }
-  };
-
-  self.die = (self, inflictor, attacker, damage) => {
+  });
+const SP_monster_hover321_die = bound('entities/monsters/hover321:SP_monster_hover321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, inflictor, attacker, damage) => {
     // m_hover.c:541-569
     if (self.health <= (self.gib_health ?? -100)) {
       sys.sound?.(self, 2, 'misc/udeath.wav', 1, 1, 0);
@@ -352,28 +375,17 @@ export function SP_monster_hover321(self: Entity, context: SpawnContext): void {
     self.deadflag = DeadFlag.Dead;
     self.takedamage = true;
     self.monsterinfo.current_move = death1_move_v321;
-  };
-
-  self.monsterinfo.stand = hover_stand;
-  self.monsterinfo.walk = hover_walk;
-  self.monsterinfo.run = hover_run;
-  self.monsterinfo.attack = hover_start_attack;
-  self.monsterinfo.sight = (s) => {
+  });
+const SP_monster_hover321_sight = bound('entities/monsters/hover321:SP_monster_hover321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => {
     const snd = s.mass < 225 ? 'hover/hovsght1.wav' : 'daedalus/daedsght1.wav';
     sys.sound(s, 2, snd, 1, 1, 0);
-  };
-  self.monsterinfo.search = (s) => {
+  });
+const SP_monster_hover321_search = bound('entities/monsters/hover321:SP_monster_hover321_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => {
     if (s.mass < 225) {
       sys.sound(s, 2, sys.rng.frandom() < 0.5 ? 'hover/hovsrch1.wav' : 'hover/hovsrch2.wav', 1, 1, 0);
     } else {
       sys.sound(s, 2, sys.rng.frandom() < 0.5 ? 'daedalus/daedsrch1.wav' : 'daedalus/daedsrch2.wav', 1, 1, 0);
     }
-  };
+  });
 
-  hover_stand(self);
-  flymonster_start(self, sys);
-
-  if (isDaedalus) {
-    self.skin = 2;
-  }
-}
+saveables('entities/monsters/hover321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, hover_stand, hover_walk, hover_run, hover_start_attack, hover_attack, hover_reattack, hover_fire_blaster, hover_dead_v321, stand_move, walk_move, run_move, start_attack_move, attack1_move, end_attack_move, pain3_move_v321, pain2_move_v321, pain1_move_v321, death1_move_v321 });

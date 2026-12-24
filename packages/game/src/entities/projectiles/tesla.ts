@@ -20,6 +20,7 @@ import { EntityFlags } from '../enums.js';
 import { becomeExplosion1 } from '../train.js';
 import { Grenade_Explode } from '../projectiles.js';
 import type { EntitySystem } from '../system.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
 
 const f = Math.fround;
 const CHAN_VOICE = 2;
@@ -134,7 +135,7 @@ function tesla_activate(self: Entity, sys: EntitySystem): void {
   trigger.movetype = MoveType.None;
   trigger.solid = Solid.Trigger;
   trigger.owner = self;
-  trigger.touch = () => {};
+  trigger.touch = tesla_activate_touch;
   trigger.classname = 'tesla trigger';
   sys.linkentity(trigger);
 
@@ -202,21 +203,11 @@ export function fire_tesla(self: Entity, start: Vec3, aimdir: Vec3, damage_multi
   think(tesla, tesla_think, TESLA_ACTIVATE_TIME, sys);
 
   // blow up on contact with lava and slime, else clink
-  tesla.touch = (ent, _other, plane) => {
-    // the C reads the trace's contents; the port's touch has the plane, so look just behind it
-    const behind = plane ? fsub(ent.origin, plane.normal) : ent.origin;
-    if (sys.pointcontents(behind) & (CONTENTS_SLIME | CONTENTS_LAVA)) {
-      tesla_blow(ent, sys);
-      return;
-    }
-    if (ent.velocity.x || ent.velocity.y || ent.velocity.z) {
-      sys.sound(ent, CHAN_VOICE, sys.rng.frandom() > 0.5 ? 'weapons/hgrenb1a.wav' : 'weapons/hgrenb2a.wav', 1, ATTN_NORM, 0);
-    }
-  };
+  tesla.touch = fire_tesla_touch(sys);
 
   tesla.health = sys.deathmatch ? 20 : 50;
   tesla.takedamage = true;
-  tesla.die = (e) => tesla_remove(e, sys);
+  tesla.die = fire_tesla_die(sys);
   tesla.dmg = TESLA_DAMAGE * damage_multiplier;
   tesla.classname = 'tesla_mine';
   tesla.flags |= EntityFlags.Damageable;
@@ -227,3 +218,20 @@ export function fire_tesla(self: Entity, start: Vec3, aimdir: Vec3, damage_multi
   sys.linkentity(tesla);
   return tesla;
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const tesla_activate_touch = saveable<NonNullable<Entity['touch']>>('entities/projectiles/tesla:tesla_activate_touch', () => {});
+const fire_tesla_touch = bound('entities/projectiles/tesla:fire_tesla_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (ent, _other, plane) => {
+    // the C reads the trace's contents; the port's touch has the plane, so look just behind it
+    const behind = plane ? fsub(ent.origin, plane.normal) : ent.origin;
+    if (sys.pointcontents(behind) & (CONTENTS_SLIME | CONTENTS_LAVA)) {
+      tesla_blow(ent, sys);
+      return;
+    }
+    if (ent.velocity.x || ent.velocity.y || ent.velocity.z) {
+      sys.sound(ent, CHAN_VOICE, sys.rng.frandom() > 0.5 ? 'weapons/hgrenb1a.wav' : 'weapons/hgrenb2a.wav', 1, ATTN_NORM, 0);
+    }
+  });
+const fire_tesla_die = bound('entities/projectiles/tesla:fire_tesla_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e) => tesla_remove(e, sys));
+
+saveables('entities/projectiles/tesla', { tesla_think_active, tesla_activate, tesla_think });

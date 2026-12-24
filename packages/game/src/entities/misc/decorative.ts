@@ -2,6 +2,7 @@ import { Entity, MoveType, Solid, ServerFlags, EntityEffects } from '../entity.j
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
 import { RenderFx } from '@quake2ts/shared';
+import { bound } from '../../save/saveable.js';
 
 
 // ============================================================================
@@ -17,7 +18,7 @@ function misc_satellite_dish_think(self: Entity, context: EntitySystem) {
 
 function misc_satellite_dish_use(self: Entity, other: Entity | null, activator: Entity | null, context: EntitySystem) {
     self.frame = 0;
-    self.think = (ent) => misc_satellite_dish_think(ent, context);
+    self.think = misc_satellite_dish_use_think(context);
     self.nextthink = context.timeSeconds + 0.1;
 }
 
@@ -28,7 +29,7 @@ export function registerMiscSatelliteDish(registry: SpawnRegistry) {
         entity.mins = { x: -64, y: -64, z: 0 };
         entity.maxs = { x: 64, y: 64, z: 128 };
         entity.modelindex = context.entities.modelIndex("models/objects/satellite/tris.md2");
-        entity.use = (self, other, activator) => misc_satellite_dish_use(self, other, activator ?? null, context.entities);
+        entity.use = registerMiscSatelliteDish_use(context.entities);
         context.entities.linkentity(entity);
     });
 }
@@ -73,8 +74,8 @@ export function registerMiscBlackhole(registry: SpawnRegistry) {
         entity.modelindex = context.entities.modelIndex("models/objects/black/tris.md2");
         entity.renderfx |= RenderFx.Translucent; // RF_TRANSLUCENT
 
-        entity.use = (self, other, activator) => misc_blackhole_use(self, other, activator ?? null, context.entities);
-        entity.think = (self) => misc_blackhole_think(self, context.entities);
+        entity.use = registerMiscBlackhole_use(context.entities);
+        entity.think = registerMiscBlackhole_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + 0.1; // 20_hz
 
         if (entity.spawnflags & SPAWNFLAG_BLACKHOLE_AUTO_NOISE) {
@@ -108,7 +109,7 @@ export function registerMiscEasterTank(registry: SpawnRegistry) {
         entity.maxs = { x: 32, y: 32, z: 32 };
         entity.modelindex = context.entities.modelIndex("models/monsters/tank/tris.md2");
         entity.frame = 254;
-        entity.think = (self) => misc_eastertank_think(self, context.entities);
+        entity.think = registerMiscEasterTank_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + 0.1;
         context.entities.linkentity(entity);
     });
@@ -132,7 +133,7 @@ export function registerMiscEasterChick(registry: SpawnRegistry) {
         entity.maxs = { x: 32, y: 32, z: 32 };
         entity.modelindex = context.entities.modelIndex("models/monsters/bitch/tris.md2");
         entity.frame = 208;
-        entity.think = (self) => misc_easterchick_think(self, context.entities);
+        entity.think = registerMiscEasterChick_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + 0.1;
         context.entities.linkentity(entity);
     });
@@ -156,8 +157,17 @@ export function registerMiscEasterChick2(registry: SpawnRegistry) {
         entity.maxs = { x: 32, y: 32, z: 32 };
         entity.modelindex = context.entities.modelIndex("models/monsters/bitch/tris.md2");
         entity.frame = 248;
-        entity.think = (self) => misc_easterchick2_think(self, context.entities);
+        entity.think = registerMiscEasterChick2_think(context.entities);
         entity.nextthink = context.entities.timeSeconds + 0.1;
         context.entities.linkentity(entity);
     });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const misc_satellite_dish_use_think = bound('entities/misc/decorative:misc_satellite_dish_use_think', (context: EntitySystem): NonNullable<Entity['think']> => (ent) => misc_satellite_dish_think(ent, context));
+const registerMiscSatelliteDish_use = bound('entities/misc/decorative:registerMiscSatelliteDish_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => misc_satellite_dish_use(self, other, activator ?? null, sys));
+const registerMiscBlackhole_use = bound('entities/misc/decorative:registerMiscBlackhole_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other, activator) => misc_blackhole_use(self, other, activator ?? null, sys));
+const registerMiscBlackhole_think = bound('entities/misc/decorative:registerMiscBlackhole_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_blackhole_think(self, sys));
+const registerMiscEasterTank_think = bound('entities/misc/decorative:registerMiscEasterTank_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_eastertank_think(self, sys));
+const registerMiscEasterChick_think = bound('entities/misc/decorative:registerMiscEasterChick_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_easterchick_think(self, sys));
+const registerMiscEasterChick2_think = bound('entities/misc/decorative:registerMiscEasterChick2_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_easterchick2_think(self, sys));

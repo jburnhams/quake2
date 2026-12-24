@@ -28,6 +28,7 @@ import { registerTurretBrushSpawns } from './turret.js';
 import { registerWorldSpawn } from './worldspawn.js';
 import { registerTargetCamera } from './camera.js';
 import type { EntitySystem } from './system.js';
+import { saveables } from '../save/saveable.js';
 
 /** PLAYER_MINS and PLAYER_MAXS (g_local.h). */
 const PLAYER_MINS: Vec3 = { x: -16, y: -16, z: -24 };
@@ -595,3 +596,5 @@ export function createDefaultSpawnRegistry(game: any): SpawnRegistry {
   registerDefaultSpawns(registry, game);
   return registry;
 }
+
+saveables('entities/spawn', { defaultWarn, SP_info_player_start });

@@ -245,6 +245,9 @@ function parseEntities(raw: unknown): SerializedEntityState[] {
     return {
       index: ensureNumber(entity.index, `entities[${idx}].index`),
       fields: parseEntityFields(entity.fields),
+      ...(entity.extra !== undefined
+        ? { extra: ensureObject(entity.extra, `entities[${idx}].extra`) as SerializedEntityState['extra'] }
+        : {}),
     };
   });
 }

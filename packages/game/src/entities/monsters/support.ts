@@ -23,6 +23,7 @@ import { fire_flechette } from '../flechette.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fma3, fnormalized, fscale, fsub } from '../../fvec.js';
 import { monster_flash_offset } from './flash.js';
 import { monster_flash_offset as monster_flash_offset321 } from './flash321.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
 
 const flashOffset321ByRerelease = new WeakMap<Vec3, Vec3>();
 // Exclude the trailing {0,0,0} sentinel at the end of flash321 (index 211),
@@ -363,7 +364,7 @@ function M_FliesOn(self: Entity, sys: EntitySystem): void {
   if (self.waterlevel) return;
   self.effects |= EntityEffects.Flies;
   self.sound = sys.soundIndex('infantry/inflies1.wav');
-  self.think = (e) => M_FliesOff(e);
+  self.think = M_FliesOn_think;
   self.nextthink = Math.round((sys.timeSeconds + 60) * 1000) / 1000;
 }
 
@@ -371,7 +372,7 @@ function M_FliesOn(self: Entity, sys: EntitySystem): void {
 export function M_FlyCheck(self: Entity, sys: EntitySystem): void {
   if (self.waterlevel) return;
   if (sys.rng.frandom() > 0.5) return;
-  self.think = (e, s) => M_FliesOn(e, s ?? sys);
+  self.think = M_FlyCheck_think(sys);
   self.nextthink = Math.round((sys.timeSeconds + Math.fround(5 + Math.fround(10 * sys.rng.frandom()))) * 1000) / 1000;
 }
 
@@ -515,9 +516,7 @@ export function ThrowGib(self: Entity, gibname: string, damage: number, type: nu
   }
   gib.flags |= EntityFlags.NoKnockback | EntityFlags.NoDamageEffects;
   gib.takedamage = true;
-  gib.die = (g, _inflictor, _attacker, _damage, _point, mod) => {
-    if (mod === DamageMod.CRUSH) sys.free(g);
-  };
+  gib.die = ThrowGib_die(sys);
   gib.classname = 'gib';
   gib.skin = type & GIB_SKINNED ? self.skin : 0;
   gib.frame = 0;
@@ -545,11 +544,7 @@ export function ThrowGib(self: Entity, gibname: string, damage: number, type: nu
   }
 
   if (type & GIB_UPRIGHT) {
-    gib.touch = (g, _other, plane) => {
-      if ((plane?.normal.z ?? 0) > 0.7) {
-        g.angles = { x: Math.min(5, Math.max(-5, g.angles.x)), y: g.angles.y, z: Math.min(5, Math.max(-5, g.angles.z)) };
-      }
-    };
+    gib.touch = ThrowGib_touch;
     gib.flags |= EntityFlags.AlwaysTouch;
   }
 
@@ -559,7 +554,7 @@ export function ThrowGib(self: Entity, gibname: string, damage: number, type: nu
     gib.angles = { x: sys.rng.frandomMax(359), y: sys.rng.frandomMax(359), z: sys.rng.frandomMax(359) };
   }
 
-  gib.think = (g) => sys.free(g);
+  gib.think = ThrowGib_think(sys);
   gib.nextthink = sys.timeSeconds + randomTime(sys, 10000, 20000);
 
   sys.linkentity(gib);
@@ -745,7 +740,7 @@ export function ThrowGib321(self: Entity, gibname: string, damage: number, type:
   gib.flags |= EntityFlags.NoKnockback;
   gib.takedamage = true;
   gib.classname = 'gib';
-  gib.die = (g) => sys.free(g);
+  gib.die = ThrowGib321_die(sys);
   let vscale: number;
   if (type === GIB_NONE) {
     gib.movetype = MoveType.Toss;
@@ -758,7 +753,7 @@ export function ThrowGib321(self: Entity, gibname: string, damage: number, type:
   gib.velocity = { x: f(self.velocity.x + f(vscale * vd.x)), y: f(self.velocity.y + f(vscale * vd.y)), z: f(self.velocity.z + f(vscale * vd.z)) };
   ClipGibVelocity321(gib);
   gib.avelocity = { x: f(sys.rng.frandom() * 600), y: f(sys.rng.frandom() * 600), z: f(sys.rng.frandom() * 600) };
-  gib.think = (g) => sys.free(g);
+  gib.think = ThrowGib321_think(sys);
   gib.nextthink = Math.round((sys.timeSeconds + f(10 + f(sys.rng.frandom() * 10))) * 1000) / 1000;
   sys.linkentity(gib);
   return gib;
@@ -783,7 +778,7 @@ export function ThrowHead321(self: Entity, gibname: string, damage: number, type
   self.flags |= EntityFlags.NoKnockback;
   self.svflags &= ~ServerFlags.Monster;
   self.takedamage = true;
-  self.die = (g) => sys.free(g);
+  self.die = ThrowHead321_die(sys);
   let vscale: number;
   if (type === GIB_NONE) {
     self.movetype = MoveType.Toss;
@@ -796,7 +791,7 @@ export function ThrowHead321(self: Entity, gibname: string, damage: number, type
   self.velocity = { x: f(self.velocity.x + f(vscale * vd.x)), y: f(self.velocity.y + f(vscale * vd.y)), z: f(self.velocity.z + f(vscale * vd.z)) };
   ClipGibVelocity321(self);
   self.avelocity = { x: self.avelocity.x, y: f(sys.rng.crandom() * 600), z: self.avelocity.z };
-  self.think = (g) => sys.free(g);
+  self.think = ThrowHead321_think(sys);
   self.nextthink = Math.round((sys.timeSeconds + f(10 + f(sys.rng.frandom() * 10))) * 1000) / 1000;
   sys.linkentity(self);
 }
@@ -817,20 +812,20 @@ export function ThrowDebris321(self: Entity, modelname: string, speed: number, o
   chunk.movetype = MoveType.Bounce;
   chunk.solid = Solid.Not;
   chunk.avelocity = { x: f(sys.rng.frandom() * 600), y: f(sys.rng.frandom() * 600), z: f(sys.rng.frandom() * 600) };
-  chunk.think = (g) => sys.free(g);
+  chunk.think = ThrowDebris321_think(sys);
   chunk.nextthink = Math.round((sys.timeSeconds + (5 + sys.rng.frandom() * 5)) * 1000) / 1000;
   chunk.frame = 0;
   chunk.flags = 0;
   chunk.classname = 'debris';
   chunk.takedamage = true;
-  chunk.die = (g) => sys.free(g);
+  chunk.die = ThrowDebris321_die(sys);
   sys.linkentity(chunk);
   return chunk;
 }
 
 /** BossExplode (3.21 m_supertank.c:594-654): shared by boss2 and jorg death sequences. */
 export function BossExplode321(self: Entity, sys: EntitySystem): void {
-  self.think = (e, s) => BossExplode321(e, s ?? sys);
+  self.think = BossExplode321_think(sys);
   let orgX = self.origin.x;
   let orgY = self.origin.y;
   const orgZ = Math.fround(self.origin.z + 24 + (sys.rng.irandomUint32() & 15));
@@ -972,3 +967,25 @@ export function BossExplode(self: Entity, sys: EntitySystem): void {
   exploder.think = think;
   exploder.nextthink = sys.timeSeconds + randomTime(sys, 75, 250);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const M_FliesOn_think = saveable<NonNullable<Entity['think']>>('entities/monsters/support:M_FliesOn_think', (e) => M_FliesOff(e));
+const M_FlyCheck_think = bound('entities/monsters/support:M_FlyCheck_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => M_FliesOn(e, s ?? sys));
+const ThrowGib_die = bound('entities/monsters/support:ThrowGib_die', (sys: EntitySystem): NonNullable<Entity['die']> => (g, _inflictor, _attacker, _damage, _point, mod) => {
+    if (mod === DamageMod.CRUSH) sys.free(g);
+  });
+const ThrowGib_touch = saveable<NonNullable<Entity['touch']>>('entities/monsters/support:ThrowGib_touch', (g, _other, plane) => {
+      if ((plane?.normal.z ?? 0) > 0.7) {
+        g.angles = { x: Math.min(5, Math.max(-5, g.angles.x)), y: g.angles.y, z: Math.min(5, Math.max(-5, g.angles.z)) };
+      }
+    });
+const ThrowGib_think = bound('entities/monsters/support:ThrowGib_think', (sys: EntitySystem): NonNullable<Entity['think']> => (g) => sys.free(g));
+const ThrowGib321_die = bound('entities/monsters/support:ThrowGib321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (g) => sys.free(g));
+const ThrowGib321_think = bound('entities/monsters/support:ThrowGib321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (g) => sys.free(g));
+const ThrowHead321_die = bound('entities/monsters/support:ThrowHead321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (g) => sys.free(g));
+const ThrowHead321_think = bound('entities/monsters/support:ThrowHead321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (g) => sys.free(g));
+const ThrowDebris321_think = bound('entities/monsters/support:ThrowDebris321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (g) => sys.free(g));
+const ThrowDebris321_die = bound('entities/monsters/support:ThrowDebris321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (g) => sys.free(g));
+const BossExplode321_think = bound('entities/monsters/support:BossExplode321_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => BossExplode321(e, s ?? sys));
+
+saveables('entities/monsters/support', { monster_footstep, monster_done_dodge, monster_duck_down, monster_duck_hold, monster_duck_up, duck_down321, duck_up321, duck_hold321, monster_dead, BossExplode321, BossExplode });

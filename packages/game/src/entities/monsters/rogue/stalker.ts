@@ -37,6 +37,9 @@ import {
   randomTime,
   timeAfter,
 } from '../support.js';
+import { saveables, bound } from '../../../save/saveable.js';
+import type { PainCallback } from '../../entity.js';
+import type { MonsterInfo } from '../../entity.js';
 
 /** m_rogue_stalker.h: the frames this file names. */
 const FRAME = {
@@ -561,19 +564,19 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
   self.gib_health = -50;
   self.mass = 250;
 
-  self.pain = (s, _other, _kick, damage, mod) => stalker_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => stalker_die(s, damage, mod, sys);
+  self.pain = SP_monster_stalker_pain(sys);
+  self.die = SP_monster_stalker_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => stalker_stand(s, sys);
-  mi.walk = (s) => stalker_walk(s, sys);
-  mi.run = (s) => stalker_run(s, sys);
-  mi.attack = (s) => stalker_attack_ranged(s, sys);
-  mi.sight = (s) => sys.sound(s, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
-  mi.idle = (s) => stalker_idle(s, sys);
-  mi.dodge = (s, attacker, eta) => stalker_dodge(s, attacker, eta, sys);
-  mi.blocked = (s, dist) => stalker_blocked(s, dist, sys);
-  mi.melee = (s) => stalker_attack_melee(s, sys);
+  mi.stand = SP_monster_stalker_stand(sys);
+  mi.walk = SP_monster_stalker_walk(sys);
+  mi.run = SP_monster_stalker_run(sys);
+  mi.attack = SP_monster_stalker_attack(sys);
+  mi.sight = SP_monster_stalker_sight(sys);
+  mi.idle = SP_monster_stalker_idle(sys);
+  mi.dodge = SP_monster_stalker_dodge(sys);
+  mi.blocked = SP_monster_stalker_blocked(sys);
+  mi.melee = SP_monster_stalker_melee(sys);
   mi.setskin = stalker_setskin;
   mi.physics_change = stalker_physics_change;
 
@@ -597,3 +600,18 @@ export function SP_monster_stalker(self: Entity, context: SpawnContext): void {
 export function registerStalkerSpawns(registry: SpawnRegistry): void {
   registry.register('monster_stalker', SP_monster_stalker);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_stalker_pain = bound('entities/monsters/rogue/stalker:SP_monster_stalker_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => stalker_pain(s, damage, mod, sys));
+const SP_monster_stalker_die = bound('entities/monsters/rogue/stalker:SP_monster_stalker_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => stalker_die(s, damage, mod, sys));
+const SP_monster_stalker_stand = bound('entities/monsters/rogue/stalker:SP_monster_stalker_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => stalker_stand(s, sys));
+const SP_monster_stalker_walk = bound('entities/monsters/rogue/stalker:SP_monster_stalker_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => stalker_walk(s, sys));
+const SP_monster_stalker_run = bound('entities/monsters/rogue/stalker:SP_monster_stalker_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => stalker_run(s, sys));
+const SP_monster_stalker_attack = bound('entities/monsters/rogue/stalker:SP_monster_stalker_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => stalker_attack_ranged(s, sys));
+const SP_monster_stalker_sight = bound('entities/monsters/rogue/stalker:SP_monster_stalker_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => sys.sound(s, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0));
+const SP_monster_stalker_idle = bound('entities/monsters/rogue/stalker:SP_monster_stalker_idle', (sys: EntitySystem): NonNullable<MonsterInfo['idle']> => (s) => stalker_idle(s, sys));
+const SP_monster_stalker_dodge = bound('entities/monsters/rogue/stalker:SP_monster_stalker_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta) => stalker_dodge(s, attacker, eta, sys));
+const SP_monster_stalker_blocked = bound('entities/monsters/rogue/stalker:SP_monster_stalker_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => stalker_blocked(s, dist, sys));
+const SP_monster_stalker_melee = bound('entities/monsters/rogue/stalker:SP_monster_stalker_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => stalker_attack_melee(s, sys));
+
+saveables('entities/monsters/rogue/stalker', { stalker_idle_noise, stalker_stand, stalker_run, stalker_walk, stalker_heal, stalker_false_death, stalker_setskin, stalker_shoot_attack, stalker_shoot_attack2, stalker_swing_attack, stalker_jump_straightup, stalker_jump_down, stalker_jump_up, stalker_jump_wait_land, stalker_physics_change, stalker_dead, SP_monster_stalker, stalker_move_idle, stalker_move_idle2, stalker_move_stand, stalker_move_run, stalker_move_walk, stalker_move_false_death_end, stalker_move_false_death, stalker_move_false_death_start, stalker_move_pain, stalker_move_shoot, stalker_move_swing_l, stalker_move_swing_r, stalker_move_jump_straightup, stalker_move_jump_up, stalker_move_jump_down, stalker_move_death });

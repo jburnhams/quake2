@@ -16,6 +16,7 @@ import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, regis
 import { registerMiscViperMissile } from './misc/viperMissile.js';
 import { registerMiscSatelliteDish, registerMiscBlackhole, registerMiscEasterTank, registerMiscEasterChick, registerMiscEasterChick2 } from './misc/decorative.js';
 import { registerFuncClock, registerTargetString, registerTargetCharacter, registerMiscFlare, registerMiscHologram, registerMiscFireball, registerInfoLandmark, registerInfoWorldText, registerMiscPlayerMannequin, registerMiscModel } from './misc/more_misc.js';
+import { saveables, bound } from '../save/saveable.js';
 
 
 // ============================================================================
@@ -164,13 +165,13 @@ function objectRepairFx(ent: Entity, sys: EntitySystem): void {
 
 function objectRepairDead(ent: Entity, sys: EntitySystem): void {
     sys.useTargets(ent, ent);
-    ent.think = (e) => objectRepairFx(e, sys);
+    ent.think = objectRepairDead_think(sys);
     sys.scheduleThink(ent, sys.timeSeconds + 0.1);
 }
 
 function objectRepairSparks(ent: Entity, sys: EntitySystem): void {
     if (ent.health <= 0) {
-        ent.think = (e) => objectRepairDead(e, sys);
+        ent.think = objectRepairSparks_think(sys);
         sys.scheduleThink(ent, sys.timeSeconds + 0.1);
         return;
     }
@@ -194,7 +195,7 @@ export const SP_object_repair: SpawnFunction = (ent, context) => {
     ent.classname = 'object_repair';
     ent.mins = { x: -8, y: -8, z: 8 };
     ent.maxs = { x: 8, y: 8, z: 8 };
-    ent.think = (e) => objectRepairSparks(e, sys);
+    ent.think = SP_object_repair_think(sys);
     sys.scheduleThink(ent, sys.timeSeconds + 1.0);
     ent.health = 100;
     if (!ent.delay) ent.delay = 1.0;
@@ -312,28 +313,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   });
 
   registry.register('misc_nuke', (entity, context) => {
-    entity.use = (self, _other, activator) => {
-      const sys = context.entities;
-      sys.forEachEntity((ent) => {
-        if (!ent.inUse || !ent.takedamage) return;
-        T_Damage(
-          ent as unknown as Parameters<typeof T_Damage>[0],
-          self as unknown as Parameters<typeof T_Damage>[1],
-          (activator ?? self) as unknown as Parameters<typeof T_Damage>[2],
-          ZERO_VEC3,
-          ent.origin,
-          ZERO_VEC3,
-          100000,
-          0,
-          DamageFlags.NO_PROTECTION,
-          DamageMod.TELEFRAG,
-          sys.timeSeconds,
-          undefined,
-          undefined,
-          sys,
-        );
-      });
-    };
+    entity.use = registerMiscSpawns_use(context.entities);
   });
 
   registry.register('misc_teleporter_dest', (entity, context) => {
@@ -355,10 +335,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     entity.frame = sys.rng.irandom(16);
     sys.linkentity(entity);
 
-    entity.think = (self) => {
-      self.frame = (self.frame + 1) % 16;
-      self.nextthink = sys.timeSeconds + 0.1;
-    };
+    entity.think = registerMiscSpawns_think(sys);
     entity.nextthink = sys.timeSeconds + 0.1;
   });
 
@@ -384,22 +361,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
     // nb: SVF_MONSTER is here so it bleeds
     entity.svflags |= ServerFlags.Monster | ServerFlags.DeadMonster;
     // misc_deadsoldier_die: enough damage (health below -30) gibs it
-    entity.die = (self, _inflictor, _attacker, damage) => {
-      const sys = context.entities;
-      const classic = sys.ruleset === 'v321';
-      if (self.health > (classic ? -80 : -30)) return;
-      sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
-      if (classic) {
-        // 3.21: four ThrowGib calls, then ThrowHead
-        for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
-        ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
-        return;
-      }
-      ThrowGibs(self, damage, [
-        { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
-        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
-      ], sys);
-    };
+    entity.die = registerMiscSpawns_die(context.entities);
     entity.monsterinfo.aiflags |= AIFlags.GoodGuy | AIFlags.DoNotCount;
     context.entities.linkentity(entity);
   });
@@ -439,3 +401,50 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   registerMiscPlayerMannequin(registry);
   registerMiscModel(registry);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const objectRepairDead_think = bound('entities/misc:objectRepairDead_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairFx(e, sys));
+const objectRepairSparks_think = bound('entities/misc:objectRepairSparks_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairDead(e, sys));
+const SP_object_repair_think = bound('entities/misc:SP_object_repair_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => objectRepairSparks(e, sys));
+const registerMiscSpawns_use = bound('entities/misc:registerMiscSpawns_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => {
+      sys.forEachEntity((ent) => {
+        if (!ent.inUse || !ent.takedamage) return;
+        T_Damage(
+          ent as unknown as Parameters<typeof T_Damage>[0],
+          self as unknown as Parameters<typeof T_Damage>[1],
+          (activator ?? self) as unknown as Parameters<typeof T_Damage>[2],
+          ZERO_VEC3,
+          ent.origin,
+          ZERO_VEC3,
+          100000,
+          0,
+          DamageFlags.NO_PROTECTION,
+          DamageMod.TELEFRAG,
+          sys.timeSeconds,
+          undefined,
+          undefined,
+          sys,
+        );
+      });
+    });
+const registerMiscSpawns_think = bound('entities/misc:registerMiscSpawns_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
+      self.frame = (self.frame + 1) % 16;
+      self.nextthink = sys.timeSeconds + 0.1;
+    });
+const registerMiscSpawns_die = bound('entities/misc:registerMiscSpawns_die', (sys: EntitySystem): NonNullable<Entity['die']> => (self, _inflictor, _attacker, damage) => {
+      const classic = sys.ruleset === 'v321';
+      if (self.health > (classic ? -80 : -30)) return;
+      sys.sound(self, SoundChannel.Body, 'misc/udeath.wav', 1, ATTN_NORM, 0);
+      if (classic) {
+        // 3.21: four ThrowGib calls, then ThrowHead
+        for (let n = 0; n < 4; n++) ThrowGib321(self, 'models/objects/gibs/sm_meat/tris.md2', damage, 0, sys);
+        ThrowHead321(self, 'models/objects/gibs/head2/tris.md2', damage, 0, sys);
+        return;
+      }
+      ThrowGibs(self, damage, [
+        { count: 4, name: 'models/objects/gibs/sm_meat/tris.md2' },
+        { name: 'models/objects/gibs/head2/tris.md2', type: GIB_HEAD },
+      ], sys);
+    });
+
+saveables('entities/misc', { func_object_touch, SP_func_object, SP_object_repair, gib_die });

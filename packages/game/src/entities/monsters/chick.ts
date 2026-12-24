@@ -44,6 +44,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_chick.h: the frames this file names. */
 const FRAME = {
@@ -432,20 +435,20 @@ export function SP_monster_chick(self: Entity, context: SpawnContext): void {
   self.mass = 200;
   self.takedamage = true;
 
-  self.pain = (s, _other, _kick, damage, mod) => chick_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, damage, _point, mod) => chick_die(s, damage, mod, sys);
+  self.pain = SP_monster_chick_pain(sys);
+  self.die = SP_monster_chick_die(sys);
 
-  mi.stand = (s) => chick_stand(s, sys);
-  mi.walk = (s) => chick_walk(s, sys);
-  mi.run = (s) => chick_run(s, sys);
-  mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-  mi.duck = (s) => chick_duck(s, sys);
-  mi.unduck = (s) => monster_duck_up(s, sys);
-  mi.sidestep = (s) => chick_sidestep(s, sys);
-  mi.blocked = (s, dist) => blocked_checkplat(sys, s, dist);
-  mi.attack = (s) => chick_attack(s, sys);
-  mi.melee = (s) => chick_melee(s, sys);
-  mi.sight = (s, other) => chick_sight(s, other, sys);
+  mi.stand = SP_monster_chick_stand(sys);
+  mi.walk = SP_monster_chick_walk(sys);
+  mi.run = SP_monster_chick_run(sys);
+  mi.dodge = SP_monster_chick_dodge(sys);
+  mi.duck = SP_monster_chick_duck(sys);
+  mi.unduck = SP_monster_chick_unduck(sys);
+  mi.sidestep = SP_monster_chick_sidestep(sys);
+  mi.blocked = SP_monster_chick_blocked(sys);
+  mi.attack = SP_monster_chick_attack(sys);
+  mi.melee = SP_monster_chick_melee(sys);
+  mi.sight = SP_monster_chick_sight(sys);
   mi.setskin = chick_setskin;
 
   sys.linkentity(self);
@@ -469,3 +472,20 @@ export function registerChickSpawns(registry: SpawnRegistry): void {
   registry.register('monster_chick', SP_monster_chick);
   registry.register('monster_chick_heat', SP_monster_chick_heat);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_chick_pain = bound('entities/monsters/chick:SP_monster_chick_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => chick_pain(s, damage, mod, sys));
+const SP_monster_chick_die = bound('entities/monsters/chick:SP_monster_chick_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => chick_die(s, damage, mod, sys));
+const SP_monster_chick_stand = bound('entities/monsters/chick:SP_monster_chick_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => chick_stand(s, sys));
+const SP_monster_chick_walk = bound('entities/monsters/chick:SP_monster_chick_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => chick_walk(s, sys));
+const SP_monster_chick_run = bound('entities/monsters/chick:SP_monster_chick_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => chick_run(s, sys));
+const SP_monster_chick_dodge = bound('entities/monsters/chick:SP_monster_chick_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_chick_duck = bound('entities/monsters/chick:SP_monster_chick_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s) => chick_duck(s, sys));
+const SP_monster_chick_unduck = bound('entities/monsters/chick:SP_monster_chick_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_chick_sidestep = bound('entities/monsters/chick:SP_monster_chick_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => chick_sidestep(s, sys));
+const SP_monster_chick_blocked = bound('entities/monsters/chick:SP_monster_chick_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => blocked_checkplat(sys, s, dist));
+const SP_monster_chick_attack = bound('entities/monsters/chick:SP_monster_chick_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => chick_attack(s, sys));
+const SP_monster_chick_melee = bound('entities/monsters/chick:SP_monster_chick_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => chick_melee(s, sys));
+const SP_monster_chick_sight = bound('entities/monsters/chick:SP_monster_chick_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => chick_sight(s, other, sys));
+
+saveables('entities/monsters/chick', { ChickMoan, chick_fidget, runEnd, chick_setskin, chick_shrink, deadEnd, ChickSlash, ChickRocket, Chick_PreAttack1, ChickReload, SP_monster_chick, SP_monster_chick_heat, chick_move_fidget, chick_move_stand, chick_move_start_run, chick_move_run, chick_move_walk, chick_move_pain1, chick_move_pain2, chick_move_pain3, chick_move_death2, chick_move_death1, chick_move_duck, chick_move_start_attack1, chick_move_attack1, chick_move_end_attack1, chick_move_slash, chick_move_end_slash, chick_move_start_slash });

@@ -51,6 +51,9 @@ import {
   timeAfter,
 } from './support.js';
 import { fAngleVectors, fvectoangles, vectoangles321, fsub, flength, fma3, fnormalized, fdot, fadd, fscale } from '../../fvec.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_soldier.h: the frames this file names. */
 const FRAME = {
@@ -1199,31 +1202,31 @@ function SP_monster_soldier_x(self: Entity, context: SpawnContext): void {
 
   self.mass = 100;
 
-  self.pain = (s, other, kick, damage, mod) => soldier_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => soldier_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_soldier_x_pain(sys);
+  self.die = SP_monster_soldier_x_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => soldier_stand(s, sys);
-  mi.walk = (s) => soldier_walk(s, sys);
-  mi.run = (s) => soldier_run(s, sys);
-  mi.attack = (s) => soldier_attack(s, sys);
+  mi.stand = SP_monster_soldier_x_stand(sys);
+  mi.walk = SP_monster_soldier_x_walk(sys);
+  mi.run = SP_monster_soldier_x_run(sys);
+  mi.attack = SP_monster_soldier_x_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s, other) => soldier_sight(s, other, sys);
+  mi.sight = SP_monster_soldier_x_sight(sys);
   mi.setskin = soldier_setskin;
 
   if (sys.ruleset === 'v321') {
-    mi.dodge = (s, attacker, eta) => soldier_dodge_v321(s, attacker, eta, sys);
+    mi.dodge = SP_monster_soldier_x_dodge(sys);
   } else {
-    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
+    mi.dodge = SP_monster_soldier_x_dodge2(sys);
     // ROGUE
-    mi.blocked = (s, dist) => soldier_blocked(s, dist, sys);
-    mi.duck = (s, eta) => soldier_duck(s, eta, sys);
-    mi.unduck = (s) => monster_duck_up(s, sys);
-    mi.sidestep = (s) => soldier_sidestep(s, sys);
+    mi.blocked = SP_monster_soldier_x_blocked(sys);
+    mi.duck = SP_monster_soldier_x_duck(sys);
+    mi.unduck = SP_monster_soldier_x_unduck(sys);
+    mi.sidestep = SP_monster_soldier_x_sidestep(sys);
   }
 
   // the blind soldier is the rerelease's; 3.21 has no such spawnflag
-  if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAG_SOLDIER_BLIND) mi.stand = (s) => soldier_blind(s, sys);
+  if (sys.ruleset !== 'v321' && self.spawnflags & SPAWNFLAG_SOLDIER_BLIND) mi.stand = SP_monster_soldier_x_stand2(sys);
 
   sys.linkentity(self);
   mi.stand(self, sys);
@@ -1342,3 +1345,21 @@ export function registerMonsterSpawns(registry: SpawnRegistry): void {
   registry.register('monster_soldier_hypergun', SP_monster_soldier_hypergun);
   registry.register('monster_soldier_lasergun', SP_monster_soldier_lasergun);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_soldier_x_pain = bound('entities/monsters/soldier:SP_monster_soldier_x_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => soldier_pain(s, other, kick, damage, mod, sys));
+const SP_monster_soldier_x_die = bound('entities/monsters/soldier:SP_monster_soldier_x_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => soldier_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_soldier_x_stand = bound('entities/monsters/soldier:SP_monster_soldier_x_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => soldier_stand(s, sys));
+const SP_monster_soldier_x_walk = bound('entities/monsters/soldier:SP_monster_soldier_x_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => soldier_walk(s, sys));
+const SP_monster_soldier_x_run = bound('entities/monsters/soldier:SP_monster_soldier_x_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => soldier_run(s, sys));
+const SP_monster_soldier_x_attack = bound('entities/monsters/soldier:SP_monster_soldier_x_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => soldier_attack(s, sys));
+const SP_monster_soldier_x_sight = bound('entities/monsters/soldier:SP_monster_soldier_x_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => soldier_sight(s, other, sys));
+const SP_monster_soldier_x_dodge = bound('entities/monsters/soldier:SP_monster_soldier_x_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta) => soldier_dodge_v321(s, attacker, eta, sys));
+const SP_monster_soldier_x_dodge2 = bound('entities/monsters/soldier:SP_monster_soldier_x_dodge2', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_soldier_x_blocked = bound('entities/monsters/soldier:SP_monster_soldier_x_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => soldier_blocked(s, dist, sys));
+const SP_monster_soldier_x_duck = bound('entities/monsters/soldier:SP_monster_soldier_x_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s, eta) => soldier_duck(s, eta, sys));
+const SP_monster_soldier_x_unduck = bound('entities/monsters/soldier:SP_monster_soldier_x_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_soldier_x_sidestep = bound('entities/monsters/soldier:SP_monster_soldier_x_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => soldier_sidestep(s, sys));
+const SP_monster_soldier_x_stand2 = bound('entities/monsters/soldier:SP_monster_soldier_x_stand2', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => soldier_blind(s, sys));
+
+saveables('entities/monsters/soldier', { soldier_start_charge, soldier_idle, soldier_cock, soldierh_hyper_laser_sound_start, soldierh_hyper_laser_sound_end, soldier_walk1_random, runEnd, soldier_setskin, soldier_fire1, soldier_attack1_refire1, soldier_attack1_refire2, soldier_attack1_shotgun_check, soldier_blind_check, soldierh_hyper_refire1, soldierh_hyperripper1, soldier_fire2, soldier_attack2_refire1, soldier_attack2_refire2, soldier_attack2_shotgun_check, soldierh_hyper_refire2, soldierh_hyperripper2, soldier_fire3, soldierh_hyperripper3, soldier_attack3_refire, soldier_fire3_v321, soldier_attack3_refire_v321, soldier_fire4, soldier_attack6_refire1, soldier_attack6_refire2, soldier_attack6_shotgun_check, soldierh_hyperripper8, soldier_attack6_refire_v321, ai_soldier_move, soldier_fire5, soldierh_hyperripper5, monster_check_prone, soldier_fire6, soldier_fire7, soldier_death_shrink, deadEnd, SP_monster_soldier_light, SP_monster_soldier, SP_monster_soldier_ss, SP_monster_soldier_ripper, SP_monster_soldier_hypergun, SP_monster_soldier_lasergun, soldier_move_stand1, soldier_move_stand2, soldier_move_stand3, soldier_move_walk1, soldier_move_walk2, soldier_move_start_run, soldier_move_run, soldier_move_pain1, soldier_move_pain2, soldier_move_pain3, soldier_move_pain4, soldier_move_attack1, soldierh_move_attack1, soldier_move_attack2, soldierh_move_attack2, soldier_move_attack3, soldier_move_attack3_v321, soldier_move_duck_v321, soldier_move_attack4, soldier_move_attack6_v321, soldier_move_attack6, soldier_move_duck, soldier_move_attack5, soldier_move_trip, soldier_move_death1, soldier_move_death2, soldier_move_death3, soldier_move_death4, soldier_move_death4_321, soldier_move_death5, soldier_move_death6, soldier_move_blind });

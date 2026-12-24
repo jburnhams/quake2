@@ -31,6 +31,7 @@ import type { EntitySystem } from '../entities/system.js';
 import { G_PickTarget } from '../entities/utils.js';
 import { AIFlags, AttackState, ID_AI_SENSES, RANGE_MELEE, RANGE_MID, RANGE_NEAR, SPAWNFLAG_MONSTER_AMBUSH, type AiSenses } from './constants.js';
 import { FacingIdeal, M_ChangeYaw, M_MoveToGoal, M_walkmove, SV_CloseEnough, vectoyaw } from './m_move.js';
+import { saveables } from '../save/saveable.js';
 
 const MAX_SIDESTEP = 8;
 const HOLD_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -1361,3 +1362,5 @@ export function ai_run(self: Entity, dist: number, sys: EntitySystem): void {
   if (!self.inUse) return; // PGM - g_touchtrigger free problem
   self.goalentity = save;
 }
+
+saveables('ai/g_ai', { ai_move, ai_stand, ai_walk, ai_charge, ai_turn, sourceVisible, M_CheckAttack, ai_run });

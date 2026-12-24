@@ -28,6 +28,9 @@ import { M_CheckBottom } from '../../ai/movement.js';
 import { EntitySystem } from '../system.js';
 import { createBlasterBolt } from '../projectiles.js';
 import { fAngleVectors } from '../../fvec.js';
+import { saveables, bound, saveable } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 type MutableVec3 = { -readonly [P in keyof Vec3]: Vec3[P] };
 
@@ -751,25 +754,19 @@ export function SP_monster_gekk321(self: Entity, context: SpawnContext): void {
     // self.gib_health = -30;
     self.mass = 300;
 
-    self.pain = (e, o, k, d) => gekk_pain(e, o, k, d, context.entities);
-    self.die = (e, i, a, d, p, m) => gekk_die(e, i, a, d, p, m, context.entities);
+    self.pain = SP_monster_gekk321_pain(context.entities);
+    self.die = SP_monster_gekk321_die(context.entities);
 
     self.monsterinfo.stand = gekk_stand;
-    self.monsterinfo.walk = (s) => M_SetAnimation(s, gekk_move_walk);
+    self.monsterinfo.walk = SP_monster_gekk321_walk;
     self.monsterinfo.run = gekk_run_start;
     // self.monsterinfo.dodge = gekk_dodge;
-    self.monsterinfo.attack = (s) => gekk_attack(s, context.entities);
-    self.monsterinfo.melee = (s) => gekk_melee(s, context.entities);
-    self.monsterinfo.sight = (s, o) => context.entities.sound?.(s, 0, 'gek/gk_sght1.wav', 1, 1, 0);
-    self.monsterinfo.search = (s) => gekk_search(s, context.entities);
-    self.monsterinfo.idle = (s) => {
-         if (s.spawnflags & SPAWNFLAG_GEKK_NOSWIM || s.waterlevel < WATER_WAIST) {
-             M_SetAnimation(s, gekk_move_idle);
-         } else {
-             M_SetAnimation(s, gekk_move_swim_start);
-         }
-    };
-    self.monsterinfo.checkattack = (s) => gekk_checkattack(s, context.entities);
+    self.monsterinfo.attack = SP_monster_gekk321_attack(context.entities);
+    self.monsterinfo.melee = SP_monster_gekk321_melee(context.entities);
+    self.monsterinfo.sight = SP_monster_gekk321_sight(context.entities);
+    self.monsterinfo.search = SP_monster_gekk321_search(context.entities);
+    self.monsterinfo.idle = SP_monster_gekk321_idle;
+    self.monsterinfo.checkattack = SP_monster_gekk321_checkattack(context.entities);
 
     // self.monsterinfo.scale = MODEL_SCALE;
 
@@ -832,3 +829,22 @@ function gekk_melee(self: Entity, context: EntitySystem): void {
     }
 }
 
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_gekk321_pain = bound('entities/monsters/gekk321:SP_monster_gekk321_pain', (sys: EntitySystem): PainCallback => (e, o, k, d) => gekk_pain(e, o, k, d, sys));
+const SP_monster_gekk321_die = bound('entities/monsters/gekk321:SP_monster_gekk321_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, i, a, d, p, m) => gekk_die(e, i, a, d, p, m, sys));
+const SP_monster_gekk321_walk = saveable<NonNullable<MonsterInfo['walk']>>('entities/monsters/gekk321:SP_monster_gekk321_walk', (s) => M_SetAnimation(s, gekk_move_walk));
+const SP_monster_gekk321_attack = bound('entities/monsters/gekk321:SP_monster_gekk321_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => gekk_attack(s, sys));
+const SP_monster_gekk321_melee = bound('entities/monsters/gekk321:SP_monster_gekk321_melee', (sys: EntitySystem): NonNullable<MonsterInfo['melee']> => (s) => gekk_melee(s, sys));
+const SP_monster_gekk321_sight = bound('entities/monsters/gekk321:SP_monster_gekk321_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, o) => sys.sound?.(s, 0, 'gek/gk_sght1.wav', 1, 1, 0));
+const SP_monster_gekk321_search = bound('entities/monsters/gekk321:SP_monster_gekk321_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => gekk_search(s, sys));
+const SP_monster_gekk321_idle = saveable<NonNullable<MonsterInfo['idle']>>('entities/monsters/gekk321:SP_monster_gekk321_idle', (s) => {
+         if (s.spawnflags & SPAWNFLAG_GEKK_NOSWIM || s.waterlevel < WATER_WAIST) {
+             M_SetAnimation(s, gekk_move_idle);
+         } else {
+             M_SetAnimation(s, gekk_move_swim_start);
+         }
+    });
+const SP_monster_gekk321_checkattack = bound('entities/monsters/gekk321:SP_monster_gekk321_checkattack', (sys: EntitySystem): NonNullable<MonsterInfo['checkattack']> => (s) => gekk_checkattack(s, sys));
+
+saveables('entities/monsters/gekk321', { monster_ai_stand, monster_ai_walk, monster_ai_run, monster_ai_charge, monster_ai_move, gekk_check_underwater, gekk_stand, gekk_swim_loop_func, gekk_hit_left, gekk_hit_right, gekk_bite, gekk_chant, gekk_idle_loop, gekk_step, gekk_search, gekk_run_start, gekk_run, gekk_check_refire, loogie_fire, reloogie, gekk_jump_touch, gekk_jump_takeoff, gekk_check_landing, gekk_stop_skid, gekk_preattack, gekk_dead, gekk_gibfest, isgibfest, gekk_shrink, gekk_move_stand, gekk_move_standunderwater, gekk_move_swim_loop, gekk_move_swim_start, gekk_move_chant, gekk_move_idle, gekk_move_idle2, gekk_move_walk, gekk_move_run, gekk_move_run_start, gekk_move_attack1, gekk_move_attack2, gekk_move_spit, gekk_move_leapatk, gekk_move_leapatk2, gekk_move_attack, gekk_move_pain, gekk_move_pain1, gekk_move_pain2, gekk_move_death1, gekk_move_death3, gekk_move_death4, gekk_move_wdeath });

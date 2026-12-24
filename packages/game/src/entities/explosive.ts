@@ -18,6 +18,7 @@ import { GIB_DEBRIS, GIB_METALLIC, ThrowDebris321, ThrowGibs } from './monsters/
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { becomeExplosion1 } from './train.js';
+import { saveables, bound } from '../save/saveable.js';
 
 const f = Math.fround;
 
@@ -297,24 +298,14 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   if (!self.health) self.health = 10;
   if (!self.dmg) self.dmg = 150;
 
-  self.die = (e, _inflictor, attacker, damage) => barrel_delay(e, attacker, damage, sys);
+  self.die = SP_misc_explobox_die(sys);
   self.takedamage = true;
   // 3.21: a pushed barrel steps 1 unit, not 18 (g_misc.c sets AI_NOSTEP; the rerelease does not)
   if (sys.ruleset === 'v321') self.monsterinfo.aiflags = AIFlags.NoStep;
   // (FL_TRAP is bit 32 of the rerelease's 64-bit flags, past the port's 32)
 
   // barrel_touch: something on the ground that walks into it pushes it
-  self.touch = (barrel, other, _plane, _surf, otherTouchingSelf) => {
-    if (!other || !other.groundentity || other.groundentity === barrel) return;
-    const classic = sys.ruleset === 'v321';
-    // (the rerelease only pushes what is touching the barrel; 3.21 pushes whatever its touch is called for)
-    if (!classic && !otherTouchingSelf) return;
-    const ratio = f(other.mass / barrel.mass);
-    const v = fsub(barrel.origin, other.origin);
-    // 20 * ratio * FRAMETIME: a float times the double 0.1 in 3.21 (g_misc.c), then the float parameter
-    const dist = classic ? f(f(20 * ratio) * 0.1) : f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025));
-    M_walkmove(barrel, vectoyaw(v, classic), dist, sys);
-  };
+  self.touch = SP_misc_explobox_touch(sys);
 
   // PGM - change so barrels will think and hence, blow up
   const barrelThink = (barrel: Entity) => {
@@ -329,9 +320,7 @@ export const SP_misc_explobox: SpawnFunction = (self, context) => {
   // barrel_start
   if (sys.ruleset === 'v321') {
     // g_misc.c: M_droptofloor after two frames, and nothing after (the barrel never thinks again)
-    self.think = (barrel) => {
-      M_droptofloor(barrel, sys);
-    };
+    self.think = SP_misc_explobox_think(sys);
     self.nextthink = f(sys.timeSeconds + 2 * 0.1);
     sys.linkentity(self);
     return;
@@ -349,3 +338,22 @@ export function registerExplosiveSpawns(registry: SpawnRegistry): void {
   registry.register('func_explosive', SP_func_explosive);
   registry.register('misc_explobox', SP_misc_explobox);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_misc_explobox_die = bound('entities/explosive:SP_misc_explobox_die', (sys: EntitySystem): NonNullable<Entity['die']> => (e, _inflictor, attacker, damage) => barrel_delay(e, attacker, damage, sys));
+const SP_misc_explobox_touch = bound('entities/explosive:SP_misc_explobox_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (barrel, other, _plane, _surf, otherTouchingSelf) => {
+    if (!other || !other.groundentity || other.groundentity === barrel) return;
+    const classic = sys.ruleset === 'v321';
+    // (the rerelease only pushes what is touching the barrel; 3.21 pushes whatever its touch is called for)
+    if (!classic && !otherTouchingSelf) return;
+    const ratio = f(other.mass / barrel.mass);
+    const v = fsub(barrel.origin, other.origin);
+    // 20 * ratio * FRAMETIME: a float times the double 0.1 in 3.21 (g_misc.c), then the float parameter
+    const dist = classic ? f(f(20 * ratio) * 0.1) : f(f(20 * ratio) * f(sys.frameTimeSeconds || 0.025));
+    M_walkmove(barrel, vectoyaw(v, classic), dist, sys);
+  });
+const SP_misc_explobox_think = bound('entities/explosive:SP_misc_explobox_think', (sys: EntitySystem): NonNullable<Entity['think']> => (barrel) => {
+      M_droptofloor(barrel, sys);
+    });
+
+saveables('entities/explosive', { SP_func_explosive, SP_misc_explobox });

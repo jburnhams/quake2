@@ -8,6 +8,7 @@ import { FlagEntity, FlagState, setFlagState } from './state.js';
 import { GameExports } from '../../index.js';
 import { Vec3, ServerCommand } from '@quake2ts/shared';
 import { MulticastType } from '../../imports.js';
+import { saveable } from '../../save/saveable.js';
 
 export function dropFlag(
     flag: FlagEntity,
@@ -43,7 +44,7 @@ export function dropFlag(
     context.engine.centerprintf?.(flag, `The ${flag.flagTeam} flag was dropped!`);
 
     // Ensure the flag has a think function to handle return
-    flag.think = (selfEntity, ctx) => flagThink(selfEntity, ctx);
+    flag.think = dropFlag_think;
 }
 
 export function flagThink(self: Entity, context: EntitySystem): void {
@@ -60,3 +61,6 @@ export function flagThink(self: Entity, context: EntitySystem): void {
          flag.nextthink = -1;
     }
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const dropFlag_think = saveable<NonNullable<Entity['think']>>('modes/ctf/drop:dropFlag_think', (selfEntity, ctx) => flagThink(selfEntity, ctx));

@@ -38,6 +38,8 @@ import {
   monster_fire_rocket,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
 
 const f = Math.fround;
 
@@ -390,8 +392,8 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
 
   self.flags |= EntityFlags.ImmuneLaser;
 
-  self.pain = (s, _other, _kick, damage, mod) => boss2_pain(s, damage, mod, sys);
-  self.die = (s, _inflictor, _attacker, _damage, _point, mod) => boss2_die(s, mod, sys);
+  self.pain = SP_monster_boss2_pain(sys);
+  self.die = SP_monster_boss2_die(sys);
 
   mi.stand = boss2_stand;
   mi.walk = boss2_walk;
@@ -416,3 +418,9 @@ export function SP_monster_boss2(self: Entity, context: SpawnContext): void {
 export function registerBoss2Spawns(registry: SpawnRegistry): void {
   registry.register('monster_boss2', SP_monster_boss2);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_boss2_pain = bound('entities/monsters/boss2:SP_monster_boss2_pain', (sys: EntitySystem): PainCallback => (s, _other, _kick, damage, mod) => boss2_pain(s, damage, mod, sys));
+const SP_monster_boss2_die = bound('entities/monsters/boss2:SP_monster_boss2_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, _damage, _point, mod) => boss2_die(s, mod, sys));
+
+saveables('entities/monsters/boss2', { boss2_search, Boss2Rocket, Boss2Rocket64, Boss2MachineGun, Boss2HyperBlaster, boss2_stand, boss2_run, runEnd, boss2_walk, boss2_attack_mg, boss2_reattack_mg, boss2_attack, boss2_setskin, boss2_dead_321, boss2_dead, boss2_shrink, SP_monster_boss2, boss2_move_stand, boss2_move_attack_hb, boss2_move_attack_rocket2, boss2_move_pain_heavy, boss2_move_pain_light, boss2_move_death_321, boss2_move_death });

@@ -48,6 +48,9 @@ import {
   randomTime,
   timeAfter,
 } from './support.js';
+import { saveables, bound } from '../../save/saveable.js';
+import type { PainCallback } from '../entity.js';
+import type { MonsterInfo } from '../entity.js';
 
 /** m_gunner.h: the frames this file names. */
 const FRAME = {
@@ -609,28 +612,28 @@ export function SP_monster_gunner(self: Entity, context: SpawnContext): void {
   self.gib_health = -70;
   self.mass = 200;
 
-  self.pain = (s, other, kick, damage, mod) => gunner_pain(s, other, kick, damage, mod, sys);
-  self.die = (s, inflictor, attacker, damage, point, mod) => gunner_die(s, inflictor, attacker, damage, point, mod, sys);
+  self.pain = SP_monster_gunner_pain(sys);
+  self.die = SP_monster_gunner_die(sys);
 
   const mi = self.monsterinfo;
-  mi.stand = (s) => gunner_stand(s, sys);
-  mi.walk = (s) => gunner_walk(s, sys);
-  mi.run = (s) => gunner_run(s, sys);
+  mi.stand = SP_monster_gunner_stand(sys);
+  mi.walk = SP_monster_gunner_walk(sys);
+  mi.run = SP_monster_gunner_run(sys);
   if (sys.ruleset === 'v321') {
-    mi.dodge = (s, attacker) => gunner_dodge321(s, attacker, sys);
+    mi.dodge = SP_monster_gunner_dodge(sys);
   } else {
     // pmm
-    mi.dodge = (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys);
-    mi.duck = (s, eta) => gunner_duck(s, eta, sys);
-    mi.unduck = (s) => monster_duck_up(s, sys);
-    mi.sidestep = (s) => gunner_sidestep(s, sys);
-    mi.blocked = (s, dist) => gunner_blocked(s, dist, sys); // PGM
+    mi.dodge = SP_monster_gunner_dodge2(sys);
+    mi.duck = SP_monster_gunner_duck(sys);
+    mi.unduck = SP_monster_gunner_unduck(sys);
+    mi.sidestep = SP_monster_gunner_sidestep(sys);
+    mi.blocked = SP_monster_gunner_blocked(sys); // PGM
     // pmm
   }
-  mi.attack = (s) => gunner_attack(s, sys);
+  mi.attack = SP_monster_gunner_attack(sys);
   mi.melee = undefined;
-  mi.sight = (s, other) => gunner_sight(s, other, sys);
-  mi.search = (s) => gunner_search(s, sys);
+  mi.sight = SP_monster_gunner_sight(sys);
+  mi.search = SP_monster_gunner_search(sys);
   mi.setskin = gunner_setskin;
 
   sys.linkentity(self);
@@ -650,3 +653,21 @@ export function SP_monster_gunner(self: Entity, context: SpawnContext): void {
 export function registerGunnerSpawns(registry: SpawnRegistry): void {
   registry.register('monster_gunner', SP_monster_gunner);
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const SP_monster_gunner_pain = bound('entities/monsters/gunner:SP_monster_gunner_pain', (sys: EntitySystem): PainCallback => (s, other, kick, damage, mod) => gunner_pain(s, other, kick, damage, mod, sys));
+const SP_monster_gunner_die = bound('entities/monsters/gunner:SP_monster_gunner_die', (sys: EntitySystem): NonNullable<Entity['die']> => (s, inflictor, attacker, damage, point, mod) => gunner_die(s, inflictor, attacker, damage, point, mod, sys));
+const SP_monster_gunner_stand = bound('entities/monsters/gunner:SP_monster_gunner_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s) => gunner_stand(s, sys));
+const SP_monster_gunner_walk = bound('entities/monsters/gunner:SP_monster_gunner_walk', (sys: EntitySystem): NonNullable<MonsterInfo['walk']> => (s) => gunner_walk(s, sys));
+const SP_monster_gunner_run = bound('entities/monsters/gunner:SP_monster_gunner_run', (sys: EntitySystem): NonNullable<MonsterInfo['run']> => (s) => gunner_run(s, sys));
+const SP_monster_gunner_dodge = bound('entities/monsters/gunner:SP_monster_gunner_dodge', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker) => gunner_dodge321(s, attacker, sys));
+const SP_monster_gunner_dodge2 = bound('entities/monsters/gunner:SP_monster_gunner_dodge2', (sys: EntitySystem): NonNullable<MonsterInfo['dodge']> => (s, attacker, eta, tr, gravity) => M_MonsterDodge(s, attacker, eta, tr, !!gravity, sys));
+const SP_monster_gunner_duck = bound('entities/monsters/gunner:SP_monster_gunner_duck', (sys: EntitySystem): NonNullable<MonsterInfo['duck']> => (s, eta) => gunner_duck(s, eta, sys));
+const SP_monster_gunner_unduck = bound('entities/monsters/gunner:SP_monster_gunner_unduck', (sys: EntitySystem): NonNullable<MonsterInfo['unduck']> => (s) => monster_duck_up(s, sys));
+const SP_monster_gunner_sidestep = bound('entities/monsters/gunner:SP_monster_gunner_sidestep', (sys: EntitySystem): NonNullable<MonsterInfo['sidestep']> => (s) => gunner_sidestep(s, sys));
+const SP_monster_gunner_blocked = bound('entities/monsters/gunner:SP_monster_gunner_blocked', (sys: EntitySystem): NonNullable<MonsterInfo['blocked']> => (s, dist) => gunner_blocked(s, dist, sys));
+const SP_monster_gunner_attack = bound('entities/monsters/gunner:SP_monster_gunner_attack', (sys: EntitySystem): NonNullable<MonsterInfo['attack']> => (s) => gunner_attack(s, sys));
+const SP_monster_gunner_sight = bound('entities/monsters/gunner:SP_monster_gunner_sight', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s, other) => gunner_sight(s, other, sys));
+const SP_monster_gunner_search = bound('entities/monsters/gunner:SP_monster_gunner_search', (sys: EntitySystem): NonNullable<MonsterInfo['search']> => (s) => gunner_search(s, sys));
+
+saveables('entities/monsters/gunner', { gunner_idlesound, standEnd, runEnd, gunner_fidget, gunner_setskin, gunner_shrink, gunner_duck_down321, gunner_opengun, GunnerFire, GunnerGrenade, gunner_jump_now, gunner_jump2_now, gunner_jump_wait_land, SP_monster_gunner, gunner_move_fidget, gunner_move_stand, gunner_move_walk, gunner_move_run, gunner_move_pain3, gunner_move_pain2, gunner_move_pain1, gunner_move_death, gunner_move_duck, gunner_move_duck321, gunner_move_attack_chain, gunner_move_fire_chain, gunner_move_endfire_chain, gunner_move_attack_grenade, gunner_move_attack_grenade2, gunner_move_jump, gunner_move_jump2 });

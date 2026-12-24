@@ -26,12 +26,14 @@ import { G_MonsterKilled } from '../ai/monsterPain.js';
 import { AIFlags } from '../ai/constants.js';
 import { lengthVec3, subtractVec3, ServerCommand, RenderFx } from '@quake2ts/shared';
 import type { AnyCallback, CallbackRegistry } from './callbacks.js';
+import { decodeValue, encodeValue, type SaveValue } from '../save/codec.js';
 import type { TargetAwarenessState } from '../ai/targeting.js';
 import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { ItemDef } from '../items/itemlist.js';
 import { SpatialGrid } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
+import { bound } from '../save/saveable.js';
 
 interface Bounds {
   min: Vec3;
@@ -82,11 +84,18 @@ type SerializableFieldDescriptor = EntityFieldDescriptor<SerializableFieldName>;
 const SERIALIZABLE_FIELDS = ENTITY_FIELD_METADATA.filter(
   (field) => field.save || field.type === 'callback',
 ) as SerializableFieldDescriptor[];
+const UNSAVED_KEYS = new Set<string>([
+  ...SERIALIZABLE_FIELDS.filter((f) => f.type !== 'callback').map((f) => f.name),
+  // set by the pool and by linking
+  'index', 'inUse', 'linkPrevious', 'linkNext',
+]);
 const DESCRIPTORS = new Map(SERIALIZABLE_FIELDS.map((descriptor) => [descriptor.name, descriptor]));
 
 export interface SerializedEntityState {
   readonly index: number;
   readonly fields: Partial<Record<SerializableFieldName, SerializableEntityFieldValue>>;
+  /** Every other field of the entity (absent in saves before version 3). */
+  readonly extra?: Record<string, SaveValue>;
 }
 
 export interface SerializedTargetAwareness {
@@ -915,11 +924,7 @@ export class EntitySystem {
       delayed.message = entity.message;
       delayed.target = entity.target;
       delayed.killtarget = entity.killtarget;
-      delayed.think = (self) => {
-        // Think_Delay
-        this.useTargets(self, self.activator);
-        this.free(self);
-      };
+      delayed.think = delayedUseThink(this);
       this.scheduleThink(delayed, this.currentTimeSeconds + entity.delay);
       return;
     }
@@ -1040,7 +1045,11 @@ export class EntitySystem {
     ent.postthink?.(ent, this);
   }
 
+  /** Paths of behaviours the last snapshot could not name (empty when a load will have them all). */
+  readonly unsaveable = new Set<string>();
+
   createSnapshot(): EntitySystemSnapshot {
+    this.unsaveable.clear();
     const entities: SerializedEntityState[] = [];
     for (const entity of this.pool) {
       const fields: Partial<Record<SerializableFieldName, SerializableEntityFieldValue>> = {};
@@ -1064,9 +1073,17 @@ export class EntitySystem {
             break;
         }
       }
+      // Everything the field table does not list, so nothing added to Entity is silently dropped.
+      const extra: Record<string, SaveValue> = {};
+      for (const [name, value] of Object.entries(entity)) {
+        if (UNSAVED_KEYS.has(name)) continue;
+        const encoded = encodeValue(value, this.unsaveable, name);
+        if (encoded !== undefined) extra[name] = encoded;
+      }
       entities.push({
         index: entity.index,
         fields,
+        extra,
       });
     }
 
@@ -1204,6 +1221,20 @@ export class EntitySystem {
       this.linkedEntities.add(entity);
     }
 
+    const lookup = (index: number) => indexToEntity.get(index) ?? this.pool.getByIndex(index) ?? null;
+    for (const serialized of snapshot.entities) {
+      const entity = indexToEntity.get(serialized.index);
+      if (!entity) continue;
+      for (const [name, value] of Object.entries(serialized.extra ?? {})) {
+        const decoded = decodeValue(value, this, lookup);
+        const target = entity as unknown as Record<string, unknown>;
+        // the client object is the host's too: fill it rather than replace it
+        if (name === 'client' && target.client && decoded) Object.assign(target.client, decoded);
+        else target[name] = decoded;
+      }
+      this.registerTarget(entity);
+    }
+
     for (const ref of pendingEntityRefs) {
       const target = ref.targetIndex === null ? null : indexToEntity.get(ref.targetIndex) ?? null;
       assignField(ref.entity, ref.name, target as Entity[SerializableFieldName]);
@@ -1284,3 +1315,9 @@ export class EntitySystem {
   }
 
 }
+
+/** Think_Delay, on the edict G_UseTargets makes for a delayed firing. */
+const delayedUseThink = bound('entities/system:delayedUse', (sys) => (self: Entity) => {
+  sys.useTargets(self, self.activator);
+  sys.free(self);
+});

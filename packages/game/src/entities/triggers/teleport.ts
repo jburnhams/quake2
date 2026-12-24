@@ -2,6 +2,7 @@ import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry } from '../spawn.js';
 import { initTrigger } from './common.js';
+import { saveable } from '../../save/saveable.js';
 
 const TELEPORT_SPAWNFLAGS = {
   StartOn: 1 << 3,
@@ -51,9 +52,7 @@ export function registerTriggerTeleport(registry: SpawnRegistry): void {
     initTrigger(entity, context.keyValues, context.entities.ruleset === 'v321');
 
     if (entity.targetname) {
-      entity.use = (self) => {
-        self.delay = self.delay > 0 ? 0 : 1;
-      };
+      entity.use = registerTriggerTeleport_use;
       if ((entity.spawnflags & TELEPORT_SPAWNFLAGS.StartOn) === 0) {
         entity.delay = 1; // 1 means disabled for logic check above
       }
@@ -62,3 +61,8 @@ export function registerTriggerTeleport(registry: SpawnRegistry): void {
     entity.touch = (self, other) => teleportTouch(self, other, context.entities, context.warn);
   });
 }
+
+// Callbacks entities hold, named so a save can restore them.
+const registerTriggerTeleport_use = saveable<NonNullable<Entity['use']>>('entities/triggers/teleport:registerTriggerTeleport_use', (self) => {
+        self.delay = self.delay > 0 ? 0 : 1;
+      });
