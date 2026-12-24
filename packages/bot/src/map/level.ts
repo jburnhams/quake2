@@ -172,6 +172,8 @@ export interface RouteLeg {
   readonly opens: readonly number[];
   /** an extra the route does not need: the follower may give up on it */
   readonly optional?: boolean;
+  /** for a leg added by an extra, the entity that extra was for */
+  readonly detour?: number;
 }
 
 /** Something to do on the way that the exit does not need. */
@@ -266,7 +268,11 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
       const restore = mark();
       const from = legs.length;
       if (satisfy(r, trying) || legs.slice(from).some((l) => l.action === 'shoot')) restore();
-      else if (legs.length > from) legs[legs.length - 1] = { ...legs[legs.length - 1]!, optional: true };
+      else if (legs.length > from) {
+        const goal = legs[legs.length - 1]!.entity;
+        for (let i = from; i < legs.length; i++) legs[i] = { ...legs[i]!, detour: legs[i]!.detour ?? goal };
+        legs[legs.length - 1] = { ...legs[legs.length - 1]!, optional: true };
+      }
     }
   };
 

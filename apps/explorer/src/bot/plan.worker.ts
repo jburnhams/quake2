@@ -18,6 +18,7 @@ onmessage = ({ data }: MessageEvent<PlanRequest>) => {
       weights,
       maxGameSeconds: 400,
       maxWallSeconds: 600,
+      onRoute: (points) => post({ type: 'route', points }),
       onProgress: (progress) => post({ type: 'progress', progress }),
     });
     post({ type: 'done', result: run.result, detours: run.detours, dropped: run.dropped, replay: serializeReplay(run.sim.tape()) });

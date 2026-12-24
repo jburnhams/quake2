@@ -61,6 +61,26 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
       .map((i) => ({ type: 'items' as const, weight: weights.health, requirement: action('pickup', i.id) })),
   ];
 
+  /** the point of the plain route nearest to any of `targets`, and the seconds from there */
+  const nearest = (targets: ReadonlySet<number>) => {
+    const field = timeToGoalField(movement, targets, { open: 'all' });
+    let at = -1;
+    let best = Infinity;
+    along.forEach(({ node }, i) => {
+      if (field[node]! < best) [at, best] = [i, field[node]!];
+    });
+    return { at, best };
+  };
+  const before = new Set(plain.legs.map((l) => `${l.action}:${l.entity}`));
+  const travel = (r: Requirement): number => {
+    if (r.kind === 'auto') return 0;
+    if (r.kind === 'external') return Infinity;
+    if (r.kind !== 'action') return r.kind === 'all' ? r.of.reduce((sum, c) => sum + travel(c), 0) : Math.min(...r.of.map(travel));
+    if (before.has(`${r.action}:${r.entity}`)) return 0;
+    const targets = actionNodes(level, r.entity, r.action, level.gates);
+    return targets.size ? nearest(targets).best : Infinity;
+  };
+
   const chosen: (Extra & { type: keyof typeof none; at: number })[] = [];
   for (const { type, weight, requirement } of wanted) {
     // a pickup is only worth a short hop
@@ -69,22 +89,19 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
     const goal = type === 'monsters' ? actionsOf(requirement).slice(-1) : actionsOf(requirement);
     const targets = new Set(goal.flatMap((a) => [...actionNodes(level, a.entity, a.action, level.gates)]));
     if (!targets.size) continue;
-    const field = timeToGoalField(movement, targets, { open: 'all' });
-    let at = -1;
-    let best = Infinity;
-    along.forEach(({ node }, i) => {
-      if (field[node]! < best) [at, best] = [i, field[node]!];
-    });
+    const { at, best } = nearest(targets);
+    // what brings it out is a trip too, unless the plain way does it anyway
+    const spawn = type === 'monsters' && requirement.kind === 'all' ? requirement.of[0]! : undefined;
     // there and back
-    if (at >= 0 && best * 2 <= budget) chosen.push({ type, at, requirement, before: along[at]!.leg });
+    if (at >= 0 && (best + (spawn ? travel(spawn) : 0)) * 2 <= budget) chosen.push({ type, at, requirement, before: along[at]!.leg });
   }
   if (!chosen.length) return { route: plain, detours: none };
   chosen.sort((a, b) => a.at - b.at);
   const route = planRoute(level, exit, chosen);
   // only what the detours added: the plain way out may do some of it anyway
-  const before = new Set(plain.legs.map((l) => `${l.action}:${l.entity}`));
   const added = new Set(route.legs.map((l) => `${l.action}:${l.entity}`).filter((k) => !before.has(k)));
   const detours = { ...none };
-  for (const c of chosen) if (actionsOf(c.requirement).some((a) => added.has(`${a.action}:${a.entity}`))) detours[c.type]++;
+  // a monster counts for its own kill, not for what brought it out
+  for (const c of chosen) if ((c.type === 'monsters' ? actionsOf(c.requirement).slice(-1) : actionsOf(c.requirement)).some((a) => added.has(`${a.action}:${a.entity}`))) detours[c.type]++;
   return { route, detours };
 }

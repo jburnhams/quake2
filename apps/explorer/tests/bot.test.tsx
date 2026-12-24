@@ -68,8 +68,10 @@ describe('the bot planner', () => {
   it('shows progress, then what the run achieved', async () => {
     render('/bot?time=100&kills=0&health=20&secrets=0');
     const worker = await plan();
-    worker.say({ type: 'progress', progress: { gameSeconds: 4, progress: 50, length: 100, health: 90, kills: 1, monsters: 21, secrets: 0, totalSecrets: 3, backtracks: 0, attempt: 1 } });
+    worker.say({ type: 'route', points: [[0, 0], [100, 50]] });
+    worker.say({ type: 'progress', progress: { position: [10, 5], alive: [[80, 40]], gameSeconds: 4, progress: 50, length: 100, health: 90, kills: 1, monsters: 21, secrets: 0, totalSecrets: 3, backtracks: 0, attempt: 1 } });
     expect(await screen.findByText(/4 s of game time, 1 of 21 killed, health 90/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Map from above.*1\smonster/ })).toBeInTheDocument();
     worker.say({
       type: 'done',
       replay: '{}',

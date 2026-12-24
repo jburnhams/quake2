@@ -23,6 +23,8 @@ export interface TrackLeg {
   readonly target: readonly [number, number, number];
   /** An extra: given up on if it cannot be done. */
   readonly optional?: boolean;
+  /** The extra this leg is part of, by the entity it was for. */
+  readonly detour?: number;
   /** For a kill leg, the game's entity number of the monster (set by bindTargets). */
   readonly gameIndex?: number;
   /** Index of the leg's last point. */
@@ -108,6 +110,7 @@ export function buildTrack(level: Level, route: Route): Track {
       model: e.model === undefined ? undefined : `*${e.model}`,
       target: centre,
       optional: leg.optional,
+      detour: leg.detour,
       end: points.length - 1,
     });
   }

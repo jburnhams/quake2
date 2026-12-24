@@ -1,5 +1,5 @@
 // What the bot page and its planning worker say to each other.
-import type { PlanRun, SearchProgress, Weights } from '@quake2ts/bot/plan';
+import type { MapPoint, PlanRun, SearchProgress, Weights } from '@quake2ts/bot/plan';
 
 export interface PlanRequest {
   readonly map: string;
@@ -18,6 +18,7 @@ export interface PlanDone {
 }
 
 export type PlanMessage =
+  | { readonly type: 'route'; readonly points: readonly MapPoint[] }
   | { readonly type: 'progress'; readonly progress: PlanProgress }
   | ({ readonly type: 'done' } & PlanDone)
   | { readonly type: 'failed'; readonly message: string };

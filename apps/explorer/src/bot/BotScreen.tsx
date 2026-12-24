@@ -26,6 +26,7 @@ import { useNumberParams, type NumberParam } from '../labs/params';
 import { useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { stashReplayForNavigation } from '../play/replayBridge';
+import { PlanMap, extend, type Drawing } from './PlanMap';
 import type { PlanDone, PlanMessage, PlanProgress, PlanRequest } from './protocol';
 
 export const BOT_PATH = '/bot';
@@ -68,6 +69,7 @@ export function BotScreen() {
   const map = maps.includes(mapParam) ? mapParam : (maps[0] ?? 'demo1');
   const [state, setState] = React.useState<State>({ phase: 'idle' });
   const [plan, setPlan] = React.useState<Plan | null>(lastPlan);
+  const [drawing, setDrawing] = React.useState<Drawing | null>(null);
   const worker = React.useRef<Worker | null>(null);
   // which request owns the run: cancelling also has to stop one still reading its map
   const run = React.useRef(0);
@@ -86,6 +88,7 @@ export function BotScreen() {
     stop();
     const request = run.current;
     setState({ phase: 'planning', progress: null });
+    setDrawing(null);
     const fail = (message: string) => {
       stop();
       setState({ phase: 'failed', message });
@@ -97,7 +100,11 @@ export function BotScreen() {
       worker.current = next;
       next.onmessage = ({ data }: MessageEvent<PlanMessage>) => {
         if (run.current !== request) return;
-        if (data.type === 'progress') setState({ phase: 'planning', progress: data.progress });
+        if (data.type === 'route') setDrawing({ route: data.points, trail: [] });
+        else if (data.type === 'progress') {
+          setState({ phase: 'planning', progress: data.progress });
+          setDrawing((d) => d && extend(d, data.progress));
+        }
         else if (data.type === 'failed') fail(data.message);
         else {
           stop();
@@ -214,6 +221,7 @@ export function BotScreen() {
                   The run
                 </h2>
                 {state.phase === 'planning' ? <Progress progress={state.progress} /> : null}
+                {drawing ? <PlanMap drawing={drawing} /> : null}
                 {state.phase === 'failed' ? (
                   <p role="alert" className="type-body-sm text-destructive">
                     Planning failed: {state.message}

@@ -6,7 +6,7 @@
  * is on strata-react 2.
  */
 import { RandomGenerator } from '@quake2ts/shared';
-import { DeadFlag, ServerFlags } from '@quake2ts/game';
+import { DeadFlag, ServerFlags, Solid } from '@quake2ts/game';
 import type { BotSim, Checkpoint } from '../sim/index.js';
 import { DEFAULT_WEIGHTS, type Weights } from './objectives.js';
 import { act, bindTargets, DEFAULT_POLICY, progress, updateFollow, visibleTarget, type FollowState, type Policy } from './policy.js';
@@ -43,7 +43,12 @@ export interface SearchProgress {
   readonly secrets: number;
   readonly totalSecrets: number;
   readonly backtracks: number;
+  /** where the bot is, and the monsters still alive, in map x and y */
+  readonly position: MapPoint;
+  readonly alive: readonly MapPoint[];
 }
+
+export type MapPoint = readonly [number, number];
 
 export interface SearchResult {
   readonly finished: boolean;
@@ -207,7 +212,14 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     if (onProgress) {
       const l = sim.host.map.game.entities.level;
       const counts = l as { killed_monsters?: number; total_monsters?: number };
+      const alive: MapPoint[] = [];
+      sim.host.map.game.entities.forEachEntity((e) => {
+        if (e.inUse && e.svflags & ServerFlags.Monster && e.deadflag === DeadFlag.Alive && e.solid !== Solid.Not) alive.push([e.origin.x, e.origin.y]);
+      });
+      const { origin } = sim.host.player!;
       onProgress({
+        position: [origin.x, origin.y],
+        alive,
         gameSeconds: (sim.ticks * msec) / 1000,
         progress: progress(sim, track, follow),
         length: track.length,

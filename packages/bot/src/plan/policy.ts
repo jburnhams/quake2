@@ -52,9 +52,9 @@ export function bindTargets(sim: BotSim, track: Track): Track {
     let best: number | undefined;
     let distance = Infinity;
     sim.host.map.game.entities.forEachEntity((e) => {
-      // near in plan; height only tells apart monsters stacked on two floors (they drop from where the map puts them)
+      // near in plan (they drop from where the map puts them); the nearest in all, so two floors are told apart
       if (!e.inUse || e.classname !== leg.classname || Math.hypot(e.origin.x - leg.target[0], e.origin.y - leg.target[1]) >= 64) return;
-      const d = Math.abs(e.origin.z - leg.target[2]);
+      const d = Math.hypot(e.origin.x - leg.target[0], e.origin.y - leg.target[1], e.origin.z - leg.target[2]);
       if (d < distance) [best, distance] = [e.index, d];
     });
     return { ...leg, gameIndex: best };
