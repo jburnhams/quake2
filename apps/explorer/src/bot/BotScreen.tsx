@@ -92,6 +92,7 @@ export function BotScreen() {
     setDrawing(null);
     const fail = (message: string) => {
       stop();
+      setDrawing(null); // or it would sit above the previous run's figures
       setState({ phase: 'failed', message });
     };
     try {
@@ -209,6 +210,7 @@ export function BotScreen() {
                     <Button
                       onPress={() => {
                         stop();
+                        setDrawing(null);
                         setState({ phase: 'idle' });
                       }}
                     >

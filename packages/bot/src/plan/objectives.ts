@@ -81,8 +81,16 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
     return targets.size ? nearest(targets).best : Infinity;
   };
 
+  /** routing takes the first alternative it can reach, so put the one that was priced first */
+  const cheapestFirst = (r: Requirement): Requirement => {
+    if (r.kind !== 'all' && r.kind !== 'any') return r;
+    const of = r.of.map(cheapestFirst);
+    return { kind: r.kind, of: r.kind === 'any' ? of.map((c) => [travel(c), c] as const).sort((a, b) => a[0] - b[0] || 0).map(([, c]) => c) : of };
+  };
+
   const chosen: (Extra & { type: keyof typeof none; at: number })[] = [];
-  for (const { type, weight, requirement } of wanted) {
+  for (const { type, weight, requirement: any } of wanted) {
+    const requirement = cheapestFirst(any);
     // a pickup is only worth a short hop
     const budget = detourBudget(weight, weights.time) * (type === 'items' ? 0.4 : 1);
     if (!budget || actionsOf(requirement).some((a) => exclude.has(a.entity))) continue;
@@ -101,7 +109,18 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
   // only what the detours added: the plain way out may do some of it anyway
   const added = new Set(route.legs.map((l) => `${l.action}:${l.entity}`).filter((k) => !before.has(k)));
   const detours = { ...none };
+  const done = new Set(route.legs.map((l) => `${l.action}:${l.entity}`));
+  // all of it, not a part that another detour also needed
+  const met = (r: Requirement): boolean => {
+    if (r.kind === 'action') return done.has(`${r.action}:${r.entity}`);
+    if (r.kind === 'all') return r.of.every(met);
+    if (r.kind === 'any') return r.of.some(met);
+    return r.kind === 'auto';
+  };
   // a monster counts for its own kill, not for what brought it out
-  for (const c of chosen) if ((c.type === 'monsters' ? actionsOf(c.requirement).slice(-1) : actionsOf(c.requirement)).some((a) => added.has(`${a.action}:${a.entity}`))) detours[c.type]++;
+  for (const c of chosen) {
+    const own = c.type === 'monsters' ? actionsOf(c.requirement).slice(-1) : actionsOf(c.requirement);
+    if (met(c.requirement) && own.some((a) => added.has(`${a.action}:${a.entity}`))) detours[c.type]++;
+  }
   return { route, detours };
 }

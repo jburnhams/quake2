@@ -14,6 +14,8 @@ import { openPak, ROOT } from './common.js';
 const out = resolve(ROOT, 'apps/explorer/public/replays');
 const readFile = openPak();
 const runs: object[] = [];
+// written only once every plan has finished, so tapes and manifest always agree
+const tapes: [file: string, text: string][] = [];
 for (const map of ['demo1', 'demo3']) {
   const level = buildLevel(readFile(`maps/${map}.bsp`)!.slice().buffer as ArrayBuffer, { skill: 1 });
   for (const aim of ['fastest', 'most kills', 'safest'] as const) {
@@ -25,14 +27,14 @@ for (const map of ['demo1', 'demo3']) {
     const r = run.result;
     if (!r.finished) throw new Error(`${map}, ${aim}: stopped short (${r.blocked})`);
     const file = `bot-${map}-${aim.replace(' ', '-')}.q2rep`;
-    // one line: the tape is thousands of usercmds
-    writeFileSync(resolve(out, file), serializeReplay(run.sim.tape()));
+    tapes.push([file, serializeReplay(run.sim.tape())]);
     const id = file.replace('.q2rep', '');
     const label = `Bot, ${map}, ${aim}: ${Math.round(r.gameSeconds)} s, ${r.kills} of ${r.monsters} killed`;
     runs.push({ id, label, map, file, hasDm2: false, bot: { aim, gameSeconds: r.gameSeconds, kills: r.kills, monsters: r.monsters, health: r.health } });
     console.log(file, r.gameSeconds, `${r.kills}/${r.monsters}`, r.health);
   }
 }
+for (const [file, text] of tapes) writeFileSync(resolve(out, file), text);
 const manifest = resolve(out, 'manifest.json');
 const others = (JSON.parse(readFileSync(manifest, 'utf8')) as { bot?: object }[]).filter((e) => !e.bot);
 writeFileSync(manifest, `${JSON.stringify([...others, ...runs], null, 2)}\n`);

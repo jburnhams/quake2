@@ -12,16 +12,23 @@ export function ReadyRuns() {
   const navigate = useNavigate();
   const runs = useBuiltinReplays().filter((r) => r.bot);
   const [error, setError] = React.useState<string | null>(null);
+  // only the latest Watch may move the page, and none once it has been left
+  const latest = React.useRef(0);
+  React.useEffect(() => () => void latest.current++, []);
   if (!runs.length) return null;
 
   const watch = async (run: BuiltinReplayEntry) => {
     setError(null);
+    const request = ++latest.current;
     try {
       const res = await fetch(`${import.meta.env.BASE_URL}replays/${run.file}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      stashReplayForNavigation(deserializeReplay(await res.text()), run.file);
+      const text = await res.text();
+      if (latest.current !== request) return;
+      stashReplayForNavigation(deserializeReplay(text), run.file);
       void navigate(`/play?${new URLSearchParams({ map: run.map }).toString()}`);
     } catch (e) {
+      if (latest.current !== request) return;
       setError(`Could not load ${run.file}: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
