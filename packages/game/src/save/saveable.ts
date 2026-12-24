@@ -47,6 +47,8 @@ export function bound<F extends Fn>(name: string, make: (sys: EntitySystem) => F
     let fn = made.get(sys);
     if (!fn) {
       fn = make(sys);
+      // a pickup this game never registered (a mod not loaded): the loader warns
+      if (!fn) return fn;
       made.set(sys, fn);
       names.set(fn, name);
     }
