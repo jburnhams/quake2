@@ -159,7 +159,16 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
-      <Switch label="Smarter monsters" detail="Not id's: they find their way to you and call each other." on={smart || skills !== ''} onChange={setSmart} />
+      <Switch
+        label="Smarter monsters"
+        detail="Not id's: they find their way to you and call each other."
+        on={smart || skills !== ''}
+        onChange={(on) => {
+          setSmart(on);
+          // skills make them smarter whatever this says, so off means no skills either
+          if (!on) setSkills('');
+        }}
+      />
       <SkillPicker value={skills} onChange={setSkills} />
       <ChoiceGroup
         legend="Weapons"
