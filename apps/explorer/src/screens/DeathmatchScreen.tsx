@@ -1,0 +1,154 @@
+// Sets up a monster deathmatch and hands it to /play in the address: the map, where to start, which
+// monsters and how many, how hard, and what to carry.
+import * as React from 'react';
+import { ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton } from 'strata-react';
+import { Gamepad2 } from 'lucide-react';
+import { parseBsp } from '@quake2ts/formats/bsp';
+import { formatStartPose, type StartPose } from '@quake2ts/server';
+import { useDemoPak, useLibrary } from '../library/context';
+import { DemoProgress } from '../library/DemoProgress';
+import { MONSTER_KINDS } from '../labs/monsters/roster';
+import { MapStartPicker } from '../preview/MapStartPicker';
+import { MAX_ENEMIES, formatEnemies } from '../play/arena';
+
+export const DEATHMATCH_PATH = '/deathmatch';
+
+const SKILLS = ['Easy', 'Normal', 'Hard', 'Nightmare'];
+
+export function DeathmatchScreen() {
+  const demo = useDemoPak();
+  const { library } = useLibrary();
+  return (
+    <main className="mx-auto grid max-w-2xl gap-4 p-4">
+      <h1 className="type-heading">Monster deathmatch</h1>
+      <p className="type-body-sm text-muted-foreground">
+        The level without its own monsters. Yours come for you, and both sides come back after three seconds.
+      </p>
+      <DataView
+        state={demo}
+        isEmpty={() => library.vfs.findByExtension('.bsp').length === 0}
+        empty={<EmptyState title="No maps in the open PAK files">Open a PAK file containing maps in the explorer.</EmptyState>}
+        skeleton={
+          <div className="grid gap-3">
+            <DemoProgress />
+            <Skeleton className="h-64 w-full" />
+          </div>
+        }
+      >
+        {() => (
+          <Setup
+            maps={library.vfs
+              .findByExtension('.bsp')
+              .map((f) => f.path.replace(/^maps\//i, '').replace(/\.bsp$/i, ''))
+              .sort()}
+          />
+        )}
+      </DataView>
+    </main>
+  );
+}
+
+function Setup({ maps }: { maps: readonly string[] }) {
+  const { library } = useLibrary();
+  const [map, setMap] = React.useState(maps[0] ?? '');
+  const [where, setWhere] = React.useState<'random' | 'chosen'>('random');
+  const [pose, setPose] = React.useState<StartPose | null>(null);
+  const [enemies, setEnemies] = React.useState<Record<string, number>>({ light: 2, soldier: 2, infantry: 1 });
+  const [skill, setSkill] = React.useState(1);
+  const [weapons, setWeapons] = React.useState<'all' | 'blaster'>('all');
+  const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
+
+  React.useEffect(() => {
+    let current = true;
+    setBsp(null);
+    setPose(null);
+    if (where !== 'chosen' || !map) return;
+    void library.vfs.readFile(`maps/${map}.bsp`).then((bytes) => {
+      if (current) setBsp(parseBsp(new Uint8Array(bytes).buffer));
+    });
+    return () => {
+      current = false;
+    };
+  }, [library, map, where]);
+
+  const total = Object.values(enemies).reduce((a, b) => a + b, 0);
+  const ready = total > 0 && (where === 'random' || pose !== null);
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons });
+
+  return (
+    <div className="grid gap-4">
+      <Field label="Map">
+        <NativeSelect value={map} onChange={(e) => setMap(e.currentTarget.value)}>
+          {maps.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <ChoiceGroup
+        legend="Starting position"
+        name="start"
+        value={where}
+        onChange={(v) => setWhere(v as 'random' | 'chosen')}
+        choices={[
+          { value: 'random', label: 'Random', detail: 'A new spot each time you come back.' },
+          { value: 'chosen', label: 'Chosen', detail: 'Click the map; you come back there.' },
+        ]}
+      />
+      {where === 'chosen' && bsp ? <MapStartPicker map={bsp} mapName={map} onPick={setPose} /> : null}
+      <fieldset className="grid gap-2">
+        <legend className="type-label">
+          Enemies ({total} of {MAX_ENEMIES})
+        </legend>
+        {MONSTER_KINDS.map((k) => (
+          <label key={k.id} className="flex items-center justify-between gap-3">
+            <span className="type-body-sm">
+              {k.label} <span className="text-muted-foreground">({k.weapon})</span>
+            </span>
+            <NativeSelect
+              aria-label={k.label}
+              value={String(enemies[k.id] ?? 0)}
+              onChange={(e) => {
+                const n = Number(e.currentTarget.value);
+                setEnemies((old) => ({ ...old, [k.id]: n }));
+              }}
+            >
+              {Array.from({ length: Math.min(8, MAX_ENEMIES - total + (enemies[k.id] ?? 0)) + 1 }, (_, n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+        ))}
+      </fieldset>
+      <Field label="Skill">
+        <NativeSelect value={String(skill)} onChange={(e) => setSkill(Number(e.currentTarget.value))}>
+          {SKILLS.map((s, i) => (
+            <option key={s} value={i}>
+              {s}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <ChoiceGroup
+        legend="Weapons"
+        name="weapons"
+        value={weapons}
+        onChange={(v) => setWeapons(v as 'all' | 'blaster')}
+        choices={[
+          { value: 'all', label: 'Everything', detail: 'Every weapon with full ammunition.' },
+          { value: 'blaster', label: 'Blaster', detail: 'Find the rest in the level.' },
+        ]}
+      />
+      {ready ? (
+        <ButtonLink to={`/play?${query}`} variant="default" icon={Gamepad2}>
+          Play
+        </ButtonLink>
+      ) : (
+        <p className="type-body-sm text-muted-foreground">{total === 0 ? 'Add at least one enemy.' : 'Click the map to choose where to start.'}</p>
+      )}
+    </div>
+  );
+}

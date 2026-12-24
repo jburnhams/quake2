@@ -157,10 +157,13 @@ export function MapStartPicker({
   map,
   mapName,
   gameId,
+  onPick,
 }: {
   map: BspMap;
   mapName: string;
   gameId?: string;
+  /** Takes the picked spot, instead of offering to play from it. */
+  onPick?: (pose: StartPose) => void;
 }) {
   const navigate = useNavigate();
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -271,8 +274,9 @@ export function MapStartPicker({
     const pose = findValidStartAtXY(map, wx, wy, { collisionModel });
     if (pose) {
       setPicked(pose);
+      onPick?.(pose);
       setStatusMsg(
-        `Start at (${Math.round(pose.origin.x)}, ${Math.round(pose.origin.y)}, ${Math.round(pose.origin.z)}) facing ${Math.round(pose.yaw)}° — click "Play from here" or double-click the map.`,
+        `Start at (${Math.round(pose.origin.x)}, ${Math.round(pose.origin.y)}, ${Math.round(pose.origin.z)}) facing ${Math.round(pose.yaw)}° ${onPick ? '.' : ' — click "Play from here" or double-click the map.'}`,
       );
       return pose;
     }
@@ -306,14 +310,14 @@ export function MapStartPicker({
         onClick={pickAtEvent}
         onDoubleClick={(e) => {
           const pose = pickAtEvent(e);
-          if (pose) navigate(buildPlayUrl(pose));
+          if (pose && !onPick) navigate(buildPlayUrl(pose));
         }}
         className="w-full max-w-2xl cursor-crosshair rounded border border-border bg-black"
         aria-label={`Top-down map of ${mapName}; click to choose a starting point`}
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="type-body-sm text-muted-foreground">{statusMsg}</p>
-        {picked ? (
+        {picked && !onPick ? (
           <ButtonLink to={buildPlayUrl(picked)} size="sm" variant="default" icon={Gamepad2}>
             Play from here
           </ButtonLink>
