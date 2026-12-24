@@ -105,7 +105,10 @@ describe.skipIf(!havePak)('/labs/monsters runs monsters in an arena', () => {
     const before = await shot('monsters-free-before');
     const canvas = await stage();
     await canvas.focus();
-    for (let i = 0; i < 6; i++) await page.keyboard.press('w');
+    // Held, as a person flies: movement is made frame by frame, and software WebGL can take longer over one than a tap lasts.
+    await page.keyboard.down('w');
+    await page.waitForTimeout(1500);
+    await page.keyboard.up('w');
     await page.waitForTimeout(500);
     const after = await shot('monsters-free-after');
     expect(after.equals(before)).toBe(false);
