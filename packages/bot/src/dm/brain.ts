@@ -68,6 +68,7 @@ const turnTo = (from: number, to: number, most: number) => {
 
 export class DeathmatchBot {
   private readonly skills: MonsterTraits;
+  private target: Entity | null = null;
   private yaw = 0;
   private pitch = 0;
   private ticks = 0;
@@ -92,7 +93,7 @@ export class DeathmatchBot {
   }
 
   /** The usercmd for this frame, against `enemy`. */
-  think(enemy: Entity, msec: number): Partial<UserCommand> {
+  think(enemies: Entity | readonly Entity[], msec: number): Partial<UserCommand> {
     const me = this.entity;
     const now = this.host.timeSeconds;
     this.ticks++;
@@ -102,6 +103,8 @@ export class DeathmatchBot {
       this.health = 100;
       return { msec };
     }
+    const enemy = this.pick(enemies);
+    if (!enemy) return { msec };
     this.perceive(enemy, now);
     const fighting = this.known?.seen === true;
     if (this.ticks % 20 === 1 || this.next >= this.way.length) this.choose(now);
@@ -153,6 +156,25 @@ export class DeathmatchBot {
       upmove: jump && this.ticks % 2 === 0 ? 200 : 0,
       buttons,
     };
+  }
+
+  /**
+   * Which of the others to mind: the nearest living one in plain sight, else the one it already
+   * had, else the nearest. Turning to another forgets what it knew of the last.
+   */
+  private pick(enemies: Entity | readonly Entity[]): Entity | undefined {
+    if (!Array.isArray(enemies)) return enemies as Entity;
+    const me = this.entity;
+    const alive = (enemies as readonly Entity[]).filter((e) => e !== me && e.health > 0 && e.deadflag === DeadFlag.Alive);
+    const nearest = [...alive].sort((a, b) => distance(me.origin, a.origin) - distance(me.origin, b.origin));
+    const seen = nearest.find((e) => this.host.map.game.trace(eye(me), null, null, eye(e), me, MASK_OPAQUE).fraction === 1);
+    const kept = this.target && alive.includes(this.target) ? this.target : undefined;
+    // a clear change of who is closest, not a few units either way
+    const better = seen && (!kept || distance(me.origin, seen.origin) < distance(me.origin, kept.origin) * 0.7);
+    const next = better ? seen : (kept ?? nearest[0] ?? (enemies as readonly Entity[])[0]);
+    if (next !== this.target) this.known = null;
+    this.target = next ?? null;
+    return next;
   }
 
   private perceive(enemy: Entity, now: number): void {

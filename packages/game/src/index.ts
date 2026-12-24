@@ -793,7 +793,7 @@ export function createGame(
        const client = ent.client;
        client.ps = createPlayerViewState();
        client.kick = undefined;
-       Object.assign(client, { showscores: false, menutime: 0 });
+       Object.assign(client, { showscores: false, menutime: 0, gunrate: 0 });
        client.bobtime = 0;
        client.fall_time = 0;
        client.fall_value = 0;
@@ -828,6 +828,8 @@ export function createGame(
        ent.max_health = client.pers?.max_health || 100;
        ent.waterlevel = 0;
        ent.watertype = 0;
+       // a corpse's knockback rules end with it
+       ent.flags &= ~(EntityFlags.NoKnockback | EntityFlags.AliveKnockbackOnly | EntityFlags.NoDamageEffects);
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
        ent.mins = { x: -16, y: -16, z: -24 };
        ent.maxs = { x: 16, y: 16, z: 32 };

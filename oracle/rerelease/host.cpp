@@ -871,8 +871,11 @@ int main(int argc, char **argv) {
 	bool hunt = false;
 	std::vector<usercmd_t> route; // route=<file>: the usercmds to replay (oracle/tests/route.ts)
 	std::vector<std::vector<std::string>> route_cmds; // each tick's commands, after " | " on its line
-	std::vector<usercmd_t> route2;
-	std::vector<std::vector<std::string>> route2_cmds;
+	struct Other {
+		std::vector<usercmd_t> route;
+		std::vector<std::vector<std::string>> cmds;
+	};
+	std::vector<Other> others; // edicts 2 on
 	bool god = false;
 	std::string start; // start=x,y,z,yaw: the player starts here (oracle/tests/fuzz.ts)
 	for (int i = 5; i < argc; i++) {
@@ -882,10 +885,11 @@ int main(int argc, char **argv) {
 			if (!read_route(eq + 1, route, route_cmds)) return 1;
 			continue;
 		}
-		// route2=<file>: a second player, replaying its own usercmds beside the first's
-		if (!strncmp(argv[i], "route2=", 7)) {
-			if (!read_route(eq + 1, route2, route2_cmds)) return 1;
-			PF_cvar_set("maxclients", "2");
+		// player=<file>, once for each: another player, replaying its own usercmds beside the first's
+		if (!strncmp(argv[i], "player=", 7)) {
+			others.emplace_back();
+			if (!read_route(eq + 1, others.back().route, others.back().cmds)) return 1;
+			PF_cvar_set("maxclients", std::to_string(others.size() + 1).c_str());
 			continue;
 		}
 		if (!strncmp(argv[i], "god=", 4)) {
@@ -1016,15 +1020,13 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	ge->ClientBegin(player);
-	edict_t *other = nullptr;
-	if (!route2.empty()) { // the second (edict 2), as the first
-		other = EDICT(2);
-		char userinfo2[MAX_INFO_STRING] = "\\name\\player\\skin\\male/grunt\\hand\\0\\fov\\90";
-		if (!ge->ClientConnect(other, userinfo2, "", false)) {
+	for (size_t i = 0; i < others.size(); i++) { // the others, as the first
+		char theirs[MAX_INFO_STRING] = "\\name\\player\\skin\\male/grunt\\hand\\0\\fov\\90";
+		if (!ge->ClientConnect(EDICT(i + 2), theirs, "", false)) {
 			fprintf(stderr, "ClientConnect refused\n");
 			return 2;
 		}
-		ge->ClientBegin(other);
+		ge->ClientBegin(EDICT(i + 2));
 	}
 	if (hunt || god) rg_god(player);
 	dump_configstrings();
@@ -1052,14 +1054,15 @@ int main(int argc, char **argv) {
 			ge->ClientCommand(player);
 		}
 		ge->ClientThink(player, &cmd);
-		if (other && tick < (int) route2.size()) {
-			usercmd_t cmd2 = route2[tick];
-			cmd2.server_frame = server_frame;
-			for (const std::string &c : route2_cmds[tick]) {
+		for (size_t i = 0; i < others.size(); i++) {
+			if (tick >= (int) others[i].route.size()) continue;
+			usercmd_t theirs = others[i].route[tick];
+			theirs.server_frame = server_frame;
+			for (const std::string &c : others[i].cmds[tick]) {
 				tokenize(c.c_str());
-				ge->ClientCommand(other);
+				ge->ClientCommand(EDICT(i + 2));
 			}
-			ge->ClientThink(other, &cmd2);
+			ge->ClientThink(EDICT(i + 2), &theirs);
 		}
 		if (damage)
 			for (const scripted_damage &d : damage_script)
