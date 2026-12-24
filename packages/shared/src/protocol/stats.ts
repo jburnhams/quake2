@@ -126,6 +126,12 @@ export function G_GetAmmoStat(stats: number[], ammoId: number): number {
   return getCompressedInteger(stats, PlayerStat.STAT_AMMO_INFO_START, ammoId, NUM_BITS_FOR_AMMO);
 }
 
+/** The boss health bars in STAT_HEALTH_BARS (two bytes: bit 7 shows the bar): the share of health left, per bar shown. */
+export function G_GetHealthBars(stats: readonly number[]): number[] {
+  const word = stats[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+  return [word & 0xff, (word >> 8) & 0xff].filter((byte) => byte & 0x80).map((byte) => (byte & 0x7f) / 127);
+}
+
 // 2 bits for powerup active/inactive state
 export function G_SetPowerupStat(stats: number[], powerupId: PowerupId | number, val: number): void {
   let index: number | undefined;

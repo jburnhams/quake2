@@ -23,6 +23,7 @@ import {
   DataView,
   EmptyState,
   LoadError,
+  Meter,
   NativeSelect,
   Skeleton,
   Status,
@@ -556,6 +557,9 @@ function Game({
             {status.dead ? 'Dead' : `Health ${status.health}`}
           </Status>
         ) : null}
+        {status?.boss?.shares.map((share, i) => (
+          <Meter key={i} className="w-64" label={status.boss!.name} value={share} max={1} valueText={format.share(share)} />
+        ))}
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
         {session && !embed && !replayStatus?.active ? (
           <Button

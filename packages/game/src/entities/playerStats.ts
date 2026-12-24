@@ -99,6 +99,9 @@ export function populatePlayerStats(player: Entity, timeSeconds: number): number
         // statArray[PlayerStat.STAT_TIMER_ICON] = ...
     }
 
+    // Boss health bars, as G_SetStats packed them
+    statArray[PlayerStat.STAT_HEALTH_BARS] = (player.client.ps as { stats?: number[] } | undefined)?.stats?.[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+
     // Frags/Score
     if (player.client.score !== undefined) {
         statArray[PlayerStat.STAT_FRAGS] = player.client.score;

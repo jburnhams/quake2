@@ -108,6 +108,8 @@ export interface CGameImport {
   SCR_DrawPic(x: number, y: number, pic: unknown): void;
   SCR_DrawColorPic(x: number, y: number, pic: unknown, color: Vec3, alpha: number): void; // assuming vec3 color
   SCR_DrawFontString(x: number, y: number, str: string): void;
+  /** A solid rectangle (the C draws "_white" stretched). */
+  SCR_DrawFill(x: number, y: number, width: number, height: number, color: [number, number, number, number]): void;
   SCR_DrawCenterString(y: number, str: string): void; // Added for HUD
   SCR_MeasureFontString(str: string): number;
   SCR_FontLineHeight(): number;

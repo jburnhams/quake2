@@ -44,8 +44,7 @@ import {
   type ReplayInitialState,
   type ReplayMovedBrush,
   type ReplaySession,
-  type WeaponId,
-} from '@quake2ts/shared';
+  type WeaponId, G_GetHealthBars, ConfigStringIndex } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
@@ -130,7 +129,8 @@ export type FrameInspection = {
   yaw: number;
 };
 
-export type PlayerStatus = { health: number; dead: boolean; map: string };
+/** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] } };
 
 export type ReplayStatus = {
   active: boolean;
@@ -773,7 +773,11 @@ export class GameSession {
   private report(): void {
     const player = this.host.player;
     if (!player || !this.options.onStatus) return;
+    const shares = G_GetHealthBars((player.client?.ps as { stats?: number[] } | undefined)?.stats ?? []);
+    // a "$m_..." name is a key into the rerelease's string table, which the demo does not carry
+    const named = this.host.configstring(ConfigStringIndex.HealthBarName);
     const status: PlayerStatus = {
+      ...(shares.length ? { boss: { name: named && !named.startsWith('$') ? named : 'Boss', shares } } : {}),
       health: player.health,
       dead: player.health <= 0,
       map: this.host.map.name,

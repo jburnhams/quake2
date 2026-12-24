@@ -25,6 +25,7 @@ import { Draw_Blends } from './hud/blends.js';
 import { Draw_Pickup } from './hud/pickup.js';
 import { Draw_StatusBar } from './hud/statusbar.js';
 import { getHudLayout } from './hud/layout.js';
+import { Draw_HealthBars } from './hud/healthbars.js';
 
 // Module-level state
 let cgi: CGameImport | null = null;
@@ -109,6 +110,8 @@ export function CG_DrawHUD(
     // Status bar
     // Now directly using ps.stats via Draw_StatusBar
     Draw_StatusBar(cgi, ps, hudNumberPics, numberWidth, timeMs, layout);
+
+    Draw_HealthBars(cgi, ps, hud_vrect.width, scale);
 
     // Pickup messages
     Draw_Pickup(cgi, ps, hud_vrect.width, hud_vrect.height);
