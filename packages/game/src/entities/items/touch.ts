@@ -552,3 +552,6 @@ const Pickup_Health321_think = bound('entities/items/touch:Pickup_Health321_thin
 const Pickup_Health_think = bound('entities/items/touch:Pickup_Health_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => megaHealthThink(self, sys));
 
 saveables('entities/items/touch', { Pickup_Health, Pickup_Armor, Pickup_Ammo, Pickup_Weapon, Pickup_Powerup, Pickup_General, Pickup_LegacyHead, Pickup_Bandolier, Pickup_Pack, Pickup_Key, Pickup_PowerArmor });
+
+/** Touch_Item as an entity holds it. */
+export const touchItem = bound('entities/items/touch:touchItem', (sys) => (self: Entity, other: Entity | null) => Touch_Item(self, other, sys));

@@ -1,3 +1,4 @@
+import { bound } from '../save/saveable.js';
 import type { Entity } from '../entities/entity.js';
 import type { SpawnRegistry } from '../entities/spawn.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -144,9 +145,11 @@ export function applyGameModPlugin(
       const isKey = (def.flags & ItemFlag.Key) !== 0;
 
       registry.register(modItem.classname, (entity, context) => {
-        spawnItem(entity, def, context.entities, (self, other) => {
+        const es = context.entities;
+        let touches = modTouches.get(es);
+        if (!touches) modTouches.set(es, (touches = new Map()));
+        touches.set(modItem.classname, (self, other) => {
           if (!other?.client) return;
-          const es = context.entities;
           let pickedUp = false;
           if (modItem.pickup) {
             pickedUp = modItem.pickup(self, other, es);
@@ -180,6 +183,7 @@ export function applyGameModPlugin(
             es.free(self);
           }
         });
+        spawnItem(entity, def, es, modTouch(modItem.classname)(es));
       });
     }
   }
@@ -201,3 +205,16 @@ export {
   type MissingKeyItemEntry,
   type UnsupportedEntityEntry,
 } from './audit.js';
+
+/** Each game's mod item pickups, and the name a save holds each by. */
+const modTouches = new WeakMap<EntitySystem, Map<string, NonNullable<Entity['touch']>>>();
+const modTouchNames = new Map<string, (sys: EntitySystem) => NonNullable<Entity['touch']>>();
+
+function modTouch(classname: string): (sys: EntitySystem) => NonNullable<Entity['touch']> {
+  let touch = modTouchNames.get(classname);
+  if (!touch) {
+    touch = bound(`plugins:${classname}`, (sys) => modTouches.get(sys)!.get(classname)!);
+    modTouchNames.set(classname, touch);
+  }
+  return touch;
+}

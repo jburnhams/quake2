@@ -21,7 +21,7 @@ import { MoveType, ServerFlags, Solid, type Entity } from '../entities/entity.js
 import { EntityFlags } from '../entities/enums.js';
 import { ItemFlag, spawnItem } from '../entities/items/spawnItem.js';
 import {
-  Add_Ammo, IF_ANY, SelectNextItem, SelectPrevItem, SPAWNFLAG_ITEM_DROPPED, SPAWNFLAG_ITEM_DROPPED_PLAYER, Touch_Item, ValidateSelectedItem,
+  Add_Ammo, IF_ANY, SelectNextItem, SelectPrevItem, SPAWNFLAG_ITEM_DROPPED, SPAWNFLAG_ITEM_DROPPED_PLAYER, Touch_Item, touchItem, ValidateSelectedItem,
 } from '../entities/items/touch.js';
 import type { EntitySystem } from '../entities/system.js';
 import { ITEMLIST, ItemId, type ItemDef } from '../items/itemlist.js';
@@ -380,7 +380,7 @@ function useItem(ent: Entity, it: ItemDef, sys: EntitySystem): void {
 function spawnAndTouch(ent: Entity, it: ItemDef, sys: EntitySystem): void {
   const itEnt = sys.spawn();
   itEnt.classname = it.classname ?? '';
-  spawnItem(itEnt, it, sys, (self, other) => Touch_Item(self, other, sys));
+  spawnItem(itEnt, it, sys, touchItem(sys));
   // since some items don't actually spawn when you say to
   if (!itEnt.inUse) return;
   Touch_Item(itEnt, ent, sys);
@@ -647,12 +647,14 @@ const Drop_Item_touch = bound('player/commands:Drop_Item_touch', (sys: EntitySys
     Touch_Item(self, other, sys);
   });
 const Drop_Item_think = bound('player/commands:Drop_Item_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => {
-    self.touch = (s, other) => Touch_Item(s, other, sys);
+    self.touch = touchItem(sys);
     if (sys.deathmatch) {
       self.nextthink = sys.timeSeconds + 29;
-      self.think = (e) => sys.free(e);
+      self.think = freeThink(sys);
       sys.scheduleThink(self, self.nextthink);
     }
   });
 
 saveables('player/commands', { Drop_General });
+
+const freeThink = bound('player/commands:free', (sys: EntitySystem) => (e: Entity) => sys.free(e));
