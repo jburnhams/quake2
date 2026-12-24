@@ -327,12 +327,6 @@ function parseEntitySnapshot(raw: unknown): EntitySystemSnapshot {
         changemap: typeof levelState.changemap === 'string' ? levelState.changemap : null,
         intermission_eou: levelState.intermission_eou === true,
         level_intermission_set: levelState.level_intermission_set === true,
-        // only those the save has, so an older save still matches its checksum
-        ...Object.fromEntries(
-          ['mapname', 'total_monsters', 'killed_monsters', 'disguise_violation_time', 'disguise_violator_index', 'health_bar_indices']
-            .filter((name) => (levelState as Record<string, unknown>)[name] !== undefined)
-            .map((name) => [name, (levelState as Record<string, unknown>)[name]]),
-        ),
     },
   };
 }

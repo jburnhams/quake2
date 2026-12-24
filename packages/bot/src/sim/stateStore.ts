@@ -80,8 +80,10 @@ export class SnapshotStateStore implements StateStore {
     const { host } = state;
     const { game, name } = host.map;
     const save = game.createSave(name, game.skill, 0, { checksum: false });
+    // before the check: it can find more that a restore could not name
+    const order = host.snapshotOrder();
     if (game.entities.unsaveable.size === 0) {
-      this.snapshots.set(checkpoint, { save, timing: host.snapshotTiming(), order: host.snapshotOrder() });
+      this.snapshots.set(checkpoint, { save, timing: host.snapshotTiming(), order });
     }
     return checkpoint;
   }

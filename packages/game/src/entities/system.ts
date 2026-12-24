@@ -18,7 +18,7 @@ import {
   FL_NOTARGET
 } from './entity.js';
 import { setClassicAngles } from '../fvec.js';
-import { EntityPool, type EntityPoolSnapshot } from './pool.js';
+import { EntityPool, type EntityPoolSnapshot, type FreedSlotsSnapshot } from './pool.js';
 import type { ThinkScheduleEntry } from './thinkScheduler.js';
 import { getClipMask, physicsPusher } from '../physics/pusher.js';
 import { M_CheckGround, SPAWNFLAG_MONSTER_DEAD } from '../ai/monsterStart.js';
@@ -31,9 +31,9 @@ import type { TargetAwarenessState } from '../ai/targeting.js';
 import { ID_AI_SENSES, type AiSenses } from '../ai/constants.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { ItemDef } from '../items/itemlist.js';
-import { SpatialGrid } from './spatial.js';
+import { SpatialGrid, type SpatialGridSnapshot } from './spatial.js';
 import { ScriptHookRegistry } from '../scripting/hooks.js';
-import { bound, saveableStates } from '../save/saveable.js';
+import { bound, saveableState, saveableStates } from '../save/saveable.js';
 
 interface Bounds {
   min: Vec3;
@@ -127,35 +127,48 @@ export interface EntityOrderSnapshot {
   readonly linked: readonly number[];
   readonly targets: readonly (readonly [string, readonly number[]])[];
   readonly sounds: readonly (readonly [number, string])[];
+  /** level.current_entity's slot. */
+  readonly current: number | null;
+  /** The fallback grid's cells in order, null while findInBox has not needed it. */
+  readonly grid: SpatialGridSnapshot | null;
+  /** What was written to free slots after they were cleared: G_InitEdict leaves it for the next entity. */
+  readonly freed: FreedSlotsSnapshot;
 }
 
-/** Level fields set where they are used rather than declared on LevelState; entities by index. */
+/** Level fields set where they are used rather than declared on LevelState. */
 interface LevelExtras {
+  mapname?: string;
   total_monsters?: number;
   killed_monsters?: number;
   disguise_violation_time?: number;
   disguise_violator?: Entity | null;
 }
 
-const LEVEL_VALUES = ['mapname', 'total_monsters', 'killed_monsters', 'disguise_violation_time'] as const;
+const LEVEL_NUMBERS = ['total_monsters', 'killed_monsters', 'disguise_violation_time'] as const;
 
-function saveLevelExtras(level: LevelState & LevelExtras): Partial<LevelState> {
-  const out: Record<string, unknown> = {};
-  for (const name of LEVEL_VALUES) if (level[name] !== undefined) out[name] = level[name];
-  if (level.disguise_violator) out.disguise_violator_index = level.disguise_violator.index;
-  if (level.health_bar_entities.some(Boolean)) out.health_bar_indices = level.health_bar_entities.map((e) => e?.index ?? null);
-  return out;
-}
-
-function loadLevelExtras(level: LevelState & LevelExtras, saved: LevelState | undefined, entity: (index: number) => Entity | null): void {
-  const extra = level as unknown as Record<string, unknown>;
-  const violator = (saved as unknown as Record<string, unknown> | undefined)?.disguise_violator_index;
-  const bars = (saved as unknown as Record<string, unknown> | undefined)?.health_bar_indices as (number | null)[] | undefined;
-  delete extra.disguise_violator_index;
-  delete extra.health_bar_indices;
-  if (typeof violator === 'number') level.disguise_violator = entity(violator);
-  if (bars) level.health_bar_entities = bars.map((i) => (i === null ? null : entity(i)));
-}
+// Kept with the module state rather than in the save's `level`: a build from before these were saved
+// rejects a level with keys it does not know (they change its checksum), but passes modules through.
+saveableState({
+  name: 'levelExtras',
+  get: (sys) => {
+    const level = sys.level as LevelState & LevelExtras;
+    const out: Record<string, unknown> = {};
+    for (const name of ['mapname', ...LEVEL_NUMBERS] as const) if (level[name] !== undefined) out[name] = level[name];
+    if (level.disguise_violator) out.disguise_violator = level.disguise_violator;
+    if (level.health_bar_entities.some(Boolean)) out.health_bar_entities = level.health_bar_entities;
+    return out;
+  },
+  // runs after restore has replaced the pool, so a malformed value is skipped rather than thrown on
+  set: (sys, value) => {
+    const saved = (value ?? {}) as Record<string, unknown>;
+    const level = sys.level as LevelState & LevelExtras;
+    if (typeof saved.mapname === 'string') level.mapname = saved.mapname;
+    for (const name of LEVEL_NUMBERS) if (typeof saved[name] === 'number') level[name] = saved[name];
+    if (saved.disguise_violator instanceof Entity) level.disguise_violator = saved.disguise_violator;
+    const bars = saved.health_bar_entities;
+    if (Array.isArray(bars)) level.health_bar_entities = bars.map((e) => (e instanceof Entity ? e : null));
+  },
+});
 
 export interface LevelState {
   next_auto_save: number;
@@ -1151,7 +1164,6 @@ export class EntitySystem {
         health_bar_entities: [null, null, null, null], // Transient
         intermission_angle: { ...this.level.intermission_angle },
         intermission_origin: { ...this.level.intermission_origin },
-        ...saveLevelExtras(this.level as LevelState & LevelExtras),
         helpmessage1: this.level.helpmessage1,
         helpmessage2: this.level.helpmessage2,
         help1changed: this.level.help1changed,
@@ -1269,7 +1281,6 @@ export class EntitySystem {
     }
 
     const lookup = (index: number) => indexToEntity.get(index) ?? this.pool.getByIndex(index) ?? null;
-    loadLevelExtras(this.level as LevelState & LevelExtras, snapshot.level, lookup);
     for (const serialized of snapshot.entities) {
       const entity = indexToEntity.get(serialized.index);
       if (!entity) continue;
@@ -1316,27 +1327,30 @@ export class EntitySystem {
 
 
   /**
-   * The orders a save does not keep and a load rebuilds by entity index: which entities are
-   * linked, the order each targetname fires in, and the names behind sound indices. For an
-   * in-memory snapshot that has to play on exactly; taken with createSnapshot(), put back after
-   * restore().
+   * What a save does not keep: orders a load rebuilds by entity index (linked entities, each
+   * targetname's firing order, the fallback grid's cells), the names behind sound indices,
+   * level.current_entity and free slots' leftovers. For an in-memory snapshot that has to play on
+   * exactly; taken after createSnapshot() (it adds to `unsaveable`), put back after restore().
    */
   snapshotOrder(): EntityOrderSnapshot {
     return {
       linked: Array.from(this.linkedEntities, (e) => e.index),
       targets: Array.from(this.targetNameIndex, ([name, set]) => [name, Array.from(set, (e) => e.index)] as const),
       sounds: [...this.soundNames],
+      current: this.currentEntity?.index ?? null,
+      grid: this.spatialGridInUse ? this.spatialGrid.snapshot() : null,
+      freed: this.pool.snapshotFreed(this.unsaveable),
     };
   }
 
   restoreOrder(order: EntityOrderSnapshot): void {
     const entity = (index: number) => this.pool.getByIndex(index)!;
+    this.pool.restoreFreed(order.freed, this, (index) => this.pool.getByIndex(index) ?? null);
+    this.currentEntity = order.current === null ? null : entity(order.current);
     this.linkedEntities.clear();
-    this.spatialGrid.clear();
-    for (const index of order.linked) {
-      this.linkedEntities.add(entity(index));
-      if (this.spatialGridInUse) this.spatialGrid.update(entity(index));
-    }
+    for (const index of order.linked) this.linkedEntities.add(entity(index));
+    this.spatialGridInUse = order.grid !== null;
+    this.spatialGrid.restore(order.grid ?? [], entity);
     this.targetNameIndex.clear();
     for (const [name, indices] of order.targets) this.targetNameIndex.set(name, new Set(indices.map(entity)));
     this.soundNames.clear();

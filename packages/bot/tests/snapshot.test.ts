@@ -48,12 +48,12 @@ function world(sim: BotSim) {
 }
 
 /** Observations along a branch, so a difference shows where it starts and not only at the end. */
-function branch(sim: BotSim, ticks: number, variant: number): Observation[] {
+function branch(sim: BotSim, ticks: number, variant: number, unkillable = true): Observation[] {
   const seen: Observation[] = [];
   for (let n = 0; n < ticks; n++) {
     const i = sim.ticks;
-    // unkillable, so a long run stays a fight; written the same way on every path
-    sim.host.player!.health = 100;
+    // unkillable, so a long run stays a fight; not on the tape, so not where a replay is compared
+    if (unkillable) sim.host.player!.health = 100;
     sim.step(
       {
         angles: sim.look(0, variant * 70 + 100 * Math.sin(i / (53 + variant))),
@@ -160,11 +160,11 @@ describe.skipIf(!existsSync(PAK))('snapshot restore', () => {
   it('matches the replay store after a long branch', () => {
     const run = (stateStore?: Parameters<typeof createBotSim>[0]['stateStore']) => {
       const sim = createBotSim({ readFile, map: 'demo1', stateStore });
-      branch(sim, 800, 0);
+      branch(sim, 800, 0, false);
       const fork = sim.checkpoint();
-      branch(sim, 800, 1);
+      branch(sim, 800, 1, false);
       sim.restore(fork);
-      branch(sim, 400, 2);
+      branch(sim, 400, 2, false);
       return world(sim);
     };
     expect(run()).toEqual(run((fresh) => new ReplayStateStore(fresh)));

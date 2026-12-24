@@ -7,6 +7,9 @@ function getCellKey(x: number, y: number, z: number): string {
   return `${x},${y},${z}`;
 }
 
+/** Each cell's entities, in the order a query returns them. */
+export type SpatialGridSnapshot = readonly (readonly [string, readonly number[]])[];
+
 export class SpatialGrid {
   private cells = new Map<string, Set<Entity>>();
   private entityCells = new Map<Entity, string[]>();
@@ -89,6 +92,24 @@ export class SpatialGrid {
     }
 
     return Array.from(results);
+  }
+
+  snapshot(): SpatialGridSnapshot {
+    return Array.from(this.cells, ([key, cell]) => [key, Array.from(cell, (e) => e.index)] as const);
+  }
+
+  /** Puts snapshot() back as it was, wherever the entities' boxes are now. */
+  restore(snapshot: SpatialGridSnapshot, entity: (index: number) => Entity): void {
+    this.clear();
+    for (const [key, indices] of snapshot) {
+      const cell = new Set(indices.map(entity));
+      this.cells.set(key, cell);
+      for (const e of cell) {
+        const keys = this.entityCells.get(e);
+        if (keys) keys.push(key);
+        else this.entityCells.set(e, [key]);
+      }
+    }
   }
 
   clear(): void {
