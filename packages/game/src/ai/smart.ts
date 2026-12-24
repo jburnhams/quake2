@@ -2,13 +2,19 @@
  * Smarter monsters: an option of this port, not id's, and off unless a game asks for it
  * (GameCreateOptions.smartMonsters). With it on:
  *
- * - a monster that cannot see the player it is after finds a way to them through the level, where
- *   id's walks at the last place it saw them and gives up at the first corner it cannot bump round;
+ * - a monster that loses the player finds a way through the level to where it last had word of them,
+ *   where id's gives up at the first corner it cannot bump round;
+ * - finding them gone, it searches round that place, and only gives up after a minute without word;
+ * - it goes on listening while it hunts: a shot, a jump or a ricochet it could hear is fresh word;
  * - a monster that spots a player calls the idle monsters near it.
+ *
+ * It does not cheat: a monster knows where a player is only by seeing them, hearing them, being
+ * hurt by them or being called.
  *
  * The way is found by A* over floor squares tested with the monster's own box, only as far as the
  * search looks, so it needs no nav file and suits any map. It draws no random numbers.
  */
+import { ID_AI_SENSES } from './constants.js';
 import { CONTENTS_MONSTERCLIP, CONTENTS_SOLID, CONTENTS_WINDOW, type Vec3 } from '@quake2ts/shared';
 import { DeadFlag, EntityFlags, ServerFlags, type Entity } from '../entities/entity.js';
 import type { EntitySystem } from '../entities/system.js';
@@ -142,27 +148,100 @@ export function findPath(self: Entity, goal: Vec3, sys: EntitySystem): Vec3[] {
   return path.reverse();
 }
 
+/** How long a monster goes on hunting after its last word of the player. */
+const GIVE_UP_SECONDS = 60;
+/** How long it makes for one place of a search before trying the next. */
+const SEARCH_LEG_SECONDS = 5;
+
+/** What a monster knows of its player: where they last were, when, and how far its search of there has got. */
+interface Clue {
+  at: Vec3;
+  time: number;
+  searched: number;
+  legUntil: number;
+}
+const clues = new WeakMap<Entity, Clue>();
+
+/** Word of a player: seen, heard or passed on. It replaces what the monster knew. */
+export function noteClue(self: Entity, at: Vec3, sys: EntitySystem): void {
+  clues.set(self, { at: { x: at.x, y: at.y, z: at.z }, time: sys.timeSeconds, searched: 0, legUntil: 0 });
+}
+
+/** A noise of the player's made since `since` that this monster could hear, as FindTarget judges it. */
+function heard(self: Entity, enemy: Entity, since: number, sys: EntitySystem): Entity | null {
+  const client = enemy.client!;
+  const range = (sys.aiSenses ?? ID_AI_SENSES).hearingRange;
+  for (const [noise, at] of [
+    [client.sound_entity, client.sound_entity_time],
+    [client.sound2_entity, client.sound2_entity_time],
+  ] as const) {
+    if (!noise || at === undefined || at <= since) continue;
+    const o = noise.origin;
+    if (Math.hypot(o.x - self.origin.x, o.y - self.origin.y, o.z - self.origin.z) > range) continue;
+    if ((sys.imports.inPHS && !sys.imports.inPHS(self.origin, o)) || !sys.areasConnected(self.origin, o)) continue;
+    return noise;
+  }
+  return null;
+}
+
+/** The places tried round where the player was last known to be: eight ways, then further out. */
+function searchPlace(self: Entity, clue: Clue): Vec3 {
+  const n = clue.searched - 1;
+  // each monster starts its own way round, and jumps across rather than creeping round
+  const angle = (((self.index + n * 3) % 8) * Math.PI) / 4;
+  const radius = 192 * (1 + (Math.floor(n / 8) % 3));
+  return { x: clue.at.x + Math.cos(angle) * radius, y: clue.at.y + Math.sin(angle) * radius, z: clue.at.z };
+}
+
 /**
- * Where a smart monster should step this frame to reach the player it is after, or null to leave
- * it to id's movement (it can see them on its own floor, or it is not one that walks).
+ * Where a smart monster should step this frame, or null to leave it to id's movement (it can see
+ * the player on its own floor, it has had no word for a long time, or it is not one that walks).
  */
 export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Entity) => boolean): Vec3 | null {
   const enemy = self.enemy;
-  if (!enemy?.client || enemy.health <= 0 || enemy.deadflag !== DeadFlag.Alive) return null;
-  if (self.health <= 0 || self.flags & (EntityFlags.Fly | EntityFlags.Swim | EntityFlags.Stationary) || !self.groundentity) return null;
-  if (Math.abs(enemy.origin.z - self.origin.z) <= STEP * 2 && sees(enemy)) {
-    routes.delete(self);
-    return null;
+  if (!enemy || self.health <= 0 || self.flags & (EntityFlags.Fly | EntityFlags.Swim | EntityFlags.Stationary) || !self.groundentity) return null;
+  const now = sys.timeSeconds;
+  let goal: Vec3;
+  if (enemy.classname === 'player_noise') {
+    goal = enemy.origin;
+  } else {
+    if (!enemy.client || enemy.health <= 0 || enemy.deadflag !== DeadFlag.Alive) return null;
+    let clue = clues.get(self);
+    if (sees(enemy)) {
+      noteClue(self, enemy.origin, sys);
+      if (Math.abs(enemy.origin.z - self.origin.z) <= STEP * 2) {
+        routes.delete(self);
+        return null;
+      }
+      clue = clues.get(self)!;
+    } else {
+      const noise = heard(self, enemy, clue?.time ?? 0, sys);
+      if (noise) {
+        noteClue(self, noise.origin, sys);
+        routes.delete(self);
+        clue = clues.get(self)!;
+      }
+    }
+    if (!clue || now - clue.time > GIVE_UP_SECONDS) return null;
+
+    goal = clue.searched ? searchPlace(self, clue) : clue.at;
+    const there = Math.hypot(goal.x - self.origin.x, goal.y - self.origin.y) <= CELL * 1.5 && Math.abs(goal.z - self.origin.z) <= 48;
+    if (there || (clue.searched > 0 && now >= clue.legUntil)) {
+      clue.searched++;
+      clue.legUntil = now + SEARCH_LEG_SECONDS;
+      routes.delete(self);
+      goal = searchPlace(self, clue);
+    }
   }
 
   let route = routes.get(self);
-  if (!route || sys.timeSeconds >= route.until || route.next >= route.points.length) {
+  if (!route || now >= route.until || route.next >= route.points.length) {
     // spread the searches of a crowd over different frames
-    const points = findPath(self, enemy.origin, sys);
+    const points = findPath(self, goal, sys);
     const end = points[points.length - 1];
     // a search that fell short costs the most and changes least, so it waits longer
-    const short = !end || Math.hypot(end.x - enemy.origin.x, end.y - enemy.origin.y) > CELL * 2;
-    route = { points, next: 0, until: sys.timeSeconds + REPLAN_SECONDS * (short ? 3 : 1) + (self.index % 8) * 0.05 };
+    const short = !end || Math.hypot(end.x - goal.x, end.y - goal.y) > CELL * 2;
+    route = { points, next: 0, until: now + REPLAN_SECONDS * (short ? 3 : 1) + (self.index % 8) * 0.05 };
     routes.set(self, route);
   }
   while (route.next < route.points.length - 1) {

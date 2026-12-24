@@ -42,4 +42,37 @@ describe('smarter monsters', () => {
   it("find their way to a player across the level, where id's do not", () => {
     expect(reach(true)).toBeGreaterThanOrEqual(reach(false) + 3);
   }, 120_000);
+
+  it('does not know where a player went once they are out of sight and hearing', () => {
+    const bsp = pak.readFile('maps/demo1.bsp');
+    const host = new LocalHost({ readFile: () => bsp, seed: 1, skill: 1, entityString: withoutMonsters, smartMonsters: true });
+    host.loadMap('demo1');
+    const player = host.player!;
+    player.flags |= 0x10;
+    const spots = arenaSpots(parseBsp(new Uint8Array(bsp).buffer).entities.raw)
+      .map((spot) => validateStartPosition(host.map.world, spot, player))
+      .filter((spot) => spot !== null);
+    const from = { ...player.origin };
+    const away = (spot: { x: number; y: number }) => Math.hypot(spot.x - from.x, spot.y - from.y);
+    const near = spots.find((spot) => away(spot) > 500 && away(spot) < 900)!;
+    const guard = host.spawn({ classname: 'monster_soldier', origin: `${near.x} ${near.y} ${near.z}` })!;
+    for (let i = 0; i < 20; i++) host.frame();
+    guard.enemy = player;
+    FoundTarget(guard, host.map.game.entities); // told once, here
+
+    // the player is gone across the level without a sound
+    const far = [...spots].sort((a, b) => away(b) - away(a))[0]!;
+    player.origin = { ...far };
+    host.map.world.link(player);
+    const toOld = () => Math.hypot(guard.origin.x - from.x, guard.origin.y - from.y);
+    const started = toOld();
+    let closest = started;
+    for (let i = 0; i < 20 * 40; i++) {
+      host.frame();
+      closest = Math.min(closest, toOld());
+    }
+    // it made for where it had word of them, not for where they are
+    expect(closest).toBeLessThan(started - 200);
+    expect(Math.hypot(guard.origin.x - far.x, guard.origin.y - far.y)).toBeGreaterThan(600);
+  }, 120_000);
 });

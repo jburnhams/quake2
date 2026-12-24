@@ -6,7 +6,7 @@
  * ai_run and ai_walk's temporary goal is G_Spawn'd and freed in the same call, as in the C: the
  * slot it takes and frees decides where the next projectile lands in the edict list.
  */
-import { monstersToAlert } from './smart.js';
+import { monstersToAlert, noteClue } from './smart.js';
 import { saveableState } from '../save/saveable.js';
 import { distanceBetweenBoxes, fAngleVectors, fadd, flength, fscale } from '../fvec.js';
 import { PlayerTrail_Pick } from '../player/trail.js';
@@ -466,7 +466,10 @@ export function FoundTarget(self: Entity, sys: EntitySystem): void {
   }
 
   // this port's smarter monsters: the first to spot a player calls those nearby
-  if (sys.smartMonsters && enemy.client && !mi.trail_time && !calling) callOthers(self, enemy, sys);
+  if (sys.smartMonsters && enemy.client) {
+    noteClue(self, enemy.origin, sys);
+    if (!mi.trail_time && !calling) callOthers(self, enemy, sys);
+  }
 
   mi.last_sighting = copy(enemy.origin);
   if (sys.ruleset !== 'v321') mi.saved_goal = copy(enemy.origin);
