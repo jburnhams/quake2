@@ -26,6 +26,15 @@ describe('monster routes', () => {
     expect(graph.route(2, 0, { up: 0, down: 0 }, 100)).toEqual([]);
   });
 
+  it('counts a place only if the body can get back from it', () => {
+    // a 64 fall from 0 to 1, with no way up
+    const pit = new NavGraph({ nodes: [0, 0, 64, 64, 0, 0], edges: [0, 1, NAV_DROP] });
+    expect([...pit.roundTrip(0, { up: 40, down: 192 })]).toEqual([0]);
+    // the drop's own rise is judged, whichever way the search walks it
+    expect([...graph.roundTrip(1, { up: 40, down: 192 })].sort()).toEqual([1, 2, 3]);
+    expect([...graph.roundTrip(2, { up: 0, down: 32 })].sort()).toEqual([1, 2, 3]);
+  });
+
   it('does not try again a leap that failed', () => {
     expect(graph.route(0, 2, { up: 40, down: 192 }, 100, new Set(['1>2'])).map((s) => s.to)).toEqual([1, 3, 2]);
   });

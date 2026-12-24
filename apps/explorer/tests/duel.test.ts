@@ -36,12 +36,6 @@ function match(skills: string, seconds: number) {
   return { score: duel.score, travelled, bot, player: host.player!, host };
 }
 
-/** Neither is dead for having begun where the other did. */
-function duelStartsEven() {
-  const { score } = match('rookie', 0.5);
-  return { kills: score.kills, deaths: score.deaths };
-}
-
 describe('deathmatch bot', () => {
   it('is a second player that goes about the level and kills one that stands still', () => {
     const { score, travelled, bot, player } = match('elite,variety:0', 90);
@@ -60,7 +54,17 @@ describe('deathmatch bot', () => {
     host.map.world.link(player);
     const frame = scene.build(host.timeSeconds, 0.025, 1000, { pitch: 0, yaw: 0 });
     expect(frame.entities.filter((e) => 'model' in e && e.model === model)).toHaveLength(1);
-    expect(duelStartsEven()).toEqual({ kills: 0, deaths: 0 });
+  });
+
+  // both enter at the map's start, so this also shows neither is left telefragged there
+  it('starts with both alive and apart, each staying where it was put', () => {
+    const { score, player, host } = match('rookie', 0);
+    expect({ kills: score.kills, deaths: score.deaths }).toEqual({ kills: 0, deaths: 0 });
+    const put = { ...player.origin };
+    expect(Math.hypot(put.x - host.bots[0]!.origin.x, put.y - host.bots[0]!.origin.y)).toBeGreaterThan(200);
+    for (let i = 0; i < 4; i++) host.stepClientCmd({ msec: 25, buttons: 0, angles: { x: 0, y: 0, z: 0 }, forwardmove: 0, sidemove: 0, upmove: 0 } as never);
+    expect(Math.hypot(player.origin.x - put.x, player.origin.y - put.y)).toBeLessThan(8);
+    expect(player.health).toBeGreaterThan(0);
   });
 
   it('plays the same game the same way', () => {

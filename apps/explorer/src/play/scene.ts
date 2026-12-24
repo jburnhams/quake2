@@ -44,9 +44,9 @@ const add = (a: Xyz, b: Xyz | undefined): Xyz => (b ? { x: a.x + b.x, y: a.y + b
 type EntityState = FxEntity['current'];
 type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
-/** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
 const PLAYER_MODEL = 'players/male/tris.md2';
 
+/** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
 export interface SceneParticle {
   readonly origin: V3;
   readonly color: number;
