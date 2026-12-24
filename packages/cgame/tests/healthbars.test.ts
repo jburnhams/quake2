@@ -28,4 +28,11 @@ describe('Draw_HealthBars', () => {
     expect(c.SCR_DrawCenterString).toHaveBeenCalledWith(24, 'Makron');
     expect(c.SCR_DrawFill).toHaveBeenCalledWith(160, 32, 320, 4, [1, 0, 0, 1]);
   });
+
+  it('greys what is gone, draws no red on an empty bar, and stacks a second boss', () => {
+    const c = cgi();
+    Draw_HealthBars(c as never, stats(0x80 | ((0x80 | 127) << 8)), 640, 1);
+    const colours = c.SCR_DrawFill.mock.calls.map((call) => [call[1], call[4][0]]);
+    expect(colours).toEqual([[32, 0], [32, 80 / 255], [44, 0], [44, 1]]);
+  });
 });

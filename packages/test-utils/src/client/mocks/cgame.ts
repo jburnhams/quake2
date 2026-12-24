@@ -45,6 +45,7 @@ export function createMockCGameImport(overrides?: Partial<CGameImport>): CGameIm
         SCR_DrawPic: vi.fn(),
         SCR_DrawColorPic: vi.fn(),
         SCR_DrawFontString: vi.fn(),
+        SCR_DrawFill: vi.fn(),
         SCR_DrawCenterString: vi.fn(),
         SCR_MeasureFontString: vi.fn().mockReturnValue(0),
         SCR_FontLineHeight: vi.fn().mockReturnValue(10),
