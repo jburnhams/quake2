@@ -54,8 +54,9 @@ can be linked.
 - `src/bot/`: the bot planner (`/bot`): sliders for what `@quake2ts/bot` aims for, its search in a Web Worker
   (`plan.worker.ts`) with progress and Cancel, then the figures, Watch (the run played at `/play`) and the `.q2rep`.
 - `src/labs/`: what every lab shares: `LabScreen` (the frame: sliders left, stage right, Reset),
-  `LabScene` (demo1 through the engine's WebGL renderer with the lab's lines in it, on the
-  `orbit.ts` camera), `params.ts` (numbers on sliders held in the URL) and `world.ts` (demo1's
+  `LabScene` (demo1 through the engine's WebGL renderer with the lab's lines in it, in strata-react's
+  `SceneViewport`, which owns the drags, keys, wheel, touch and Reset; `orbit.ts` turns Quake's angles into its
+  camera), `params.ts` (numbers on sliders held in the URL) and `world.ts` (demo1's
   collision and player start, read once for every lab).
 - `src/labs/movement/`: the movement lab (`/labs/movement`): the game's `runPmove` on demo1 with its
   constants on sliders held in the URL, drawn beside the run the game's values give. `simulate.ts` is
