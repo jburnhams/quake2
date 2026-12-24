@@ -24,7 +24,9 @@ describe('packed replays', () => {
     });
 
     it('does not pack more than the reader will expand', () => {
-        const frames = new Array(1_000_001).fill(session().frames[0]);
+        const { cmd } = session().frames[0]!;
+        const frames = Array.from({ length: 1_000_001 }, (_, i) => ({ serverFrame: i, cmd: { ...cmd, sequence: i }, timestamp: i * cmd.msec }));
+        expect(packFrames(frames.slice(0, 2))).toBeDefined();
         expect(packFrames(frames)).toBeUndefined();
     });
 
