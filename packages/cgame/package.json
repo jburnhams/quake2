@@ -52,7 +52,7 @@
     "@quake2ts/shared": "workspace:*",
     "@types/node": "^26.6.6",
     "gl-matrix": "^3.4.4",
-    "jsdom": "31.0.1",
+    "jsdom": "31.3.0",
     "tsup": "^9.0.0",
     "typescript7": "npm:typescript@^7.0.2",
     "vitest": "^5.1.1"
