@@ -266,19 +266,22 @@ export class PlayScene {
    * The frame at `timeSeconds` (the renderer's clock), `deltaTime` after the last; `nowMs` is game
    * time between game frames, for the animation blend. `look` is the view when the player has none.
    */
-  build(timeSeconds: number, deltaTime: number, nowMs: number, look: { pitch: number; yaw: number }): SceneFrame {
+  build(timeSeconds: number, deltaTime: number, nowMs: number, look: { pitch: number; yaw: number }, camera?: { origin: { x: number; y: number; z: number }; angles: { x: number; y: number; z: number } }): SceneFrame {
     const host = this.host;
-    const player = host.player;
+    // watching from a camera of its own, the player is not the eye: no view weapon, kick or blend
+    const player = camera ? undefined : host.player;
     // CL_CalcViewValues: the eye is the origin plus the view offset (the view height, a landing's
     // dip, the bob's lift), the view turned by the kick; the screen blend is ps.blend
     const ps = player?.client?.ps as ViewState | undefined;
     const vo = ps?.viewoffset ?? ZERO;
     const kick = ps?.kick_angles ?? ZERO;
-    const origin = player
-      ? { x: player.origin.x + vo.x, y: player.origin.y + vo.y, z: player.origin.z + vo.z + (player.viewheight ?? 0) }
-      : { x: 0, y: 0, z: 0 };
+    const origin = camera
+      ? camera.origin
+      : player
+        ? { x: player.origin.x + vo.x, y: player.origin.y + vo.y, z: player.origin.z + vo.z + (player.viewheight ?? 0) }
+        : { x: 0, y: 0, z: 0 };
     const v = ps?.viewangles ?? player?.client?.v_angle ?? { x: look.pitch, y: look.yaw, z: 0 };
-    const angles = { x: v.x + kick.x, y: v.y + kick.y, z: v.z + kick.z };
+    const angles = camera ? camera.angles : { x: v.x + kick.x, y: v.y + kick.y, z: v.z + kick.z };
     const blend = viewBlend(ps);
     this.builds++;
     this.now = nowMs;

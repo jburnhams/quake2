@@ -48,6 +48,8 @@ import {
   type WeaponId, G_GetHealthBars, ConfigStringIndex } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { Duel } from './duel';
+import { Director } from './director';
+import { FreeForAll, type BotScore } from './freeForAll';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
@@ -133,7 +135,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean };
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; following: string } };
 
 export type ReplayStatus = {
   active: boolean;
@@ -194,6 +196,8 @@ export type SessionOptions = {
   /** A deathmatch against one bot with these skills (monsterSkills' form). */
   bot?: string;
   botArsenal?: boolean;
+  /** Watch this many bots (of skills `bot`) fight each other from a cinematic camera. */
+  watch?: number;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
   onReplayStatus?: (status: ReplayStatus) => void;
@@ -262,6 +266,7 @@ export class GameSession {
     private readonly effectiveRuleset: 'rerelease' | 'v321',
     private readonly arena: Arena | null,
     private readonly duel: Duel | null = null,
+    private readonly melee: { fight: FreeForAll; director: Director } | null = null,
   ) {
     this.mapHash = mapHash;
     if (options.clientFps && options.clientFps > 0) {
@@ -311,7 +316,8 @@ export class GameSession {
       : (options.ruleset ?? 'rerelease');
     const source = options.replay?.metadata ?? options;
     // smart monsters' movement map for this level, if one was made for it
-    const bot = options.replay ? undefined : options.bot;
+    const watch = options.replay ? 0 : Math.min(10, options.watch ?? 0);
+    const bot = options.replay ? undefined : (options.bot ?? (watch ? 'regular' : undefined));
     const navigation = bot || source.smartMonsters || source.monsterSkills ? await loadNavigation(mapHash) : undefined;
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
@@ -320,7 +326,7 @@ export class GameSession {
       skill: options.arena?.skill ?? options.replay?.metadata.skill,
       entityString: options.arena || bot ? withoutMonsters : undefined,
       deathmatch: bot ? true : options.replay?.metadata.deathmatch,
-      bots: bot ? 1 : 0,
+      bots: watch || (bot ? 1 : 0),
       ruleset: effectiveRuleset,
       smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
       monsterSkills: options.replay ? options.replay.metadata.monsterSkills : options.monsterSkills,
@@ -369,11 +375,16 @@ export class GameSession {
       arena = new Arena(host, options.arena, arenaSpots(bsp.entities.raw), valid ? { origin: valid, yaw: start.yaw } : null);
     }
     let duel: Duel | null = null;
-    if (bot) {
+    let melee: { fight: FreeForAll; director: Director } | null = null;
+    if (bot && watch) {
+      const fight = new FreeForAll(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal ?? true);
+      host.botCommand = (who, msec) => fight.command(who, msec);
+      melee = { fight, director: new Director(host, () => fight.bots) };
+    } else if (bot) {
       duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
-    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel);
+    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -461,6 +472,7 @@ export class GameSession {
           const wasDead = (this.host.player?.health ?? 1) <= 0;
           this.arena?.tick();
           this.duel?.tick();
+          this.melee?.fight.tick();
           // a respawn turns the view to the new spot's
           if ((this.arena || this.duel) && wasDead && (this.host.player?.health ?? 0) > 0) this.syncAnglesFromPlayer();
           if (this.recordingSession) {
@@ -681,6 +693,11 @@ export class GameSession {
     this.options.onReplayStatus(status);
   }
 
+  /** Watching bots: cut to the next one. */
+  nextBot(): void {
+    this.melee?.director.next();
+  }
+
   key(code: string, down: boolean): void {
     if (down) {
       const bound = KEY_COMMANDS[code];
@@ -752,7 +769,7 @@ export class GameSession {
     const gameSeconds = nowMs / 1000;
     const deltaTime = this.lastDrawGameSeconds ? Math.max(0, Math.min(gameSeconds - this.lastDrawGameSeconds, 0.1)) : 0;
     this.lastDrawGameSeconds = gameSeconds;
-    const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw });
+    const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw }, this.melee?.director.update(gameSeconds));
     this.camera.setPosition(frame.view.origin.x, frame.view.origin.y, frame.view.origin.z);
     this.camera.setRotation(frame.view.angles.x, frame.view.angles.y, frame.view.angles.z);
     this.syncLightStyles(frame.lightStyles);
@@ -824,6 +841,9 @@ export class GameSession {
       health: player.health,
       dead: player.health <= 0,
       map: this.host.map.name,
+      ...(this.melee
+        ? { watch: { scores: this.melee.fight.scores(), following: `Bot ${this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1}` } }
+        : {}),
       ...(this.arena ? { arena: { ...this.arena.score } } : this.duel ? { arena: { ...this.duel.score }, duel: true } : {}),
     };
     const key = JSON.stringify(status);

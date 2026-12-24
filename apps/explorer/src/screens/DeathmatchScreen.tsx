@@ -60,6 +60,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [smart, setSmart] = React.useState(true);
   const [skills, setSkills] = React.useState('');
   const [bot, setBot] = React.useState('');
+  const [watch, setWatch] = React.useState(0);
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -84,8 +85,8 @@ function Setup({ maps }: { maps: readonly string[] }) {
   }, [library, map, where]);
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
-  const ready = (total > 0 || bot !== '') && (where === 'random' || pose !== null);
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}) });
+  const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}) });
 
   return (
     <div className="grid gap-4">
@@ -104,6 +105,16 @@ function Setup({ maps }: { maps: readonly string[] }) {
           {DIFFICULTY_CHOICES.map((d) => (
             <option key={d.id} value={d.id}>
               {d.label} bot
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field label="Watch bots fight" hint="You play no part: a cinematic camera follows the action. The bot opponent setting gives their skill.">
+        <NativeSelect value={String(watch)} onChange={(e) => setWatch(Number(e.currentTarget.value))}>
+          <option value="0">No, I am playing</option>
+          {[2, 4, 6, 8, 10].map((n) => (
+            <option key={n} value={n}>
+              {n} bots
             </option>
           ))}
         </NativeSelect>

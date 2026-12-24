@@ -72,7 +72,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const smart = searchParams.get('smart') === '1';
   const skills = searchParams.get('skills') ?? '';
   const bot = searchParams.get('bot') ?? '';
-  const enemiesParam = bot ? '' : (searchParams.get('enemies') ?? '');
+  const watch = Math.max(0, Math.min(10, Number(searchParams.get('watch') ?? 0) || 0));
+  const enemiesParam = bot || watch ? '' : (searchParams.get('enemies') ?? '');
   const skillParam = searchParams.get('skill');
   const arsenal = searchParams.get('weapons') === 'all';
   const arena = React.useMemo<ArenaOptions | undefined>(() => {
@@ -207,7 +208,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
 
   return (
     <div className="flex h-dvh flex-col bg-background">
-      {embed ? null : <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
+      {embed || watch ? null : <header className="hud-bar flex min-h-(--control-h) shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1">
         <h1 className="type-label">Play {mapName}</h1>
         {catalog && activeGame ? (
           <NativeSelect
@@ -413,12 +414,13 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${runNonce}`}
             smartMonsters={smart}
             monsterSkills={skills}
             arena={arena}
             bot={bot}
             botArsenal={arsenal}
+            watch={watch}
             embed={embed}
             gameId={activeGame?.id}
             map={mapName}
@@ -464,6 +466,7 @@ function Game({
   arena,
   bot,
   botArsenal,
+  watch,
   smartMonsters,
   monsterSkills,
   gameId,
@@ -484,6 +487,7 @@ function Game({
   arena?: ArenaOptions;
   bot: string;
   botArsenal: boolean;
+  watch: number;
   smartMonsters: boolean;
   monsterSkills: string;
   gameId?: string;
@@ -532,7 +536,8 @@ function Game({
       carry: pending?.carry,
       arena,
       bot: bot || undefined,
-      botArsenal,
+      botArsenal: watch ? true : botArsenal,
+      watch,
       smartMonsters,
       monsterSkills,
       plugins: pluginsForGame(gameId),
@@ -607,8 +612,21 @@ function Game({
     };
   }, [session]);
 
+  // watching, there is nothing to steer: a click or Space moves to another bot
+  React.useEffect(() => {
+    if (!session || !watch) return;
+    const onSpace = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      e.preventDefault();
+      session.nextBot();
+    };
+    document.addEventListener('keydown', onSpace);
+    return () => document.removeEventListener('keydown', onSpace);
+  }, [session, watch]);
+
   const capture = () => {
     session?.enableSound();
+    if (watch) return session?.nextBot();
     if (session && document.pointerLockElement !== canvas.current) void canvas.current?.requestPointerLock();
   };
 
@@ -625,7 +643,28 @@ function Game({
       />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3">
         <div className="flex flex-col items-start gap-2">
-          {status ? (
+          {status?.watch ? (
+            <div className="grid gap-1 rounded-surface border border-border bg-popover/80 p-3 text-popover-foreground">
+              <p className="type-body-sm">Watching {status.watch.following}. Click or Space for the next.</p>
+              <ol aria-label="Scores" className="type-mono text-xs">
+                {status.watch.scores.map((s) => (
+                  <li key={s.name} className={`flex justify-between gap-6 ${s.alive ? '' : 'text-muted-foreground'}`}>
+                    <span>{s.name}</span>
+                    <span>{s.frags}</span>
+                  </li>
+                ))}
+              </ol>
+              {/* the toolbar is out of the way, so the ways out are here */}
+              <div className="pointer-events-auto flex gap-2">
+                <Button size="sm" variant="ghost" onPress={() => void document.documentElement.requestFullscreen()}>
+                  Full screen
+                </Button>
+                <ButtonLink to="/deathmatch" size="sm" variant="ghost">
+                  Back
+                </ButtonLink>
+              </div>
+            </div>
+          ) : status ? (
             <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
               {status.dead ? 'Dead' : `Health ${status.health}`}
             </Status>
@@ -638,7 +677,7 @@ function Game({
           ))}
         </div>
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
-        {session && !embed && !arena && !bot && !replayStatus?.active ? (
+        {session && !embed && !arena && !bot && !watch && !replayStatus?.active ? (
           <Button
             className="pointer-events-auto"
             size="sm"
@@ -763,7 +802,7 @@ function Game({
             Loading {map}…
           </p>
         </div>
-      ) : !captured && !replayStatus?.active ? (
+      ) : !captured && !watch && !replayStatus?.active ? (
         <div className="absolute inset-0 grid place-items-center p-4">
           <div className="grid max-w-sm gap-3 rounded-surface border border-border bg-popover p-4 text-popover-foreground shadow-overlay">
             {embed ? (
