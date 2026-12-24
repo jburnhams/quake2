@@ -1,5 +1,6 @@
 import { EmbeddedDm2, ReplayMetadata, ReplaySession } from './schema.js';
 import { UserCommand } from '../protocol/usercmd.js';
+import { packFrames, unpackFrames } from './compact.js';
 
 /**
  * Deterministic 64-bit FNV-1a hash of raw bytes formatted as 16 lowercase hex chars.
@@ -43,7 +44,9 @@ export function decodeDm2Base64(input: string | EmbeddedDm2): Uint8Array {
 }
 
 export function serializeReplay(session: ReplaySession): string {
-    return JSON.stringify(session, null, 2);
+    const { frames, ...rest } = session;
+    const inputs = packFrames(frames);
+    return inputs ? JSON.stringify({ ...rest, inputs }) : JSON.stringify(session, null, 2);
 }
 
 /**
@@ -55,6 +58,11 @@ export function deserializeReplay(text: string): ReplaySession {
         return parseRouteTextToReplay(trimmed);
     }
     const session = JSON.parse(trimmed);
+
+    if (session && typeof session === 'object' && Array.isArray(session.inputs?.rows)) {
+        session.frames = unpackFrames(session.inputs);
+        delete session.inputs;
+    }
 
     if (!session || typeof session !== 'object' || !session.metadata || !Array.isArray(session.frames)) {
         throw new Error('Invalid replay format: missing metadata or frames');
