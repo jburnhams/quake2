@@ -72,9 +72,12 @@ describe('the bot planner', () => {
         ? new Response(JSON.stringify([{ id: 'b', label: 'Bot', map: 'demo1', file: 'bot.q2rep', hasDm2: false, bot: { aim: 'fastest', gameSeconds: 18.5, kills: 6, monsters: 21, health: 98 } }]))
         : new Response('', { status: 404 }),
     );
-    render();
-    expect(await screen.findByRole('button', { name: /Watch demo1, fastest/ })).toBeInTheDocument();
-    vi.stubGlobal('fetch', realFetch);
+    try {
+      render();
+      expect(await screen.findByRole('button', { name: /Watch demo1, fastest/ })).toBeInTheDocument();
+    } finally {
+      vi.stubGlobal('fetch', realFetch);
+    }
   });
 
   it('shows progress, then what the run achieved', async () => {

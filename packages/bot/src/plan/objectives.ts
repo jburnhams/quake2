@@ -90,10 +90,11 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
 
   const chosen: (Extra & { type: keyof typeof none; at: number })[] = [];
   for (const { type, weight, requirement: any } of wanted) {
-    const requirement = cheapestFirst(any);
     // a pickup is only worth a short hop
     const budget = detourBudget(weight, weights.time) * (type === 'items' ? 0.4 : 1);
-    if (!budget || actionsOf(requirement).some((a) => exclude.has(a.entity))) continue;
+    if (!budget || actionsOf(any).some((a) => exclude.has(a.entity))) continue;
+    // pricing is a graph search each, so only for what is wanted
+    const requirement = cheapestFirst(any);
     const goal = type === 'monsters' ? actionsOf(requirement).slice(-1) : actionsOf(requirement);
     const targets = new Set(goal.flatMap((a) => [...actionNodes(level, a.entity, a.action, level.gates)]));
     if (!targets.size) continue;

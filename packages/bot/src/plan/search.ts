@@ -169,6 +169,30 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
   let blocked: string | undefined;
   const msec = sim.tape().metadata.tickMs!;
 
+  const publish = (): void => {
+    if (!onProgress) return;
+    const l = sim.host.map.game.entities.level;
+    const counts = l as { killed_monsters?: number; total_monsters?: number };
+    const alive: MapPoint[] = [];
+    sim.host.map.game.entities.forEachEntity((e) => {
+      if (e.inUse && e.svflags & ServerFlags.Monster && e.deadflag === DeadFlag.Alive && e.solid !== Solid.Not) alive.push([e.origin.x, e.origin.y]);
+    });
+    const { origin } = sim.host.player!;
+    onProgress({
+      position: [origin.x, origin.y],
+      alive,
+      gameSeconds: (sim.ticks * msec) / 1000,
+      progress: progress(sim, track, follow),
+      length: track.length,
+      health: sim.host.player!.health,
+      kills: counts.killed_monsters ?? 0,
+      monsters: counts.total_monsters ?? 0,
+      secrets: l.found_secrets ?? 0,
+      totalSecrets: l.total_secrets ?? 0,
+      backtracks,
+    });
+  };
+
   while (!finished(sim)) {
     // a route planRoute could not complete ends short of the exit
     if (follow.leg >= track.legs.length) {
@@ -209,28 +233,7 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     last = chosen!.policy;
     segments++;
     history.push({ checkpoint, follow: start });
-    if (onProgress) {
-      const l = sim.host.map.game.entities.level;
-      const counts = l as { killed_monsters?: number; total_monsters?: number };
-      const alive: MapPoint[] = [];
-      sim.host.map.game.entities.forEachEntity((e) => {
-        if (e.inUse && e.svflags & ServerFlags.Monster && e.deadflag === DeadFlag.Alive && e.solid !== Solid.Not) alive.push([e.origin.x, e.origin.y]);
-      });
-      const { origin } = sim.host.player!;
-      onProgress({
-        position: [origin.x, origin.y],
-        alive,
-        gameSeconds: (sim.ticks * msec) / 1000,
-        progress: progress(sim, track, follow),
-        length: track.length,
-        health: sim.host.player!.health,
-        kills: counts.killed_monsters ?? 0,
-        monsters: counts.total_monsters ?? 0,
-        secrets: l.found_secrets ?? 0,
-        totalSecrets: l.total_secrets ?? 0,
-        backtracks,
-      });
-    }
+    publish();
 
     const reached = progress(sim, track, follow);
     if (reached > best + 24) {
@@ -263,6 +266,8 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
       depth += 4;
       since = 0;
       last = mutate();
+      // what is shown goes back too, even if the run ends here
+      publish();
     }
   }
 

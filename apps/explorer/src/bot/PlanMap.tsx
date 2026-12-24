@@ -20,8 +20,10 @@ const points = (list: readonly MapPoint[]) => list.map(([x, y]) => `${x},${-y}`)
 
 export function PlanMap({ drawing }: { drawing: Drawing }) {
   const { route, trail, alive = [] } = drawing;
-  const xs = route.map((p) => p[0]);
-  const ys = route.map((p) => -p[1]);
+  // everything drawn, not the route alone: monsters wait in rooms it never enters
+  const shown = [...route, ...trail.map((p) => p.at), ...alive];
+  const xs = shown.map((p) => p[0]);
+  const ys = shown.map((p) => -p[1]);
   const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1);
   const pad = size * 0.08;
   const viewBox = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad].join(' ');

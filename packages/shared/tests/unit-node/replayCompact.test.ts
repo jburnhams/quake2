@@ -22,6 +22,13 @@ describe('packed replays', () => {
         expect(deserializeReplay(text).frames).toEqual(session().frames);
     });
 
+    it('refuses a count it should not expand', () => {
+        for (const ticks of [1e12, 0, 1.5]) {
+            const text = JSON.stringify({ metadata: session().metadata, inputs: { msec: 25, lightlevel: 0, rows: [[ticks, 0, 0, 0, 0, 0, 0]] } });
+            expect(() => deserializeReplay(text)).toThrow(/packed frames/);
+        }
+    });
+
     it('keeps frames it cannot say in full', () => {
         const s = createReplaySession('demo1');
         const cmd = { msec: 25, buttons: 0, angles: { x: 0, y: 0, z: 0 }, forwardmove: 0, sidemove: 0, upmove: 0 };

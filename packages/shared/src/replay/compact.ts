@@ -64,7 +64,17 @@ export function packFrames(frames: readonly ReplayFrame[]): PackedFrames | undef
     return { msec, lightlevel, rows };
 }
 
+/** about seven hours at 40 ticks a second: a few bytes of a hostile file must not fill the memory */
+const MAX_FRAMES = 1_000_000;
+
 export function unpackFrames(packed: PackedFrames): ReplayFrame[] {
+    let total = 0;
+    for (const row of packed.rows) {
+        const ticks = row?.[0];
+        if (!Number.isSafeInteger(ticks) || ticks! < 1 || (total += ticks!) > MAX_FRAMES) {
+            throw new Error('Invalid replay: bad or oversized packed frames');
+        }
+    }
     const frames: ReplayFrame[] = [];
     let timestamp = 0;
     for (const [ticks, pitch, yaw, forwardmove, sidemove, upmove, buttons, rare = {}] of packed.rows) {

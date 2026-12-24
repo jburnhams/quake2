@@ -258,6 +258,10 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
     };
   };
 
+  // inside a detour nothing is shot, so an alternative that needs it is passed over for the next
+  let detouring = 0;
+  const shoots = (from: number) => legs.slice(from).some((l) => l.action === 'shoot');
+
   /** the extras due on the way to this leg, leaving out any that cannot be done (or need shooting) */
   const detour = (k: string, trying: ReadonlySet<string>): void => {
     const due = pending.get(k);
@@ -267,7 +271,10 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
       if (satisfied(r, done) || !possible(r, done)) continue;
       const restore = mark();
       const from = legs.length;
-      if (satisfy(r, trying) || legs.slice(from).some((l) => l.action === 'shoot')) restore();
+      detouring++;
+      const why = satisfy(r, trying);
+      detouring--;
+      if (why || shoots(from)) restore();
       else if (legs.length > from) {
         const goal = legs[legs.length - 1]!.entity;
         for (let i = from; i < legs.length; i++) legs[i] = { ...legs[i]!, detour: legs[i]!.detour ?? goal };
@@ -291,7 +298,8 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
     for (const c of r.kind === 'any' ? r.of : []) {
       if (!possible(c, done)) continue;
       const restore = mark();
-      const why = satisfy(c, trying);
+      const from = legs.length;
+      const why = satisfy(c, trying) ?? (detouring && shoots(from) ? 'needs shooting' : undefined);
       if (!why) return undefined;
       // report why the preferred alternative failed
       if (first === undefined) first = why;
