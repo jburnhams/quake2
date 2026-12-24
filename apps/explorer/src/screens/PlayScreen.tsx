@@ -37,6 +37,7 @@ import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
+import { parseEnemies, type ArenaOptions } from '../play/arena';
 import { useBuiltinReplays } from '../play/replays';
 import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
@@ -67,6 +68,15 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const gameParam = searchParams.get('game') ?? '';
   const mapParam = searchParams.get('map') ?? '';
   const startParam = searchParams.get('start') ?? '';
+  const enemiesParam = searchParams.get('enemies') ?? '';
+  const skillParam = searchParams.get('skill');
+  const arsenal = searchParams.get('weapons') === 'all';
+  const arena = React.useMemo<ArenaOptions | undefined>(() => {
+    const enemies = parseEnemies(enemiesParam);
+    if (Object.keys(enemies).length === 0) return undefined;
+    const skill = Number(skillParam ?? 1);
+    return { enemies, skill: [0, 1, 2, 3].includes(skill) ? skill : 1, arsenal };
+  }, [enemiesParam, skillParam, arsenal]);
   const locationTakeover = (location.state as { takeover?: DemoTakeoverState } | null)?.takeover;
   const [takeoverCleared, setTakeoverCleared] = React.useState(false);
   React.useEffect(() => {
@@ -334,6 +344,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
         </p>
         <div className="ms-auto flex items-center gap-2">
+          <ButtonLink to="/deathmatch" size="sm" variant="ghost">
+            Deathmatch
+          </ButtonLink>
           <ButtonLink to={explorerLink} size="sm" variant="ghost">
             Explorer
           </ButtonLink>
@@ -361,7 +374,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${runNonce}`}
+            arena={arena}
             embed={embed}
             gameId={activeGame?.id}
             map={mapName}
@@ -404,6 +418,7 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 
 function Game({
   embed,
+  arena,
   gameId,
   map,
   start,
@@ -419,6 +434,7 @@ function Game({
   onChangeLevel,
 }: {
   embed: boolean;
+  arena?: ArenaOptions;
   gameId?: string;
   map: string;
   start?: string;
@@ -463,6 +479,7 @@ function Game({
       clientFps,
       ruleset,
       carry: pending?.carry,
+      arena,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
       onReplayStatus: (s) => {
@@ -558,12 +575,15 @@ function Game({
               {status.dead ? 'Dead' : `Health ${status.health}`}
             </Status>
           ) : null}
+          {status?.arena ? (
+            <Status tone="neutral">{`Kills ${status.arena.kills} · Deaths ${status.arena.deaths} · Enemies ${status.arena.alive}`}</Status>
+          ) : null}
           {status?.boss?.shares.map((share, i) => (
             <Meter key={i} className="w-64" label={status.boss!.name} value={share} max={1} valueText={format.share(share)} />
           ))}
         </div>
         {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
-        {session && !embed && !replayStatus?.active ? (
+        {session && !embed && !arena && !replayStatus?.active ? (
           <Button
             className="pointer-events-auto"
             size="sm"
@@ -696,7 +716,7 @@ function Game({
                 Quake 2's first level, demo1, on quake2ts: id Software's engine and game rewritten by hand in TypeScript, not compiled to WebAssembly. No sound yet.
               </p>
             ) : null}
-            {status?.dead ? (
+            {status?.dead && !arena ? (
               <Button variant="default" onPress={() => session?.restart()}>
                 <RotateCcw aria-hidden className="size-4" />
                 Start {map} again

@@ -46,6 +46,7 @@ import {
   type ReplaySession,
   type WeaponId, G_GetHealthBars, ConfigStringIndex } from '@quake2ts/shared';
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
+import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
 import { PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
@@ -130,7 +131,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] } };
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore };
 
 export type ReplayStatus = {
   active: boolean;
@@ -182,6 +183,8 @@ export type SessionOptions = {
   /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
   ruleset?: 'rerelease' | 'v321';
   carry?: PlayerCarryState;
+  /** Monster deathmatch on the map (arena.ts). */
+  arena?: ArenaOptions;
   plugins?: readonly GameModPlugin[];
   onStatus?: (status: PlayerStatus) => void;
   onReplayStatus?: (status: ReplayStatus) => void;
@@ -248,6 +251,7 @@ export class GameSession {
     private readonly palette: Uint8Array,
     mapHash: string,
     private readonly effectiveRuleset: 'rerelease' | 'v321',
+    private readonly arena: Arena | null,
   ) {
     this.mapHash = mapHash;
     if (options.clientFps && options.clientFps > 0) {
@@ -299,7 +303,8 @@ export class GameSession {
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
       seed: options.replay?.metadata.seed,
-      skill: options.replay?.metadata.skill,
+      skill: options.arena?.skill ?? options.replay?.metadata.skill,
+      entityString: options.arena ? withoutMonsters : undefined,
       deathmatch: options.replay?.metadata.deathmatch,
       ruleset: effectiveRuleset,
     });
@@ -323,6 +328,8 @@ export class GameSession {
       if (options.replay.metadata.initialState) {
         applyReplayInitialState(host, options.replay.metadata.initialState);
       }
+    } else if (options.arena) {
+      // the arena places the player
     } else if (options.takeover) {
       applyDemoTakeover(host, options.takeover);
     } else if (options.start === 'random') {
@@ -337,7 +344,13 @@ export class GameSession {
       const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
       if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
     }
-    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset);
+    let arena: Arena | null = null;
+    if (options.arena) {
+      const start = typeof options.start === 'string' ? parseStartPose(options.start) : (options.start ?? null);
+      const valid = start && validateStartPosition(host.map.world, start.origin, host.player ?? null);
+      arena = new Arena(host, options.arena, arenaSpots(bsp.entities.raw), valid ? { origin: valid, yaw: start.yaw } : null);
+    }
+    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -422,6 +435,10 @@ export class GameSession {
           const cmd = this.command();
           const cmds = this.pendingCommands.length > 0 ? this.pendingCommands.splice(0) : undefined;
           this.host.stepClientCmd({ ...cmd, msec: stepMs });
+          const wasDead = (this.host.player?.health ?? 1) <= 0;
+          this.arena?.tick();
+          // a respawn turns the view to the new spot's
+          if (this.arena && wasDead && (this.host.player?.health ?? 0) > 0) this.syncAnglesFromPlayer();
           if (this.recordingSession) {
             const frameIdx = this.recordingSession.frames.length;
             addReplayFrame(
@@ -781,6 +798,7 @@ export class GameSession {
       health: player.health,
       dead: player.health <= 0,
       map: this.host.map.name,
+      ...(this.arena ? { arena: { ...this.arena.score } } : {}),
     };
     const key = JSON.stringify(status);
     if (key === this.lastStatus) return;
