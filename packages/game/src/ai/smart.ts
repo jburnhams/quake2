@@ -68,7 +68,7 @@ interface Route {
 const routes = new WeakMap<Entity, Route>();
 
 /** A leap being made, to learn whether it landed, and those that did not. */
-const leaping = new WeakMap<Entity, { key: string; at: Vec3; vx: number; vy: number }>();
+const leaping = new WeakMap<Entity, { key: string; at: Vec3; vx: number; vy: number; until: number }>();
 const failed = new WeakMap<Entity, Set<string>>();
 
 /** A way over the level's movement map, for a body the map was made for (the player's width). */
@@ -87,9 +87,11 @@ function mapRoute(self: Entity, goal: Vec3, sys: EntitySystem): Omit<Route, 'unt
  * While a leap is in the air, keeps it going forward: a ledge caught on the way up stops a body
  * dead, and it would drop back where it started.
  */
-export function carryLeap(self: Entity): void {
+export function carryLeap(self: Entity, now: number): void {
   const jump = leaping.get(self);
-  if (jump) self.velocity = { x: jump.vx, y: jump.vy, z: self.velocity.z };
+  // over when it is due down, or dead: later knocks into the air are their own
+  if (jump && (now > jump.until || self.health <= 0)) leaping.delete(self);
+  else if (jump) self.velocity = { x: jump.vx, y: jump.vy, z: self.velocity.z };
 }
 
 /** Throws the monster from where it stands to `to`, rising `clear` above the higher end. */
@@ -390,7 +392,7 @@ export function smartWaypoint(self: Entity, sys: EntitySystem, sees: (enemy: Ent
     // from the brink it was proven from
     if (Math.hypot(edge.x - self.origin.x, edge.y - self.origin.y) <= CELL && Math.abs(edge.z - self.origin.z) <= STEP * 2) {
       leap(self, step.at, step.at.z > self.origin.z - STEP ? 24 : 8, sys);
-      leaping.set(self, { key: `${before}>${step.to}`, at: step.at, vx: self.velocity.x, vy: self.velocity.y });
+      leaping.set(self, { key: `${before}>${step.to}`, at: step.at, vx: self.velocity.x, vy: self.velocity.y, until: self.monsterinfo.jump_time! });
     }
   }
   return route.points[route.next] ?? null;
