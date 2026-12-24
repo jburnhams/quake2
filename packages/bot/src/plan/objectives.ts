@@ -5,6 +5,8 @@
  */
 import { actionNodes, planRoute, timeToGoalField, type ActionKind, type Extra, type Level, type Requirement, type Route } from '../map/index.js';
 
+const TRIGGER_SPAWN = 2;
+
 /** Each 0..1. */
 export interface Weights {
   readonly time: number;
@@ -44,8 +46,15 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
   const { goals, movement } = level;
   const along = plain.legs.flatMap((leg) => leg.path.nodes.map((node) => ({ node, leg })));
   const action = (kind: ActionKind, entity: number): Requirement => ({ kind: 'action', action: kind, entity });
+  // a trigger_spawn monster is not there until something uses it (demo1's appear on taking the shotgun)
+  const kill = (id: number): Requirement => {
+    const users = goals.entities.get(id)!.spawnflags & TRIGGER_SPAWN ? goals.activators(id) : [];
+    if (!users.length) return action('kill', id);
+    const spawn = users.map((u) => goals.requirement(u.id));
+    return { kind: 'all', of: [spawn.length === 1 ? spawn[0]! : { kind: 'any', of: spawn }, action('kill', id)] };
+  };
   const wanted: { type: keyof typeof none; weight: number; requirement: Requirement }[] = [
-    ...goals.monsters.map((m) => ({ type: 'monsters' as const, weight: weights.kills, requirement: action('kill', m.id) })),
+    ...goals.monsters.map((m) => ({ type: 'monsters' as const, weight: weights.kills, requirement: kill(m.id) })),
     ...goals.secrets.map((s) => ({ type: 'secrets' as const, weight: weights.secrets, requirement: goals.requirement(s.id) })),
     ...goals.items
       .filter((i) => /^item_(health|armor|adrenaline)/.test(i.classname))
@@ -57,7 +66,8 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
     // a pickup is only worth a short hop
     const budget = detourBudget(weight, weights.time) * (type === 'items' ? 0.4 : 1);
     if (!budget || actionsOf(requirement).some((a) => exclude.has(a.entity))) continue;
-    const targets = new Set(actionsOf(requirement).flatMap((a) => [...actionNodes(level, a.entity, a.action, level.gates)]));
+    const goal = type === 'monsters' ? actionsOf(requirement).slice(-1) : actionsOf(requirement);
+    const targets = new Set(goal.flatMap((a) => [...actionNodes(level, a.entity, a.action, level.gates)]));
     if (!targets.size) continue;
     const field = timeToGoalField(movement, targets, { open: 'all' });
     let at = -1;

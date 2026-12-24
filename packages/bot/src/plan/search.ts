@@ -156,6 +156,8 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
   let backtracks = 0;
   // the furthest reached, and how many segments since it moved
   let best = 0;
+  // the furthest ever: going back deeper only stops once this is passed, or a fall would repeat for ever
+  let furthest = 0;
   let since = 0;
   let depth = 4;
   let gameMs = 0;
@@ -222,7 +224,10 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     if (reached > best + 24) {
       best = reached;
       since = 0;
-      depth = 4;
+      if (reached > furthest + 24) {
+        furthest = reached;
+        depth = 4;
+      }
     } else since++;
     if (log && segments % 10 === 0) {
       const o = sim.host.player!;

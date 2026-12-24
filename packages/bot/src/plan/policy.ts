@@ -6,7 +6,7 @@ import { AmmoType, MASK_PLAYERSOLID, MASK_SHOT, WeaponId, type Vec3 } from '@qua
 import { DeadFlag, ServerFlags, Solid, type Entity } from '@quake2ts/game';
 import { BUTTON_ATTACK, type BotSim } from '../sim/index.js';
 import { STAND_MAXS, STAND_MINS } from '../map/index.js';
-import type { Track, TrackLeg } from './track.js';
+import type { Track, TrackLeg, TrackPoint } from './track.js';
 
 export interface Policy {
   /** How many walk steps ahead to steer for, cutting corners where the way is clear. */
@@ -178,7 +178,7 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
   const { points, legs } = track;
   const leg = legs[state.leg];
   const end = leg ? leg.end : points.length - 1;
-  let goal = points[Math.min(end, state.index + 1)]!;
+  let goal: Omit<TrackPoint, 'length'> = points[Math.min(end, state.index + 1)]!;
   let target: readonly [number, number, number] = goal.position;
   let hunted: Entity | undefined;
   if (leg && state.index >= leg.end) {
@@ -196,6 +196,11 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
         const d = Math.hypot(q[0] - origin.x, q[1] - origin.y, q[2] - origin.z);
         if (d > 24 && d - j < best && clearWalk(sim, origin, q)) [best, target] = [d - j, q];
       }
+      // fallen or led right away from it: find a way back over the level
+      if (best === Infinity) {
+        const step = track.toward?.([origin.x, origin.y, origin.z], goal.position);
+        if (step) [goal, target] = [step, step.position];
+      }
     } else {
       for (let j = state.index + 2; j <= Math.min(end, state.index + policy.lookahead); j++) {
         const next = points[j]!;
@@ -204,6 +209,12 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
         goal = next;
       }
     }
+  }
+
+  // a monster that cannot be seen or walked straight to: go round to where it is
+  if (hunted && !clearWalk(sim, origin, target) && !visibleTarget(sim, 2000)) {
+    const step = track.toward?.([origin.x, origin.y, origin.z], target);
+    if (step) [goal, target, hunted] = [step, step.position, undefined];
   }
 
   const dx = target[0] - origin.x;
