@@ -29,6 +29,35 @@ export interface FollowState {
   index: number;
   /** The leg being worked on; equal to the number of legs once all are done. */
   leg: number;
+  /** usercmds spent at the end of an optional leg without it being done */
+  waited: number;
+}
+
+/** How long an optional leg is tried at its end: a fight takes a while, a pickup does not. */
+const patience = (leg: TrackLeg) => (leg.action === 'kill' ? 400 : 60);
+
+/** The monster a kill leg is after, while it lives. */
+function quarry(sim: BotSim, leg: TrackLeg): Entity | undefined {
+  let found: Entity | undefined;
+  sim.host.map.game.entities.forEachEntity((e) => {
+    if (e.index === leg.gameIndex && e.inUse && e.classname === leg.classname && e.deadflag === DeadFlag.Alive && e.health > 0) found = e;
+  });
+  return found;
+}
+
+/** Finds the game's monster for every kill leg; call before the first usercmd, while they stand where the map puts them. */
+export function bindTargets(sim: BotSim, track: Track): Track {
+  const legs = track.legs.map((leg) => {
+    if (leg.action !== 'kill') return leg;
+    let best: number | undefined;
+    let distance = 64;
+    sim.host.map.game.entities.forEachEntity((e) => {
+      const d = Math.hypot(e.origin.x - leg.target[0], e.origin.y - leg.target[1]);
+      if (e.inUse && e.classname === leg.classname && d < distance) [best, distance] = [e.index, d];
+    });
+    return { ...leg, gameIndex: best };
+  });
+  return { ...track, legs };
 }
 
 const BLASTER_SPEED = 1000;
@@ -88,19 +117,23 @@ export function updateFollow(sim: BotSim, track: Track, state: FollowState): voi
     }
   }
   const leg = legs[state.leg];
-  if (leg && state.index >= leg.end && legDone(sim, leg)) state.leg++;
+  if (leg && state.index >= leg.end && (legDone(sim, leg) || (leg.optional && state.waited > patience(leg)))) {
+    state.leg++;
+    state.waited = 0;
+  }
 }
 
 /**
  * Whether the thing at the end of a leg is done: a button has left its rest, an item is gone, a
  * trigger is gone or the player has set it off (being inside is not enough: it may want the player
- * facing its way, or not be switched on yet). The level ending does all. searchRoute refuses
- * routes with legs that shoot or kill.
+ * facing its way, or not be switched on yet). A monster is done once dead. The level ending
+ * does all. searchRoute refuses routes with legs that shoot.
  */
 export function legDone(sim: BotSim, leg: TrackLeg): boolean {
   const { game } = sim.host.map;
   if (game.entities.level.intermissiontime) return true;
-  if (leg.action === 'shoot' || leg.action === 'kill') return false;
+  if (leg.action === 'shoot') return false;
+  if (leg.action === 'kill') return !quarry(sim, leg);
   const [x, y, z] = leg.target;
   let found: Entity | undefined;
   game.entities.forEachEntity((e) => {
@@ -145,8 +178,11 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
   const end = leg ? leg.end : points.length - 1;
   let goal = points[Math.min(end, state.index + 1)]!;
   let target: readonly [number, number, number] = goal.position;
+  let hunted: Entity | undefined;
   if (leg && state.index >= leg.end) {
-    target = leg.target;
+    if (leg.optional) state.waited++;
+    hunted = leg.action === 'kill' ? quarry(sim, leg) : undefined;
+    target = hunted ? [hunted.origin.x, hunted.origin.y, hunted.origin.z] : leg.target;
   } else if (goal.kind === 'walk') {
     // off the line (a fight, a fall): back to the nearest point that can be walked to. A next step
     // close by is taken as the graph proved it, though a straight trace may clip its kerb.
@@ -181,7 +217,10 @@ export function act(sim: BotSim, track: Track, state: FollowState, policy: Polic
   let side = 0;
   const commands: string[] = [];
 
-  const seen = policy.range ? visibleTarget(sim, policy.range) : undefined;
+  // after a particular monster: stand unless it can be walked to, and shoot whatever the policy
+  if (hunted && !clearWalk(sim, origin, target)) speed = 0;
+  const range = hunted ? Math.max(policy.range, 2000) : policy.range;
+  const seen = range ? visibleTarget(sim, range) : undefined;
   const tick = sim.ticks;
   if (seen) {
     const inventory = player.client!.inventory;

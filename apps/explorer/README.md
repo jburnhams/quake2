@@ -51,6 +51,8 @@ can be linked.
 - `src/files/`: the tree (strata `Tree`) and the details pane (strata `Inspector`).
 - `src/preview/`: `decode.ts` (bytes to what is drawn; tested in Node) and the previews.
 - `src/screens/ExplorerScreen.tsx`: the strata `Workspace` of three panes.
+- `src/bot/`: the bot planner (`/bot`): sliders for what `@quake2ts/bot` aims for, its search in a Web Worker
+  (`plan.worker.ts`) with progress and Cancel, then the figures, Watch (the run played at `/play`) and the `.q2rep`.
 - `src/labs/`: what every lab shares: `LabScreen` (the frame: sliders left, stage right, Reset),
   `LabScene` (demo1 through the engine's WebGL renderer with the lab's lines in it, on the
   `orbit.ts` camera), `params.ts` (numbers on sliders held in the URL) and `world.ts` (demo1's

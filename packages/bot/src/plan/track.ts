@@ -21,6 +21,10 @@ export interface TrackLeg {
   readonly model?: string;
   /** Centre of the entity: where to walk (or shoot) once the leg's last node is reached. */
   readonly target: readonly [number, number, number];
+  /** An extra: given up on if it cannot be done. */
+  readonly optional?: boolean;
+  /** For a kill leg, the game's entity number of the monster (set by bindTargets). */
+  readonly gameIndex?: number;
   /** Index of the leg's last point. */
   readonly end: number;
 }
@@ -53,6 +57,7 @@ export function buildTrack(level: Level, route: Route): Track {
       classname: e.classname,
       model: e.model === undefined ? undefined : `*${e.model}`,
       target: centre,
+      optional: leg.optional,
       end: points.length - 1,
     });
   }

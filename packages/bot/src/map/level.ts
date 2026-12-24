@@ -111,7 +111,13 @@ export function actionNodes(level: Level, entityId: number, action: ActionKind, 
     const zero = { x: 0, y: 0, z: 0 };
     const to = { x: e.position[0], y: e.position[1], z: e.position[2] };
     const radius = e.model === undefined ? 1 : Math.max(e.maxs[0] - e.mins[0], e.maxs[1] - e.mins[1], e.maxs[2] - e.mins[2]) / 2 + 4;
+    // a fight is stood through, so not from a ladder, a ledge's foot or in the water
+    const awkward = new Set<number>();
+    if (action === 'kill') {
+      for (const edge of level.movement.edges) if (edge.kind !== 'walk') awkward.add(edge.from).add(edge.to);
+    }
     for (const n of level.movement.nodes) {
+      if (awkward.has(n.id)) continue;
       const [x, y, z] = n.position;
       const eye = { x, y, z: z + (n.crouched ? -2 : 22) };
       if (Math.hypot(to.x - x, to.y - y, to.z - eye.z) > 512) continue;
@@ -164,6 +170,15 @@ export interface RouteLeg {
   readonly path: Path;
   /** gates this action opened */
   readonly opens: readonly number[];
+  /** an extra the route does not need: the follower may give up on it */
+  readonly optional?: boolean;
+}
+
+/** Something to do on the way that the exit does not need. */
+export interface Extra {
+  readonly requirement: Requirement;
+  /** done on the way to this route leg */
+  readonly before: { readonly action: ActionKind; readonly entity: number };
 }
 
 export interface Route {
@@ -196,7 +211,12 @@ function possible(r: Requirement, done: ReadonlySet<string>): boolean {
  * Route from the start to an exit: walk towards it, and for the first closed gate on the way do
  * what opens that gate first (which may itself lie behind another gate).
  */
-export function planRoute(level: Level, exit: number): Route {
+export function planRoute(level: Level, exit: number, extras: readonly Extra[] = []): Route {
+  const pending = new Map<string, Requirement[]>();
+  for (const e of extras) {
+    const k = key(e.before.action, e.before.entity);
+    pending.set(k, [...(pending.get(k) ?? []), e.requirement]);
+  }
   const { goals, movement } = level;
   const done = new Set<string>();
   const open = new Set<number>();
@@ -221,6 +241,33 @@ export function planRoute(level: Level, exit: number): Route {
   };
   const stop = (blocked: string): Route => ({ reached: false, legs, blocked, seconds: legs.reduce((s, l) => s + l.path.seconds, 0) });
 
+  /** remembers where the route is, and returns how to go back there */
+  const mark = () => {
+    const before = { at, legs: legs.length, done: [...done], open: [...open] };
+    return () => {
+      at = before.at;
+      legs.length = before.legs;
+      done.clear();
+      open.clear();
+      for (const d of before.done) done.add(d);
+      for (const g of before.open) open.add(g);
+    };
+  };
+
+  /** the extras due on the way to this leg, leaving out any that cannot be done (or need shooting) */
+  const detour = (k: string, trying: ReadonlySet<string>): void => {
+    const due = pending.get(k);
+    if (!due) return;
+    pending.delete(k);
+    for (const r of due) {
+      if (satisfied(r, done) || !possible(r, done)) continue;
+      const restore = mark();
+      const from = legs.length;
+      if (satisfy(r, trying) || legs.slice(from).some((l) => l.action === 'shoot')) restore();
+      else if (legs.length > from) legs[legs.length - 1] = { ...legs[legs.length - 1]!, optional: true };
+    }
+  };
+
   /** meet a requirement, trying each alternative in turn; returns why none could be */
   const satisfy = (r: Requirement, trying: ReadonlySet<string>): string | undefined => {
     if (satisfied(r, done)) return undefined;
@@ -235,17 +282,12 @@ export function planRoute(level: Level, exit: number): Route {
     let first: string | undefined;
     for (const c of r.kind === 'any' ? r.of : []) {
       if (!possible(c, done)) continue;
-      const before = { at, legs: legs.length, done: [...done], open: [...open] };
+      const restore = mark();
       const why = satisfy(c, trying);
       if (!why) return undefined;
       // report why the preferred alternative failed
       if (first === undefined) first = why;
-      at = before.at;
-      legs.length = before.legs;
-      done.clear();
-      open.clear();
-      for (const d of before.done) done.add(d);
-      for (const g of before.open) open.add(g);
+      restore();
     }
     return first ?? 'nothing in this level can do it';
   };
@@ -255,6 +297,8 @@ export function planRoute(level: Level, exit: number): Route {
     if (done.has(key(action, entity))) return undefined;
     if (trying.has(key(action, entity))) return `circular: ${describe(entity)} lies behind what it opens`;
     trying = new Set(trying).add(key(action, entity));
+    detour(key(action, entity), trying);
+    if (done.has(key(action, entity))) return undefined;
     const shooting = action === 'shoot' || action === 'kill';
     for (;;) {
       // what can be seen changes as gates open

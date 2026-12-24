@@ -8,7 +8,8 @@
 import { RandomGenerator } from '@quake2ts/shared';
 import { DeadFlag, ServerFlags } from '@quake2ts/game';
 import type { BotSim, Checkpoint } from '../sim/index.js';
-import { act, DEFAULT_POLICY, progress, updateFollow, visibleTarget, type FollowState, type Policy } from './policy.js';
+import { DEFAULT_WEIGHTS, type Weights } from './objectives.js';
+import { act, bindTargets, DEFAULT_POLICY, progress, updateFollow, visibleTarget, type FollowState, type Policy } from './policy.js';
 import type { Track } from './track.js';
 
 export interface SearchOptions {
@@ -24,6 +25,24 @@ export interface SearchOptions {
   /** give up after this much wall time (seconds) */
   readonly maxWallSeconds?: number;
   readonly log?: (line: string) => void;
+  /** give up after this many goes back (default 30) */
+  readonly maxBacktracks?: number;
+  /** What to aim for, each 0..1. */
+  readonly weights?: Weights;
+  /** Called after every segment. */
+  readonly onProgress?: (p: SearchProgress) => void;
+}
+
+export interface SearchProgress {
+  readonly gameSeconds: number;
+  readonly progress: number;
+  readonly length: number;
+  readonly health: number;
+  readonly kills: number;
+  readonly monsters: number;
+  readonly secrets: number;
+  readonly totalSecrets: number;
+  readonly backtracks: number;
 }
 
 export interface SearchResult {
@@ -36,8 +55,11 @@ export interface SearchResult {
   readonly gameSeconds: number;
   readonly wallSeconds: number;
   readonly health: number;
+  readonly armor: number;
   readonly kills: number;
   readonly monsters: number;
+  readonly secrets: number;
+  readonly totalSecrets: number;
   readonly segments: number;
   readonly candidates: number;
   readonly backtracks: number;
@@ -48,6 +70,7 @@ interface Status {
   armor: number;
   monsterHealth: number;
   kills: number;
+  secrets: number;
   progress: number;
 }
 
@@ -63,6 +86,7 @@ function status(sim: BotSim, track: Track, follow: FollowState): Status {
     armor: player.client!.inventory.armor?.armorCount ?? 0,
     monsterHealth,
     kills: (game.entities.level as { killed_monsters?: number }).killed_monsters ?? 0,
+    secrets: game.entities.level.found_secrets ?? 0,
     progress: progress(sim, track, follow),
   };
 }
@@ -76,15 +100,17 @@ export function playPolicy(sim: BotSim, track: Track, follow: FollowState, polic
   updateFollow(sim, track, follow);
 }
 
-function score(before: Status, after: Status, sim: BotSim): number {
+/** At the default weights (all 0.5): progress 1, health 1.5, armor 0.5, damage 1/8, a kill 5, a secret 20. */
+function score(before: Status, after: Status, sim: BotSim, w: Weights): number {
   if (dead(sim)) return -1e9;
   return (
     (finished(sim) ? 1e6 : 0) +
-    (after.progress - before.progress) / 25 +
-    (after.health - before.health) * 1.5 +
-    (after.armor - before.armor) * 0.5 +
-    Math.max(0, before.monsterHealth - after.monsterHealth) / 8 +
-    (after.kills - before.kills) * 5
+    ((after.progress - before.progress) / 25) * (0.4 + 1.2 * w.time) +
+    (after.health - before.health) * (0.3 + 2.4 * w.health) +
+    (after.armor - before.armor) * w.health +
+    Math.max(0, before.monsterHealth - after.monsterHealth) * Math.max(0.06, w.kills / 4) +
+    (after.kills - before.kills) * 10 * w.kills +
+    (after.secrets - before.secrets) * 40 * w.secrets
   );
 }
 
@@ -100,7 +126,7 @@ const FIXED: readonly Partial<Policy>[] = [
 ];
 
 export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = {}): SearchResult {
-  const { seed = 1, horizon = 40, commit = 20, mutations = 2, maxGameSeconds = 180, maxWallSeconds = 600, log } = options;
+  const { seed = 1, horizon = 40, commit = 20, mutations = 2, maxGameSeconds = 180, maxWallSeconds = 600, log, onProgress, weights = DEFAULT_WEIGHTS, maxBacktracks = 30 } = options;
   // the search's own, so the same seed searches the same way
   const rng = new RandomGenerator({ seed });
   const random = () => rng.frandom();
@@ -115,13 +141,14 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
   });
 
   if (!track.points.length) throw new Error('There is no route to follow (planRoute got nowhere)');
-  const unsupported = track.legs.find((l) => l.action === 'shoot' || l.action === 'kill');
+  track = bindTargets(sim, track);
+  const unsupported = track.legs.find((l) => l.action === 'shoot' || (l.action === 'kill' && l.gameIndex === undefined && !l.optional));
   if (unsupported) {
     throw new Error(`The route needs to ${unsupported.action} ${unsupported.classname} #${unsupported.entity}, which the follower cannot do yet`);
   }
   const began = performance.now();
   const wall = () => (performance.now() - began) / 1000;
-  const follow: FollowState = { index: 0, leg: 0 };
+  const follow: FollowState = { index: 0, leg: 0, waited: 0 };
   const history: { checkpoint: Checkpoint; follow: FollowState }[] = [];
   let last: Policy = DEFAULT_POLICY;
   let candidates = 0;
@@ -164,7 +191,7 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
       Object.assign(follow, start);
       playPolicy(sim, track, follow, policy, horizon);
       candidates++;
-      const value = score(before, status(sim, track, follow), sim) + random() * 0.01;
+      const value = score(before, status(sim, track, follow), sim, weights) + random() * 0.01;
       if (!chosen || value > chosen.score) chosen = { policy, score: value };
       // flat out and unhurt with nothing about: no need to try the rest
       if (!threatened && !dead(sim) && progress(sim, track, follow) - before.progress > horizon * msec * 0.27 && sim.host.player!.health >= before.health) break;
@@ -175,6 +202,21 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     last = chosen!.policy;
     segments++;
     history.push({ checkpoint, follow: start });
+    if (onProgress) {
+      const l = sim.host.map.game.entities.level;
+      const counts = l as { killed_monsters?: number; total_monsters?: number };
+      onProgress({
+        gameSeconds: (sim.ticks * msec) / 1000,
+        progress: progress(sim, track, follow),
+        length: track.length,
+        health: sim.host.player!.health,
+        kills: counts.killed_monsters ?? 0,
+        monsters: counts.total_monsters ?? 0,
+        secrets: l.found_secrets ?? 0,
+        totalSecrets: l.total_secrets ?? 0,
+        backtracks,
+      });
+    }
 
     const reached = progress(sim, track, follow);
     if (reached > best + 24) {
@@ -184,12 +226,12 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     } else since++;
     if (log && segments % 10 === 0) {
       const o = sim.host.player!;
-      log(`segment ${segments}: ${((sim.ticks * msec) / 1000).toFixed(1)}s, progress ${reached.toFixed(0)}/${track.length.toFixed(0)}, health ${o.health}, at ${[o.origin.x, o.origin.y, o.origin.z].map(Math.round).join(' ')}, wall ${wall().toFixed(0)}s`);
+      log(`segment ${segments}: ${((sim.ticks * msec) / 1000).toFixed(1)}s, progress ${reached.toFixed(0)}/${track.length.toFixed(0)}, leg ${follow.leg} point ${follow.index}, health ${o.health}, at ${[o.origin.x, o.origin.y, o.origin.z].map(Math.round).join(' ')}, wall ${wall().toFixed(0)}s`);
     }
     // dead, or nowhere for a long while (waiting on a door or a lift is shorter than this)
     if (dead(sim) || since >= 24) {
       backtracks++;
-      if (backtracks > 30) {
+      if (backtracks > maxBacktracks) {
         blocked = dead(sim) ? 'died every way tried' : 'no way tried gets further';
         break;
       }
@@ -217,8 +259,11 @@ export function searchRoute(sim: BotSim, track: Track, options: SearchOptions = 
     gameSeconds: (sim.ticks * msec) / 1000,
     wallSeconds: wall(),
     health: o.player.health,
+    armor: o.player.armor?.count ?? 0,
     kills: o.level.killedMonsters,
     monsters: o.level.totalMonsters,
+    secrets: o.level.foundSecrets,
+    totalSecrets: o.level.totalSecrets,
     segments,
     candidates,
     backtracks,
