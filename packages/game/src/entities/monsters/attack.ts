@@ -117,7 +117,7 @@ export function monster_fire_shotgun(
   context: EntitySystem,
   mod: DamageMod = DamageMod.SHOTGUN
 ): void {
-  aimdir = aimed(self, start, aimdir, 0, context);
+  // each pellet is thrown off its aim as a bullet is, all by the same amount: not here as well
   for (let i = 0; i < count; i++) {
     monster_fire_bullet(self, start, aimdir, damage, kick, hspread, vspread, flashtype, context, mod);
   }

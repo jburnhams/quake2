@@ -354,12 +354,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         <Toggle
           size="sm"
           label="Smarter monsters"
-          pressed={smart}
+          pressed={smart || skills !== ''}
           onChange={(on) => {
             setActiveReplay(null);
             const next = new URLSearchParams(searchParams);
             if (on) next.set('smart', '1');
-            else next.delete('smart');
+            else {
+              // skills make them smarter whatever this says, so off means no skills either
+              next.delete('smart');
+              next.delete('skills');
+            }
             setSearchParams(next);
           }}
         />

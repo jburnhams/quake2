@@ -60,7 +60,8 @@ export function parseMonsterSkills(text: string): SkillSettings {
     const [name = '', value] = part.trim().split(':');
     const n = Number(value);
     if (value === undefined) {
-      if (name in DIFFICULTIES) level = DIFFICULTIES[name as keyof typeof DIFFICULTIES];
+      // hasOwn, since a link may say "constructor", which `in` finds on every object
+      if (Object.hasOwn(DIFFICULTIES, name)) level = DIFFICULTIES[name as keyof typeof DIFFICULTIES];
       else if (name !== '' && Number.isFinite(Number(name))) level = clamp(Number(name));
     } else if (value !== '' && Number.isFinite(n)) {
       if (name === 'variety') variety = clamp(n);

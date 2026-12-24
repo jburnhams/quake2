@@ -18,6 +18,7 @@
 // cannot; for the one being watched, its sight range, the range at which a player's shots wake it,
 // how far it hears, and the edges of its view.
 import * as React from 'react';
+import { useSearchParams } from 'react-router';
 import {
   Alert,
   Button,
@@ -161,6 +162,19 @@ export function MonstersLab() {
   const [still, setStill] = useSearchParam<string>('still', { default: '0', parse: parseOnOff });
   const [smart, setSmart] = useSearchParam<string>('smart', { default: '0', parse: parseOnOff });
   const [skills, setSkills] = useSearchParam<string>('skills', { default: '' });
+  const [, setSearchParams] = useSearchParams();
+  // Skills make monsters smarter whatever `smart` says, so off means no skills either. One update
+  // for both: of two in the same tick, React Router keeps only the last.
+  const setPlain = () =>
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete('smart');
+        next.delete('skills');
+        return next;
+      },
+      { replace: true },
+    );
   const [camera, setCamera] = useSearchParam<CameraMode>('camera', { default: 'overview', parse: parseCamera });
   const [whoRaw, setWho] = useSearchParam<string>('who', { default: 'player', parse: parseWho });
   const roster = React.useMemo(() => readRoster(rosterText), [rosterText]);
@@ -239,8 +253,8 @@ export function MonstersLab() {
           <Switch
             label="Smarter monsters"
             detail="Not id's: they find their way round walls to the player and call each other."
-            on={smart === '1'}
-            onChange={(on) => setSmart(on ? '1' : '0')}
+            on={smart === '1' || skills !== ''}
+            onChange={(on) => (on ? setSmart('1') : setPlain())}
           />
           <SkillPicker value={skills} onChange={setSkills} />
           <Switch
