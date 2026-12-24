@@ -41,6 +41,7 @@ import { parseEnemies, type ArenaOptions } from '../play/arena';
 import { useBuiltinReplays } from '../play/replays';
 import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
+import { DIFFICULTY_CHOICES } from '../play/SkillPicker';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
 
 const CONTROLS: [string, string][] = [
@@ -69,6 +70,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const mapParam = searchParams.get('map') ?? '';
   const startParam = searchParams.get('start') ?? '';
   const smart = searchParams.get('smart') === '1';
+  const skills = searchParams.get('skills') ?? '';
   const enemiesParam = searchParams.get('enemies') ?? '';
   const skillParam = searchParams.get('skill');
   const arsenal = searchParams.get('weapons') === 'all';
@@ -330,6 +332,25 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="rerelease">Rerelease rules</option>
           <option value="v321">Classic v3.21 rules</option>
         </NativeSelect>
+        <NativeSelect
+          aria-label="Monster skills"
+          value={skills}
+          onChange={(e) => {
+            setActiveReplay(null);
+            const next = new URLSearchParams(searchParams);
+            if (e.currentTarget.value) next.set('skills', e.currentTarget.value);
+            else next.delete('skills');
+            setSearchParams(next);
+          }}
+        >
+          <option value="">No monster skills</option>
+          {DIFFICULTY_CHOICES.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label} monsters
+            </option>
+          ))}
+          {skills && !DIFFICULTY_CHOICES.some((d) => d.id === skills) ? <option value={skills}>Custom monsters</option> : null}
+        </NativeSelect>
         <Toggle
           size="sm"
           label="Smarter monsters"
@@ -387,8 +408,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${runNonce}`}
             smartMonsters={smart}
+            monsterSkills={skills}
             arena={arena}
             embed={embed}
             gameId={activeGame?.id}
@@ -434,6 +456,7 @@ function Game({
   embed,
   arena,
   smartMonsters,
+  monsterSkills,
   gameId,
   map,
   start,
@@ -451,6 +474,7 @@ function Game({
   embed: boolean;
   arena?: ArenaOptions;
   smartMonsters: boolean;
+  monsterSkills: string;
   gameId?: string;
   map: string;
   start?: string;
@@ -497,6 +521,7 @@ function Game({
       carry: pending?.carry,
       arena,
       smartMonsters,
+      monsterSkills,
       plugins: pluginsForGame(gameId),
       onStatus: setStatus,
       onReplayStatus: (s) => {

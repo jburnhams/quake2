@@ -342,6 +342,8 @@ export class EntitySystem {
   aiSenses: AiSenses = { ...ID_AI_SENSES };
   /** This port's smarter monsters (ai/smart.ts); false is id's behaviour. */
   smartMonsters = false;
+  /** Monster skills (ai/traits.ts), given to monsters as they start. */
+  monsterSkills: import('../ai/traits.js').SkillSettings | null = null;
   /** ai_movement_disabled: monsters turn but never step. */
   aiMovementDisabled = false;
   /** ai_damage_scale: damage to a monster is multiplied by this whole number. */

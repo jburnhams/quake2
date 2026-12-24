@@ -6,6 +6,7 @@
  * The older helpers in common.ts are kept for the monsters not yet ported from the rerelease; a
  * monster ported whole (soldier, infantry) uses these.
  */
+import { aimed } from '../../ai/traits.js';
 import { CONTENTS_DEADMONSTER, CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_SLIME, CONTENTS_SOLID, EntityEffects, MASK_PROJECTILE, MASK_SHOT, MASK_SOLID, MASK_WATER, RenderFx, ServerCommand, TempEntity, ZERO_VEC3, closestPointToBox, type Vec3 } from '@quake2ts/shared';
 import { T_Damage, type Damageable } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
@@ -98,6 +99,7 @@ export function monster_muzzleflash(self: Entity, start: Vec3, id: number, sys: 
 export function monster_fire_bullet(
   self: Entity, start: Vec3, dir: Vec3, damage: number, kick: number, hspread: number, vspread: number, flashtype: number, sys: EntitySystem,
 ): void {
+  dir = aimed(self, start, dir, 0, sys);
   fire_bullet(self, start, dir, damage, kick, hspread, vspread, DamageMod.UNKNOWN, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
@@ -106,12 +108,14 @@ export function monster_fire_shotgun(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, hspread: number, vspread: number, count: number, flashtype: number,
   sys: EntitySystem,
 ): void {
+  aimdir = aimed(self, start, aimdir, 0, sys);
   fire_shotgun(self, start, aimdir, damage, kick, hspread, vspread, count, DamageMod.UNKNOWN, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
 
 /** monster_fire_flechette: the kick is half the damage. */
 export function monster_fire_flechette(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, sys: EntitySystem): void {
+  dir = aimed(self, start, dir, speed, sys);
   fire_flechette(self, start, dir, damage, speed, Math.trunc(damage / 2), sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
@@ -119,6 +123,7 @@ export function monster_fire_flechette(self: Entity, start: Vec3, dir: Vec3, dam
 export function monster_fire_blaster(
   self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, effect: number, sys: EntitySystem,
 ): void {
+  dir = aimed(self, start, dir, speed, sys);
   createBlasterBolt(sys, self, start, dir, damage, speed, DamageMod.BLASTER, effect);
   monster_muzzleflash(self, start, flashtype, sys);
 }
@@ -136,6 +141,7 @@ export function monster_fire_grenade(
 }
 
 export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, flashtype: number, sys: EntitySystem): void {
+  dir = aimed(self, start, dir, speed, sys);
   fire_rocket(self, start, dir, damage, speed, damage + 20, damage, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }
@@ -143,6 +149,7 @@ export function monster_fire_rocket(self: Entity, start: Vec3, dir: Vec3, damage
 export function monster_fire_railgun(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, kick: number, flashtype: number, sys: EntitySystem,
 ): void {
+  aimdir = aimed(self, start, aimdir, 0, sys);
   // the rerelease does not fire a rail that would start inside a wall
   if (sys.ruleset !== 'v321' && sys.pointcontents(start) & MASK_SOLID) return;
   fire_rail(self, start, aimdir, damage, kick, sys);
@@ -153,6 +160,7 @@ export function monster_fire_bfg(
   self: Entity, start: Vec3, aimdir: Vec3, damage: number, speed: number, _kick: number, damage_radius: number, flashtype: number,
   sys: EntitySystem,
 ): void {
+  aimdir = aimed(self, start, aimdir, speed, sys);
   fire_bfg(self, start, aimdir, damage, speed, damage_radius, sys);
   monster_muzzleflash(self, start, flashtype, sys);
 }

@@ -1,4 +1,5 @@
 import { addVec3, scaleVec3, normalizeVec3, subtractVec3, Vec3, ZERO_VEC3, vectorToAngles, ServerCommand, TempEntity, CONTENTS_SOLID, CONTENTS_MONSTER, CONTENTS_PLAYER, CONTENTS_DEADMONSTER, MASK_SHOT, distance } from '@quake2ts/shared';
+import { aimed } from '../../ai/traits.js';
 import { Entity, MoveType, Solid, ServerFlags } from '../entity.js';
 import { T_Damage, Damageable, DamageApplicationResult } from '../../combat/damage.js';
 import { DamageFlags } from '../../combat/damageFlags.js';
@@ -49,6 +50,7 @@ export function monster_fire_bullet_v2(
   context: EntitySystem,
   mod: DamageMod = DamageMod.UNKNOWN
 ): void {
+  dir = aimed(self, start, dir, 0, context);
   let direction = dir;
 
   // Scale spread based on difficulty
@@ -115,6 +117,7 @@ export function monster_fire_shotgun(
   context: EntitySystem,
   mod: DamageMod = DamageMod.SHOTGUN
 ): void {
+  aimdir = aimed(self, start, aimdir, 0, context);
   for (let i = 0; i < count; i++) {
     monster_fire_bullet(self, start, aimdir, damage, kick, hspread, vspread, flashtype, context, mod);
   }
@@ -131,6 +134,7 @@ export function monster_fire_blaster(
     context: EntitySystem,
     mod: DamageMod = DamageMod.BLASTER
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     createBlasterBolt(context, self, start, dir, adjustDamage(self, damage, context), speed, mod);
 }
 
@@ -144,6 +148,7 @@ export function monster_fire_blueblaster(
     effect: number,
     context: EntitySystem
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     if (context.ruleset === 'v321') {
         createBlueBlaster(context, self, start, dir, adjustDamage(self, damage, context), speed);
         return;
@@ -162,6 +167,7 @@ export function monster_fire_ionripper(
     effect: number,
     context: EntitySystem
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     if (context.ruleset === 'v321') {
         createIonRipper(context, self, start, dir, adjustDamage(self, damage, context), speed);
         return;
@@ -191,6 +197,7 @@ export function monster_fire_rocket(
     flashtype: number,
     context: EntitySystem
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     createRocket(context, self, start, dir, adjustDamage(self, damage, context), 120, speed);
 }
 
@@ -205,6 +212,7 @@ export function monster_fire_bfg(
     flashtype: number,
     context: EntitySystem
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     // BFG ball logic from createBfgBall signature:
     // createBfgBall(context: EntitySystem, owner: Entity, start: Vec3, dir: Vec3, damage: number, speed: number, damageRadius: number)
     createBfgBall(context, self, start, dir, adjustDamage(self, damage, context), speed, damage_radius);
@@ -219,6 +227,7 @@ export function monster_fire_railgun(
     flashtype: number,
     context: EntitySystem
 ): void {
+  aim = aimed(self, start, aim, 0, context);
     const end = addVec3(start, scaleVec3(aim, 8192));
     const tr = context.trace(start, ZERO_VEC3, ZERO_VEC3, end, self, MASK_SHOT);
 
@@ -415,6 +424,7 @@ export function monster_fire_flechette(
   flashtype: number,
   context: EntitySystem
 ): void {
+  dir = aimed(self, start, dir, speed, context);
     createFlechette(context, self, start, dir, adjustDamage(self, damage, context), speed);
 }
 

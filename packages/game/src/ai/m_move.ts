@@ -10,6 +10,7 @@
  * never moves a monster itself, but keeps id's bookkeeping: a monster that would have taken a
  * path stands still while attacking, and waits 10 s after a failed request.
  */
+import { factor, pace } from './traits.js';
 import { smartWaypoint } from './smart.js';
 import {
   CONTENTS_LAVA,
@@ -442,7 +443,7 @@ export function M_ChangeYaw(ent: Entity, sys: EntitySystem): void {
 
   let move = f(ideal - current);
   // [Paril-KEX] high tick rate
-  const speed = f(ent.yaw_speed / tickScale(sys));
+  const speed = f((ent.yaw_speed * factor(ent.monsterinfo?.traits?.agility, 0.4, 2)) / tickScale(sys));
   if (ideal > current) {
     if (move >= 180) move = f(move - 360);
   } else if (move <= -180) {
@@ -688,6 +689,7 @@ export function M_MoveToGoal(ent: Entity, dist: number, sys: EntitySystem): void
   }
   const goal = ent.goalentity;
   if (!ent.groundentity && !(ent.flags & (EntityFlags.Fly | EntityFlags.Swim))) return;
+  dist = pace(ent, dist, sys);
   if (sys.smartMonsters && smartMove(ent, dist, sys)) return;
 
   if (sys.ruleset === 'v321') {

@@ -67,6 +67,7 @@ import {
   type PlayerMode,
   type RosterMonster,
 } from './roster';
+import { SkillPicker } from '../../play/SkillPicker';
 import { ArenaRun, FRAME_SECONDS, RUN_SECONDS, type ArenaFrame, type ArenaSetup, type MonsterView, type Target } from './run';
 
 export const MONSTERS_PATH = '/labs/monsters';
@@ -159,6 +160,7 @@ export function MonstersLab() {
   const [god, setGod] = useSearchParam<string>('god', { default: '0', parse: parseOnOff });
   const [still, setStill] = useSearchParam<string>('still', { default: '0', parse: parseOnOff });
   const [smart, setSmart] = useSearchParam<string>('smart', { default: '0', parse: parseOnOff });
+  const [skills, setSkills] = useSearchParam<string>('skills', { default: '' });
   const [camera, setCamera] = useSearchParam<CameraMode>('camera', { default: 'overview', parse: parseCamera });
   const [whoRaw, setWho] = useSearchParam<string>('who', { default: 'player', parse: parseWho });
   const roster = React.useMemo(() => readRoster(rosterText), [rosterText]);
@@ -179,10 +181,11 @@ export function MonstersLab() {
         senses: { sightRange: v.sight, alertRange: v.alert, frontDot: v.front, ambushFrontDot: 0.15, hearingRange: v.hearing },
         movementDisabled: still === '1',
         smart: smart === '1',
+        skills,
         damageScale: v.damage,
       },
     }),
-    [roster, mode, playerAt.values.px, playerAt.values.py, god, still, smart, v.skill, v.sight, v.alert, v.front, v.hearing, v.damage],
+    [roster, mode, playerAt.values.px, playerAt.values.py, god, still, smart, skills, v.skill, v.sight, v.alert, v.front, v.hearing, v.damage],
   );
 
   const extraChanged = [
@@ -192,6 +195,7 @@ export function MonstersLab() {
     ...(god === '1' ? ['god mode'] : []),
     ...(still === '1' ? ['ai_movement_disabled'] : []),
     ...(smart === '1' ? ['smarter monsters'] : []),
+    ...(skills ? ['monster skills'] : []),
   ];
 
   return (
@@ -238,6 +242,7 @@ export function MonstersLab() {
             on={smart === '1'}
             onChange={(on) => setSmart(on ? '1' : '0')}
           />
+          <SkillPicker value={skills} onChange={setSkills} />
           <Switch
             label="Monsters hold still"
             detail="ai_movement_disabled: they turn to face what they are after but never take a step."

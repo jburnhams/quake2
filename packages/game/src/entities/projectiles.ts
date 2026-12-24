@@ -2,6 +2,7 @@
 // Quake II - Projectile Entities
 // =================================================================
 
+import { dodges } from '../ai/traits.js';
 import { Entity, MoveType, Solid, ServerFlags, CollisionSurface, EntityEffects, EntityFlags } from './entity.js';
 import { PlayerNoise, PNOISE_IMPACT } from '../ai/noise.js';
 import { EntitySystem } from './system.js';
@@ -31,7 +32,7 @@ export function check_dodge321(sys: EntitySystem, owner: Entity, start: Vec3, di
         const dy = tr.endpos.y - start.y;
         const dz = tr.endpos.z - start.z;
         const eta = (Math.hypot(dx, dy, dz) - ent.maxs.x) / speed;
-        ent.monsterinfo.dodge(ent, owner, eta, tr, false);
+        if (dodges(ent, sys)) ent.monsterinfo.dodge(ent, owner, eta, tr, false);
     }
 }
 

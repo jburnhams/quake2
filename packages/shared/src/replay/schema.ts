@@ -142,6 +142,8 @@ export interface ReplayMetadata {
     god?: boolean;
     /** Whether the port's smarter monsters were on. */
     smartMonsters?: boolean;
+    /** Monster skills and difficulty, as GameCreateOptions.monsterSkills. */
+    monsterSkills?: string;
     /** Engine gameplay ruleset (`'rerelease'` default, or `'v321'` for classic v3.20/3.21 demos). */
     ruleset?: GameRuleset;
     /** Provenance note (e.g. `'recorded'` or source `.dm2` path). */
