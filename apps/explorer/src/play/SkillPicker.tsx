@@ -30,7 +30,7 @@ export const DIFFICULTY_CHOICES = Object.keys(DIFFICULTIES).map((id) => ({ id, l
  * monster plays without skills.
  */
 export function SkillPicker({ value, onChange }: { value: string; onChange: (skills: string) => void }) {
-  const preset = value === '' || value in DIFFICULTIES;
+  const preset = value === '' || Object.hasOwn(DIFFICULTIES, value);
   const settings = parseMonsterSkills(value);
   // by hand, every trait is named, so the sliders show exactly what is played
   const custom = (traits: Record<string, number>, variety: number) =>
