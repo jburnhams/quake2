@@ -12,6 +12,7 @@
  * The inventory is still the port's (client.inventory), read and written here through itemCount
  * and setItemCount as pers.inventory would be.
  */
+import { useItem } from '../../player/commands.js';
 import { AMMO_TYPE_COUNT, AmmoType, ATTN_NORM, ConfigStringIndex, SoundChannel } from '@quake2ts/shared';
 import { ARMOR_INFO, ArmorType } from '../../combat/armor.js';
 import { addAmmo } from '../../inventory/ammo.js';
@@ -312,7 +313,7 @@ const Pickup_Weapon: Pickup = (ent, other, sys) => {
   return true;
 };
 
-/** Pickup_Powerup: carried, to be used later (instant items are a worldspawn option no demo map sets). */
+/** Pickup_Powerup: carried to be used later, or in deathmatch used on the spot (g_dm_instant_items, on by default). */
 const Pickup_Powerup: Pickup = (ent, other, sys) => {
   const item = ent.gitem!;
   if (sys.ruleset === 'v321' && item.id === ItemId.IT_ITEM_ADRENALINE) {
@@ -330,6 +331,15 @@ const Pickup_Powerup: Pickup = (ent, other, sys) => {
   setItemCount(other, item.id, quantity + 1);
 
   const droppedFromDeath = !!(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED_PLAYER) && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED);
+  const quadDrop = droppedFromDeath && (item.use === 'Use_Quad' || item.use === 'Use_QuadFire');
+  if (sys.ruleset !== 'v321' && (sys.deathmatch || quadDrop) && item.use) {
+    const client = other.client!;
+    const until = item.use === 'Use_Quad' ? 'quad_time' : 'quadfire_time';
+    const before = client[until] ?? 0;
+    useItem(other, item, sys);
+    // a quad taken off the dead has only the time it had left
+    if (quadDrop) client[until] = Math.max(sys.timeSeconds, before) + ((ent.nextthink ?? 0) - sys.timeSeconds);
+  }
   if (sys.deathmatch && !(ent.spawnflags & SPAWNFLAG_ITEM_DROPPED) && !droppedFromDeath) SetRespawn(ent, item.quantity, sys);
   return true;
 };

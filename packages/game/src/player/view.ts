@@ -1,3 +1,4 @@
+import { refreshScoreboard } from './scoreboard.js';
 import { saveableMap } from '../save/saveable.js';
 /**
  * ClientEndServerFrame, ported from the rerelease p_view.cpp, with the weapon kick helpers of
@@ -779,6 +780,8 @@ export function ClientEndServerFrame(ent: Entity, sys: EntitySystem): void {
   client.oldvelocity = { ...ent.velocity };
   client.oldviewangles = { ...ps.viewangles };
   client.oldgroundentity = ent.groundentity;
+
+  refreshScoreboard(ent, sys);
 
   P_AssignClientSkinnum(ent);
 }

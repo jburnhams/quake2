@@ -200,6 +200,8 @@ export interface RunOptions {
   hunt?: boolean;
   /** Replays this route file's usercmds in place of the script (the host's route=<file>; oracle/tests/route.ts). */
   route?: string;
+  /** A second player replaying this route file beside the first (the host's route2=<file>). */
+  route2?: string;
   /** The player cannot be hurt (FL_GODMODE), without hunt's monster flags (the host's god=1). */
   god?: boolean;
   /** "x,y,z,yaw": the single-player start moved here (the host's start=; movedStart). */
@@ -223,7 +225,7 @@ export const DAMAGE_SCRIPT: { tick: number; dir: S3; off: S3; damage: number; kn
 /** demo1 is in the repository's pak.pak; demo2 and demo3 only in the fetched demo pak0.pak. */
 export const pakFor = (map: string) => (map === 'demo1' || !existsSync(FULL_PAK_PATH) ? PAK_PATH : FULL_PAK_PATH);
 
-const suffix = (opts: RunOptions) => opts.tag ? `-${opts.tag}` : `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.hunt ? '-hunt' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}`;
+const suffix = (opts: RunOptions) => opts.tag ? `-${opts.tag}` : `${opts.deathmatch ? '-dm' : ''}${opts.nomonsters ? '-nomonsters' : ''}${opts.damage ? '-damage' : ''}${opts.hunt ? '-hunt' : ''}${opts.route ? `-${basename(opts.route, '.txt')}` : ''}${opts.route2 ? '-two' : ''}`;
 
 /** A file of one JSON value a line, read line by line (a long demo run is bigger than a string can be). */
 function readJsonLines(file: string): any[] {
@@ -244,7 +246,7 @@ export function runRerelease(map: string, ticks: number, opts: RunOptions = {}):
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
   const file = isArena(map) ? arenaFile(map) : extractMap(`maps/${map}.bsp`, opts.pakPath ?? pakFor(map)).file;
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
-  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
+  const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.route2 ? [`route2=${opts.route2}`] : []), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
   const lines = readJsonLines(out);
   // the configstrings once the player has begun, and the indexes precached during the run (the
@@ -408,7 +410,7 @@ export class TsGame {
     const buf = readFileSync(opts.pakPath ?? pakFor(map));
     const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     const events = () => this.events;
-    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch,
+    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch, bots: opts.route2 ? 1 : 0,
       entityString: (raw) => {
         let s = opts.nomonsters ? withoutMonsters(raw) : raw;
         if (opts.hunt) s = hunting(s);
@@ -468,8 +470,15 @@ export class TsGame {
   }
 
   /** One tick as host.cpp runs it: the client commands, ClientThink, the hurts, the game frame. */
-  tick(cmd: UserCommand, commands: readonly string[] = [], hurts: readonly Hurt[] = []): void {
+  tick(cmd: UserCommand, commands: readonly string[] = [], hurts: readonly Hurt[] = [], other?: { cmd: UserCommand; commands: readonly string[] }): void {
     const host = this.host;
+    // the second player's commands and usercmd, run after the first's ClientThink as the host does
+    host.botCommand = other
+      ? (bot) => {
+          for (const c of other.commands) clientCommand(this, c, bot);
+          return other.cmd;
+        }
+      : null;
     const all = [...hurts];
     for (const c of commands) {
       if (c.startsWith('!')) all.push(parseHostCommand(c));
@@ -684,10 +693,13 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
   const configstrings = game.configstrings();
   const out: Tick[] = [];
   const route = opts.route ? readRoute(opts.route) : undefined;
+  const route2 = opts.route2 ? readRoute(opts.route2) : undefined;
   for (let t = 0; t < (route ? Math.min(ticks, route.length) : ticks); t++) {
     const hurts = opts.damage ? DAMAGE_SCRIPT.filter((d) => d.tick === t) : [];
     try {
-      game.tick(route ? routeCommand(route[t]!, t) : scriptCommand(t), route ? routeCommands(route[t]!) : [], hurts);
+      const line2 = route2?.[t];
+      game.tick(route ? routeCommand(route[t]!, t) : scriptCommand(t), route ? routeCommands(route[t]!) : [], hurts,
+        line2 === undefined ? undefined : { cmd: routeCommand(line2, t), commands: routeCommands(line2) });
       opts.observe?.(game, t);
     } catch (e) {
       // the tick it threw on, for the fuzzer's difference and its shrinking
@@ -705,11 +717,11 @@ export function runTsGame(map: string, ticks: number, opts: RunOptions = {}): Ru
  * run in the TS game. A game with no ClientCommand records that it could not, as an event the
  * comparison reports (compare.ts), and the run goes on.
  */
-function clientCommand(game: TsGame, line: string): void {
+function clientCommand(game: TsGame, line: string, who = game.host.player!): void {
   const g = game.host.map.game as unknown as { clientCommand?: (ent: unknown, args: string[]) => void };
   if (!g.clientCommand) {
     game.events.push(['unsupported', 'ClientCommand', 0, line]);
     return;
   }
-  g.clientCommand(game.host.player!, line.trim().split(/\s+/));
+  g.clientCommand(who, line.trim().split(/\s+/));
 }
