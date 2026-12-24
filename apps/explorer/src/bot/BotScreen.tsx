@@ -69,7 +69,10 @@ export function BotScreen() {
   const [state, setState] = React.useState<State>({ phase: 'idle' });
   const [plan, setPlan] = React.useState<Plan | null>(lastPlan);
   const worker = React.useRef<Worker | null>(null);
+  // which request owns the run: cancelling also has to stop one still reading its map
+  const run = React.useRef(0);
   const stop = () => {
+    run.current++;
     worker.current?.terminate();
     worker.current = null;
   };
@@ -81,6 +84,7 @@ export function BotScreen() {
 
   const start = async () => {
     stop();
+    const request = run.current;
     setState({ phase: 'planning', progress: null });
     const fail = (message: string) => {
       stop();
@@ -88,9 +92,11 @@ export function BotScreen() {
     };
     try {
       const bsp = await library.read(`maps/${map}.bsp`);
+      if (run.current !== request) return;
       const next = new Worker(new URL('./plan.worker.ts', import.meta.url), { type: 'module' });
       worker.current = next;
       next.onmessage = ({ data }: MessageEvent<PlanMessage>) => {
+        if (run.current !== request) return;
         if (data.type === 'progress') setState({ phase: 'planning', progress: data.progress });
         else if (data.type === 'failed') fail(data.message);
         else {
@@ -100,10 +106,13 @@ export function BotScreen() {
           setState({ phase: 'idle' });
         }
       };
-      next.onerror = (event) => fail(event.message || 'The planner could not start.');
+      next.onerror = (event) => {
+        if (run.current === request) fail(event.message || 'The planner could not start.');
+      };
       const weights = { time: values.time / 100, kills: values.kills / 100, health: values.health / 100, secrets: values.secrets / 100 };
       next.postMessage({ map, bsp, weights } satisfies PlanRequest, [bsp]);
     } catch (error) {
+      if (run.current !== request) return;
       fail(error instanceof Error ? error.message : String(error));
     }
   };

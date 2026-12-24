@@ -71,8 +71,10 @@ export function planObjectiveRoute(level: Level, exit: number, weights: Weights 
   if (!chosen.length) return { route: plain, detours: none };
   chosen.sort((a, b) => a.at - b.at);
   const route = planRoute(level, exit, chosen);
-  const done = new Set(route.legs.map((l) => `${l.action}:${l.entity}`));
+  // only what the detours added: the plain way out may do some of it anyway
+  const before = new Set(plain.legs.map((l) => `${l.action}:${l.entity}`));
+  const added = new Set(route.legs.map((l) => `${l.action}:${l.entity}`).filter((k) => !before.has(k)));
   const detours = { ...none };
-  for (const c of chosen) if (actionsOf(c.requirement).some((a) => done.has(`${a.action}:${a.entity}`))) detours[c.type]++;
+  for (const c of chosen) if (actionsOf(c.requirement).some((a) => added.has(`${a.action}:${a.entity}`))) detours[c.type]++;
   return { route, detours };
 }

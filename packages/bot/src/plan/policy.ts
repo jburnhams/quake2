@@ -50,10 +50,12 @@ export function bindTargets(sim: BotSim, track: Track): Track {
   const legs = track.legs.map((leg) => {
     if (leg.action !== 'kill') return leg;
     let best: number | undefined;
-    let distance = 64;
+    let distance = Infinity;
     sim.host.map.game.entities.forEachEntity((e) => {
-      const d = Math.hypot(e.origin.x - leg.target[0], e.origin.y - leg.target[1]);
-      if (e.inUse && e.classname === leg.classname && d < distance) [best, distance] = [e.index, d];
+      // near in plan; height only tells apart monsters stacked on two floors (they drop from where the map puts them)
+      if (!e.inUse || e.classname !== leg.classname || Math.hypot(e.origin.x - leg.target[0], e.origin.y - leg.target[1]) >= 64) return;
+      const d = Math.abs(e.origin.z - leg.target[2]);
+      if (d < distance) [best, distance] = [e.index, d];
     });
     return { ...leg, gameIndex: best };
   });

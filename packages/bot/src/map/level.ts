@@ -243,7 +243,7 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
 
   /** remembers where the route is, and returns how to go back there */
   const mark = () => {
-    const before = { at, legs: legs.length, done: [...done], open: [...open] };
+    const before = { at, legs: legs.length, done: [...done], open: [...open], pending: [...pending] };
     return () => {
       at = before.at;
       legs.length = before.legs;
@@ -251,6 +251,8 @@ export function planRoute(level: Level, exit: number, extras: readonly Extra[] =
       open.clear();
       for (const d of before.done) done.add(d);
       for (const g of before.open) open.add(g);
+      pending.clear();
+      for (const [k, due] of before.pending) pending.set(k, due);
     };
   };
 
