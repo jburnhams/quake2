@@ -118,7 +118,7 @@ export { viewBlend } from './player/feedback.js';
 export { itemCount, setItemCount } from './player/hud.js';
 export { ITEMLIST, ItemId } from './items/itemlist.js';
 import { ExitLevel, MoveClientToIntermission, type IntermissionLevel } from './player/intermission.js';
-import { resetViewStatics, ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState, EV_LADDER_STEP, LADDER_SOUND_TIME_MS } from './player/view.js';
+import { ClientEndServerFrame, P_AssignClientSkinnum, P_FallingDamage, MODELINDEX_PLAYER, createPlayerViewState, viewState, EV_LADDER_STEP, LADDER_SOUND_TIME_MS } from './player/view.js';
 import { Entity, MoveType, Solid, EntityFlags, ServerFlags } from './entities/entity.js';
 import { M_ProcessPain } from './ai/monsterPain.js';
 
@@ -242,7 +242,6 @@ export function createGame(
 ): GameExports {
   // the C's file statics start at zero with each process; a game made in a running one starts over the same way
   resetAiStatics();
-  resetViewStatics();
   const gravity = { ...options.gravity };
   const deathmatch = options.deathmatch ?? false;
   const coop = options.coop ?? false;
