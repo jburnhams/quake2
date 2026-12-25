@@ -42,6 +42,8 @@ export interface MovementGraph {
 export interface MovementOptions {
   readonly spacing?: number;
   readonly maxNodes?: number;
+  /** Additional spawn positions to seed flooding from (for multi-island / DM outdoor maps). */
+  readonly extraStarts?: readonly Point[];
   /** brush entities that are always solid (func_wall, func_button, ...) */
   readonly solids?: readonly Solid[];
   /** brush entities that open or go away: edges through them are marked */
@@ -396,6 +398,15 @@ export function buildMovementGraph(world: MapCollision, start: Point, options: M
     }
   }
   nodeSolids[origin] = undefined;
+
+  for (const extra of options.extraStarts ?? []) {
+    walker.reset([extra[0], extra[1], extra[2] + 9], [0, 0, 0], false, false);
+    const extraFall: Trip = { position: [...extra], crouched: false, water: false, kind: 'drop', seconds: 0, path: [] };
+    if (!settle(extraFall)) continue;
+    const extraRest = finish(extraFall, base);
+    const extraId = add(extraRest.position, false, extraRest.water);
+    if (extraId !== undefined) nodeSolids[extraId] = undefined;
+  }
 
   for (let head = 0; head < queue.length; head++) {
     expand(queue[head]!);

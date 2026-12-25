@@ -8,7 +8,7 @@ import { DIFFICULTY_CHOICES, SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
-import { useBeasts, useCatalog, useDemoPak, useLibrary, useOutdoor } from '../library/context';
+import { OUTDOOR_MAP_DETAILS, useBeasts, useCatalog, useDemoPak, useLibrary, useOutdoor } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { MONSTER_KINDS } from '../labs/monsters/roster';
 import { MapStartPicker } from '../preview/MapStartPicker';
@@ -57,6 +57,8 @@ export function DeathmatchScreen() {
     </main>
   );
 }
+
+const OUTDOOR_TITLES = new Map<string, string>(OUTDOOR_MAP_DETAILS.map((m) => [m.name, m.title]));
 
 function Setup({ maps, localActive }: { maps: readonly string[]; localActive: boolean }) {
   const { library } = useLibrary();
@@ -107,11 +109,14 @@ function Setup({ maps, localActive }: { maps: readonly string[]; localActive: bo
     <div className="grid gap-4">
       <Field label="Map">
         <NativeSelect value={map} onChange={(e) => setMap(e.currentTarget.value)}>
-          {maps.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
+          {maps.map((m) => {
+            const title = OUTDOOR_TITLES.get(m);
+            return (
+              <option key={m} value={m}>
+                {title ? `${m} — ${title}` : m}
+              </option>
+            );
+          })}
         </NativeSelect>
       </Field>
       <Field label="Renderer" hint="WebGL, WebGPU, or id's original software renderer (ref_soft).">

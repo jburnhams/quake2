@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  actionNodes, buildGoalGraph, planRoute, playerStart, type Level, type MapEntity, type MoveEdge, type MoveNode, type Point, type Solid,
+  actionNodes, allPlayerStarts, buildGoalGraph, planRoute, playerStart, type Level, type MapEntity, type MoveEdge, type MoveNode, type Point, type Solid,
 } from '../src/map/index.js';
 
 const entity = (id: number, classname: string, props: Record<string, string> = {}, at: Point = [0, 0, 0]): MapEntity => ({
@@ -15,6 +15,17 @@ describe('player start', () => {
     expect(playerStart(starts, 'BASE1').id).toBe(3);
     expect(playerStart(starts, 'missing').id).toBe(2);
     expect(playerStart(starts).id).toBe(2);
+  });
+
+  it('falls back to deathmatch/coop starts and collects all unique spawns', () => {
+    const dmOnly = [
+      entity(10, 'info_player_deathmatch', {}, [100, 200, 32]),
+      entity(11, 'info_player_deathmatch', {}, [100, 200, 32]),
+      entity(12, 'info_player_coop', {}, [300, 400, 32]),
+    ];
+    expect(playerStart(dmOnly).id).toBe(10);
+    expect(allPlayerStarts(dmOnly)).toEqual([[100, 200, 32], [300, 400, 32]]);
+    expect(() => playerStart([])).toThrow('map has no player start');
   });
 });
 
