@@ -7,6 +7,7 @@
  *      - Loose file exact path, then lowercase fallback
  *      - Loaded PAKs highest priority first: `pak9.pak`..`pak0.pak`, then extra `*.pak` reverse-lex
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, closeSync, readSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,8 @@ export interface GameAssetFsOptions {
   game: string;
   singlePak?: string;
   overrideMap?: { vpath: string; bytes: Uint8Array };
+  /** When true, mimic id's unmodified 3.21 `qcommon/files.c`: pak0..pak9 only, searched before loose files. */
+  id321Fs?: boolean;
 }
 
 interface FsLayer {
@@ -132,7 +135,7 @@ function isNumberedPak(name: string): boolean {
   return /^pak[0-9]\.pak$/i.test(name);
 }
 
-function loadDirLayer(name: string, dirPath: string): FsLayer | null {
+function loadDirLayer(name: string, dirPath: string, id321Fs = false): FsLayer | null {
   if (!existsSync(dirPath)) return null;
   try {
     if (!statSync(dirPath).isDirectory()) return null;
@@ -141,9 +144,15 @@ function loadDirLayer(name: string, dirPath: string): FsLayer | null {
   }
 
   const entries = readdirSync(dirPath);
-  const extras = entries
-    .filter((e) => e.toLowerCase().endsWith('.pak') && !isNumberedPak(e))
-    .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const extras = id321Fs
+    ? []
+    : entries
+        .filter((e) => e.toLowerCase().endsWith('.pak') && !isNumberedPak(e))
+        .sort((a, b) => {
+          const la = a.toLowerCase();
+          const lb = b.toLowerCase();
+          return la < lb ? -1 : la > lb ? 1 : 0;
+        });
 
   const pakPaths: string[] = [];
   for (const e of extras) pakPaths.push(join(dirPath, e));
@@ -230,6 +239,7 @@ export class GameAssetFs implements SoftFileSource {
   readonly game: string;
   readonly singlePak?: string;
   private readonly overrideMap?: { vpathLower: string; bytes: Uint8Array };
+  private readonly id321Fs: boolean;
   private readonly layers: FsLayer[];
   private readonly diskMapCache = new Map<string, { file: string; bytes: Uint8Array }>();
 
@@ -237,6 +247,7 @@ export class GameAssetFs implements SoftFileSource {
     this.basedir = options.basedir;
     this.game = options.game;
     this.singlePak = options.singlePak;
+    this.id321Fs = options.id321Fs ?? false;
     if (options.overrideMap) {
       this.overrideMap = {
         vpathLower: normalizeVpath(options.overrideMap.vpath).toLowerCase(),
@@ -256,10 +267,10 @@ export class GameAssetFs implements SoftFileSource {
       }
     } else {
       if (options.game && options.game.toLowerCase() !== 'baseq2') {
-        const modLayer = loadDirLayer(options.game, join(options.basedir, options.game));
+        const modLayer = loadDirLayer(options.game, join(options.basedir, options.game), this.id321Fs);
         if (modLayer) this.layers.push(modLayer);
       }
-      const baseLayer = loadDirLayer('baseq2', join(options.basedir, 'baseq2'));
+      const baseLayer = loadDirLayer('baseq2', join(options.basedir, 'baseq2'), this.id321Fs);
       if (baseLayer) this.layers.push(baseLayer);
     }
   }
@@ -298,22 +309,44 @@ export class GameAssetFs implements SoftFileSource {
     }
 
     for (const layer of this.layers) {
-      const loose = this.findLoosePath(layer, norm);
-      if (loose) {
-        try {
-          return new Uint8Array(readFileSync(loose));
-        } catch {
-          return null;
+      if (this.id321Fs) {
+        for (let p = layer.paks.length - 1; p >= 0; p--) {
+          const pak = layer.paks[p]!;
+          const actualName = pak.entriesLower.get(low);
+          if (actualName !== undefined) {
+            try {
+              return pak.archive.readFile(actualName);
+            } catch {
+              return null;
+            }
+          }
         }
-      }
-      for (let p = layer.paks.length - 1; p >= 0; p--) {
-        const pak = layer.paks[p]!;
-        const actualName = pak.entriesLower.get(low);
-        if (actualName !== undefined) {
+        const loose = this.findLoosePath(layer, norm);
+        if (loose) {
           try {
-            return pak.archive.readFile(actualName);
+            return new Uint8Array(readFileSync(loose));
           } catch {
             return null;
+          }
+        }
+      } else {
+        const loose = this.findLoosePath(layer, norm);
+        if (loose) {
+          try {
+            return new Uint8Array(readFileSync(loose));
+          } catch {
+            return null;
+          }
+        }
+        for (let p = layer.paks.length - 1; p >= 0; p--) {
+          const pak = layer.paks[p]!;
+          const actualName = pak.entriesLower.get(low);
+          if (actualName !== undefined) {
+            try {
+              return pak.archive.readFile(actualName);
+            } catch {
+              return null;
+            }
           }
         }
       }
@@ -329,9 +362,16 @@ export class GameAssetFs implements SoftFileSource {
     if (this.overrideMap && this.overrideMap.vpathLower === low) return true;
 
     for (const layer of this.layers) {
-      if (this.findLoosePath(layer, norm)) return true;
-      for (let p = layer.paks.length - 1; p >= 0; p--) {
-        if (layer.paks[p]!.entriesLower.has(low)) return true;
+      if (this.id321Fs) {
+        for (let p = layer.paks.length - 1; p >= 0; p--) {
+          if (layer.paks[p]!.entriesLower.has(low)) return true;
+        }
+        if (this.findLoosePath(layer, norm)) return true;
+      } else {
+        if (this.findLoosePath(layer, norm)) return true;
+        for (let p = layer.paks.length - 1; p >= 0; p--) {
+          if (layer.paks[p]!.entriesLower.has(low)) return true;
+        }
       }
     }
     return false;
@@ -373,9 +413,10 @@ export class GameAssetFs implements SoftFileSource {
           const bytes = this.layers[this.layers.indexOf(layer)]!.paks[p]!.archive.readFile(actualName);
           const outDir = join(BUILD_DIR, 'maps');
           mkdirSync(outDir, { recursive: true });
-          const safeGame = this.game.replace(/[^a-zA-Z0-9_-]+/g, '_');
-          const safeMap = mapName.replace(/[^a-zA-Z0-9_-]+/g, '_');
-          const file = join(outDir, `${safeGame}_${safeMap}.bsp`);
+          const safeGame = this.game.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
+          const safeMap = mapName.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+          const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+          const file = join(outDir, `${safeGame}_${safeMap}_${digest}.bsp`);
           const tmp = `${file}.${process.pid}.tmp`;
           writeFileSync(tmp, bytes);
           renameSync(tmp, file);
@@ -410,19 +451,18 @@ export class GameAssetFs implements SoftFileSource {
 
     if (primary.dir) {
       const mapsDir = join(primary.dir, 'maps');
-      if (existsSync(mapsDir)) {
-        for (const entry of readdirSync(mapsDir)) {
-          if (!entry.toLowerCase().endsWith('.bsp')) continue;
-          const name = entry.slice(0, -4);
-          const key = name.toLowerCase();
-          if (!seen.has(key)) seen.set(key, { name, loosePath: join(mapsDir, entry) });
-        }
+      for (const full of walkFiles(mapsDir)) {
+        if (!full.toLowerCase().endsWith('.bsp')) continue;
+        const rel = normalizeVpath(relative(mapsDir, full));
+        const name = rel.slice(0, -4);
+        const key = name.toLowerCase();
+        if (!seen.has(key)) seen.set(key, { name, loosePath: full });
       }
     }
     for (let p = primary.paks.length - 1; p >= 0; p--) {
       for (const norm of primary.paks[p]!.entriesLower.values()) {
         const clean = normalizeVpath(norm);
-        if (!/^maps\/[^/]+\.bsp$/i.test(clean)) continue;
+        if (!/^maps\/.+\.bsp$/i.test(clean)) continue;
         const name = clean.slice('maps/'.length, -'.bsp'.length);
         const key = name.toLowerCase();
         if (!seen.has(key)) seen.set(key, { name });
@@ -719,5 +759,7 @@ export function writeVisualDiffPngs(
 }
 
 export function sanitizeTaskId(id: string): string {
-  return basename(id.replace(/[^a-zA-Z0-9._-]+/g, '_')).slice(0, 120);
+  const hash = createHash('sha256').update(id).digest('hex').slice(0, 8);
+  const clean = basename(id.replace(/[^a-zA-Z0-9._-]+/g, '_')).slice(0, 100);
+  return `${clean}_${hash}`;
 }

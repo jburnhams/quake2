@@ -189,11 +189,11 @@ typedef struct {
 } pak_t;
 
 #define MAX_LAYERS 4
-#define MAX_LAYER_PAKS 16
 typedef struct {
 	char dir[1024];
-	pak_t paks[MAX_LAYER_PAKS];
+	pak_t *paks;
 	int num_paks;
+	int cap_paks;
 } fs_layer_t;
 static fs_layer_t layers[MAX_LAYERS];
 static int num_layers;
@@ -229,7 +229,13 @@ static int load_pak(fs_layer_t *layer, const char *path) {
 	byte *raw_dir;
 	pak_t *pak;
 
-	if (layer->num_paks >= MAX_LAYER_PAKS) return 0;
+	if (layer->num_paks >= layer->cap_paks) {
+		int new_cap = layer->cap_paks ? layer->cap_paks * 2 : 16;
+		pak_t *grown = realloc(layer->paks, (size_t)new_cap * sizeof(pak_t));
+		if (!grown) return 0;
+		layer->paks = grown;
+		layer->cap_paks = new_cap;
+	}
 	fp = fopen(path, "rb");
 	if (!fp) return 0;
 	if (fread(header, 1, 12, fp) != 12 || memcmp(header, "PACK", 4) != 0) {
@@ -294,8 +300,8 @@ static void load_dir_layer(const char *dir_path) {
 	struct stat st;
 	fs_layer_t *layer;
 	DIR *dp;
-	char *extras[MAX_LAYER_PAKS];
-	int n_extras = 0, i;
+	char **extras = NULL;
+	int n_extras = 0, cap_extras = 0, i;
 	char pak_path[1200];
 
 	if (num_layers >= MAX_LAYERS) return;
@@ -303,7 +309,9 @@ static void load_dir_layer(const char *dir_path) {
 
 	layer = &layers[num_layers++];
 	snprintf(layer->dir, sizeof(layer->dir), "%s", dir_path);
+	layer->paks = NULL;
 	layer->num_paks = 0;
+	layer->cap_paks = 0;
 
 	/* Load non-pak[0-9].pak archives first (sorted lex), then pak0..pak9 so pak9..pak0 win. */
 	dp = opendir(dir_path);
@@ -312,10 +320,15 @@ static void load_dir_layer(const char *dir_path) {
 		while ((de = readdir(dp)) != NULL) {
 			size_t len = strlen(de->d_name);
 			if (len > 4 && strcasecmp(de->d_name + len - 4, ".pak") == 0 && !is_numbered_pak(de->d_name)) {
-				if (n_extras < MAX_LAYER_PAKS) {
-					extras[n_extras] = strdup(de->d_name);
-					if (extras[n_extras]) n_extras++;
+				if (n_extras >= cap_extras) {
+					int new_cap = cap_extras ? cap_extras * 2 : 16;
+					char **grown = realloc(extras, (size_t)new_cap * sizeof(char *));
+					if (!grown) continue;
+					extras = grown;
+					cap_extras = new_cap;
 				}
+				extras[n_extras] = strdup(de->d_name);
+				if (extras[n_extras]) n_extras++;
 			}
 		}
 		closedir(dp);
@@ -326,6 +339,7 @@ static void load_dir_layer(const char *dir_path) {
 		load_pak(layer, pak_path);
 		free(extras[i]);
 	}
+	free(extras);
 	for (i = 0; i < 10; i++) {
 		snprintf(pak_path, sizeof(pak_path), "%s/pak%d.pak", dir_path, i);
 		load_pak(layer, pak_path);
@@ -345,7 +359,9 @@ static void init_fs(const char *arg, const char *game) {
 	if (S_ISREG(st.st_mode)) {
 		fs_layer_t *layer = &layers[num_layers++];
 		layer->dir[0] = '\0';
+		layer->paks = NULL;
 		layer->num_paks = 0;
+		layer->cap_paks = 0;
 		if (!load_pak(layer, arg)) {
 			fprintf(stderr, "q2ref-soft: failed to load pak %s\n", arg);
 			exit(1);
@@ -1353,6 +1369,37 @@ static void handle_command(char *line) {
 		return;
 	}
 
+	if (strncmp(p, "map_file", 8) == 0 && (p[8] == '\0' || isspace((unsigned char)p[8]))) {
+		char *varg = p + 8;
+		char *harg;
+		size_t hlen;
+		char vnorm[MAX_OSPATH];
+		int found = -1, i;
+		while (*varg && isspace((unsigned char)*varg)) varg++;
+		harg = varg;
+		while (*harg && !isspace((unsigned char)*harg)) harg++;
+		if (*harg) *harg++ = '\0';
+		while (*harg && isspace((unsigned char)*harg)) harg++;
+		hlen = strlen(harg);
+		while (hlen > 0 && (harg[hlen - 1] == '\r' || harg[hlen - 1] == '\n')) harg[--hlen] = '\0';
+		if (!*varg || !*harg) { emit_error("usage: map_file <virtual_path> <host_path>"); return; }
+		normalize_path(varg, vnorm, sizeof(vnorm));
+		for (i = 0; i < num_overrides; i++) {
+			if (strcasecmp(overrides[i].vpath, vnorm) == 0) {
+				found = i;
+				break;
+			}
+		}
+		if (found < 0) {
+			if (num_overrides >= MAX_OVERRIDES) { emit_error("MAX_OVERRIDES exceeded"); return; }
+			found = num_overrides++;
+			snprintf(overrides[found].vpath, sizeof(overrides[found].vpath), "%s", vnorm);
+		}
+		snprintf(overrides[found].hostpath, sizeof(overrides[found].hostpath), "%s", harg);
+		fputs("{\"ok\":true}\n", stdout);
+		return;
+	}
+
 	nt = split_tokens(p, tok, 16);
 	if (nt == 0) return;
 	cmd = tok[0];
@@ -1382,24 +1429,6 @@ static void handle_command(char *line) {
 		fprintf(stdout, "{\"ok\":true,\"width\":%d,\"height\":%d,", vid.width, vid.height);
 		emit_palette_field(stdout);
 		fputs("}\n", stdout);
-	} else if (strcmp(cmd, "map_file") == 0) {
-		char vnorm[MAX_OSPATH];
-		int found = -1, i;
-		if (nt < 3) { emit_error("usage: map_file <virtual_path> <host_path>"); return; }
-		normalize_path(tok[1], vnorm, sizeof(vnorm));
-		for (i = 0; i < num_overrides; i++) {
-			if (strcasecmp(overrides[i].vpath, vnorm) == 0) {
-				found = i;
-				break;
-			}
-		}
-		if (found < 0) {
-			if (num_overrides >= MAX_OVERRIDES) { emit_error("MAX_OVERRIDES exceeded"); return; }
-			found = num_overrides++;
-			snprintf(overrides[found].vpath, sizeof(overrides[found].vpath), "%s", vnorm);
-		}
-		snprintf(overrides[found].hostpath, sizeof(overrides[found].hostpath), "%s", tok[2]);
-		fputs("{\"ok\":true}\n", stdout);
 	} else if (strcmp(cmd, "clear_overrides") == 0) {
 		num_overrides = 0;
 		fputs("{\"ok\":true}\n", stdout);

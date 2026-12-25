@@ -271,6 +271,8 @@ export interface CaseResult {
   ts: Run;
   differences: Difference[];
   firstVisualDiff?: SoftVisualDiffCapture;
+  framesChecked: number;
+  ticksChecked: number;
 }
 
 /** Runs a case through both games and compares them. `tag` keeps parallel runs' files apart. */
@@ -286,6 +288,7 @@ export function runCase(
     pakPath?: string;
     deathmatch?: boolean;
     assets?: ReturnType<typeof pakAssets>;
+    timeoutMs?: number;
   } = { game: true, events: true, display: true, scene: true },
 ): CaseResult {
   mkdirSync(FUZZ_DIR, { recursive: true });
@@ -302,6 +305,7 @@ export function runCase(
     bspFile: compare.bspFile,
     pakPath: compare.pakPath,
     deathmatch: compare.deathmatch,
+    timeoutMs: compare.timeoutMs,
   };
   const c = runRerelease(fc.map, fc.lines.length, opts);
   let ts: Run;
@@ -314,12 +318,28 @@ export function runCase(
   } catch (e) {
     // the TS game threw: a difference at the tick it threw on
     const tick = (e as { tick?: number }).tick ?? 0;
-    return { c, ts: { ticks: [], configstrings: new Map() }, differences: [{ tick, key: 'ts.threw', row: `TS threw: ${(e as Error).message}` }] };
+    return {
+      c,
+      ts: { ticks: [], configstrings: new Map() },
+      differences: [{ tick, key: 'ts.threw', row: `TS threw: ${(e as Error).message}` }],
+      framesChecked: 0,
+      ticksChecked: 0,
+    };
   }
   const differences = compareRuns(c, ts, { ...compare, limit: compare.limit ?? 40 });
-  if (compare.display) differences.push(...displayDifferences(c));
+  if (compare.display) {
+    const loadFile = compare.assets?.loadFile ?? (compare.readFile ? (p: string) => compare.readFile!(p) ?? null : undefined);
+    differences.push(...displayDifferences(c, loadFile));
+  }
   if (scene) differences.push(...scene.differences().filter((d) => (compare.scene ? true : d.key.startsWith('render.'))));
-  return { c, ts, differences: differences.sort((a, b) => a.tick - b.tick), firstVisualDiff: scene?.getRenderCheck()?.firstVisualDiff };
+  return {
+    c,
+    ts,
+    differences: differences.sort((a, b) => a.tick - b.tick),
+    firstVisualDiff: scene?.getRenderCheck()?.firstVisualDiff,
+    framesChecked: scene?.getRenderCheck()?.comparedFrameCount ?? 0,
+    ticksChecked: Math.min(c.ticks.length, ts.ticks.length),
+  };
 }
 
 /** Whether a case still shows the difference `key`. */

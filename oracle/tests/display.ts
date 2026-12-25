@@ -26,6 +26,9 @@ import type { GameEvent, Run } from './rgame';
 type V3 = [number, number, number];
 type RGB = [number, number, number];
 
+type FileLoader = (name: string) => Uint8Array | null | undefined;
+type PaletteFn = (index: number) => RGB;
+
 let palette: Uint8Array | undefined;
 function paletteRgb(index: number): RGB {
   if (!palette) {
@@ -69,7 +72,7 @@ function message(type: number, w: unknown[]): TempEntityMessage {
 }
 
 /** What ClientEffects hands the renderer for one effect fired at time 1000 ms, or undefined if id's 3.21 client has no such effect. */
-function draw(origin: (n: number) => { origin: V3; angles: V3 }, fire: (fx: ClientEffects) => void): Drawn | undefined {
+function draw(origin: (n: number) => { origin: V3; angles: V3 }, fire: (fx: ClientEffects) => void, rgbFor: PaletteFn = paletteRgb): Drawn | undefined {
   const lights: Drawn['lights'] = [];
   const host: FxHost = {
     time: 1000, frametime: 0.025, servertime: 1000, lerpfrac: 0, playernum: 0, vieworg: [0, 0, 0], footsteps: false,
@@ -90,15 +93,15 @@ function draw(origin: (n: number) => { origin: V3; angles: V3 }, fire: (fx: Clie
   // explosions' own lights, which CL_AddTEnts adds each frame
   fx.addDlights();
   fx.addTEnts();
-  return { particles: fx.active.length, colour: mean(fx.active.map((p) => paletteRgb(Math.trunc(p.color)))), lights };
+  return { particles: fx.active.length, colour: mean(fx.active.map((p) => rgbFor(Math.trunc(p.color)))), lights };
 }
 
 /** id's client drawing one temp entity or muzzle flash, read from the message the rerelease wrote. */
-function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
+function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }, rgbFor: PaletteFn): Drawn | undefined {
   const w = ev[3] as unknown[];
-  if (w[0] === 3) return draw(origin, (fx) => fx.tempEntity(message(w[1] as number, w.slice(2))));
-  if (w[0] === 1) return draw(origin, (fx) => fx.muzzleFlash(w[1] as number, w[2] as number));
-  if (w[0] === 2) return draw(origin, (fx) => fx.muzzleFlash2(w[1] as number, w[2] as number));
+  if (w[0] === 3) return draw(origin, (fx) => fx.tempEntity(message(w[1] as number, w.slice(2))), rgbFor);
+  if (w[0] === 1) return draw(origin, (fx) => fx.muzzleFlash(w[1] as number, w[2] as number), rgbFor);
+  if (w[0] === 2) return draw(origin, (fx) => fx.muzzleFlash2(w[1] as number, w[2] as number), rgbFor);
   return undefined;
 }
 
@@ -107,14 +110,14 @@ function idDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 
  * over without a message in between), then id's effects as PlayScene runs them. So a temp entity
  * whose points LocalHost reads wrong draws wrong here.
  */
-function playDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }): Drawn | undefined {
+function playDraws(ev: GameEvent, origin: (n: number) => { origin: V3; angles: V3 }, rgbFor: PaletteFn): Drawn | undefined {
   const w = ev[3] as unknown[];
-  if (w[0] !== 3) return idDraws(ev, origin); // a muzzle flash goes over as it came: the entity and its number
+  if (w[0] !== 3) return idDraws(ev, origin, rgbFor); // a muzzle flash goes over as it came: the entity and its number
   const toVec = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
   const args = w.slice(2).map((x) => (Array.isArray(x) ? toVec(x as V3) : x));
   const fields = tempEntityFields(w[1] as TempEntity, args);
   if (!fields) return { particles: 0, colour: undefined, lights: [] };
-  return draw(origin, (fx) => fx.tempEntity(tempEntityMessage({ type: w[1] as number, ...fields }))) ?? { particles: 0, colour: undefined, lights: [] };
+  return draw(origin, (fx) => fx.tempEntity(tempEntityMessage({ type: w[1] as number, ...fields })), rgbFor) ?? { particles: 0, colour: undefined, lights: [] };
 }
 
 const far = (a: RGB | undefined, b: RGB | undefined) => (!a || !b ? a !== b : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 0.2);
@@ -123,7 +126,19 @@ const far = (a: RGB | undefined, b: RGB | undefined) => (!a || !b ? a !== b : Ma
  * The display differences for the effects in a run (the rerelease's): each kind of temp entity
  * and muzzle flash checked once, the first time it is sent.
  */
-export function displayDifferences(c: Run): Difference[] {
+export function displayDifferences(c: Run, loadFile?: FileLoader): Difference[] {
+  let customPalette: Uint8Array | undefined;
+  const rgbFor: PaletteFn = loadFile
+    ? (index: number): RGB => {
+        if (!customPalette) {
+          const bytes = loadFile('pics/colormap.pcx');
+          if (!bytes) throw new Error('displayDifferences: pics/colormap.pcx not found in supplied asset loader');
+          customPalette = parsePcx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).palette;
+        }
+        const i = (index & 0xff) * 3;
+        return [customPalette[i]! / 255, customPalette[i + 1]! / 255, customPalette[i + 2]! / 255];
+      }
+    : paletteRgb;
   const out: Difference[] = [];
   const seen = new Set<string>();
   for (const tick of c.ticks) {
@@ -138,9 +153,9 @@ export function displayDifferences(c: Run): Difference[] {
       const name = w[0] === 3 ? `te${w[1]}` : w[0] === 1 ? `mz${(w[2] as number) & 0x7f}` : w[0] === 2 ? `mz2_${w[2]}` : undefined;
       if (!name || seen.has(name)) continue;
       seen.add(name);
-      const id = idDraws(ev, origin);
+      const id = idDraws(ev, origin, rgbFor);
       if (!id) continue;
-      const play = playDraws(ev, origin)!;
+      const play = playDraws(ev, origin, rgbFor)!;
       const rows: string[] = [];
       if (id.particles !== play.particles) rows.push(`${id.particles} particles, /play ${play.particles}`);
       if (id.particles && play.particles && far(id.colour, play.colour)) rows.push(`particle colour ${hex(id.colour)}, /play ${hex(play.colour)}`);

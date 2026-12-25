@@ -214,6 +214,8 @@ export interface RunOptions {
   bspFile?: string;
   /** Override the file reader passed to `LocalHost` (for multi-mod / loose-file games). */
   readFile?: (path: string) => Uint8Array | undefined;
+  /** Optional subprocess timeout in milliseconds for `q2rgame`. */
+  timeoutMs?: number;
 }
 
 /** host.cpp's damage_script: at each tick, between ClientThink and the game frame, the world hurts
@@ -251,7 +253,10 @@ export function runRerelease(map: string, ticks: number, opts: RunOptions = {}):
   const file = opts.bspFile ?? (isArena(map) ? arenaFile(map) : extractMap(`maps/${map}.bsp`, opts.pakPath ?? pakFor(map)).file);
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
   const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.players ?? []).map((p) => `player=${p}`), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
-  execFileSync(bin, [file, map, out, String(ticks), ...args]);
+  execFileSync(bin, [file, map, out, String(ticks), ...args], {
+    timeout: opts.timeoutMs,
+    maxBuffer: 512 * 1024 * 1024,
+  });
   const lines = readJsonLines(out);
   // the configstrings once the player has begun, and the indexes precached during the run (the
   // host dumps them again at the end; an index, once given, never changes)
@@ -418,7 +423,17 @@ export class TsGame {
       readFileFn = (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined);
     }
     const events = () => this.events;
-    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : readFileFn!(p)), deathmatch: opts.deathmatch, bots: opts.players?.length ?? 0,
+    const host = new LocalHost({
+      readFile: (p) => {
+        if (opts.readFile) {
+          const fromOverride = opts.readFile(p);
+          if (fromOverride !== undefined) return fromOverride;
+          if (isArena(map) && p === `maps/${map}.bsp`) return arenaBsp(map);
+          return undefined;
+        }
+        return isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : readFileFn!(p);
+      },
+      deathmatch: opts.deathmatch, bots: opts.players?.length ?? 0,
       entityString: (raw) => {
         let s = opts.nomonsters ? withoutMonsters(raw) : raw;
         if (opts.hunt) s = hunting(s);

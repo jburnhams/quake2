@@ -43,6 +43,8 @@ export interface SoftRenderCheckOptions {
   softArgs?: readonly string[];
   /** Optional on-disk BSP path to override via `map_file` in `q2ref-soft`. */
   mapFilePath?: string;
+  /** Optional subprocess timeout in milliseconds for `q2ref-soft`. */
+  timeoutMs?: number;
 }
 
 export interface SoftVisualDiffCapture {
@@ -202,14 +204,22 @@ export function diffZBuffer(cBytes: Uint8Array, tsZ: Int16Array, width: number, 
   return `${label}: ${count}/${cZ.length} differing shorts; first at (${x},${y}): C=${cZ[first]} TS=${tsZ[first]}`;
 }
 
-export function runSoftOracleBatch(commands: readonly string[], pakOrArgs: string | readonly string[] = FULL_PAK_PATH): any[] {
+export function runSoftOracleBatch(
+  commands: readonly string[],
+  pakOrArgs: string | readonly string[] = FULL_PAK_PATH,
+  timeoutMs?: number,
+): any[] {
   const bin = softBinPath();
   if (!existsSync(bin)) throw new Error(`${bin} is not built (oracle/soft/build.sh)`);
   const args = Array.isArray(pakOrArgs) ? [...pakOrArgs] : [pakOrArgs];
   const res = spawnSync(bin, args, {
     input: commands.join('\n') + '\n',
     maxBuffer: 512 * 1024 * 1024,
+    timeout: timeoutMs,
   });
+  if (res.error) {
+    throw new Error(`q2ref-soft failed: ${res.error.message}`);
+  }
   if (res.status !== 0) {
     throw new Error(`q2ref-soft failed (status ${res.status}): ${res.stderr.toString()}`);
   }
@@ -234,9 +244,11 @@ export class SoftRenderCheck {
   private readonly fileSource?: SoftFileSource;
   private readonly softArgs?: readonly string[];
   private readonly mapFilePath?: string;
+  private readonly timeoutMs?: number;
   private readonly frames: SampledFrame[] = [];
   private seen = 0;
   private triggerExtras = 0;
+  private comparedFrames = 0;
   private readonly seenTriggers = new Set<string>();
   firstVisualDiff?: SoftVisualDiffCapture;
 
@@ -252,6 +264,11 @@ export class SoftRenderCheck {
     this.fileSource = options.fileSource;
     this.softArgs = options.softArgs;
     this.mapFilePath = options.mapFilePath;
+    this.timeoutMs = options.timeoutMs;
+  }
+
+  get comparedFrameCount(): number {
+    return this.comparedFrames;
   }
 
   isAvailable(): boolean {
@@ -350,6 +367,7 @@ export class SoftRenderCheck {
   }
 
   differences(): Difference[] {
+    this.comparedFrames = 0;
     if (this.frames.length === 0 || !this.isAvailable()) return [];
 
     const modeInfo = getVidModeInfo(this.mode) ?? { width: 640, height: 480 };
@@ -359,6 +377,9 @@ export class SoftRenderCheck {
 
     const cmds: string[] = [`init ${this.mode} 1.0`, 'clear_z'];
     if (this.mapFilePath) {
+      if (/[\r\n]/.test(this.mapFilePath)) {
+        throw new Error(`Invalid mapFilePath containing newline: ${JSON.stringify(this.mapFilePath)}`);
+      }
       cmds.push(`map_file maps/${this.map}.bsp ${this.mapFilePath}`);
     } else if (isArena(this.map)) {
       cmds.push(`map_file maps/${this.map}.bsp ${arenaFile(this.map)}`);
@@ -396,7 +417,7 @@ export class SoftRenderCheck {
 
     let cOut: any[];
     try {
-      cOut = runSoftOracleBatch(cmds, this.softArgs ?? FULL_PAK_PATH);
+      cOut = runSoftOracleBatch(cmds, this.softArgs ?? FULL_PAK_PATH, this.timeoutMs);
     } catch (e) {
       return [{
         tick: this.frames[0]!.tick,
@@ -452,6 +473,7 @@ export class SoftRenderCheck {
       const cPixels = new Uint8Array(Buffer.from(cRender.pixels, 'base64'));
       const cPalette = new Uint8Array(Buffer.from(cRender.palette, 'base64'));
       const pixDiff = diffBytes(cPixels, ts.buffer, w, `pixels (${context})`);
+      this.comparedFrames++;
       if (pixDiff) {
         if (!this.firstVisualDiff) {
           this.firstVisualDiff = {

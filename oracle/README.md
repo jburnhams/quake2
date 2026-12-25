@@ -496,13 +496,22 @@ Runs full visual (`q2ref-soft`, `q2demo-soft`, and opt-in `q2ref-gl`) and game-s
 `q2game321`) parity checks in parallel across every accessible Quake II game, expansion, mod, map,
 demo, committed `.q2rep.json` route, and procedural `rand-*` arena:
 
+- **Prerequisites**: build the C oracle binaries before running the sweep by running the oracle test
+  setup (`oracle/tests/build.global.ts`) once, or invoking `oracle/build.sh`, `oracle/soft/build.sh`
+  (builds `q2ref-soft` and `q2demo-soft`), `oracle/rerelease/build.sh` (`q2rgame`; needs `libfmt-dev`
+  and `libjsoncpp-dev`), `oracle/v321/build.sh` (`q2game321`), and `oracle/gl/build.sh` (`q2ref-gl`;
+  needs EGL or `libosmesa6-dev`).
 - `pnpm run fuzz:ultimate -- --list` prints the discovered inventory and planned task counts.
 - `pnpm run fuzz:ultimate -- --quick` runs a fast smoke sweep across all default suites.
 - `pnpm run fuzz:ultimate` sweeps `demos,routes,rerelease,v321,maps-visual` (add `gl` via `--suites`)
   and streams crash-safe results to `oracle/build/ultimate-sweep/<timestamp>/results.jsonl`, writing
-  `inventory.json`, `summary.json`, grouped root-cause `report.md`, and per-diff artifacts under
-  `repros/<task-id>/` (`c.png`, `ts.png`, `diff.png`, `case.txt`, `diffs.json`, `repro.sh`).
-- Resume an interrupted sweep with `--resume <dir>`.
+  `plan.json`, `inventory.json`, `summary.json`, grouped root-cause `report.md`, and per-diff artifacts
+  under `repros/<task-id>/` (`c.png`, `ts.png`, `diff.png`, `case.txt`, `diffs.json`, `repro.sh`).
+- Resume an interrupted sweep with `--resume <dir>` (restores planning options from `plan.json`, repairs
+  any truncated `results.jsonl` tail, and retries missing-binary skips and crashed-worker errors; only
+  `--threads` and `--timeout-sec` may be overridden).
+- Note: the `routes` suite replays recorded `.q2rep.json` inputs on fresh map state in both `q2rgame`
+  and `TsGame` (it does not apply `metadata.initialState`).
 - `q2ref-soft` and `q2ref-gl` accept an optional second argument `<game>` (`q2ref-soft <basedir> <game>`)
   to layer `<basedir>/<game>` loose files and PAKs (including extra `*.pak` files alongside `pak0..pak9`)
   above `<basedir>/baseq2`, matching `GameAssetFs` in `tests/game-fs.ts`.

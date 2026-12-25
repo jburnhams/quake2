@@ -19,7 +19,19 @@
  *   repros/<id>/     c.png, ts.png, diff.png, case.txt, diffs.json, repro.sh
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -97,6 +109,7 @@ interface SweepOptions {
   listOnly: boolean;
   dryRun: boolean;
   workerManifest?: string;
+  explicitFlags: Set<string>;
 }
 
 interface SweepTask {
@@ -143,15 +156,18 @@ interface TaskResult {
   reproDir?: string;
   error?: string;
   skipReason?: string;
+  note?: string;
 }
 
 interface WorkerManifest {
   options: {
     seed: number;
     ticks: number;
+    seedsPerMap: number;
     shotsPerMap: number;
     shotEvery: number;
     maxDemoFrames: number;
+    randMaps: number;
     renderEvery: number;
     renderMaxFrames: number;
     timeoutSec: number;
@@ -173,6 +189,24 @@ function parseCsvSet(raw: string | undefined): Set<string> | undefined {
   return items.length > 0 ? new Set(items) : undefined;
 }
 
+const PLANNING_FLAGS = new Set([
+  '--suites',
+  '--games',
+  '--maps',
+  '--demos',
+  '--gamedir',
+  '--seed',
+  '--ticks',
+  '--seeds-per-map',
+  '--shots-per-map',
+  '--shot-every',
+  '--max-demo-frames',
+  '--rand-maps',
+  '--render-every',
+  '--render-max-frames',
+  '--quick',
+]);
+
 function parseArgs(argv: string[]): SweepOptions {
   const out: SweepOptions = {
     suites: [...DEFAULT_SUITES],
@@ -191,11 +225,13 @@ function parseArgs(argv: string[]): SweepOptions {
     outDir: join(BUILD_DIR, 'ultimate-sweep', timestampSlug()),
     listOnly: false,
     dryRun: false,
+    explicitFlags: new Set(),
   };
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') continue;
+    if (PLANNING_FLAGS.has(a)) out.explicitFlags.add(a);
     if (a === '--suites') {
       const list = (argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean) as SuiteName[];
       for (const s of list) {
@@ -542,8 +578,16 @@ function ensureReproDir(outDir: string, taskId: string): string {
   return dir;
 }
 
-function writeReproScript(dir: string, cmd: string): void {
-  writeFileSync(join(dir, 'repro.sh'), `#!/usr/bin/env bash\nset -euo pipefail\ncd ${JSON.stringify(REPO_ROOT)}\n${cmd}\n`, { mode: 0o755 });
+function shellQuote(arg: string): string {
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+function writeReproScript(dir: string, argv: readonly string[]): void {
+  writeFileSync(
+    join(dir, 'repro.sh'),
+    `#!/usr/bin/env bash\nset -euo pipefail\ncd ${shellQuote(REPO_ROOT)}\n${argv.map(shellQuote).join(' ')}\n`,
+    { mode: 0o755 },
+  );
 }
 
 function runSubprocess(bin: string, args: string[], opts: { input?: string; timeoutSec: number }): { stdout: string; stderr: string } {
@@ -631,7 +675,14 @@ function runDemoTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
     };
   }
 
-  const fs = new GameAssetFs({ basedir: task.basedir, game: task.game, singlePak: task.singlePak });
+  const fs = new GameAssetFs({ basedir: task.basedir, game: task.game, singlePak: task.singlePak, id321Fs: true });
+  if (task.demoPath && !fs.hasFile(task.demoPath)) {
+    return {
+      id: task.id, suite: task.suite, game: task.game, target: task.target,
+      status: 'skipped', elapsedMs: 0, framesChecked: 0, ticksChecked: 0,
+      differences: [], skipReason: 'demo is inside a non-numbered .pak not loaded by q2demo-soft',
+    };
+  }
   const assets = fs.toClientAssets();
   const tmp = mkdtempSync(join(tmpdir(), `q2ult-demo-${sanitizeTaskId(task.id)}-`));
   try {
@@ -817,10 +868,16 @@ function runDemoTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
     if (uniqueDiffs.length > 0) {
       reproDir ??= ensureReproDir(cfg.outDir, task.id);
       writeFileSync(join(reproDir, 'diffs.json'), JSON.stringify(uniqueDiffs, null, 2));
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites demos --games ${task.game} --demos ${task.id.replace(/^demos\//, '')} --gamedir ${JSON.stringify(cfg.gamedir)} --shot-every ${cfg.shotEvery} --max-demo-frames ${cfg.maxDemoFrames}`,
-      );
+      writeReproScript(reproDir, [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'demos',
+        '--games', task.game,
+        '--demos', task.id.replace(/^demos\//, ''),
+        '--gamedir', cfg.gamedir,
+        '--shot-every', String(cfg.shotEvery),
+        '--max-demo-frames', String(cfg.maxDemoFrames),
+      ]);
     }
 
     return {
@@ -835,6 +892,7 @@ function runDemoTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
       differences: uniqueDiffs,
       visualDiff,
       reproDir,
+      note: visualFrames === 0 ? 'no eligible visual frames compared' : undefined,
     };
   } catch (e) {
     return {
@@ -863,6 +921,12 @@ function runRouteTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResu
   try {
     const { fs, mapFile } = makeTaskFs(task);
     const session = deserializeReplay(readFileSync(task.routeFilePath!, 'utf8'));
+    const notes: string[] = [];
+    if (session.metadata.initialState && Object.keys(session.metadata.initialState).length > 0) {
+      notes.push('metadata.initialState not applied; both C and TS ran on fresh map state');
+    }
+    const hasSoft = existsSync(softBinPath());
+    if (!hasSoft) notes.push('visual check unavailable (q2ref-soft not built)');
     const s = session.metadata.start;
     const start = s ? `${s.origin.x},${s.origin.y},${s.origin.z},${s.yaw}` : undefined;
     const lines = session.frames.map((f) => {
@@ -885,7 +949,7 @@ function runRouteTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResu
       events: true,
       display: true,
       scene: true,
-      render: existsSync(softBinPath())
+      render: hasSoft
         ? {
             every: cfg.renderEvery,
             maxFrames: cfg.renderMaxFrames,
@@ -894,11 +958,13 @@ function runRouteTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResu
             fileSource: fs,
             softArgs: fs.softArgs(),
             mapFilePath: mapFile,
+            timeoutMs: cfg.timeoutSec * 1000,
           }
         : false,
       readFile: (p) => fs.readFile(p) ?? undefined,
       bspFile: mapFile,
       assets: fs.toClientAssets(),
+      timeoutMs: cfg.timeoutSec * 1000,
     });
     const realDiffs = res.differences.filter((d) => !d.key.startsWith('scene.kex.'));
     let reproDir: string | undefined;
@@ -920,20 +986,26 @@ function runRouteTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResu
           pngPath: join(reproDir, 'diff.png'),
         };
       }
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites routes --games ${task.game} --maps ${task.target} --ticks ${fc.lines.length} --gamedir ${JSON.stringify(cfg.gamedir)}`,
-      );
+      writeReproScript(reproDir, [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'routes',
+        '--games', task.game,
+        '--maps', task.target,
+        '--ticks', String(fc.lines.length),
+        '--gamedir', cfg.gamedir,
+      ]);
     }
     return {
       id: task.id, suite: task.suite, game: task.game, target: task.target,
       status: realDiffs.length > 0 ? 'diff' : 'pass',
       elapsedMs: Math.round(performance.now() - t0),
-      framesChecked: cfg.renderMaxFrames,
-      ticksChecked: res.ts.ticks.length || fc.lines.length,
+      framesChecked: res.framesChecked,
+      ticksChecked: res.ticksChecked,
       differences: realDiffs,
       visualDiff,
       reproDir,
+      note: notes.length > 0 ? notes.join('; ') : undefined,
     };
   } catch (e) {
     return {
@@ -970,13 +1042,14 @@ function runRereleaseTask(task: SweepTask, cfg: WorkerManifest['options']): Task
     });
     // Ensure generated case keeps exact map name (generateCase turns 'rand' into `rand-${seed}`)
     fc.map = task.target;
+    const hasSoft = existsSync(softBinPath());
     const tag = `ult-${sanitizeTaskId(task.id)}-${process.pid}`;
     const res = runCase(fc, tag, {
       game: true,
       events: true,
       display: true,
       scene: true,
-      render: existsSync(softBinPath())
+      render: hasSoft
         ? {
             every: cfg.renderEvery,
             maxFrames: cfg.renderMaxFrames,
@@ -985,12 +1058,14 @@ function runRereleaseTask(task: SweepTask, cfg: WorkerManifest['options']): Task
             fileSource: fs,
             softArgs: fs.softArgs(),
             mapFilePath: mapFile,
+            timeoutMs: cfg.timeoutSec * 1000,
           }
         : false,
       readFile,
       bspFile: mapFile,
       deathmatch,
       assets: fs.toClientAssets(),
+      timeoutMs: cfg.timeoutSec * 1000,
     });
     const realDiffs = res.differences.filter((d) => !d.key.startsWith('scene.kex.'));
     let reproDir: string | undefined;
@@ -1012,20 +1087,30 @@ function runRereleaseTask(task: SweepTask, cfg: WorkerManifest['options']): Task
           pngPath: join(reproDir, 'diff.png'),
         };
       }
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites rerelease --games ${task.game} --maps ${task.target} --seed ${task.seed ?? cfg.seed} --ticks ${cfg.ticks} --gamedir ${JSON.stringify(cfg.gamedir)}`,
-      );
+      const reproArgs = [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'rerelease',
+        '--games', task.game,
+        '--maps', task.target,
+        '--seed', String(cfg.seed),
+        '--ticks', String(cfg.ticks),
+        '--gamedir', cfg.gamedir,
+      ];
+      if (cfg.seedsPerMap > 1) reproArgs.push('--seeds-per-map', String(cfg.seedsPerMap));
+      if (task.isRand) reproArgs.push('--rand-maps', String(cfg.randMaps));
+      writeReproScript(reproDir, reproArgs);
     }
     return {
       id: task.id, suite: task.suite, game: task.game, target: task.target,
       status: realDiffs.length > 0 ? 'diff' : 'pass',
       elapsedMs: Math.round(performance.now() - t0),
-      framesChecked: cfg.renderMaxFrames,
-      ticksChecked: res.ts.ticks.length || fc.lines.length,
+      framesChecked: res.framesChecked,
+      ticksChecked: res.ticksChecked,
       differences: realDiffs,
       visualDiff,
       reproDir,
+      note: !hasSoft ? 'visual check unavailable (q2ref-soft not built)' : undefined,
     };
   } catch (e) {
     return {
@@ -1122,6 +1207,7 @@ function runV321Task(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
           fileSource: fs,
           softArgs: fs.softArgs(),
           mapFilePath: mapFile,
+          timeoutMs: cfg.timeoutSec * 1000,
         })
       : undefined;
 
@@ -1251,21 +1337,31 @@ function runV321Task(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
           pngPath: join(reproDir, 'diff.png'),
         };
       }
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites v321 --games ${task.game} --maps ${task.target} --seed ${task.seed ?? cfg.seed} --ticks ${cfg.ticks} --gamedir ${JSON.stringify(cfg.gamedir)}`,
-      );
+      const reproArgs = [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'v321',
+        '--games', task.game,
+        '--maps', task.target,
+        '--seed', String(cfg.seed),
+        '--ticks', String(cfg.ticks),
+        '--gamedir', cfg.gamedir,
+      ];
+      if (cfg.seedsPerMap > 1) reproArgs.push('--seeds-per-map', String(cfg.seedsPerMap));
+      if (task.isRand) reproArgs.push('--rand-maps', String(cfg.randMaps));
+      writeReproScript(reproDir, reproArgs);
     }
 
     return {
       id: task.id, suite: task.suite, game: task.game, target: task.target,
       status: diffs.length > 0 ? 'diff' : 'pass',
       elapsedMs: Math.round(performance.now() - t0),
-      framesChecked: renderCheck ? cfg.renderMaxFrames : 0,
+      framesChecked: renderCheck ? renderCheck.comparedFrameCount : 0,
       ticksChecked: fi,
       differences: diffs,
       visualDiff,
       reproDir,
+      note: !renderCheck ? 'visual check unavailable (q2ref-soft not built)' : undefined,
     };
   } catch (e) {
     return {
@@ -1584,10 +1680,16 @@ function runMapsVisualTask(task: SweepTask, cfg: WorkerManifest['options']): Tas
     if (unique.length > 0) {
       reproDir ??= ensureReproDir(cfg.outDir, task.id);
       writeFileSync(join(reproDir, 'diffs.json'), JSON.stringify(unique, null, 2));
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites maps-visual --games ${task.game} --maps ${task.target} --shots-per-map ${cfg.shotsPerMap} --seed ${cfg.seed} --gamedir ${JSON.stringify(cfg.gamedir)}`,
-      );
+      writeReproScript(reproDir, [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'maps-visual',
+        '--games', task.game,
+        '--maps', task.target,
+        '--shots-per-map', String(cfg.shotsPerMap),
+        '--seed', String(cfg.seed),
+        '--gamedir', cfg.gamedir,
+      ]);
     }
 
     return {
@@ -1691,10 +1793,16 @@ function runGlTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResult 
     if (diffs.length > 0) {
       reproDir ??= ensureReproDir(cfg.outDir, task.id);
       writeFileSync(join(reproDir, 'diffs.json'), JSON.stringify(diffs, null, 2));
-      writeReproScript(
-        reproDir,
-        `mise exec pnpm@12.30.1 -- pnpm exec tsx oracle/scripts/ultimate-parity-sweep.ts --suites gl --games ${task.game} --maps ${task.target} --shots-per-map ${cfg.shotsPerMap} --gamedir ${JSON.stringify(cfg.gamedir)}`,
-      );
+      writeReproScript(reproDir, [
+        'mise', 'exec', 'pnpm@12.30.1', '--', 'pnpm', 'exec', 'tsx',
+        'oracle/scripts/ultimate-parity-sweep.ts',
+        '--suites', 'gl',
+        '--games', task.game,
+        '--maps', task.target,
+        '--shots-per-map', String(cfg.shotsPerMap),
+        '--seed', String(cfg.seed),
+        '--gamedir', cfg.gamedir,
+      ]);
     }
 
     return {
@@ -1739,6 +1847,7 @@ function dedupeDiffs(diffs: Difference[]): Difference[] {
 function runWorker(manifestPath: string): void {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as WorkerManifest;
   for (const task of manifest.tasks) {
+    process.stdout.write(`START:${task.id}\n`);
     let result: TaskResult;
     try {
       switch (task.suite) {
@@ -1815,6 +1924,12 @@ function writeReports(outDir: string, inv: AssetInventory, results: TaskResult[]
   const errors = results.filter((r) => r.status === 'error');
   const skipped = results.filter((r) => r.status === 'skipped');
   const glResults = results.filter((r) => r.glStats);
+  const noteCounts = new Map<string, number>();
+  for (const r of results) {
+    if (!r.note) continue;
+    noteCounts.set(r.note, (noteCounts.get(r.note) ?? 0) + 1);
+  }
+  const coverageNotes = [...noteCounts.entries()].map(([note, count]) => ({ note, count }));
 
   const summary = {
     elapsedMs,
@@ -1827,6 +1942,7 @@ function writeReports(outDir: string, inv: AssetInventory, results: TaskResult[]
       framesChecked: results.reduce((s, r) => s + r.framesChecked, 0),
       ticksChecked: results.reduce((s, r) => s + r.ticksChecked, 0),
     },
+    coverageNotes,
     bySuite,
     byGame,
     rootFamilies: [...rootCounts.entries()]
@@ -1858,6 +1974,13 @@ function writeReports(outDir: string, inv: AssetInventory, results: TaskResult[]
   md.push('', '## By Game', '', '| Game | Total | Pass | Diff | Error | Skipped |', '|---|---:|---:|---:|---:|---:|');
   for (const [name, g] of Object.entries(byGame).sort((a, b) => a[0].localeCompare(b[0]))) {
     md.push(`| \`${name}\` | ${g.total} | ${g.pass} | ${g.diff} | ${g.error} | ${g.skipped} |`);
+  }
+
+  if (coverageNotes.length > 0) {
+    md.push('', '## Coverage Notes', '');
+    for (const cn of coverageNotes) {
+      md.push(`- **${cn.count}**: ${cn.note}`);
+    }
   }
 
   if (glResults.length > 0) {
@@ -1921,139 +2044,344 @@ function writeReports(outDir: string, inv: AssetInventory, results: TaskResult[]
 // Parent orchestrator
 // ---------------------------------------------------------------------------
 
-async function runParent(opts: SweepOptions): Promise<void> {
-  const inv = discoverAllAssets(opts.gamedir);
-  const allTasks = buildTasks(inv, opts);
+interface SavedPlan {
+  version: 1;
+  options: {
+    suites: SuiteName[];
+    games?: string[];
+    maps?: string[];
+    demos?: string[];
+    gamedir: string;
+    seed: number;
+    ticks: number;
+    seedsPerMap: number;
+    shotsPerMap: number;
+    shotEvery: number;
+    maxDemoFrames: number;
+    randMaps: number;
+    renderEvery: number;
+    renderMaxFrames: number;
+  };
+  tasks: SweepTask[];
+}
 
+function acquireSweepLock(outDir: string): string {
+  const lockPath = join(outDir, '.sweep.lock');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      try {
+        writeFileSync(fd, `${process.pid}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return lockPath;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw e;
+      let pid: number | null = null;
+      try {
+        const parsed = Number(readFileSync(lockPath, 'utf8').trim());
+        if (Number.isInteger(parsed) && parsed > 0) pid = parsed;
+      } catch {
+        // treat unreadable lock as stale
+      }
+      let alive = false;
+      if (pid !== null) {
+        try {
+          process.kill(pid, 0);
+          alive = true;
+        } catch (ke) {
+          alive = (ke as NodeJS.ErrnoException).code !== 'ESRCH';
+        }
+      }
+      if (alive) {
+        throw new Error(`Output directory ${outDir} is already locked by running sweep PID ${pid} (${lockPath})`);
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // another process removed it
+      }
+    }
+  }
+  throw new Error(`Could not acquire sweep lock at ${lockPath}`);
+}
+
+function shouldReusePriorResult(r: TaskResult): boolean {
+  if (r.status === 'pass' || r.status === 'diff') return true;
+  if (r.status === 'skipped') return !(r.skipReason ?? '').includes('not built');
+  if (r.status === 'error') return !(r.error ?? '').startsWith('worker ');
+  return false;
+}
+
+async function runParent(opts: SweepOptions): Promise<void> {
   if (opts.listOnly || opts.dryRun) {
+    const inv = discoverAllAssets(opts.gamedir);
+    const allTasks = buildTasks(inv, opts);
     printInventory(inv, allTasks, opts);
     return;
   }
 
   mkdirSync(opts.outDir, { recursive: true });
-  writeFileSync(join(opts.outDir, 'inventory.json'), JSON.stringify(inv, null, 2));
+  const lockPath = acquireSweepLock(opts.outDir);
+  try {
+    const planPath = join(opts.outDir, 'plan.json');
+    const inventoryPath = join(opts.outDir, 'inventory.json');
+    let inv: AssetInventory;
+    let allTasks: SweepTask[];
 
-  const resultsPath = join(opts.outDir, 'results.jsonl');
-  const priorResults: TaskResult[] = [];
-  const doneIds = new Set<string>();
-  if (opts.resumeDir && existsSync(resultsPath)) {
-    for (const line of readFileSync(resultsPath, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const r = JSON.parse(line) as TaskResult;
-        priorResults.push(r);
-        doneIds.add(r.id);
-      } catch {
-        // ignore truncated tail line from hard crash
+    if (opts.resumeDir) {
+      if (existsSync(planPath)) {
+        if (opts.explicitFlags.size > 0) {
+          throw new Error(
+            `Cannot override planning flags (${[...opts.explicitFlags].sort().join(', ')}) with --resume; only --threads and --timeout-sec may be changed.`,
+          );
+        }
+        const plan = JSON.parse(readFileSync(planPath, 'utf8')) as SavedPlan;
+        const po = plan.options;
+        opts.suites = [...po.suites];
+        opts.games = po.games ? new Set(po.games) : undefined;
+        opts.maps = po.maps ? new Set(po.maps) : undefined;
+        opts.demos = po.demos ? [...po.demos] : undefined;
+        opts.gamedir = po.gamedir;
+        opts.seed = po.seed;
+        opts.ticks = po.ticks;
+        opts.seedsPerMap = po.seedsPerMap;
+        opts.shotsPerMap = po.shotsPerMap;
+        opts.shotEvery = po.shotEvery;
+        opts.maxDemoFrames = po.maxDemoFrames;
+        opts.randMaps = po.randMaps;
+        opts.renderEvery = po.renderEvery;
+        opts.renderMaxFrames = po.renderMaxFrames;
+        allTasks = plan.tasks;
+        inv = existsSync(inventoryPath)
+          ? (JSON.parse(readFileSync(inventoryPath, 'utf8')) as AssetInventory)
+          : discoverAllAssets(opts.gamedir);
+      } else {
+        inv = discoverAllAssets(opts.gamedir);
+        allTasks = buildTasks(inv, opts);
       }
+    } else {
+      inv = discoverAllAssets(opts.gamedir);
+      allTasks = buildTasks(inv, opts);
+      const plan: SavedPlan = {
+        version: 1,
+        options: {
+          suites: [...opts.suites],
+          games: opts.games ? [...opts.games] : undefined,
+          maps: opts.maps ? [...opts.maps] : undefined,
+          demos: opts.demos ? [...opts.demos] : undefined,
+          gamedir: opts.gamedir,
+          seed: opts.seed,
+          ticks: opts.ticks,
+          seedsPerMap: opts.seedsPerMap,
+          shotsPerMap: opts.shotsPerMap,
+          shotEvery: opts.shotEvery,
+          maxDemoFrames: opts.maxDemoFrames,
+          randMaps: opts.randMaps,
+          renderEvery: opts.renderEvery,
+          renderMaxFrames: opts.renderMaxFrames,
+        },
+        tasks: allTasks,
+      };
+      writeFileSync(planPath, JSON.stringify(plan, null, 2));
     }
-    console.log(`Resuming ${opts.resumeDir}: ${doneIds.size} task(s) already completed`);
+    writeFileSync(inventoryPath, JSON.stringify(inv, null, 2));
+
+    const plannedIds = new Set(allTasks.map((t) => t.id));
+    const resultsPath = join(opts.outDir, 'results.jsonl');
+    const resultsById = new Map<string, TaskResult>();
+    const doneIds = new Set<string>();
+    if (opts.resumeDir && existsSync(resultsPath)) {
+      const raw = readFileSync(resultsPath, 'utf8');
+      let needsRepair = raw.length > 0 && !raw.endsWith('\n');
+      const keptLines: string[] = [];
+      for (const line of raw.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const r = JSON.parse(line) as TaskResult;
+          if (!r || typeof r.id !== 'string' || !plannedIds.has(r.id)) continue;
+          resultsById.set(r.id, r);
+          keptLines.push(JSON.stringify(r));
+        } catch {
+          needsRepair = true;
+        }
+      }
+      if (needsRepair) {
+        const tmpPath = `${resultsPath}.${process.pid}.tmp`;
+        writeFileSync(tmpPath, keptLines.length > 0 ? keptLines.join('\n') + '\n' : '');
+        renameSync(tmpPath, resultsPath);
+      }
+      for (const r of resultsById.values()) {
+        if (shouldReusePriorResult(r)) doneIds.add(r.id);
+      }
+      console.log(`Resuming ${opts.resumeDir}: ${doneIds.size} task(s) reusable (${resultsById.size - doneIds.size} will retry)`);
+    }
+
+    const pending = allTasks.filter((t) => !doneIds.has(t.id));
+    printInventory(inv, allTasks, opts);
+    console.log(`\nRunning ${pending.length} pending task(s) across ${opts.threads} worker(s) -> ${opts.outDir}`);
+
+    const tStart = performance.now();
+
+    if (pending.length === 0) {
+      const finalResults = [...resultsById.values()];
+      writeReports(opts.outDir, inv, finalResults, 0);
+      console.log(`All tasks already completed. Report: ${join(opts.outDir, 'report.md')}`);
+      return;
+    }
+
+    const manifestDir = join(opts.outDir, 'manifests');
+    mkdirSync(manifestDir, { recursive: true });
+    const workerCount = Math.min(opts.threads, pending.length);
+    const buckets: SweepTask[][] = Array.from({ length: workerCount }, () => []);
+    // Round-robin after sorting by suite so heavy demos/maps spread evenly
+    const ordered = [...pending].sort((a, b) => a.suite.localeCompare(b.suite) || a.id.localeCompare(b.id));
+    ordered.forEach((t, i) => buckets[i % workerCount]!.push(t));
+
+    const children: ReturnType<typeof spawn>[] = [];
+    let interrupted = false;
+    let hadWorkerCrash = false;
+    const onSigInt = () => {
+      if (interrupted) return;
+      interrupted = true;
+      console.error('\nInterrupted! Stopping workers and writing partial report...');
+      for (const ch of children) ch.kill('SIGTERM');
+    };
+    process.on('SIGINT', onSigInt);
+
+    const recordResult = (res: TaskResult) => {
+      const prev = resultsById.get(res.id);
+      if (prev?.status === 'diff') diffCount--;
+      if (prev?.status === 'error') errCount--;
+      appendFileSync(resultsPath, JSON.stringify(res) + '\n');
+      resultsById.set(res.id, res);
+      if (res.status === 'diff') diffCount++;
+      if (res.status === 'error') errCount++;
+      completed++;
+    };
+
+    let completed = doneIds.size;
+    let diffCount = [...resultsById.values()].filter((r) => r.status === 'diff').length;
+    let errCount = [...resultsById.values()].filter((r) => r.status === 'error').length;
+    const total = allTasks.length;
+
+    await Promise.all(
+      buckets.map(
+        (tasks, idx) =>
+          new Promise<void>((resolveWorker) => {
+            const assignedById = new Map(tasks.map((t) => [t.id, t]));
+            const receivedIds = new Set<string>();
+            let activeTaskId: string | undefined;
+            const manifestPath = join(manifestDir, `w${idx}.json`);
+            const manifest: WorkerManifest = {
+              options: {
+                seed: opts.seed,
+                ticks: opts.ticks,
+                seedsPerMap: opts.seedsPerMap,
+                shotsPerMap: opts.shotsPerMap,
+                shotEvery: opts.shotEvery,
+                maxDemoFrames: opts.maxDemoFrames,
+                randMaps: opts.randMaps,
+                renderEvery: opts.renderEvery,
+                renderMaxFrames: opts.renderMaxFrames,
+                timeoutSec: opts.timeoutSec,
+                outDir: opts.outDir,
+                gamedir: opts.gamedir,
+              },
+              tasks,
+            };
+            writeFileSync(manifestPath, JSON.stringify(manifest));
+
+            const child = spawn(process.execPath, [TSX_CLI, SCRIPT_PATH, '--worker-manifest', manifestPath], {
+              cwd: REPO_ROOT,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? '--max-old-space-size=4096' },
+            });
+            children.push(child);
+
+            const rl = createInterface({ input: child.stdout! });
+            rl.on('line', (line) => {
+              if (line.startsWith('START:')) {
+                activeTaskId = line.slice('START:'.length);
+                return;
+              }
+              if (!line.startsWith('RESULT:')) return;
+              let res: TaskResult;
+              try {
+                res = JSON.parse(line.slice('RESULT:'.length)) as TaskResult;
+              } catch {
+                console.error(`Worker ${idx} wrote an unparseable result line; missing task will be recorded on worker exit.`);
+                return;
+              }
+              if (!res || typeof res.id !== 'string' || !assignedById.has(res.id)) {
+                console.error(`Worker ${idx} reported unexpected task ID: ${String(res?.id)}`);
+                return;
+              }
+              receivedIds.add(res.id);
+              if (activeTaskId === res.id) activeTaskId = undefined;
+              recordResult(res);
+              const badge = res.status.toUpperCase().padEnd(7);
+              const extra = res.status === 'diff'
+                ? ` (${res.differences.length} diff${res.differences.length === 1 ? '' : 's'}${res.visualDiff ? ', png saved' : ''})`
+                : res.status === 'error'
+                  ? ` (${(res.error ?? '').slice(0, 80)})`
+                  : res.status === 'skipped'
+                    ? ` (${res.skipReason ?? ''})`
+                    : '';
+              console.log(`[${completed}/${total}] ${badge} ${res.id} (${(res.elapsedMs / 1000).toFixed(1)}s) | diffs=${diffCount} err=${errCount}${extra}`);
+            });
+
+            let stderrTail = '';
+            child.stderr?.on('data', (chunk) => {
+              stderrTail = (stderrTail + chunk.toString()).slice(-1000);
+            });
+            child.on('close', (code, signal) => {
+              if (!interrupted) {
+                const missing = tasks.filter((t) => !receivedIds.has(t.id));
+                if (missing.length > 0) {
+                  hadWorkerCrash = true;
+                  const errDetail = stderrTail.trim().replace(/\s+/g, ' ').slice(-200);
+                  console.error(`Worker ${idx} exited with code=${code} signal=${signal} leaving ${missing.length} task(s) unfinished: ${errDetail}`);
+                  const primaryId = activeTaskId && !receivedIds.has(activeTaskId) ? activeTaskId : missing[0]!.id;
+                  for (const t of missing) {
+                    const msg = t.id === primaryId
+                      ? `worker ${idx} exited unexpectedly (code=${code}, signal=${signal})${errDetail ? `: ${errDetail}` : ''}`
+                      : `worker ${idx} crashed on earlier task before running this task`;
+                    recordResult({
+                      id: t.id, suite: t.suite, game: t.game, target: t.target,
+                      status: 'error', elapsedMs: 0, framesChecked: 0, ticksChecked: 0,
+                      differences: [], error: msg,
+                    });
+                  }
+                } else if (code !== 0) {
+                  console.error(`Worker ${idx} exited with code ${code}: ${stderrTail.trim()}`);
+                }
+              }
+              resolveWorker();
+            });
+          }),
+      ),
+    );
+
+    process.off('SIGINT', onSigInt);
+    const finalResults = [...resultsById.values()];
+    const elapsedMs = Math.round(performance.now() - tStart);
+    writeReports(opts.outDir, inv, finalResults, elapsedMs);
+    console.log(`\nDone in ${(elapsedMs / 1000).toFixed(1)}s — pass=${finalResults.filter((r) => r.status === 'pass').length}, diff=${diffCount}, error=${errCount}, skipped=${finalResults.filter((r) => r.status === 'skipped').length}`);
+    console.log(`Report: ${join(opts.outDir, 'report.md')}`);
+    if (hadWorkerCrash && !interrupted) {
+      console.error('WARNING: one or more workers exited unexpectedly; re-run with --resume to retry failed worker tasks.');
+      process.exitCode = 1;
+    }
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // ignore if already removed
+    }
   }
-
-  const pending = allTasks.filter((t) => !doneIds.has(t.id));
-  printInventory(inv, allTasks, opts);
-  console.log(`\nRunning ${pending.length} pending task(s) across ${opts.threads} worker(s) -> ${opts.outDir}`);
-
-  const results: TaskResult[] = [...priorResults];
-  const tStart = performance.now();
-
-  if (pending.length === 0) {
-    writeReports(opts.outDir, inv, results, 0);
-    console.log(`All tasks already completed. Report: ${join(opts.outDir, 'report.md')}`);
-    return;
-  }
-
-  const manifestDir = join(opts.outDir, 'manifests');
-  mkdirSync(manifestDir, { recursive: true });
-  const workerCount = Math.min(opts.threads, pending.length);
-  const buckets: SweepTask[][] = Array.from({ length: workerCount }, () => []);
-  // Round-robin after sorting by suite so heavy demos/maps spread evenly
-  const ordered = [...pending].sort((a, b) => a.suite.localeCompare(b.suite) || a.id.localeCompare(b.id));
-  ordered.forEach((t, i) => buckets[i % workerCount]!.push(t));
-
-  const children: ReturnType<typeof spawn>[] = [];
-  let interrupted = false;
-  const onSigInt = () => {
-    if (interrupted) return;
-    interrupted = true;
-    console.error('\nInterrupted! Stopping workers and writing partial report...');
-    for (const ch of children) ch.kill('SIGTERM');
-  };
-  process.on('SIGINT', onSigInt);
-
-  let completed = priorResults.length;
-  let diffCount = results.filter((r) => r.status === 'diff').length;
-  let errCount = results.filter((r) => r.status === 'error').length;
-  const total = allTasks.length;
-
-  await Promise.all(
-    buckets.map(
-      (tasks, idx) =>
-        new Promise<void>((resolveWorker) => {
-          const manifestPath = join(manifestDir, `w${idx}.json`);
-          const manifest: WorkerManifest = {
-            options: {
-              seed: opts.seed,
-              ticks: opts.ticks,
-              shotsPerMap: opts.shotsPerMap,
-              shotEvery: opts.shotEvery,
-              maxDemoFrames: opts.maxDemoFrames,
-              renderEvery: opts.renderEvery,
-              renderMaxFrames: opts.renderMaxFrames,
-              timeoutSec: opts.timeoutSec,
-              outDir: opts.outDir,
-              gamedir: opts.gamedir,
-            },
-            tasks,
-          };
-          writeFileSync(manifestPath, JSON.stringify(manifest));
-
-          const child = spawn(process.execPath, [TSX_CLI, SCRIPT_PATH, '--worker-manifest', manifestPath], {
-            cwd: REPO_ROOT,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? '--max-old-space-size=4096' },
-          });
-          children.push(child);
-
-          const rl = createInterface({ input: child.stdout! });
-          rl.on('line', (line) => {
-            if (!line.startsWith('RESULT:')) return;
-            const res = JSON.parse(line.slice('RESULT:'.length)) as TaskResult;
-            appendFileSync(resultsPath, JSON.stringify(res) + '\n');
-            results.push(res);
-            completed++;
-            if (res.status === 'diff') diffCount++;
-            if (res.status === 'error') errCount++;
-            const badge = res.status.toUpperCase().padEnd(7);
-            const extra = res.status === 'diff'
-              ? ` (${res.differences.length} diff${res.differences.length === 1 ? '' : 's'}${res.visualDiff ? ', png saved' : ''})`
-              : res.status === 'error'
-                ? ` (${(res.error ?? '').slice(0, 80)})`
-                : res.status === 'skipped'
-                  ? ` (${res.skipReason ?? ''})`
-                  : '';
-            console.log(`[${completed}/${total}] ${badge} ${res.id} (${(res.elapsedMs / 1000).toFixed(1)}s) | diffs=${diffCount} err=${errCount}${extra}`);
-          });
-
-          let stderrTail = '';
-          child.stderr?.on('data', (chunk) => {
-            stderrTail = (stderrTail + chunk.toString()).slice(-1000);
-          });
-          child.on('close', (code) => {
-            if (code !== 0 && !interrupted) {
-              console.error(`Worker ${idx} exited with code ${code}: ${stderrTail.trim()}`);
-            }
-            resolveWorker();
-          });
-        }),
-    ),
-  );
-
-  process.off('SIGINT', onSigInt);
-  const elapsedMs = Math.round(performance.now() - tStart);
-  writeReports(opts.outDir, inv, results, elapsedMs);
-  console.log(`\nDone in ${(elapsedMs / 1000).toFixed(1)}s — pass=${results.filter((r) => r.status === 'pass').length}, diff=${diffCount}, error=${errCount}, skipped=${results.filter((r) => r.status === 'skipped').length}`);
-  console.log(`Report: ${join(opts.outDir, 'report.md')}`);
 }
 
 const opts = parseArgs(process.argv.slice(2));

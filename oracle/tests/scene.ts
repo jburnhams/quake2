@@ -218,7 +218,7 @@ export class SceneCheck {
   }
 
   private readAsset(name: string): Uint8Array | null {
-    return this.assets.loadFile(name) ?? readPak(name);
+    return this.assets.loadFile(name);
   }
 
   private assetPaletteRgb(index: number): V3 {
