@@ -33,6 +33,7 @@ import { FramePvs } from '../../apps/explorer/src/play/pvs';
 import type { EffectAudio } from '../../apps/explorer/src/play/audio';
 import type { Difference } from './compare';
 import { FULL_PAK_PATH, PAK_PATH } from './oracle';
+import { SoftRenderCheck, type SoftRenderCheckOptions } from './render-check';
 import type { GameEvent, TsGame } from './rgame';
 import { pakAssets } from './demo/lockstep';
 
@@ -110,6 +111,7 @@ export class SceneCheck {
   private readonly scene: PlayScene;
   /** A second /play that draws only the server frames, 100 ms apart as id's client does: the particles are compared there, since trails and counts depend on the frame rate. */
   private readonly scene10: PlayScene;
+  private readonly renderCheck: SoftRenderCheck | undefined;
   private readonly out: Difference[] = [];
   private readonly seen = new Set<string>();
   private serverframe = 0;
@@ -133,7 +135,9 @@ export class SceneCheck {
   constructor(
     private readonly game: TsGame,
     private readonly limit = 100,
+    render?: boolean | SoftRenderCheckOptions,
   ) {
+    this.renderCheck = render ? new SoftRenderCheck(game.host.map.name, typeof render === 'object' ? render : undefined) : undefined;
     let clock = 0;
     this.client = new OriginalClient({ assets: pakAssets(pakPath()), soundDevice: virtualDevice(() => clock), sound: { loadas8bit: true }, predict: false });
     const audio: EffectAudio = {
@@ -205,7 +209,7 @@ export class SceneCheck {
   }
 
   differences(): Difference[] {
-    return this.out;
+    return this.renderCheck ? [...this.out, ...this.renderCheck.differences()] : this.out;
   }
 
   /** One game frame: /play draws it; every fourth, the server sends it and id's client draws it. */
@@ -287,6 +291,13 @@ export class SceneCheck {
     this.playSounds = [];
     if (!refdef || this.client.lerpfrac !== 1) return;
     this.compare(t, refdef, frame, sounds);
+    if (this.renderCheck) {
+      const skyName = this.client.configstrings[d.CS_SKY] || 'unit1_';
+      const skyRotate = Number(this.client.configstrings[d.CS_SKYROTATE] || 0) || 0;
+      const axisParts = (this.client.configstrings[d.CS_SKYAXIS] || '0 0 0').trim().split(/\s+/).map(Number);
+      const skyAxis: [number, number, number] = [axisParts[0] || 0, axisParts[1] || 0, axisParts[2] || 0];
+      this.renderCheck.sample(t, refdef, { name: skyName, rotate: skyRotate, axis: skyAxis }, this.client.draws);
+    }
     this.lastStyles = { patterns: frame.lightStyles, time: frame.timeSeconds };
   }
 

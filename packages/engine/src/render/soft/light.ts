@@ -356,17 +356,20 @@ export function rAddDynamicLights(state: SoftState): void {
         const dist = f(sd > td ? (sd + (td >> 1)) | 0 : (td + (sd >> 1)) | 0);
         const idx = t * smax + s;
         // PGM
+        // C: `unsigned blocklights[1024]; blocklights[idx] += (rad - dist)*256;`
+        // Compound assignment promotes the unsigned LHS to float32 before adding/subtracting
+        // the float32 delta, then truncates the float32 sum back to unsigned int.
         if (!negativeLight) {
           if (dist < minlight) {
-            blocklights[idx] =
-              (blocklights[idx]! + (Math.trunc(f(f(rad - dist) * 256)) | 0)) >>> 0;
+            const delta = f(f(rad - dist) * 256);
+            blocklights[idx] = Math.trunc(f(f(blocklights[idx]!) + delta)) >>> 0;
           }
         } else {
           if (dist < minlight) {
-            blocklights[idx] =
-              (blocklights[idx]! - (Math.trunc(f(f(rad - dist) * 256)) | 0)) >>> 0;
+            const delta = f(f(rad - dist) * 256);
+            blocklights[idx] = Math.trunc(f(f(blocklights[idx]!) - delta)) >>> 0;
           }
-          if (blocklights[idx]! < minlight) {
+          if (f(blocklights[idx]!) < minlight) {
             blocklights[idx] = Math.trunc(minlight) >>> 0;
           }
         }

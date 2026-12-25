@@ -1,4 +1,4 @@
-import { f } from './math.js';
+import { cFloatToInt32, f } from './math.js';
 import {
   AMP2,
   CYCLE,
@@ -431,7 +431,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
   const d_zistepv = state.d_zistepv;
   const d_zistepu = state.d_zistepu;
 
-  const izistep = Math.trunc(f(f(d_zistepu * 0x8000) * 0x10000)) | 0;
+  const izistep = cFloatToInt32(f(f(d_zistepu * 0x8000) * 0x10000));
   let cur: SoftSpan | null = pspan;
 
   while (cur) {
@@ -441,7 +441,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
     const du = f(cur.u);
     const dv = f(cur.v);
     const zi = f(f(d_ziorigin + f(dv * d_zistepv)) + f(du * d_zistepu));
-    let izi = Math.trunc(f(f(zi * 0x8000) * 0x10000)) | 0;
+    let izi = cFloatToInt32(f(f(zi * 0x8000) * 0x10000));
 
     if ((pdest & 1) !== 0) {
       zbuf[pdest++] = izi >> 16;

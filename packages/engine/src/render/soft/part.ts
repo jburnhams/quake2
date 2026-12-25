@@ -1,4 +1,5 @@
 import {
+  cFloatToInt32,
   dotProduct,
   f,
   vectorCopy,
@@ -55,7 +56,7 @@ function rDrawParticle(state: SoftState, pparticle: SoftParticle, level: number)
 
   let pz = (state.zspantable[v]! + u) | 0;
   let pdest = (state.d_scantable[v]! + u) | 0;
-  const izi = Math.trunc(f(zi * 0x8000)) | 0;
+  const izi = cFloatToInt32(f(zi * 0x8000));
 
   // determine the screen area covered by the particle, clamped to min/max
   let pix = izi >> state.d_pix_shift;

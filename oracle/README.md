@@ -280,6 +280,42 @@ sends, against id's client.
   `FUZZ_CASES=n` (with `FUZZ_SEED`, `FUZZ_TICKS`, `FUZZ_SHRINK`) plays fresh cases, shrinks each
   case's first difference into `build/fuzz/repros/` and writes `build/fuzz/summary.md`; the nightly
   workflow (`.github/workflows/fuzz.yml`) runs 40 cases of 30 seconds and keeps both.
+- Renderer fuzzing (`tests/render-check.ts`, `tests/fuzz-render.ts`, `tests/fuzz-render.oracle.test.ts`):
+  - `q2ref-soft` supports `map_file <virtual_path> <host_path>` (and `clear_overrides`) so procedural
+    `rand-*` and `arena-*` BSPs from `arenaFile(map)` render in the same process alongside shipped
+    demo maps.
+  - `SoftRenderCheck` (`tests/render-check.ts`) is wired into `SceneCheck` / `fuzz.ts` /
+    `fuzz.oracle.test.ts` (disable with `FUZZ_NO_RENDER=1`): during gameplay fuzzing on shipped
+    maps (`demo1`–`demo3`; `buildArena` BSPs exceed id's 256-unit face extent limit) it samples
+    `RefDef` frames and 3.21 HUD draw commands (`OriginalClient.draws`) — always capturing the first
+    frame, periodic frames, and interesting triggers (underwater warp, screen blend, beams, sprites,
+    dlights) — and checks 0 differing bytes against `q2ref-soft` on 3D pixels (`render.soft.pixels`),
+    palette (`render.soft.palette`), 16-bit z-buffer (`render.soft.zbuf`), and post-HUD pixels
+    (`render.soft.hud`). Shrinking runs `SoftRenderCheck` only when shrinking a `render.*` key.
+  - `fuzz-render.ts` / `fuzz-render.oracle.test.ts` directly fuzz `SoftRenderer` with randomized
+    shipped maps (`demo1`–`demo3`), modes, gamma, cvars (`hand`, `sw_stipplealpha`, `sw_waterwarp`,
+    `r_fullbright`, `r_novis`, `sw_mipcap`, `sw_mipscale`; `sw_drawflat` stays 0 because C uses raw
+    `msurf` pointer bits), sub-viewports, FOVs (`fovY` computed via `calcSoftFovY` to match
+    `R_ViewChanged`'s `yscale = xscale` invariant), dry and water-leaf camera poses
+    (`RDF_UNDERWATER`), screen blends (including alpha > 1), `areabits`, light styles, brush
+    submodels, MD2 models (all `RF_*` flags/shells/lerps and view weapon), SP2 sprites, `RF_BEAM`
+    lasers, dlights, particles, and clipped 2D HUD commands (`stretch` widths aligned to multiples
+    of 4 matching C's unrolled loop).
+    Gates: saved repros in `tests/fuzz-render-cases/*.json`, a 24-case PR corpus (`seeds 1..24`,
+    `maxMode=3`), and fresh sweeps via `FUZZ_RENDER_CASES=n` (`FUZZ_RENDER_SEED`,
+    `FUZZ_RENDER_MAX_MODE`, `FUZZ_RENDER_SHRINK`, `FUZZ_RENDER_STRICT=1`), shrinking failures into
+    `build/fuzz-render/repros/` and writing `build/fuzz-render/summary.md`.
+  - First parity bug found by the renderer fuzzer (2026-12-25): when a surface or vertex sits within
+    1 Quake unit of the eye (`zi * 0x8000 * 0x10000 >= 2^31`), x86/x86_64 C `(int)float`
+    (`cvttss2si`) returns `-2147483648` (`>> 16 = -32768`), whereas JS `Math.trunc(v) | 0` wrapped
+    modulo `2^32`. Fixed with `cFloatToInt32` in `packages/engine/src/render/soft/math.ts` across
+    `scan.ts`, `poly.ts`, `alias.ts`, and `part.ts`. Repro: `fuzz-render-cases/zbuf-float-overflow.json`.
+  - Second parity bug found by live gameplay fuzzing (2026-12-25): in `r_light.c:R_AddDynamicLights`,
+    C's `unsigned blocklights[i] += (rad - dist) * 256` promotes the unsigned LHS to float32 before
+    adding the float32 delta and truncating back to unsigned, so when two overlapping dynamic lights
+    sum near an integer boundary the float32 sum can round up by 1 compared to `blocklights[i] +
+    (int)delta` (caught on `seed-8` tick 77 by `SoftRenderCheck`, 11 differing pixels). Fixed in
+    `packages/engine/src/render/soft/light.ts`; repro: `fuzz-render-cases/dlight-float-add.json`.
 
 The rows compare to 1/128 as the lockstep does. Not compared: prints (the rerelease prints through
 localisation keys, `$g_...`, where the TS prints English), flags above bit 31 (`FL_TRAP`, read by
