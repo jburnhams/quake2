@@ -54,7 +54,12 @@ export function readEntities(bsp: BspMap, skill: Skill = 1): MapEntity[] {
   return out;
 }
 
-/** The single player start, falling back to DM/coop starts for multiplayer-only maps. */
+function isPlayableSpawn(classname: string): boolean {
+  if (classname === 'info_player_intermission') return false;
+  return classname.startsWith('info_player_') || classname === 'info_reinforcements_start';
+}
+
+/** The single player start, falling back to DM/coop/team starts for multiplayer-only maps. */
 export function playerStart(entities: readonly MapEntity[], spawnpoint?: string): MapEntity {
   const starts = entities.filter((e) => e.classname === 'info_player_start');
   const wanted = spawnpoint?.toLowerCase();
@@ -63,21 +68,18 @@ export function playerStart(entities: readonly MapEntity[], spawnpoint?: string)
     starts.find((e) => !e.props['targetname']) ??
     starts[0] ??
     entities.find((e) => e.classname === 'info_player_deathmatch') ??
-    entities.find((e) => e.classname === 'info_player_coop');
+    entities.find((e) => e.classname === 'info_player_coop') ??
+    entities.find((e) => isPlayableSpawn(e.classname));
   if (!found) throw new Error('map has no player start');
   return found;
 }
 
-/** Unique spawn positions across single-player, deathmatch, and coop start entities. */
+/** Unique spawn positions across single-player, deathmatch, coop, and team start entities. */
 export function allPlayerStarts(entities: readonly MapEntity[]): Point[] {
   const seen = new Set<string>();
   const out: Point[] = [];
   for (const e of entities) {
-    if (
-      e.classname !== 'info_player_start' &&
-      e.classname !== 'info_player_deathmatch' &&
-      e.classname !== 'info_player_coop'
-    ) {
+    if (!isPlayableSpawn(e.classname)) {
       continue;
     }
     const key = `${Math.round(e.position[0])},${Math.round(e.position[1])},${Math.round(e.position[2])}`;

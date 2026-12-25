@@ -199,6 +199,10 @@ const PREFERRED_START_MAP: Record<string, string> = {
   action: 'teamjungle',
   berserker: 'map1',
   quake4: 'airdefense1',
+  pball: 'siegecastle',
+  roarke: 'dod1_1',
+  dday: 'dday1',
+  '007': '007dm1',
   demo: 'demo1',
 };
 

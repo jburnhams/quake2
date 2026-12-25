@@ -251,7 +251,13 @@ function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { 
   const { library } = useLibrary();
   const { map, textures } = decoded;
   const rows = React.useMemo(() => map.entities.entities.map(entityRow), [map]);
-  const title = map.entities.worldspawn?.properties.message?.replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
+  const title = map.entities.worldspawn?.properties.message
+    ?.replace(/[\x86-\x89]./g, '')
+    .replace(/\xa0/g, ' ')
+    .replace(/\\n/g, ' ')
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const mapName = path.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
   const playParams = new URLSearchParams({ map: mapName });
   if (library.activeGame) playParams.set('game', library.activeGame);
