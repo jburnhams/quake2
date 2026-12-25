@@ -119,6 +119,9 @@ export function loadWal8(bytes: Uint8Array): DecodedWal8 | null {
     return null;
   }
 
+  // Intentional C ref_soft parity (ref_soft/r_image.c:470-476): pixels[1..3] are sliced by
+  // mip0Size / 4 and / 16 while actualMipSum only validates compact retail odd-size WALs
+  // (e.g. 73x72 len=7057, 125x125 len=20755) without over-reading past bytes.length.
   const mip1Size = Math.trunc(mip0Size / 4);
   const mip2Size = Math.trunc(mip0Size / 16);
 

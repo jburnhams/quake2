@@ -8,6 +8,7 @@ import {
 import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
 import { AIFlags } from '../../../src/ai/constants.js';
 import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
+import { monsterThinkFor } from '../../../src/ai/monster.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
 import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
@@ -238,6 +239,9 @@ describe('turret brush entities', () => {
     expect(breach.owner).toBeNull();
     expect(base.owner).toBeNull();
     expect(driver.deadflag).toBe(DeadFlag.Dead);
+    expect(driver.angles.x).toBe(0);
+    expect(driver.movetype).toBe(MoveType.Step);
+    expect(driver.think).toBe(monsterThinkFor(sys));
 
     // Calling again when already detached must not throw
     expect(() => turret_driver_die(driver, null, null, 10, driver.origin, DamageMod.BLASTER, sys)).not.toThrow();

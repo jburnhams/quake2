@@ -153,8 +153,9 @@ export function lockstep(
     configCfgBytes ? new TextDecoder().decode(configCfgBytes) : '',
   ].join('\n');
   const cfgNum = (name: string, fallback: number) => {
-    const matches = [...cfgText.matchAll(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?\\d+(?:\\.\\d+)?)"?`, 'gm'))];
-    return matches.length > 0 ? Number(matches[matches.length - 1]![1]) : fallback;
+    const matches = [...cfgText.matchAll(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)"?(?=\\s|$)`, 'gm'))];
+    const parsed = matches.length > 0 ? Number(matches[matches.length - 1]![1]) : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : fallback;
   };
   const firstVid = frames.find((f) => Array.isArray(f.frame?.vid))?.frame?.vid as [number, number] | undefined;
   const firstRef = frames.find((f) => f.ref)?.ref;

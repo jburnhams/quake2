@@ -12,6 +12,7 @@ import {
 import { AIFlags } from '../ai/constants.js';
 import { FindTarget, visible } from '../ai/g_ai.js';
 import { MASK_MONSTERSOLID_321 } from '../ai/m_move321.js';
+import { monsterThinkFor } from '../ai/monster.js';
 import { monster_use } from '../ai/monsterStart.js';
 import { T_Damage, type Damageable } from '../combat/damage.js';
 import { DamageMod } from '../combat/damageMods.js';
@@ -305,6 +306,14 @@ export function turret_driver_die(
   self.teamchain = null;
   self.teammaster = null;
   self.flags &= ~EntityFlags.TeamSlave;
+
+  if (sys.ruleset !== 'v321' && !self.deadflag) {
+    // Match rerelease g_turret.cpp:308-315: switch normal deaths to the monster_think lifecycle.
+    self.angles = { ...self.angles, x: 0 };
+    self.movetype = MoveType.Step;
+    self.think = monsterThinkFor(sys);
+    self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+  }
 
   infantry_die(self, inflictor, attacker, damage, point, DamageMod.UNKNOWN, sys);
 }
