@@ -37,6 +37,23 @@ export interface SoftRenderCheckOptions {
   zbuffer?: boolean;
   /** Also execute 3.21 HUD draw commands on top of the 3D frame and compare pixels (default true). */
   hud?: boolean;
+  /** Optional multi-mod asset source for TS `SoftRenderer` and model existence checks. */
+  fileSource?: SoftFileSource;
+  /** Optional CLI arguments for `q2ref-soft` (e.g. `[basedir, game]`). */
+  softArgs?: readonly string[];
+  /** Optional on-disk BSP path to override via `map_file` in `q2ref-soft`. */
+  mapFilePath?: string;
+}
+
+export interface SoftVisualDiffCapture {
+  tick: number;
+  stage: '3d' | 'hud';
+  width: number;
+  height: number;
+  cPixels: Uint8Array;
+  tsPixels: Uint8Array;
+  cPalette: Uint8Array;
+  tsPalette: Uint8Array;
 }
 
 export interface SoftSky {
@@ -185,10 +202,11 @@ export function diffZBuffer(cBytes: Uint8Array, tsZ: Int16Array, width: number, 
   return `${label}: ${count}/${cZ.length} differing shorts; first at (${x},${y}): C=${cZ[first]} TS=${tsZ[first]}`;
 }
 
-export function runSoftOracleBatch(commands: readonly string[], pakArg = FULL_PAK_PATH): any[] {
+export function runSoftOracleBatch(commands: readonly string[], pakOrArgs: string | readonly string[] = FULL_PAK_PATH): any[] {
   const bin = softBinPath();
   if (!existsSync(bin)) throw new Error(`${bin} is not built (oracle/soft/build.sh)`);
-  const res = spawnSync(bin, [pakArg], {
+  const args = Array.isArray(pakOrArgs) ? [...pakOrArgs] : [pakOrArgs];
+  const res = spawnSync(bin, args, {
     input: commands.join('\n') + '\n',
     maxBuffer: 512 * 1024 * 1024,
   });
@@ -213,10 +231,14 @@ export class SoftRenderCheck {
   private readonly mode: number;
   private readonly checkZ: boolean;
   private readonly checkHud: boolean;
+  private readonly fileSource?: SoftFileSource;
+  private readonly softArgs?: readonly string[];
+  private readonly mapFilePath?: string;
   private readonly frames: SampledFrame[] = [];
   private seen = 0;
   private triggerExtras = 0;
   private readonly seenTriggers = new Set<string>();
+  firstVisualDiff?: SoftVisualDiffCapture;
 
   constructor(
     private readonly map: string,
@@ -227,9 +249,13 @@ export class SoftRenderCheck {
     this.mode = options.mode ?? 3;
     this.checkZ = options.zbuffer ?? true;
     this.checkHud = options.hud ?? true;
+    this.fileSource = options.fileSource;
+    this.softArgs = options.softArgs;
+    this.mapFilePath = options.mapFilePath;
   }
 
   isAvailable(): boolean {
+    if (this.fileSource && this.softArgs) return existsSync(softBinPath());
     return hasSoftRenderOracle();
   }
 
@@ -258,7 +284,6 @@ export class SoftRenderCheck {
     }
     for (const t of triggers) this.seenTriggers.add(t);
 
-    const pak = getFullDemoPak();
     const modeInfo = getVidModeInfo(this.mode);
     const w = modeInfo?.width ?? 640;
     const h = modeInfo?.height ?? 480;
@@ -268,7 +293,9 @@ export class SoftRenderCheck {
     const entities: SoftEntityInput[] = [];
     for (const e of refdef.entities) {
       if (typeof e.model === 'string' && (e.model.endsWith('.md2') || e.model.endsWith('.sp2'))) {
-        if (!pak.getEntry(normalizeAssetPath(e.model))) continue;
+        const norm = normalizeAssetPath(e.model);
+        const exists = this.fileSource ? this.fileSource.readFile(norm) !== null : !!getFullDemoPak().getEntry(norm);
+        if (!exists) continue;
       }
       entities.push({
         model: e.model,
@@ -331,7 +358,9 @@ export class SoftRenderCheck {
     const firstSky = this.frames[0]!.sky;
 
     const cmds: string[] = [`init ${this.mode} 1.0`, 'clear_z'];
-    if (isArena(this.map)) {
+    if (this.mapFilePath) {
+      cmds.push(`map_file maps/${this.map}.bsp ${this.mapFilePath}`);
+    } else if (isArena(this.map)) {
       cmds.push(`map_file maps/${this.map}.bsp ${arenaFile(this.map)}`);
     }
     cmds.push(`begin_reg ${this.map}`);
@@ -367,7 +396,7 @@ export class SoftRenderCheck {
 
     let cOut: any[];
     try {
-      cOut = runSoftOracleBatch(cmds);
+      cOut = runSoftOracleBatch(cmds, this.softArgs ?? FULL_PAK_PATH);
     } catch (e) {
       return [{
         tick: this.frames[0]!.tick,
@@ -391,7 +420,7 @@ export class SoftRenderCheck {
       }
     }
 
-    const files = makeSoftFileSource(this.map);
+    const files = this.fileSource ?? makeSoftFileSource(this.map);
     let ts: SoftRenderer;
     try {
       ts = new SoftRenderer(files, { mode: this.mode, gamma: 1.0 });
@@ -420,10 +449,26 @@ export class SoftRenderCheck {
       }
 
       const cRender = cOut[renderIdx];
-      const pixDiff = diffBytes(Buffer.from(cRender.pixels, 'base64'), ts.buffer, w, `pixels (${context})`);
-      if (pixDiff) add(sample.tick, 'render.soft.pixels', pixDiff);
+      const cPixels = new Uint8Array(Buffer.from(cRender.pixels, 'base64'));
+      const cPalette = new Uint8Array(Buffer.from(cRender.palette, 'base64'));
+      const pixDiff = diffBytes(cPixels, ts.buffer, w, `pixels (${context})`);
+      if (pixDiff) {
+        if (!this.firstVisualDiff) {
+          this.firstVisualDiff = {
+            tick: sample.tick,
+            stage: '3d',
+            width: w,
+            height: h,
+            cPixels,
+            tsPixels: ts.buffer.slice(),
+            cPalette,
+            tsPalette: ts.currentPaletteRgb.slice(),
+          };
+        }
+        add(sample.tick, 'render.soft.pixels', pixDiff);
+      }
 
-      const palDiff = diffBytes(Buffer.from(cRender.palette, 'base64'), ts.currentPaletteRgb, 256, `palette (${context})`);
+      const palDiff = diffBytes(cPalette, ts.currentPaletteRgb, 256, `palette (${context})`);
       if (palDiff) add(sample.tick, 'render.soft.palette', palDiff);
 
       if (zIdx >= 0) {
@@ -434,8 +479,23 @@ export class SoftRenderCheck {
       if (hudDumpIdx >= 0) {
         try {
           ts.executeDrawCmds(sample.drawCmds);
-          const hudDiff = diffBytes(Buffer.from(cOut[hudDumpIdx].pixels, 'base64'), ts.buffer, w, `hud (${sample.drawCmds.length} cmds, ${context})`);
-          if (hudDiff) add(sample.tick, 'render.soft.hud', hudDiff);
+          const cHud = new Uint8Array(Buffer.from(cOut[hudDumpIdx].pixels, 'base64'));
+          const hudDiff = diffBytes(cHud, ts.buffer, w, `hud (${sample.drawCmds.length} cmds, ${context})`);
+          if (hudDiff) {
+            if (!this.firstVisualDiff) {
+              this.firstVisualDiff = {
+                tick: sample.tick,
+                stage: 'hud',
+                width: w,
+                height: h,
+                cPixels: cHud,
+                tsPixels: ts.buffer.slice(),
+                cPalette,
+                tsPalette: ts.currentPaletteRgb.slice(),
+              };
+            }
+            add(sample.tick, 'render.soft.hud', hudDiff);
+          }
         } catch (e) {
           add(sample.tick, 'render.soft.threw', `TS executeDrawCmds threw (${context}): ${(e as Error).message}`);
         }

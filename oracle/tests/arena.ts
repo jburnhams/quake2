@@ -15,7 +15,7 @@
  */
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { arenaLayout, box, BspWriter, buildArena, type EntityDef } from '@quake2ts/bsp-tools';
+import { arenaLayout, box, BspWriter, buildArena, type EntityDef } from '../../packages/bsp-tools/src/index';
 import { prng, type Rng } from './prng';
 import { BUILD_DIR } from './oracle';
 

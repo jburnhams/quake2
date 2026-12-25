@@ -7,6 +7,7 @@
 #include "gl_imp.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -158,10 +159,16 @@ typedef struct {
 	int num_entries;
 } pak_t;
 
-#define MAX_PAKS 16
-static pak_t paks[MAX_PAKS];
-static int num_paks;
-static char loose_dir[1024];
+#define MAX_LAYERS 4
+#define MAX_LAYER_PAKS 16
+typedef struct {
+	char dir[1024];
+	pak_t paks[MAX_LAYER_PAKS];
+	int num_paks;
+} fs_layer_t;
+static fs_layer_t layers[MAX_LAYERS];
+static int num_layers;
+static char active_gamedir[128] = "baseq2";
 
 #define MAX_OVERRIDES 16
 typedef struct {
@@ -186,14 +193,14 @@ static int read_le32(const byte *p) {
 	return (int)((unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24));
 }
 
-static int load_pak(const char *path) {
+static int load_pak(fs_layer_t *layer, const char *path) {
 	FILE *fp;
 	byte header[12];
 	int dirofs, dirlen, n, i;
 	byte *raw_dir;
 	pak_t *pak;
 
-	if (num_paks >= MAX_PAKS) return 0;
+	if (layer->num_paks >= MAX_LAYER_PAKS) return 0;
 	fp = fopen(path, "rb");
 	if (!fp) return 0;
 	if (fread(header, 1, 12, fp) != 12 || memcmp(header, "PACK", 4) != 0) {
@@ -217,7 +224,7 @@ static int load_pak(const char *path) {
 		fclose(fp);
 		return 0;
 	}
-	pak = &paks[num_paks];
+	pak = &layer->paks[layer->num_paks];
 	pak->fp = fp;
 	pak->num_entries = n;
 	pak->entries = calloc((size_t)(n > 0 ? n : 1), sizeof(pak_entry_t));
@@ -236,125 +243,182 @@ static int load_pak(const char *path) {
 		pak->entries[i].filelen = read_le32(e + 60);
 	}
 	free(raw_dir);
-	num_paks++;
+	layer->num_paks++;
 	return 1;
 }
 
-static void init_fs(const char *arg) {
+static int is_numbered_pak(const char *name) {
+	return tolower((unsigned char)name[0]) == 'p' &&
+		tolower((unsigned char)name[1]) == 'a' &&
+		tolower((unsigned char)name[2]) == 'k' &&
+		name[3] >= '0' && name[3] <= '9' &&
+		strcasecmp(name + 4, ".pak") == 0;
+}
+
+static int cmp_str_ptr(const void *a, const void *b) {
+	const char *sa = *(const char *const *)a;
+	const char *sb = *(const char *const *)b;
+	return strcasecmp(sa, sb);
+}
+
+static void load_dir_layer(const char *dir_path) {
+	struct stat st;
+	fs_layer_t *layer;
+	DIR *dp;
+	char *extras[MAX_LAYER_PAKS];
+	int n_extras = 0, i;
+	char pak_path[1200];
+
+	if (num_layers >= MAX_LAYERS) return;
+	if (stat(dir_path, &st) != 0 || !S_ISDIR(st.st_mode)) return;
+
+	layer = &layers[num_layers++];
+	snprintf(layer->dir, sizeof(layer->dir), "%s", dir_path);
+	layer->num_paks = 0;
+
+	/* Load non-pak[0-9].pak archives first (sorted lex), then pak0..pak9 so pak9..pak0 win. */
+	dp = opendir(dir_path);
+	if (dp) {
+		struct dirent *de;
+		while ((de = readdir(dp)) != NULL) {
+			size_t len = strlen(de->d_name);
+			if (len > 4 && strcasecmp(de->d_name + len - 4, ".pak") == 0 && !is_numbered_pak(de->d_name)) {
+				if (n_extras < MAX_LAYER_PAKS) {
+					extras[n_extras] = strdup(de->d_name);
+					if (extras[n_extras]) n_extras++;
+				}
+			}
+		}
+		closedir(dp);
+	}
+	if (n_extras > 1) qsort(extras, (size_t)n_extras, sizeof(extras[0]), cmp_str_ptr);
+	for (i = 0; i < n_extras; i++) {
+		snprintf(pak_path, sizeof(pak_path), "%s/%s", dir_path, extras[i]);
+		load_pak(layer, pak_path);
+		free(extras[i]);
+	}
+	for (i = 0; i < 10; i++) {
+		snprintf(pak_path, sizeof(pak_path), "%s/pak%d.pak", dir_path, i);
+		load_pak(layer, pak_path);
+	}
+}
+
+static void init_fs(const char *arg, const char *game) {
 	struct stat st;
 	if (stat(arg, &st) != 0) {
 		fprintf(stderr, "q2ref-gl: cannot access %s: %s\n", arg, strerror(errno));
 		exit(1);
 	}
+	num_layers = 0;
+	if (game && game[0]) snprintf(active_gamedir, sizeof(active_gamedir), "%s", game);
+	else snprintf(active_gamedir, sizeof(active_gamedir), "baseq2");
+
 	if (S_ISREG(st.st_mode)) {
-		if (!load_pak(arg)) {
+		fs_layer_t *layer = &layers[num_layers++];
+		layer->dir[0] = '\0';
+		layer->num_paks = 0;
+		if (!load_pak(layer, arg)) {
 			fprintf(stderr, "q2ref-gl: failed to load pak %s\n", arg);
 			exit(1);
 		}
-		loose_dir[0] = '\0';
 	} else {
-		int i;
-		char pak_path[1200];
-		snprintf(loose_dir, sizeof(loose_dir), "%s/baseq2", arg);
-		for (i = 0; i < 10; i++) {
-			snprintf(pak_path, sizeof(pak_path), "%s/pak%d.pak", loose_dir, i);
-			load_pak(pak_path);
+		char dir_path[1200];
+		if (game && game[0] && strcasecmp(game, "baseq2") != 0) {
+			snprintf(dir_path, sizeof(dir_path), "%s/%s", arg, game);
+			load_dir_layer(dir_path);
 		}
-		if (num_paks == 0 && stat(loose_dir, &st) != 0) {
+		snprintf(dir_path, sizeof(dir_path), "%s/baseq2", arg);
+		load_dir_layer(dir_path);
+		if (num_layers == 0) {
 			fprintf(stderr, "q2ref-gl: no baseq2/ directory under %s\n", arg);
 			exit(1);
 		}
 	}
 }
 
+static int load_loose_file(const char *full, void **buf) {
+	FILE *fp = fopen(full, "rb");
+	long len;
+	if (!fp) return -1;
+	if (fseek(fp, 0, SEEK_END) == 0 && (len = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0) {
+		if (!buf) {
+			fclose(fp);
+			return (int)len;
+		}
+		byte *data = malloc((size_t)len + 1);
+		if (!data) {
+			fclose(fp);
+			Sys_Error("FS_LoadFile: out of memory (%ld)", len);
+		}
+		if (len > 0 && fread(data, 1, (size_t)len, fp) != (size_t)len) {
+			free(data);
+			fclose(fp);
+			return -1;
+		}
+		data[len] = '\0';
+		fclose(fp);
+		*buf = data;
+		return (int)len;
+	}
+	fclose(fp);
+	return -1;
+}
+
 static int ri_FS_LoadFile(char *name, void **buf) {
 	char norm[MAX_OSPATH];
-	int p, i;
+	char norm_low[MAX_OSPATH];
+	int l, p, i, has_upper = 0;
 
 	if (buf) *buf = NULL;
 	if (!name || !name[0]) return -1;
 	normalize_path(name, norm, sizeof(norm));
+	for (i = 0; norm[i]; i++) {
+		unsigned char c = (unsigned char)norm[i];
+		norm_low[i] = (char)tolower(c);
+		if (norm_low[i] != norm[i]) has_upper = 1;
+	}
+	norm_low[i] = '\0';
 
 	for (i = num_overrides - 1; i >= 0; i--) {
 		if (strcasecmp(overrides[i].vpath, norm) == 0) {
-			FILE *fp = fopen(overrides[i].hostpath, "rb");
-			if (fp) {
-				long len;
-				if (fseek(fp, 0, SEEK_END) == 0 && (len = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0) {
-					if (!buf) {
-						fclose(fp);
-						return (int)len;
-					}
+			return load_loose_file(overrides[i].hostpath, buf);
+		}
+	}
+
+	/* Search layers highest priority first: active mod (if not baseq2), then baseq2. */
+	for (l = 0; l < num_layers; l++) {
+		fs_layer_t *layer = &layers[l];
+		if (layer->dir[0]) {
+			char full[2048];
+			int len;
+			snprintf(full, sizeof(full), "%s/%s", layer->dir, norm);
+			len = load_loose_file(full, buf);
+			if (len >= 0) return len;
+			if (has_upper) {
+				snprintf(full, sizeof(full), "%s/%s", layer->dir, norm_low);
+				len = load_loose_file(full, buf);
+				if (len >= 0) return len;
+			}
+		}
+		for (p = layer->num_paks - 1; p >= 0; p--) {
+			pak_t *pak = &layer->paks[p];
+			for (i = 0; i < pak->num_entries; i++) {
+				if (strcasecmp(pak->entries[i].name, norm) == 0) {
+					int pos = pak->entries[i].filepos;
+					int len = pak->entries[i].filelen;
+					if (len < 0 || pos < 0) return -1;
+					if (!buf) return len;
 					byte *data = malloc((size_t)len + 1);
-					if (!data) {
-						fclose(fp);
-						Sys_Error("FS_LoadFile: out of memory (%ld)", len);
-					}
-					if (len > 0 && fread(data, 1, (size_t)len, fp) != (size_t)len) {
+					if (!data) Sys_Error("FS_LoadFile: out of memory (%d)", len);
+					if (fseek(pak->fp, pos, SEEK_SET) != 0 ||
+						(len > 0 && fread(data, 1, (size_t)len, pak->fp) != (size_t)len)) {
 						free(data);
-						fclose(fp);
 						return -1;
 					}
 					data[len] = '\0';
-					fclose(fp);
 					*buf = data;
-					return (int)len;
+					return len;
 				}
-				fclose(fp);
-			}
-			return -1;
-		}
-	}
-
-	if (loose_dir[0]) {
-		char full[2048];
-		FILE *fp;
-		snprintf(full, sizeof(full), "%s/%s", loose_dir, norm);
-		fp = fopen(full, "rb");
-		if (fp) {
-			long len;
-			if (fseek(fp, 0, SEEK_END) == 0 && (len = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0) {
-				if (!buf) {
-					fclose(fp);
-					return (int)len;
-				}
-				byte *data = malloc((size_t)len + 1);
-				if (!data) {
-					fclose(fp);
-					Sys_Error("FS_LoadFile: out of memory (%ld)", len);
-				}
-				if (len > 0 && fread(data, 1, (size_t)len, fp) != (size_t)len) {
-					free(data);
-					fclose(fp);
-					return -1;
-				}
-				data[len] = '\0';
-				fclose(fp);
-				*buf = data;
-				return (int)len;
-			}
-			fclose(fp);
-		}
-	}
-
-	for (p = num_paks - 1; p >= 0; p--) {
-		pak_t *pak = &paks[p];
-		for (i = 0; i < pak->num_entries; i++) {
-			if (strcasecmp(pak->entries[i].name, norm) == 0) {
-				int pos = pak->entries[i].filepos;
-				int len = pak->entries[i].filelen;
-				if (len < 0 || pos < 0) return -1;
-				if (!buf) return len;
-				byte *data = malloc((size_t)len + 1);
-				if (!data) Sys_Error("FS_LoadFile: out of memory (%d)", len);
-				if (fseek(pak->fp, pos, SEEK_SET) != 0 ||
-					(len > 0 && fread(data, 1, (size_t)len, pak->fp) != (size_t)len)) {
-					free(data);
-					return -1;
-				}
-				data[len] = '\0';
-				*buf = data;
-				return len;
 			}
 		}
 	}
@@ -367,7 +431,7 @@ static void ri_FS_FreeFile(void *buf) {
 }
 
 static char *ri_FS_Gamedir(void) {
-	return "baseq2";
+	return active_gamedir;
 }
 
 /* ---------------------------------------------------------------------- cvars */
@@ -1397,7 +1461,7 @@ int main(int argc, char **argv) {
 	ssize_t nread;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: q2ref-gl <basedir_or_pak>\n");
+		fprintf(stderr, "usage: q2ref-gl <basedir_or_pak> [game]\n");
 		return 2;
 	}
 
@@ -1410,7 +1474,7 @@ int main(int argc, char **argv) {
 			setenv("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json", 0);
 	}
 
-	init_fs(argv[1]);
+	init_fs(argv[1], argc >= 3 ? argv[2] : NULL);
 
 	rimp.Sys_Error = ri_Sys_Error;
 	rimp.Cmd_AddCommand = ri_Cmd_AddCommand;

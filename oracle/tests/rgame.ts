@@ -210,6 +210,10 @@ export interface RunOptions {
   tag?: string;
   /** Override the PAK file used to load `maps/<map>.bsp` (for retail/expansion maps). */
   pakPath?: string;
+  /** Override the extracted on-disk BSP file passed to `q2rgame`. */
+  bspFile?: string;
+  /** Override the file reader passed to `LocalHost` (for multi-mod / loose-file games). */
+  readFile?: (path: string) => Uint8Array | undefined;
 }
 
 /** host.cpp's damage_script: at each tick, between ClientThink and the game frame, the world hurts
@@ -244,7 +248,7 @@ function readJsonLines(file: string): any[] {
 /** The rerelease game on `map` for `ticks` ticks, through build/q2rgame (or Q2RGAME_BIN). */
 export function runRerelease(map: string, ticks: number, opts: RunOptions = {}): Run {
   const bin = process.env.Q2RGAME_BIN ?? join(BUILD_DIR, 'q2rgame');
-  const file = isArena(map) ? arenaFile(map) : extractMap(`maps/${map}.bsp`, opts.pakPath ?? pakFor(map)).file;
+  const file = opts.bspFile ?? (isArena(map) ? arenaFile(map) : extractMap(`maps/${map}.bsp`, opts.pakPath ?? pakFor(map)).file);
   const out = join(BUILD_DIR, `rgame-${map}${suffix(opts)}.jsonl`);
   const args = [...(opts.deathmatch ? ['deathmatch=1'] : []), ...(opts.nomonsters ? ['nomonsters=1'] : []), ...(opts.damage ? ['damage=1'] : []), ...(opts.hunt ? ['hunt=1'] : []), ...(opts.route ? [`route=${opts.route}`] : []), ...(opts.players ?? []).map((p) => `player=${p}`), ...(opts.god ? ['god=1'] : []), ...(opts.start ? [`start=${opts.start}`] : [])];
   execFileSync(bin, [file, map, out, String(ticks), ...args]);
@@ -407,10 +411,14 @@ export class TsGame {
   events: GameEvent[] = [];
 
   constructor(map: string, opts: RunOptions = {}) {
-    const buf = readFileSync(opts.pakPath ?? pakFor(map));
-    const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    let readFileFn = opts.readFile;
+    if (!readFileFn) {
+      const buf = readFileSync(opts.pakPath ?? pakFor(map));
+      const pak = PakArchive.fromArrayBuffer('pak.pak', buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+      readFileFn = (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined);
+    }
     const events = () => this.events;
-    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : pak.getEntry(p) ? pak.readFile(p) : undefined), deathmatch: opts.deathmatch, bots: opts.players?.length ?? 0,
+    const host = new LocalHost({ readFile: (p) => (isArena(map) && p === `maps/${map}.bsp` ? arenaBsp(map) : readFileFn!(p)), deathmatch: opts.deathmatch, bots: opts.players?.length ?? 0,
       entityString: (raw) => {
         let s = opts.nomonsters ? withoutMonsters(raw) : raw;
         if (opts.hunt) s = hunting(s);

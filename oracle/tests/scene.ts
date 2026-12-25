@@ -132,14 +132,19 @@ export class SceneCheck {
   /** Each entity's event in the game frames since the last server frame. */
   private events = new Map<number, number>();
 
+  private readonly assets: ReturnType<typeof pakAssets>;
+  private assetPalette: Uint8Array | undefined;
+
   constructor(
     private readonly game: TsGame,
     private readonly limit = 100,
     render?: boolean | SoftRenderCheckOptions,
+    assets?: ReturnType<typeof pakAssets>,
   ) {
+    this.assets = assets ?? pakAssets(pakPath());
     this.renderCheck = render ? new SoftRenderCheck(game.host.map.name, typeof render === 'object' ? render : undefined) : undefined;
     let clock = 0;
-    this.client = new OriginalClient({ assets: pakAssets(pakPath()), soundDevice: virtualDevice(() => clock), sound: { loadas8bit: true }, predict: false });
+    this.client = new OriginalClient({ assets: this.assets, soundDevice: virtualDevice(() => clock), sound: { loadas8bit: true }, predict: false });
     const audio: EffectAudio = {
       soundindex: (name) => {
         this.effectNames.push(name);
@@ -208,6 +213,23 @@ export class SceneCheck {
     this.out.push({ tick, key, row: `tick ${tick} scene: ${row}` });
   }
 
+  getRenderCheck(): SoftRenderCheck | undefined {
+    return this.renderCheck;
+  }
+
+  private readAsset(name: string): Uint8Array | null {
+    return this.assets.loadFile(name) ?? readPak(name);
+  }
+
+  private assetPaletteRgb(index: number): V3 {
+    if (!this.assetPalette) {
+      const bytes = this.readAsset('pics/colormap.pcx')!;
+      this.assetPalette = parsePcx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).palette;
+    }
+    const i = (index & 0xff) * 3;
+    return [this.assetPalette[i]! / 255, this.assetPalette[i + 1]! / 255, this.assetPalette[i + 2]! / 255];
+  }
+
   differences(): Difference[] {
     return this.renderCheck ? [...this.out, ...this.renderCheck.differences()] : this.out;
   }
@@ -247,7 +269,7 @@ export class SceneCheck {
 
     // /play's frame, as session.ts draws it: the models first loaded, then the frame
     for (const name of this.scene.newModels()) {
-      const bytes = readPak(name);
+      const bytes = this.readAsset(name);
       const buffer = bytes?.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer | undefined;
       if (buffer && name.endsWith('.sp2')) this.scene.sprites.set(name, parseSprite(buffer));
       else if (buffer) this.scene.models.set(name, parseMd2(buffer) as Md2Model);
@@ -255,7 +277,7 @@ export class SceneCheck {
     const frame = this.scene.build(nowMs / 1000, 0.025, nowMs, { pitch: 0, yaw: 0 });
     if (!this.serverFrameNow) return;
     for (const name of this.scene10.newModels()) {
-      const bytes = readPak(name);
+      const bytes = this.readAsset(name);
       const buffer = bytes?.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer | undefined;
       if (buffer && name.endsWith('.sp2')) this.scene10.sprites.set(name, parseSprite(buffer));
       else if (buffer) this.scene10.models.set(name, parseMd2(buffer) as Md2Model);
@@ -732,7 +754,7 @@ export class SceneCheck {
       };
       const a = rows(idParticles);
       const b = rows(playParticles);
-      const hexOf = (row: number) => hex(paletteRgb(row * 8 + 4));
+      const hexOf = (row: number) => hex(this.assetPaletteRgb(row * 8 + 4));
       for (const [row, c] of a) if (c >= 8 && !b.has(row)) add('scene.particles.colour', `particle colour: id has ${c} particles of palette row ${row} (${hexOf(row)}), /play none`);
       for (const [row, c] of b) if (c >= 8 && !a.has(row)) add('scene.particles.colour', `particle colour: /play has ${c} particles of palette row ${row} (${hexOf(row)}), id none`);
     }

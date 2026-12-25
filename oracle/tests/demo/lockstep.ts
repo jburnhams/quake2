@@ -8,12 +8,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PakArchive } from '@quake2ts/engine';
 import { OriginalClient, type RefDef, type RefEntity } from '../../../packages/client/src/cl/client';
 import { virtualDevice } from '../../../packages/client/src/cl/snd';
 
-export const ORACLE_DIR = resolve(__dirname, '../..');
+export const ORACLE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const REPO_ROOT = resolve(ORACLE_DIR, '..');
 export const DEMO_PAK_DIR = join(REPO_ROOT, '.paks');
 export const DEMO_PAK = join(DEMO_PAK_DIR, 'baseq2', 'pak0.pak');
@@ -135,11 +136,15 @@ export interface LockstepReport {
 }
 
 /** Plays the C run's inputs through the TS client and compares what each drew. */
-export function lockstep(frames: CFrame[], pcm?: Int16Array): LockstepReport {
+export function lockstep(
+  frames: CFrame[],
+  pcm?: Int16Array,
+  options?: { assets?: ReturnType<typeof pakAssets> },
+): LockstepReport {
   // the harness's sound device: the "hardware" plays at the virtual clock, 22,050 Hz, 16-bit stereo
   let clock = 0;
   const device = virtualDevice(() => clock);
-  const assets = pakAssets();
+  const assets = options?.assets ?? pakAssets();
   // Qcommon_Init executes default.cfg from pak0.pak (which sets crosshair 1, viewsize 100).
   const defaultCfgBytes = assets.loadFile('default.cfg');
   const defaultCfg = defaultCfgBytes ? new TextDecoder().decode(defaultCfgBytes) : '';
