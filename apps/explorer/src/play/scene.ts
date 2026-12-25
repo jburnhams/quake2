@@ -46,8 +46,8 @@ type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
 const PLAYER_MODEL = 'players/male/tris.md2';
 /** The animals in beasts.pak that have player models. */
-export const BEAST_BODIES: readonly string[] = ['wolf', 'raptor', 'deer', 'bull'];
-/** `?body=wolf,deer`: the models the other players are drawn as, unknown names left out. */
+export const BEAST_BODIES: readonly string[] = ['cow', 'wolf', 'raptor', 'deer', 'bull'];
+/** `?body=cow,wolf`: the models the other players are drawn as, unknown names left out. */
 export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b));
 const bodyModel = (body: string) => `players/${body}/tris.md2`;
 

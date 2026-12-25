@@ -35,6 +35,7 @@ const spec = (s: BeastSpec): BeastSpec => s;
 
 /** The boxes follow the sizes build-beasts.py prints: `half` is (length + width) / 4, so a long body is covered fairly. */
 export const BEASTS: readonly BeastSpec[] = [
+  spec({ id: 'cow', label: 'Cow', half: 32, height: 56, health: 200, mass: 350, speed: 18, bite: { damage: 12, kick: 150 }, kick: { damage: 20, kick: 300 }, charge: { damage: 25, kick: 400 } }),
   spec({ id: 'wolf', label: 'Wolf', half: 26, height: 44, health: 90, mass: 120, speed: 30, bite: { damage: 10, kick: 40 }, kick: { damage: 14, kick: 80 }, leap: { damage: 25, kick: 150 } }),
   spec({ id: 'bull', label: 'Bull', half: 34, height: 60, health: 300, mass: 400, speed: 22, bite: { damage: 18, kick: 200 }, kick: { damage: 22, kick: 300 }, charge: { damage: 35, kick: 500 } }),
   spec({ id: 'horse', label: 'Horse', half: 26, height: 72, health: 220, mass: 300, speed: 30, bite: { damage: 10, kick: 100 }, kick: { damage: 25, kick: 400 }, charge: { damage: 20, kick: 300 } }),
