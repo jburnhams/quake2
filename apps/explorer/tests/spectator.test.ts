@@ -37,12 +37,20 @@ describe('the watching camera in the viewer’s hands', () => {
     const bot = fight.bots[1]!;
     camera.follow(bot);
     for (let i = 0; i < 40; i++) step();
+    // the same match, not looked round, to compare with
+    const still = watching();
+    still.camera.follow(still.fight.bots[1]!);
+    for (let i = 0; i < 40; i++) still.step();
+    const plain = still.step();
     camera.look(90, 0);
     const view = step();
     expect(camera.mode).toBe('follow');
     expect(director.subject).toBe(bot);
+    // swung a quarter turn about what it looks at, and still looking at it
+    const before = lookAt(plain.origin, still.director.focus);
+    expect(Math.sin(((view.angles.y - before.y) * Math.PI) / 180)).toBeGreaterThan(0.99);
+    expect(Math.hypot(view.origin.x - plain.origin.x, view.origin.y - plain.origin.y)).toBeGreaterThan(20);
     const to = lookAt(view.origin, director.focus);
-    expect(Math.abs(to.x - view.angles.x)).toBeLessThan(0.01);
     expect(Math.cos(((to.y - view.angles.y) * Math.PI) / 180)).toBeCloseTo(1);
   });
 
@@ -53,21 +61,40 @@ describe('the watching camera in the viewer’s hands', () => {
     const start = { ...view.origin };
     view = step('KeyW');
     expect(camera.mode).toBe('free');
+    // one step along the view: it was looking at a bot, so the way ahead is open
     const { forward } = angleVectors(view.angles);
-    const gone = { x: view.origin.x - start.x, y: view.origin.y - start.y, z: view.origin.z - start.z };
-    // one step along the view, unless a wall was at its nose
-    expect(gone.x * forward.x + gone.y * forward.y + gone.z * forward.z).toBeGreaterThanOrEqual(-0.1);
-    // straight up: it climbs, and ten seconds of it end against a ceiling or the sky, not beyond
-    camera.look(0, -180);
-    for (let i = 0; i < 400; i++) view = step('KeyW');
-    for (const angle of [0, 90, 180, 270]) {
-      camera.look(angle, 89);
-      for (let i = 0; i < 200; i++) {
+    expect((view.origin.x - start.x) * forward.x + (view.origin.y - start.y) * forward.y + (view.origin.z - start.z) * forward.z).toBeGreaterThan(5);
+    const fly = (steps: number) => {
+      for (let i = 0; i < steps; i++) {
         const from = view.origin;
-        view = step('KeyW', 'ShiftLeft');
+        view = step('KeyW');
         expect(host.map.game.trace(from, null, null, view.origin, null, MASK_SOLID).fraction).toBeGreaterThan(0.99);
       }
+    };
+    // straight up: it climbs, then ends against a ceiling or the sky, not beyond
+    camera.look(0, -180);
+    expect(step().angles.x).toBe(-89);
+    const low = view.origin.z;
+    fly(200);
+    expect(view.origin.z).toBeGreaterThan(low + 4);
+    fly(200);
+    // and down again
+    camera.look(0, 178);
+    expect(step().angles.x).toBe(89);
+    const high = view.origin.z;
+    fly(200);
+    expect(view.origin.z).toBeLessThan(high - 4);
+    // level, to each side in turn: somewhere there is room to go, and never through what bounds it
+    camera.look(0, -89);
+    expect(step().angles.x).toBe(0);
+    let farthest = 0;
+    for (let side = 0; side < 4; side++) {
+      const from = view.origin;
+      camera.look(90, 0);
+      fly(200);
+      farthest = Math.max(farthest, Math.hypot(view.origin.x - from.x, view.origin.y - from.y));
     }
+    expect(farthest).toBeGreaterThan(100);
     // left alone it stays put
     const held = { ...view.origin };
     expect(step().origin).toEqual(held);
