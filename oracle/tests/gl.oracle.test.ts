@@ -21,6 +21,9 @@ import {
   RF_FULLBRIGHT,
   RF_GLOW,
   RF_MINLIGHT,
+  RF_SHELL_BLUE,
+  RF_SHELL_DOUBLE,
+  RF_SHELL_RED,
   RF_TRANSLUCENT,
   RDF_UNDERWATER,
   SoftRenderer,
@@ -30,6 +33,7 @@ import {
   pcxToRgba,
   prepareModels,
   prepareWorld,
+  type Beam,
   type BrushModelInstance,
   type DLight,
   type PreparedModels,
@@ -40,6 +44,7 @@ import {
   type SoftFrameInput,
   type WebGPURenderer,
   type WorldRenderState,
+  type WorldSprite,
 } from '@quake2ts/engine';
 import { RandomGenerator } from '@quake2ts/shared';
 import { captureTexture, setupHeadlessWebGPUEnv } from '@quake2ts/test-utils';
@@ -330,22 +335,22 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
         name: 'world-player-start',
         cvars: { r_drawentities: 0 },
         frame: { vieworg: [128, -320, 54], viewangles: [0, 135, 0] },
-        gpuMinR: 0.55,
-        gpuMaxMae: 12,
+        gpuMinR: 0.92,
+        gpuMaxMae: 3,
       },
       {
         name: 'courtyard-sky',
         cvars: { r_drawentities: 0 },
         frame: { vieworg: [480, 272, -18], viewangles: [0, 180, 0] },
-        gpuMinR: 0.3,
-        gpuMaxMae: 15,
+        gpuMinR: 0.9,
+        gpuMaxMae: 3,
       },
       {
         name: 'west-water',
         cvars: { r_drawentities: 0 },
         frame: { vieworg: [-392, 840, -82], viewangles: [0, 0, 0], time: 0.9 },
-        gpuMinR: 0.2,
-        gpuMaxMae: 40,
+        gpuMinR: 0.75,
+        gpuMaxMae: 10,
       },
       {
         name: 'dlights',
@@ -359,8 +364,8 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
             { origin: [180, -360, 80], color: [0.2, 0.6, 1], intensity: 180 },
           ],
         },
-        gpuMinR: 0.35,
-        gpuMaxMae: 22,
+        gpuMinR: 0.85,
+        gpuMaxMae: 10,
       },
       {
         name: 'brush-model',
@@ -370,8 +375,8 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
           viewangles: [0, 180, 0],
           entities: [{ model: '*19', origin: [0, 0, 48], angles: [0, 15, 0] }],
         },
-        // Known current WebGPU gap (r=0.085 vs SoftRenderer's r=0.888).
-        gpuMaxMae: 18,
+        gpuMinR: 0.9,
+        gpuMaxMae: 3,
       },
       {
         name: 'md2-entities',
@@ -387,8 +392,23 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
             { model: armor, origin: [410, 230, -40], angles: [0, 90, 0], frame: 0, flags: RF_TRANSLUCENT, alpha: 0.5 },
           ],
         },
-        gpuMinR: 0.3,
-        gpuMaxMae: 15,
+        gpuMinR: 0.78,
+        gpuMaxMae: 5,
+      },
+      {
+        name: 'powerup-shells',
+        cvars: { r_drawentities: 1 },
+        frame: {
+          vieworg: [480, 272, -18],
+          viewangles: [0, 180, 0],
+          entities: [
+            { model: soldier, origin: [360, 272, -40], angles: [0, 20, 0], frame: 0, flags: RF_SHELL_RED },
+            { model: soldier, origin: [360, 210, -40], angles: [0, 340, 0], frame: 0, flags: RF_SHELL_BLUE },
+            { model: soldier, origin: [360, 330, -40], angles: [0, 90, 0], frame: 0, flags: RF_SHELL_DOUBLE },
+          ],
+        },
+        gpuMinR: 0.78,
+        gpuMaxMae: 10,
       },
       {
         name: 'sprites-beams-particles',
@@ -418,8 +438,8 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
             { origin: [360, 250, -30], color: 240, alpha: 0.6 },
           ],
         },
-        gpuMinR: 0.1,
-        gpuMaxMae: 15,
+        gpuMinR: 0.9,
+        gpuMaxMae: 4,
       },
       {
         name: 'screen-blend',
@@ -431,8 +451,8 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
           rdflags: RDF_UNDERWATER,
           blend: [0.2, 0.3, 0.5, 0.35],
         },
-        // Known current WebGPU gap: refdef.blend polyblend tint is not applied and RDF_UNDERWATER warps UVs.
-        gpuMaxMae: 35,
+        gpuMinR: 0.88,
+        gpuMaxMae: 4,
       },
       {
         name: 'hud-2d',
@@ -446,8 +466,8 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
           'draw_char 104 204 65',
           'draw_char 112 204 66',
         ],
-        gpuMinR: 0.55,
-        gpuMaxMae: 12,
+        gpuMinR: 0.72,
+        gpuMaxMae: 5,
       },
     ];
 
@@ -462,7 +482,7 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
       const bsp = parseBsp(toArrayBuffer(pak.readFile('maps/demo1.bsp')));
       const preparedWorld = await prepareWorld(bsp, asyncFiles);
       gpuWorld = gpuRenderer.uploadWorld(preparedWorld);
-      gpuModels = await prepareModels(asyncFiles, [soldier, armor]);
+      gpuModels = await prepareModels(asyncFiles, [soldier, armor, ...(firstSprite ? [firstSprite] : [])]);
       gpuRenderer.uploadModels(gpuWorld, gpuModels);
       gpuSky = buildSkyCubemap(gpuRenderer.device, pak, sky.name);
       gpuHealthPic = gpuRenderer.registerTexture('i_health', pcxToPreparedTexture(pak, 'pics/i_health.pcx'));
@@ -621,8 +641,32 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
 
       const brushModels: BrushModelInstance[] = [];
       const renderEntities: RenderableEntity[] = [];
+      const beams: Beam[] = [];
+      const sprites: WorldSprite[] = [];
       for (const e of f.entities ?? []) {
-        if (typeof e.model === 'string' && e.model.startsWith('*')) {
+        if ((e.flags ?? 0) & RF_BEAM) {
+          const ci = (e.skinnum ?? 0) & 0xff;
+          beams.push({
+            start: { x: e.origin?.[0] ?? 0, y: e.origin?.[1] ?? 0, z: e.origin?.[2] ?? 0 },
+            end: { x: e.oldorigin?.[0] ?? 0, y: e.oldorigin?.[1] ?? 0, z: e.oldorigin?.[2] ?? 0 },
+            diameter: e.frame ?? 4,
+            color: [paletteRgb[ci * 3] / 255, paletteRgb[ci * 3 + 1] / 255, paletteRgb[ci * 3 + 2] / 255],
+            alpha: (e.flags ?? 0) & RF_TRANSLUCENT ? (e.alpha ?? 0.3) : 1,
+          });
+        } else if (typeof e.model === 'string' && e.model.endsWith('.sp2')) {
+          const sp = gpuModels.sprites.get(e.model);
+          const sf = sp ? sp.frames[(e.frame ?? 0) % sp.frames.length] : undefined;
+          if (!sf) continue;
+          sprites.push({
+            origin: { x: e.origin?.[0] ?? 0, y: e.origin?.[1] ?? 0, z: e.origin?.[2] ?? 0 },
+            width: sf.width,
+            height: sf.height,
+            originX: sf.originX,
+            originY: sf.originY,
+            texture: sf.name,
+            alpha: (e.flags ?? 0) & RF_TRANSLUCENT ? (e.alpha ?? 1) : 1,
+          });
+        } else if (typeof e.model === 'string' && e.model.startsWith('*')) {
           brushModels.push({
             model: Number(e.model.slice(1)),
             origin: { x: e.origin?.[0] ?? 0, y: e.origin?.[1] ?? 0, z: e.origin?.[2] ?? 0 },
@@ -687,6 +731,9 @@ describe.skipIf(!HAS_FULL_PAK || !HAS_GL_BIN)('C ref_gl differential visual pari
           dlights,
           particles,
           brushModels,
+          beams,
+          sprites,
+          ...(f.blend && f.blend[3] > 0 ? { waterTint: f.blend as [number, number, number, number] } : {}),
           onDraw2D: scene.draw2d
             ? () => {
                 gpuRenderer!.begin2D();

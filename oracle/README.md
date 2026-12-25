@@ -280,31 +280,38 @@ sends, against id's client.
   `FUZZ_CASES=n` (with `FUZZ_SEED`, `FUZZ_TICKS`, `FUZZ_SHRINK`) plays fresh cases, shrinks each
   case's first difference into `build/fuzz/repros/` and writes `build/fuzz/summary.md`; the nightly
   workflow (`.github/workflows/fuzz.yml`) runs 40 cases of 30 seconds and keeps both.
-- Renderer fuzzing (`tests/render-check.ts`, `tests/fuzz-render.ts`, `tests/fuzz-render.oracle.test.ts`):
+- Software renderer fuzzing & `ref_gl` oracle (`tests/render-check.ts`, `tests/fuzz-render.ts`, `tests/fuzz-render.oracle.test.ts`, `gl/`, `tests/gl.oracle.test.ts`):
   - `q2ref-soft` supports `map_file <virtual_path> <host_path>` (and `clear_overrides`) so procedural
-    `rand-*` and `arena-*` BSPs from `arenaFile(map)` render in the same process alongside shipped
-    demo maps.
+    `rand-*` and `arena-*` BSPs from `arenaFile(map)` (now subdivided to ≤240-unit face extents by
+    `@quake2ts/bsp-tools`) render in the same process alongside shipped demo maps.
   - `SoftRenderCheck` (`tests/render-check.ts`) is wired into `SceneCheck` / `fuzz.ts` /
-    `fuzz.oracle.test.ts` (disable with `FUZZ_NO_RENDER=1`): during gameplay fuzzing on shipped
-    maps (`demo1`–`demo3`; `buildArena` BSPs exceed id's 256-unit face extent limit) it samples
-    `RefDef` frames and 3.21 HUD draw commands (`OriginalClient.draws`) — always capturing the first
-    frame, periodic frames, and interesting triggers (underwater warp, screen blend, beams, sprites,
-    dlights) — and checks 0 differing bytes against `q2ref-soft` on 3D pixels (`render.soft.pixels`),
-    palette (`render.soft.palette`), 16-bit z-buffer (`render.soft.zbuf`), and post-HUD pixels
+    `fuzz.oracle.test.ts` (disable with `FUZZ_NO_RENDER=1`): during gameplay fuzzing on both shipped
+    (`demo1`–`demo3`) and procedural (`rand-*`, `arena-*`) maps it samples `RefDef` frames and 3.21
+    HUD draw commands (`OriginalClient.draws`) — always capturing the first frame, periodic frames,
+    and interesting triggers (underwater warp, screen blend, beams, sprites, dlights) — and checks
+    0 differing bytes against `q2ref-soft` on 3D pixels (`render.soft.pixels`), palette
+    (`render.soft.palette`), 16-bit z-buffer (`render.soft.zbuf`), and post-HUD pixels
     (`render.soft.hud`). Shrinking runs `SoftRenderCheck` only when shrinking a `render.*` key.
   - `fuzz-render.ts` / `fuzz-render.oracle.test.ts` directly fuzz `SoftRenderer` with randomized
-    shipped maps (`demo1`–`demo3`), modes, gamma, cvars (`hand`, `sw_stipplealpha`, `sw_waterwarp`,
-    `r_fullbright`, `r_novis`, `sw_mipcap`, `sw_mipscale`; `sw_drawflat` stays 0 because C uses raw
-    `msurf` pointer bits), sub-viewports, FOVs (`fovY` computed via `calcSoftFovY` to match
-    `R_ViewChanged`'s `yscale = xscale` invariant), dry and water-leaf camera poses
-    (`RDF_UNDERWATER`), screen blends (including alpha > 1), `areabits`, light styles, brush
-    submodels, MD2 models (all `RF_*` flags/shells/lerps and view weapon), SP2 sprites, `RF_BEAM`
-    lasers, dlights, particles, and clipped 2D HUD commands (`stretch` widths aligned to multiples
-    of 4 matching C's unrolled loop).
+    shipped (`demo1`–`demo3`) and procedural (`rand-*`) maps, modes, gamma, cvars (`hand`,
+    `sw_stipplealpha`, `sw_waterwarp`, `r_fullbright`, `r_novis`, `sw_mipcap`, `sw_mipscale`;
+    `sw_drawflat` stays 0 because C uses raw `msurf` pointer bits), sub-viewports, FOVs (`fovY`
+    computed via `calcSoftFovY` to match `R_ViewChanged`'s `yscale = xscale` invariant), dry and
+    water-leaf camera poses (`RDF_UNDERWATER`), screen blends (including alpha > 1), `areabits`,
+    light styles, brush submodels, MD2 models (all `RF_*` flags/shells/lerps and view weapon), SP2
+    sprites, `RF_BEAM` lasers, dlights, particles, and clipped 2D HUD commands (`stretch` widths
+    aligned to multiples of 4 matching C's unrolled loop; `char` `x` clamped to `[0, width - 8]`).
     Gates: saved repros in `tests/fuzz-render-cases/*.json`, a 24-case PR corpus (`seeds 1..24`,
     `maxMode=3`), and fresh sweeps via `FUZZ_RENDER_CASES=n` (`FUZZ_RENDER_SEED`,
     `FUZZ_RENDER_MAX_MODE`, `FUZZ_RENDER_SHRINK`, `FUZZ_RENDER_STRICT=1`), shrinking failures into
     `build/fuzz-render/repros/` and writing `build/fuzz-render/summary.md`.
+  - `SOFT_DEMO_ALL=1` (or `SOFT_DEMO_EVERY=<n>`) in `tests/soft3d.oracle.test.ts` sweeps every
+    frame of `q2demo1.dm2` instead of sampling every 100th frame.
+  - `gl/` (`gl/build.sh`, `gl/gl_imp.c`, `gl/ref_gl_harness.c`) builds `build/q2ref-gl`, hosting
+    id's unmodified `.id-source/full/ref_gl/*.c` over headless EGL pbuffer (Mesa llvmpipe) or
+    OSMesa (`Q2GL_BACKEND=osmesa`). `tests/gl.oracle.test.ts` compares `q2ref-gl` RGBA8888 output
+    against TS `SoftRenderer` and headless WebGPU (MAE, RMSE, mean luminance delta, Pearson r)
+    across `demo1` scenes including powerup shells, beams, sprites, particles, and screen blends.
   - First parity bug found by the renderer fuzzer (2026-12-25): when a surface or vertex sits within
     1 Quake unit of the eye (`zi * 0x8000 * 0x10000 >= 2^31`), x86/x86_64 C `(int)float`
     (`cvttss2si`) returns `-2147483648` (`>> 16 = -32768`), whereas JS `Math.trunc(v) | 0` wrapped

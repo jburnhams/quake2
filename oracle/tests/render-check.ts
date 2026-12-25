@@ -22,7 +22,7 @@ import {
   type SoftFrameInput,
 } from '@quake2ts/engine';
 import type { RefDef } from '../../packages/client/src/cl/client';
-import { arenaBsp, isArena } from './arena';
+import { arenaBsp, arenaFile, isArena } from './arena';
 import type { Difference } from './compare';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 
@@ -230,8 +230,7 @@ export class SoftRenderCheck {
   }
 
   isAvailable(): boolean {
-    // buildArena BSPs exceed id's 256-unit surface extent limit; live ref_soft checks run on shipped maps.
-    return hasSoftRenderOracle() && !isArena(this.map);
+    return hasSoftRenderOracle();
   }
 
   sample(
@@ -332,6 +331,9 @@ export class SoftRenderCheck {
     const firstSky = this.frames[0]!.sky;
 
     const cmds: string[] = [`init ${this.mode} 1.0`, 'clear_z'];
+    if (isArena(this.map)) {
+      cmds.push(`map_file maps/${this.map}.bsp ${arenaFile(this.map)}`);
+    }
     cmds.push(`begin_reg ${this.map}`);
     cmds.push(`set_sky ${firstSky.name} ${firstSky.rotate} ${firstSky.axis[0]} ${firstSky.axis[1]} ${firstSky.axis[2]}`);
     cmds.push('end_reg');
