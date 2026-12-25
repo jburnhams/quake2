@@ -16,6 +16,138 @@ export const NAV_WALK = 0;
 export const NAV_DROP = 1;
 export const NAV_JUMP = 2;
 
+const Q2NV_MAGIC = 0x564e3251; // 'Q2NV' little-endian
+const Q2NV_VERSION = 1;
+const Q2NV_FLAG_DEFLATE_RAW = 1;
+const Q2NV_HEADER_BYTES = 8;
+
+function encodeNavPayload(data: NavData): Uint8Array {
+  const nodeCount = Math.floor(data.nodes.length / 3);
+  const edgeCount = Math.floor(data.edges.length / 3);
+  if (nodeCount > 0xffff) {
+    throw new RangeError(`NavData has ${nodeCount} nodes, exceeding uint16 limit (65535)`);
+  }
+  const size = 8 + nodeCount * 6 + edgeCount * 5;
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, nodeCount, true);
+  view.setUint32(4, edgeCount, true);
+
+  let off = 8;
+  // Columnar layout groups x, y, z, from, to, and kind separately for strong deflate ratios.
+  for (let axis = 0; axis < 3; axis++) {
+    for (let i = 0; i < nodeCount; i++) {
+      const v = Math.round(data.nodes[i * 3 + axis]!);
+      if (v < -32768 || v > 32767) {
+        throw new RangeError(`NavData coordinate ${v} out of int16 range`);
+      }
+      view.setInt16(off, v, true);
+      off += 2;
+    }
+  }
+  for (let i = 0; i < edgeCount; i++) {
+    const from = data.edges[i * 3]!;
+    if (from < 0 || from >= nodeCount) throw new RangeError(`NavData edge 'from' out of range: ${from}`);
+    view.setUint16(off, from, true);
+    off += 2;
+  }
+  for (let i = 0; i < edgeCount; i++) {
+    const to = data.edges[i * 3 + 1]!;
+    if (to < 0 || to >= nodeCount) throw new RangeError(`NavData edge 'to' out of range: ${to}`);
+    view.setUint16(off, to, true);
+    off += 2;
+  }
+  for (let i = 0; i < edgeCount; i++) {
+    out[off++] = data.edges[i * 3 + 2]! & 0xff;
+  }
+  return out;
+}
+
+/** Encodes {@link NavData} into an uncompressed `.q2nav` columnar binary buffer (`Q2NV` v1). */
+export function encodeNavBinary(data: NavData): Uint8Array {
+  return packNavBinary(data);
+}
+
+/**
+ * Encodes {@link NavData} into a `.q2nav` binary buffer (`Q2NV` v1). When `deflate` is supplied
+ * (e.g. `zlib.deflateRawSync` in Node scripts) and shrinks the payload, wraps it with flag bit 0.
+ */
+export function packNavBinary(data: NavData, deflate?: (raw: Uint8Array) => Uint8Array): Uint8Array {
+  const rawPayload = encodeNavPayload(data);
+  const compressed = deflate ? deflate(rawPayload) : null;
+  const useDeflate = compressed !== null && compressed.byteLength < rawPayload.byteLength;
+  const body = useDeflate ? compressed : rawPayload;
+  const out = new Uint8Array(Q2NV_HEADER_BYTES + body.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, Q2NV_MAGIC, true);
+  out[4] = Q2NV_VERSION;
+  out[5] = useDeflate ? Q2NV_FLAG_DEFLATE_RAW : 0;
+  view.setUint16(6, 0, true);
+  out.set(body, Q2NV_HEADER_BYTES);
+  return out;
+}
+
+/** Decodes a `.q2nav` binary buffer (`Q2NV` v1, stored or `deflate-raw`) back into {@link NavData}. */
+export async function decodeNavBinary(bytes: Uint8Array): Promise<NavData> {
+  if (bytes.byteLength < Q2NV_HEADER_BYTES) {
+    throw new Error('Invalid .q2nav file: truncated header');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== Q2NV_MAGIC) {
+    throw new Error('Invalid .q2nav file: bad magic header');
+  }
+  const version = bytes[4]!;
+  if (version !== Q2NV_VERSION) {
+    throw new Error(`Unsupported .q2nav version: ${version}`);
+  }
+  const flags = bytes[5]!;
+  let payload = bytes.subarray(Q2NV_HEADER_BYTES);
+  if ((flags & Q2NV_FLAG_DEFLATE_RAW) !== 0) {
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(payload);
+        controller.close();
+      },
+    });
+    const inflated = source.pipeThrough(
+      new DecompressionStream('deflate-raw') as TransformStream<Uint8Array, Uint8Array>,
+    );
+    payload = new Uint8Array(await new Response(inflated).arrayBuffer());
+  }
+  if (payload.byteLength < 8) {
+    throw new Error('Invalid .q2nav file: truncated payload');
+  }
+  const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const nodeCount = pv.getUint32(0, true);
+  const edgeCount = pv.getUint32(4, true);
+  const expected = 8 + nodeCount * 6 + edgeCount * 5;
+  if (payload.byteLength !== expected) {
+    throw new Error(`Invalid .q2nav file: expected ${expected} payload bytes, got ${payload.byteLength}`);
+  }
+
+  const nodes = new Array<number>(nodeCount * 3);
+  let off = 8;
+  for (let axis = 0; axis < 3; axis++) {
+    for (let i = 0; i < nodeCount; i++) {
+      nodes[i * 3 + axis] = pv.getInt16(off, true);
+      off += 2;
+    }
+  }
+  const edges = new Array<number>(edgeCount * 3);
+  for (let i = 0; i < edgeCount; i++) {
+    edges[i * 3] = pv.getUint16(off, true);
+    off += 2;
+  }
+  for (let i = 0; i < edgeCount; i++) {
+    edges[i * 3 + 1] = pv.getUint16(off, true);
+    off += 2;
+  }
+  for (let i = 0; i < edgeCount; i++) {
+    edges[i * 3 + 2] = payload[off++]!;
+  }
+  return { nodes, edges };
+}
+
 /** How high a monster can jump and how far it will drop, in units; 0 for not at all. */
 export interface Leap {
   readonly up: number;

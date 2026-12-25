@@ -3,10 +3,29 @@
 // steps it can make, and the map made for a level is the one its BSP's hash names.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { PakArchive } from '@quake2ts/engine';
-import { NAV_DROP, NAV_JUMP, NAV_WALK, NavGraph, leapOf, type Entity, type NavData } from '@quake2ts/game';
+import { parseBsp } from '@quake2ts/formats/bsp';
+import {
+  NAV_DROP,
+  NAV_JUMP,
+  NAV_WALK,
+  NavGraph,
+  decodeNavBinary,
+  encodeNavBinary,
+  leapOf,
+  packNavBinary,
+  type Entity,
+  type NavData,
+} from '@quake2ts/game';
+import { LocalHost } from '@quake2ts/server';
 import { hashBytesHex } from '@quake2ts/shared';
+import { ZipArchive } from 'strata-vfs';
+import { OUTDOOR_MAPS } from '../src/library/context';
+import { arenaSpots, withoutMonsters } from '../src/play/arena';
+import { connected } from '../src/play/duel';
+import { FreeForAll } from '../src/play/freeForAll';
 
 const at = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)));
 
@@ -53,4 +72,59 @@ describe('monster routes', () => {
     expect(new NavGraph(map).nearest({ x: 0, y: 0, z: 1e6 })).toBeUndefined();
     expect(map.nodes.length).toBeGreaterThan(3000);
   });
+
+  it('round-trips compact .q2nav binary graphs (uncompressed and deflate-raw)', async () => {
+    const raw = encodeNavBinary(data);
+    expect(await decodeNavBinary(raw)).toEqual(data);
+
+    const packed = packNavBinary(data, (buf) => deflateRawSync(buf, { level: 9 }));
+    expect(await decodeNavBinary(packed)).toEqual(data);
+  });
+
+  it('ships compact connected .q2nav graphs for all 5 outdoor maps and drives bots on beach', async () => {
+    const pk2 = at('../public/outdoor.pk2');
+    const archive = ZipArchive.fromArrayBuffer(
+      'outdoor.pk2',
+      pk2.buffer.slice(pk2.byteOffset, pk2.byteOffset + pk2.byteLength) as ArrayBuffer,
+    );
+    let beachBsp: Uint8Array | null = null;
+    let beachNav: NavData | null = null;
+    for (const mapName of OUTDOOR_MAPS) {
+      const bytes = (await archive.readFile(`maps/${mapName}.bsp`)).slice();
+      const hash = hashBytesHex(bytes);
+      const navBytes = new Uint8Array(at(`../public/nav/${hash}.q2nav`));
+      expect(navBytes.byteLength, `${mapName} compressed size`).toBeLessThan(80 * 1024);
+      const nav = await decodeNavBinary(navBytes);
+      expect(nav.nodes.length / 3, `${mapName} nodes`).toBeGreaterThan(500);
+      expect(nav.edges.length / 3, `${mapName} edges`).toBeGreaterThan(2000);
+      const bsp = parseBsp(bytes.buffer as ArrayBuffer);
+      const spots = arenaSpots(bsp.entities.raw);
+      const host = new LocalHost({
+        readFile: () => bytes,
+        seed: 1,
+        skill: 1,
+        entityString: withoutMonsters,
+        deathmatch: true,
+        bots: mapName === 'beach' ? 2 : 0,
+        navigation: () => nav,
+      });
+      host.loadMap(mapName);
+      const reach = connected(host, spots);
+      expect(reach.length, `${mapName} connected spots`).toBeGreaterThanOrEqual(15);
+      expect(reach.length / Math.max(1, spots.length), `${mapName} connected coverage`).toBeGreaterThan(0.4);
+      if (mapName === 'beach') {
+        beachBsp = bytes;
+        beachNav = nav;
+        const fight = new FreeForAll(host, 'regular', spots, true, () => 0.5);
+        host.botCommand = (bot, msec) => fight.command(bot, msec);
+        for (let i = 0; i < 10; i++) {
+          host.frame();
+          fight.tick();
+        }
+        expect(fight.bots).toHaveLength(2);
+      }
+    }
+    expect(beachBsp).not.toBeNull();
+    expect(beachNav).not.toBeNull();
+  }, 60_000);
 });
