@@ -196,6 +196,9 @@ const PREFERRED_START_MAP: Record<string, string> = {
   zaero: 'zbase1',
   jugfull: 'base1',
   smd: 'smd1',
+  action: 'teamjungle',
+  berserker: 'map1',
+  quake4: 'airdefense1',
   demo: 'demo1',
 };
 

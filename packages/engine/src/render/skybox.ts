@@ -102,6 +102,7 @@ export interface SkyboxBindOptions {
   readonly cameraState: CameraState;
   readonly scroll: readonly [number, number];
   readonly textureUnit?: number;
+  readonly cubemap?: TextureCubeMap;
 }
 
 export class SkyboxPipeline {
@@ -141,6 +142,7 @@ export class SkyboxPipeline {
       magFilter: gl.LINEAR,
       wrapS: gl.CLAMP_TO_EDGE,
       wrapT: gl.CLAMP_TO_EDGE,
+      wrapR: gl.CLAMP_TO_EDGE,
     });
   }
 
@@ -149,7 +151,7 @@ export class SkyboxPipeline {
   }
 
   bind(options: SkyboxBindOptions): void {
-    const { cameraState, scroll, textureUnit = 0 } = options;
+    const { cameraState, scroll, textureUnit = 0, cubemap } = options;
 
     const matrices = buildMatrices(this.matrixBuilder, cameraState);
 
@@ -173,7 +175,7 @@ export class SkyboxPipeline {
 
     this.gl.uniform2f(this.uniformScroll, scroll[0], scroll[1]);
     this.gl.uniform1i(this.uniformSampler, textureUnit);
-    this.cubemap.bind(textureUnit);
+    (cubemap ?? this.cubemap).bind(textureUnit);
     this.vao.bind();
   }
 

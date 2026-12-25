@@ -1,4 +1,4 @@
-"""Builds public/people.pak: KayKit's rigged adventurers as Quake 2 player models.
+"""Builds public/people.pk2: KayKit's rigged adventurers as Quake 2 player models.
 
     git clone https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 <dir>
     uv run --project ../strata-threedee --with meshoptimizer==0.2.30a0 python apps/explorer/scripts/build-people.py <dir> [palette]
@@ -15,11 +15,13 @@ import numpy as np
 from strata_python.model3d import pcx, quake2
 from strata_python.model3d.gltf import Glb, Json, Surface
 
+from pk2_util import write_pk2
+
 SOURCE = Path(sys.argv[1]) / "addons/kaykit_character_pack_adventures/Characters/gltf"
 PALETTE = pcx.palette_from(
     Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / ".paks/baseq2/pak0.pak").read_bytes()
 )
-OUT = Path(__file__).resolve().parents[1] / "public" / "people.pak"
+OUT = Path(__file__).resolve().parents[1] / "public" / "people.pk2"
 
 # Every file holds all the weapons at once: each character keeps only what is listed here.
 # folder name -> (file, the meshes it is made of besides its body, the clip it attacks with)
@@ -90,5 +92,5 @@ for folder, (file, extras, attack) in PEOPLE.items():
     files |= {p: d for p, d in made.items() if not p.endswith(".png")}
     print(f"{folder}: {' '.join(notes)}")
 
-OUT.write_bytes(pak(files))
+write_pk2(OUT, files)
 print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")

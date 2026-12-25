@@ -3,10 +3,65 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { server as mswServer } from './setup';
 // @ts-expect-error ESM server script has no .d.ts
 import { buildCatalog, createLocalServer } from '../server/local.mjs';
+
+/** Builds a minimal valid ZIP (.pk2/.pkz) buffer in memory with optional deflate compression. */
+function makeZip(entries: Record<string, { data: Buffer | string; deflate?: boolean }>): Buffer {
+  const localParts: Buffer[] = [];
+  const cdParts: Buffer[] = [];
+  let localOffset = 0;
+  const items = Object.entries(entries);
+  for (const [name, entry] of items) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const raw = typeof entry.data === 'string' ? Buffer.from(entry.data, 'utf8') : entry.data;
+    const method = entry.deflate ? 8 : 0;
+    const payload = entry.deflate ? deflateRawSync(raw) : raw;
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(payload.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(local, nameBuf, payload);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(payload.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(localOffset, 42);
+    cdParts.push(cd, nameBuf);
+    localOffset += local.length + nameBuf.length + payload.length;
+  }
+  const cdSize = cdParts.reduce((n, b) => n + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(items.length, 8);
+  eocd.writeUInt16LE(items.length, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(localOffset, 16);
+  return Buffer.concat([...localParts, ...cdParts, eocd]);
+}
+
+/** Builds a minimal IBSP v38 buffer containing a worldspawn entities lump. */
+function makeMinimalBsp(message: string): Buffer {
+  const ents = Buffer.from(`{\n"classname" "worldspawn"\n"message" "${message}"\n}\n`, 'latin1');
+  const header = Buffer.alloc(8 + 19 * 8);
+  header.write('IBSP', 0, 4, 'ascii');
+  header.writeInt32LE(38, 4);
+  header.writeInt32LE(header.length, 8);
+  header.writeInt32LE(ents.length, 12);
+  return Buffer.concat([header, ents]);
+}
 
 /** Builds a minimal valid Quake II PACK archive buffer in memory. */
 function makePak(entries: Record<string, Buffer | string>): Buffer {
@@ -81,6 +136,19 @@ describe('local full-game server (server/local.mjs)', () => {
       makePak({ 'shared.txt': 'from-xatrix', 'xonly.txt': 'xatrix-only' }),
     );
 
+    // action mod using .pkz (deflated & stored) overriding .pak
+    const action = path.join(gamedir, 'action');
+    fs.mkdirSync(action, { recursive: true });
+    fs.writeFileSync(path.join(action, 'pak0.pak'), makePak({ 'shared.txt': 'from-action-pak' }));
+    fs.writeFileSync(
+      path.join(action, 'pak1.pkz'),
+      makeZip({
+        'shared.txt': { data: 'from-action-pkz', deflate: true },
+        'env/blueskyrt.tga': { data: 'tga-stored-data', deflate: false },
+        'maps/sunny.bsp': { data: makeMinimalBsp('Sunny Courtyard'), deflate: true },
+      }),
+    );
+
     const created = createLocalServer({
       gamedir,
       dist: distDir,
@@ -113,6 +181,13 @@ describe('local full-game server (server/local.mjs)', () => {
     const xatrix = catalog.games.get('xatrix');
     expect(xatrix.files.get('shared.txt').sourceName).toBe('xatrix/pak0.pak');
     expect(xatrix.files.get('only0.txt').sourceName).toBe('baseq2/pak0.pak');
+
+    const action = catalog.games.get('action');
+    expect(action).toBeDefined();
+    expect(action.files.get('shared.txt').sourceName).toBe('action/pak1.pkz');
+    expect(action.maps).toHaveLength(1);
+    expect(action.maps[0].name).toBe('sunny');
+    expect(action.maps[0].title).toBe('Sunny Courtyard');
   });
 
   it('serves API and static assets under both /quake2/ prefix and proxy-stripped root', async () => {
@@ -120,7 +195,7 @@ describe('local full-game server (server/local.mjs)', () => {
       const catRes = await fetch(`${baseUrl}${prefix}/api/catalog`);
       expect(catRes.status).toBe(200);
       const cat = (await catRes.json()) as { games: { id: string }[] };
-      expect(cat.games.map((g) => g.id)).toEqual(['baseq2', 'xatrix']);
+      expect(cat.games.map((g) => g.id)).toEqual(['baseq2', 'xatrix', 'action']);
 
       const fileRes = await fetch(`${baseUrl}${prefix}/api/games/baseq2/files/shared.txt`);
       expect(fileRes.status).toBe(200);
@@ -129,6 +204,14 @@ describe('local full-game server (server/local.mjs)', () => {
       const modFileRes = await fetch(`${baseUrl}${prefix}/api/games/xatrix/files/shared.txt`);
       expect(modFileRes.status).toBe(200);
       expect(await modFileRes.text()).toBe('from-xatrix');
+
+      const pkzDeflated = await fetch(`${baseUrl}${prefix}/api/games/action/files/shared.txt`);
+      expect(pkzDeflated.status).toBe(200);
+      expect(await pkzDeflated.text()).toBe('from-action-pkz');
+
+      const pkzStored = await fetch(`${baseUrl}${prefix}/api/games/action/files/env/blueskyrt.tga`);
+      expect(pkzStored.status).toBe(200);
+      expect(await pkzStored.text()).toBe('tga-stored-data');
 
       const assetRes = await fetch(`${baseUrl}${prefix}/assets/app.js`);
       expect(assetRes.status).toBe(200);

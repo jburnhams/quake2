@@ -2,7 +2,7 @@
 // overrides the same path in an earlier one, as the game's own search path does (pak0 < pak1 < mod).
 // `version` goes up on every mount, so every read keyed by it is fetched again.
 import { PakArchive } from '@quake2ts/formats';
-import { VirtualFileSystem, type Archive } from 'strata-vfs';
+import { VirtualFileSystem, ZipArchive, isZipBuffer, type Archive } from 'strata-vfs';
 
 export type MountedPak = { name: string; files: number; bytes: number };
 
@@ -13,9 +13,11 @@ export class Library {
   private ver = 0;
   private gameId: string | null = null;
 
-  /** Mounts a PAK above everything already open. Throws a PakParseError naming what is wrong with it. */
+  /** Mounts a PAK or ZIP-based pack (.pk2, .pk3, .pkz, .zip) above everything already open. */
   mount(name: string, buffer: ArrayBuffer): MountedPak {
-    const archive = PakArchive.fromArrayBuffer(name, buffer);
+    const archive = isZipBuffer(buffer)
+      ? ZipArchive.fromArrayBuffer(name, buffer)
+      : PakArchive.fromArrayBuffer(name, buffer);
     return this.mountArchive(archive);
   }
 

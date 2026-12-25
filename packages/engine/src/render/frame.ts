@@ -9,7 +9,7 @@ import { extractFrustumPlanes } from './culling.js';
 import { Camera } from './camera.js';
 import { CameraState } from './types/camera.js';
 import type { BspSurfaceGeometry, LightmapAtlas } from './bsp.js';
-import { IndexBuffer, Texture2D } from './resources.js';
+import { IndexBuffer, Texture2D, TextureCubeMap } from './resources.js';
 import type { MaterialManager } from './materials.js';
 import {
   computeSkyScroll,
@@ -28,6 +28,7 @@ export type { FrameRenderStats, FrameRenderOptions };
 interface SkyRenderState {
   readonly scrollSpeeds?: readonly [number, number];
   readonly textureUnit?: number;
+  readonly cubemap?: TextureCubeMap;
 }
 
 export interface ViewModelRenderState {
@@ -50,13 +51,14 @@ interface FrameRenderStats {
  * An uploaded world, as `uploadWorld` returns it. Generic over the backend's texture and surface
  * types; the defaults are WebGL's. `surfaces` is indexed by BSP face number.
  */
-export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDrawSurface = BspSurfaceGeometry> {
+export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDrawSurface = BspSurfaceGeometry, TSkybox = TextureCubeMap> {
   readonly map: BspMap;
   readonly surfaces: readonly TSurface[];
   readonly lightmaps?: readonly (Omit<LightmapAtlas, 'texture'> & { readonly texture: TTexture })[];
   readonly textures?: ReadonlyMap<string, TTexture>;
   readonly materials?: MaterialManager;
   readonly lightStyles?: ReadonlyArray<number>;
+  readonly skybox?: TSkybox;
 }
 
 /** `worldpos-debug` and `distance-debug` are drawn by the WebGPU backend only. */
@@ -73,7 +75,8 @@ interface FrameRenderOptions {
   readonly camera: Camera;
   readonly cameraState?: CameraState;
   readonly world?: WorldRenderState;
-  readonly sky?: SkyRenderState;
+  /** Skybox override; pass `null` to suppress `world.skybox`. */
+  readonly sky?: SkyRenderState | null;
   readonly viewModel?: ViewModelRenderState;
   readonly dlights?: readonly DLight[];
   readonly timeSeconds?: number;
@@ -142,6 +145,7 @@ function renderSky(
     cameraState,
     scroll,
     textureUnit: options.textureUnit ?? 0,
+    cubemap: options.cubemap,
   } satisfies SkyboxBindOptions);
 
   skyboxPipeline.draw();
@@ -339,8 +343,16 @@ export const createFrameRenderer = (
     gl.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    renderSky(skyboxPipeline, cameraState, timeSeconds, sky, deps);
-    stats.skyDrawn = Boolean(sky);
+    const effectiveSky: SkyRenderState | undefined =
+      sky === null
+        ? undefined
+        : sky !== undefined
+          ? sky
+          : world?.skybox
+            ? { cubemap: world.skybox, scrollSpeeds: [0, 0] }
+            : undefined;
+    renderSky(skyboxPipeline, cameraState, timeSeconds, effectiveSky, deps);
+    stats.skyDrawn = Boolean(effectiveSky);
 
     if (world) {
       const drawList = buildWorldDrawList(world, {

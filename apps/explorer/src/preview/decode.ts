@@ -25,6 +25,10 @@ const KINDS: Record<string, FileKind> = {
   pcx: 'image',
   wal: 'image',
   tga: 'image',
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  webp: 'image',
   bsp: 'map',
   md2: 'md2',
   md3: 'md3',
@@ -64,6 +68,7 @@ export type Picture = { format: 'PCX' | 'WAL' | 'TGA'; width: number; height: nu
 
 export type Decoded =
   | { kind: 'image'; picture: Picture; flags?: number; contents?: number }
+  | { kind: 'blob-image'; format: 'PNG' | 'JPEG' | 'WebP'; mime: 'image/png' | 'image/jpeg' | 'image/webp'; bytes: Uint8Array }
   | { kind: 'map'; map: BspMap; textures: string[] }
   | { kind: 'md2'; model: Md2Model; animations: Md2Animation[] }
   | { kind: 'md3'; model: Md3Model }
@@ -108,6 +113,15 @@ export async function decode(path: string, buffer: ArrayBuffer, palette: () => P
       if (ext === 'tga') {
         const tga = parseTga(buffer);
         return { kind: 'image', picture: { format: 'TGA', width: tga.width, height: tga.height, rgba: tga.pixels } };
+      }
+      if (ext === 'png') {
+        return { kind: 'blob-image', format: 'PNG', mime: 'image/png', bytes: new Uint8Array(buffer) };
+      }
+      if (ext === 'jpg' || ext === 'jpeg') {
+        return { kind: 'blob-image', format: 'JPEG', mime: 'image/jpeg', bytes: new Uint8Array(buffer) };
+      }
+      if (ext === 'webp') {
+        return { kind: 'blob-image', format: 'WebP', mime: 'image/webp', bytes: new Uint8Array(buffer) };
       }
       const wal = parseWal(buffer);
       const top = wal.mipmaps[0];

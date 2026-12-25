@@ -243,7 +243,7 @@ export const createRenderer = (
 
         let effectiveSky = options.sky;
         if (renderOptions?.showSkybox === false) {
-            effectiveSky = undefined;
+            effectiveSky = null;
         }
 
         // Get cameraState from options or build from camera

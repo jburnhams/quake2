@@ -1,0 +1,42 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { PakArchive } from '@quake2ts/formats';
+import { parseBsp } from '@quake2ts/formats/bsp';
+import { ZipArchive } from 'strata-vfs';
+
+const hdFile = readFileSync(new URL('../public/hd.pk2', import.meta.url));
+const hd = ZipArchive.fromArrayBuffer(
+  'hd.pk2',
+  hdFile.buffer.slice(hdFile.byteOffset, hdFile.byteOffset + hdFile.byteLength) as ArrayBuffer,
+);
+const hdEntries = new Set(hd.listEntries().map((e) => e.name));
+
+const demoFile = readFileSync(new URL('../../../pak.pak', import.meta.url));
+const demoPak = PakArchive.fromArrayBuffer(
+  'pak.pak',
+  demoFile.buffer.slice(demoFile.byteOffset, demoFile.byteOffset + demoFile.byteLength) as ArrayBuffer,
+);
+
+describe('hd.pk2', () => {
+  it('stays well under Cloudflare asset limit (25 MiB)', () => {
+    expect(hdFile.byteLength).toBeLessThan(3 * 1024 * 1024);
+  });
+
+  it('includes all 6 HD unit1_ skybox faces', () => {
+    for (const suf of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) {
+      expect(hdEntries.has(`env/unit1_${suf}.webp`), `missing env/unit1_${suf}.webp`).toBe(true);
+    }
+  });
+
+  it('includes an HD diffuse replacement for every demo1 texture', () => {
+    const bspBytes = demoPak.readFile('maps/demo1.bsp');
+    const bsp = parseBsp(bspBytes.buffer.slice(bspBytes.byteOffset, bspBytes.byteOffset + bspBytes.byteLength) as ArrayBuffer);
+    const texNames = new Set(bsp.texInfo.map((t) => t.texture.toLowerCase()).filter(Boolean));
+    expect(texNames.size).toBeGreaterThan(100);
+    for (const tex of texNames) {
+      const hasReplacement = ['webp', 'jpg', 'png', 'tga'].some((ext) => hdEntries.has(`textures/${tex}.${ext}`));
+      expect(hasReplacement, `missing HD texture for ${tex}`).toBe(true);
+    }
+  });
+});

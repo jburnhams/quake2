@@ -1,4 +1,4 @@
-"""Builds public/beasts.pak: rigged CC0 animals from strata-threedee as Quake 2 models.
+"""Builds public/beasts.pk2: rigged CC0 animals from strata-threedee as Quake 2 models.
 
 Run with strata-threedee's environment, while its server is up:
     uv run --project ../strata-threedee python apps/explorer/scripts/build-beasts.py [server] [palette]
@@ -17,11 +17,13 @@ from strata_python.model3d import animation, md2, pcx, quake2
 from strata_python.model3d.animation import Group
 from strata_python.model3d.gltf import Glb
 
+from pk2_util import write_pk2
+
 SERVER = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8379"
 PALETTE = pcx.palette_from(
     Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / ".paks/baseq2/pak0.pak").read_bytes()
 )
-OUT = Path(__file__).resolve().parents[1] / "public" / "beasts.pak"
+OUT = Path(__file__).resolve().parents[1] / "public" / "beasts.pk2"
 
 # folder name -> (library name, height in game units)
 BEASTS = {
@@ -77,5 +79,5 @@ for folder, (name, height) in BEASTS.items():
         made, _ = quake2.convert(glb, quake2.Request(folder, "player", height=48, palette=PALETTE))
         files |= {p: d for p, d in made.items() if not p.endswith(".png")}
 
-OUT.write_bytes(pak(files))
+write_pk2(OUT, files)
 print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")

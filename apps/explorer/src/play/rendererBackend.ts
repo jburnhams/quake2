@@ -7,6 +7,7 @@ import {
   calcSoftFovY,
   createRenderer,
   createWebGPURenderer,
+  decodeTextureBytes,
   evaluateLightStyle,
   mapTextureNames,
   prepareWorld,
@@ -22,6 +23,7 @@ import {
 } from '@quake2ts/engine';
 import { MAX_LIGHTSTYLES } from '@quake2ts/shared';
 import type { SceneFrame } from './scene';
+import { buildPaletteLut, encodeWalFromRgba } from './softWalFallback';
 
 export type RendererKind = 'webgl' | 'webgpu' | 'soft';
 
@@ -122,6 +124,7 @@ export interface CreatePlayRendererBackendOptions {
   readonly bsp: BspMap;
   readonly bspBytes: Uint8Array;
   readonly palette: Uint8Array;
+  readonly hiResTextures?: boolean;
 }
 
 function syncParticles(system: ParticleSystem, particles: SceneFrame['particles'], palette: Uint8Array): void {
@@ -173,7 +176,7 @@ export async function createPlayRendererBackend(
   if (kind === 'webgl') {
     const gl = canvas.getContext('webgl2', { antialias: true });
     if (!gl) throw new Error('This browser has no WebGL 2, which the WebGL renderer requires.');
-    const prepared = await prepareWorld(bsp, files, { palette });
+    const prepared = await prepareWorld(bsp, files, { palette, hiResTextures: opts.hiResTextures });
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
@@ -224,7 +227,7 @@ export async function createPlayRendererBackend(
     if (typeof navigator === 'undefined' || !('gpu' in navigator) || !(navigator as Navigator & { gpu?: unknown }).gpu) {
       throw new Error('This browser has no WebGPU, which the WebGPU renderer requires.');
     }
-    const prepared = await prepareWorld(bsp, files, { palette });
+    const prepared = await prepareWorld(bsp, files, { palette, hiResTextures: opts.hiResTextures });
     const renderer = await createWebGPURenderer(canvas);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
@@ -271,12 +274,39 @@ export async function createPlayRendererBackend(
   const skyRotate = Number(props.skyrotate) || 0;
   const skyAxis = parseSkyAxis(props.skyaxis);
 
+  const textureNames = mapTextureNames(bsp);
   await cache.preloadMany(files, [
     'pics/colormap.pcx',
     'pics/conchars.pcx',
-    ...mapTextureNames(bsp).map((name) => `textures/${name}.wal`),
+    ...textureNames.map((name) => `textures/${name}.wal`),
     ...SKY_SUFFIXES.map((suf) => `env/${skyName}${suf}.pcx`),
   ]);
+
+  // Synthesize paletted 4-mip `.wal` buffers for packs whose native textures are WebP/PNG/TGA/JPG.
+  const missingWalNames = textureNames.filter((name) => !cache.readFile(`textures/${name}.wal`));
+  if (missingWalNames.length > 0) {
+    const lut = buildPaletteLut(palette);
+    const exts = ['webp', 'png', 'tga', 'jpg', 'jpeg'] as const;
+    await Promise.all(
+      missingWalNames.map(async (name) => {
+        for (const ext of exts) {
+          const path = `textures/${name}.${ext}`;
+          if (files.hasFile && !files.hasFile(path)) continue;
+          try {
+            const bytes = await files.readFile(path);
+            const decoded = await decodeTextureBytes(bytes, ext);
+            const rgba = decoded?.levels[0]?.rgba;
+            if (decoded && rgba && decoded.width > 0 && decoded.height > 0) {
+              cache.set(`textures/${name}.wal`, encodeWalFromRgba(name, decoded.width, decoded.height, rgba, palette, lut));
+              return;
+            }
+          } catch {
+            // Try next extension.
+          }
+        }
+      }),
+    );
+  }
 
   const soft = new SoftRenderer(cache);
   const initial = softResolution(canvas.width || 640, canvas.height || 360);

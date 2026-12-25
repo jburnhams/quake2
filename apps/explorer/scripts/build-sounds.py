@@ -1,4 +1,4 @@
-"""Builds public/sounds.pak: the animals' voices and the hand weapons' swings, all CC0.
+"""Builds public/sounds.pk2: the animals' voices and the hand weapons' swings, all CC0.
 
     python apps/explorer/scripts/build-sounds.py <dir>
 
@@ -13,8 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pk2_util import write_pk2
+
 SOURCE = Path(sys.argv[1])
-OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pak"
+OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pk2"
 
 # body -> (sight, attack, pain, death)
 ANIMALS = {
@@ -62,5 +64,5 @@ for body, names in ANIMALS.items():
 for body, name in WEAPONS.items():
     files[f"sound/bodies/{body}/attack.wav"] = sized(wav(name))
 
-OUT.write_bytes(pak(files))
+write_pk2(OUT, files)
 print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")

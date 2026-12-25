@@ -144,11 +144,11 @@ export function resolveCatalogGame(catalog: Catalog | null, gameId?: string | nu
   return catalog.games[0];
 }
 
-/** The animals of beasts.pak (scripts/build-beasts.py): their monster and player models. */
-export const BEASTS_PAK = 'beasts.pak';
+/** The animals of beasts.pk2 (scripts/build-beasts.py): their monster and player models. */
+export const BEASTS_PAK = 'beasts.pk2';
 
-/** KayKit's people of people.pak (scripts/build-people.py): player models. */
-export const PEOPLE_PAK = 'people.pak';
+/** KayKit's people of people.pk2 (scripts/build-people.py): player models. */
+export const PEOPLE_PAK = 'people.pk2';
 
 /**
  * Mounts one of the app's own PAKs over the game once it is open. A PAK that cannot be fetched
@@ -177,7 +177,24 @@ function useOwnPak(name: string, game: Load<number>, enabled: boolean): Load<num
 }
 
 /** The animals' voices and the weapons' swings (scripts/build-sounds.py). */
-export const SOUNDS_PAK = 'sounds.pak';
+export const SOUNDS_PAK = 'sounds.pk2';
+
+/** Bright sunlit community outdoor maps from Action Quake 2 (scripts/build-outdoor.py). */
+export const OUTDOOR_PK2 = 'outdoor.pk2';
+
+/** Berserker@Quake2 HD textures and unit1_ skybox for demo1 (scripts/build-hd.py). */
+export const HD_PK2 = 'hd.pk2';
+
+/** Map names shipped inside {@link OUTDOOR_PK2}. */
+export const OUTDOOR_MAPS = ['teamjungle', 'beach', 'winter', 'dusty', 'actcity3'] as const;
+
+export const OUTDOOR_MAP_DETAILS: readonly { readonly name: (typeof OUTDOOR_MAPS)[number]; readonly title: string; readonly description: string }[] = [
+  { name: 'teamjungle', title: 'Team Jungle', description: "Bright sunlit jungle valley with the bluesky skybox (by timm)." },
+  { name: 'beach', title: 'Beach Resort', description: 'Sunny coastal resort and shoreline under the sea2 skybox (by NRGizeR).' },
+  { name: 'winter', title: 'Winter Wonderland', description: 'Bright snowy outdoor village under the happy skybox.' },
+  { name: 'dusty', title: 'Dusty', description: 'Expansive sunlit canyon and compound under the desdusk skybox (by Flunx).' },
+  { name: 'actcity3', title: 'Action City 3', description: 'Large open city streets and rooftops under the actcity3_ skybox (by Cryp).' },
+];
 
 /** The animals, for the screens that can show a beast. */
 export const useBeasts = (game: Load<number>, enabled = true): Load<number> =>
@@ -185,3 +202,9 @@ export const useBeasts = (game: Load<number>, enabled = true): Load<number> =>
 /** The people, for the screens with other players in them. */
 export const usePeople = (game: Load<number>, enabled = true): Load<number> =>
   useOwnPak(SOUNDS_PAK, useOwnPak(PEOPLE_PAK, game, enabled), enabled);
+/** Bright outdoor Action Quake 2 maps (public site only; skipped when a local catalog game is mounted). */
+export const useOutdoor = (game: Load<number>, enabled = true): Load<number> =>
+  useOwnPak(OUTDOOR_PK2, game, enabled);
+/** Berserker@Quake2 HD textures and unit1_ skybox for demo1 (public site only). */
+export const useHdPack = (game: Load<number>, enabled = true): Load<number> =>
+  useOwnPak(HD_PK2, game, enabled);

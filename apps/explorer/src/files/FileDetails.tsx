@@ -61,6 +61,8 @@ function decodedFacts(decoded: Decoded, gameId?: string): Property[] {
       if (decoded.contents !== undefined) facts.push({ term: 'Contents', value: flagNames(decoded.contents, CONTENTS) });
       return facts;
     }
+    case 'blob-image':
+      return [{ term: 'Format', value: decoded.format }];
     case 'map': {
       const audit = auditEntityLump(decoded.map.entities.raw, { plugins: pluginsForGame(gameId) });
       const facts: Property[] = [

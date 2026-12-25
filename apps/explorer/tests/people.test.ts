@@ -1,12 +1,17 @@
 // @vitest-environment node
-// people.pak holds a whole player model for each of the people, and they stand in for a missing marine.
+// people.pk2 holds a whole player model for each of the people, and they stand in for a missing marine.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PakArchive, parseMd2 } from '@quake2ts/formats';
+import { parseMd2 } from '@quake2ts/formats';
+import { ZipArchive } from 'strata-vfs';
 import { chooseBodies, parseBodies, PEOPLE_BODIES } from '../src/play/scene';
 
-const file = readFileSync(new URL('../public/people.pak', import.meta.url));
-const pak = PakArchive.fromArrayBuffer('people.pak', file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
+const file = readFileSync(new URL('../public/people.pk2', import.meta.url));
+const archive = ZipArchive.fromArrayBuffer(
+  'people.pk2',
+  file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer,
+);
+const entries = new Set(archive.listEntries().map((e) => e.name));
 const files = (...have: string[]) => ({
   readFile: async (path: string) => {
     if (!have.includes(path)) throw new Error('not found');
@@ -14,12 +19,12 @@ const files = (...have: string[]) => ({
   },
 });
 
-describe('people.pak', () => {
-  it.each(PEOPLE_BODIES)('has %s as a player model with id’s 198 frames and its skin', (name) => {
-    const bytes = pak.readFile(`players/${name}/tris.md2`);
+describe('people.pk2', () => {
+  it.each(PEOPLE_BODIES)('has %s as a player model with id’s 198 frames and its skin', async (name) => {
+    const bytes = await archive.readFile(`players/${name}/tris.md2`);
     const md2 = parseMd2(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     expect(md2.frames).toHaveLength(198);
-    expect(pak.getEntry(`players/${name}/skin.pcx`)).toBeDefined();
+    expect(entries.has(`players/${name}/skin.pcx`)).toBe(true);
   });
 
   it('draws people only where the game has no marine', async () => {

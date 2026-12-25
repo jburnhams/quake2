@@ -160,6 +160,13 @@ export {
   type PreparedTexture,
   type TextureLevel,
 } from './assets/texture.js';
+export {
+  decodeImageWithBrowser,
+  decodeTextureBytes,
+  type DecodedRgbaImage,
+  type DecodeTextureOptions,
+  type ImageDecoder,
+} from './assets/imageDecode.js';
 export { parseWav, type WavData } from './assets/wav.js';
 export { decodeOgg, type OggAudio } from './assets/ogg.js';
 export { AudioRegistry, AudioRegistryError, type DecodedAudio } from './assets/audio.js';
@@ -258,7 +265,16 @@ export {
   type PreparedWorld,
   type PrepareWorldOptions,
 } from './render/prepareWorld.js';
-export { uploadWorldWebGL, uploadWorldTexture } from './render/uploadWorld.js';
+export { uploadWorldWebGL, uploadWorldTexture, uploadWorldSkybox } from './render/uploadWorld.js';
+export {
+  flipRgbaX,
+  flipRgbaY,
+  loadPreparedSkybox,
+  orientQuakeSkyboxFaces,
+  type PreparedSkybox,
+  type QuakeSkySuffix,
+  type SkyboxFaceImage,
+} from './render/skyboxLoader.js';
 export {
   buildWorldDrawList,
   brushModelTransform,
