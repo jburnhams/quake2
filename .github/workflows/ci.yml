@@ -36,7 +36,8 @@ jobs:
     - name: Demo pak
       uses: ./.github/actions/demo-paks
     - run: pnpm run build
-    - run: pnpm exec playwright install chromium --with-deps
+    - id: setup
+      run: pnpm exec playwright install chromium --with-deps
     - name: Validate dependencies
       run: pnpm exec tsx packages/tools/src/validate-deps.ts
     - name: 'Unit tests: game'
@@ -58,17 +59,17 @@ jobs:
     - name: Integration tests
       run: pnpm run test:integration
     - name: Browser tests
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       run: pnpm run test:browser
     - name: WebGL visual tests
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       env:
         ALWAYS_SAVE_SNAPSHOTS: '1'
       run: |-
         pnpm run test:webgl
         pnpm exec tsx packages/tools/src/generate-webgl-report.ts
     - name: WebGPU tests
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       env:
         ALWAYS_SAVE_SNAPSHOTS: '1'
         VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
