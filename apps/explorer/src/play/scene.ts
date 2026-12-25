@@ -332,10 +332,11 @@ export class PlayScene {
       return !e || e === player || pvs.touches(e);
     };
     for (const ev of host.takeEntityEvents()) {
+      // a corpse is laid with a teleport event, and whose it is must be noted even out of sight
+      if (ev.event === EV_OTHER_TELEPORT) this.owners.corpse(ev.entity, ev.origin);
       if (!inFrame(ev.entity)) continue;
       if (ev.event === EV_OTHER_TELEPORT) {
         this.centities.delete(ev.entity); // no trail across the jump
-        this.owners.corpse(ev.entity, ev.origin);
       }
       attempt(() => fx.entityEvent({ ...this.state(ev.entity), origin: v3(ev.origin), event: ev.event }));
     }
