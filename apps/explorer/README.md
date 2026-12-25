@@ -121,7 +121,11 @@ number. With the full game they stay the marine; `?body=knight,mage` picks peopl
 
 Bots drawn as them fight as they look: the knight (sword), barbarian (axe) and rogue (knives)
 close in and strike, the mage throws rockets as spells and the hooded rogue shoots its crossbow
-(`src/play/melee.ts`).
+(`src/play/melee.ts`). The animals do too: the cow and bull charge, the wolf, raptor and deer
+lunge to bite, claw and butt.
+
+Their voices and the weapons' swings are CC0 sounds (rubberduck, qubodup and Kenney, from
+opengameart.org) in `public/sounds.pak`, built by `scripts/build-sounds.py`.
 
 ## Still in the old explorer
 

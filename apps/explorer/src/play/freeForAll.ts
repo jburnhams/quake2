@@ -9,7 +9,7 @@ import { validateStartPosition, type LocalHost } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully } from './arena';
 import { connected } from './duel';
-import { MELEE, strike, styleOf } from './melee';
+import { Clock, cry, MELEE, strike, styleOf } from './melee';
 
 const RESPAWN_SECONDS = 3;
 
@@ -19,7 +19,8 @@ export class FreeForAll {
   private readonly brains = new Map<Entity, DeathmatchBot>();
   private readonly died = new Map<Entity, number>();
   private readonly spots: readonly Vec3[];
-  private readonly ready = new Map<Entity, number>();
+  private readonly clock = new Clock();
+  private readonly health = new Map<Entity, number>();
 
   constructor(
     private readonly host: LocalHost,
@@ -61,6 +62,7 @@ export class FreeForAll {
     const now = this.host.timeSeconds;
     for (const bot of this.host.bots) {
       this.blow(bot);
+      this.voice(bot);
       const since = this.died.get(bot);
       if (bot.health <= 0 && since === undefined) this.died.set(bot, now);
       else if (since !== undefined && (bot.health > 0 || now - since >= RESPAWN_SECONDS)) {
@@ -78,12 +80,19 @@ export class FreeForAll {
 
   /** A melee fighter facing its enemy hits whoever is nearest within reach. */
   private blow(bot: Entity): void {
-    const melee = MELEE[this.body(bot) ?? ''];
-    if (!melee || !this.brains.get(bot)!.wantsStrike) return;
+    const body = this.body(bot);
+    if (!body || !MELEE[body] || !this.brains.get(bot)!.wantsStrike) return;
     const near = this.host.bots
       .filter((other) => other !== bot && other.health > 0)
       .sort((a, b) => Math.hypot(a.origin.x - bot.origin.x, a.origin.y - bot.origin.y) - Math.hypot(b.origin.x - bot.origin.x, b.origin.y - bot.origin.y));
-    if (near[0]) strike(this.host, bot, near[0], melee, this.ready);
+    if (near[0]) strike(this.host, bot, near[0], body, this.clock);
+  }
+
+  /** Cries out when hurt, and as it dies. */
+  private voice(bot: Entity): void {
+    const before = this.health.get(bot) ?? bot.health;
+    this.health.set(bot, bot.health);
+    if (bot.health < before && before > 0) cry(this.host, bot, this.body(bot), bot.health > 0 ? 'pain' : 'death');
   }
 
   /** Highest first. */

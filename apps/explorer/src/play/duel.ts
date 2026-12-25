@@ -7,7 +7,7 @@ import type { Entity } from '@quake2ts/game';
 import { applyStartPose, validateStartPosition, type LocalHost, type StartPose } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully, type ArenaScore } from './arena';
-import { MELEE, strike, styleOf } from './melee';
+import { Clock, cry, MELEE, strike, styleOf } from './melee';
 
 const RESPAWN_SECONDS = 3;
 
@@ -38,7 +38,8 @@ export class Duel {
   private readonly bot: DeathmatchBot;
   private readonly died = new Map<Entity, number>();
   private readonly spots: readonly Vec3[];
-  private readonly ready = new Map<Entity, number>();
+  private readonly clock = new Clock();
+  private health = 100;
 
   constructor(
     private readonly host: LocalHost,
@@ -71,8 +72,10 @@ export class Duel {
   /** After each game frame. */
   tick(): void {
     const now = this.host.timeSeconds;
-    const melee = MELEE[this.body];
-    if (melee && this.bot.wantsStrike) strike(this.host, this.bot.entity, this.host.player!, melee, this.ready);
+    const bot = this.bot.entity;
+    if (MELEE[this.body] && this.bot.wantsStrike) strike(this.host, bot, this.host.player!, this.body, this.clock);
+    if (bot.health < this.health && this.health > 0) cry(this.host, bot, this.body, bot.health > 0 ? 'pain' : 'death');
+    this.health = bot.health;
     for (const who of [this.host.player!, this.bot.entity]) {
       const since = this.died.get(who);
       if (who.health <= 0 && since === undefined) {

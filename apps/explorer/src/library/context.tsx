@@ -176,7 +176,12 @@ function useOwnPak(name: string, game: Load<number>, enabled: boolean): Load<num
   return ready && pak.status === 'loading' ? { status: 'loading' } : game;
 }
 
+/** The animals' voices and the weapons' swings (scripts/build-sounds.py). */
+export const SOUNDS_PAK = 'sounds.pak';
+
 /** The animals, for the screens that can show a beast. */
-export const useBeasts = (game: Load<number>, enabled = true): Load<number> => useOwnPak(BEASTS_PAK, game, enabled);
+export const useBeasts = (game: Load<number>, enabled = true): Load<number> =>
+  useOwnPak(SOUNDS_PAK, useOwnPak(BEASTS_PAK, game, enabled), enabled);
 /** The people, for the screens with other players in them. */
-export const usePeople = (game: Load<number>, enabled = true): Load<number> => useOwnPak(PEOPLE_PAK, game, enabled);
+export const usePeople = (game: Load<number>, enabled = true): Load<number> =>
+  useOwnPak(SOUNDS_PAK, useOwnPak(PEOPLE_PAK, game, enabled), enabled);
