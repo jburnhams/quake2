@@ -11,7 +11,7 @@ import { RandomGenerator } from '@quake2ts/shared';
 import { createWebGPUContext, WebGPUContextOptions, WebGPUContextState } from './context.js';
 import { Camera } from '../camera.js';
 import { IWebGPURenderer, Pic, WebGPUCapabilities, ComputePipeline } from '../interface.js';
-import { Texture2D, VertexBuffer, IndexBuffer, setResourceTracker } from './resources.js';
+import { Texture2D, TextureCubeMap, VertexBuffer, IndexBuffer, setResourceTracker } from './resources.js';
 import { PreparedTexture } from '../../assets/texture.js';
 import { RenderableEntity } from '../scene.js';
 import { CollisionVisRenderer } from '../collisionVis.js';
@@ -178,6 +178,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     // Apply render state to options
     const augmentedOptions: WebGPUFrameRenderOptions = {
         ...localOptions,
+        sky: renderOptions?.showSkybox === false ? null : localOptions.sky,
         particles,
         dlights: culledLights,
         brightness: this.renderState.brightness,
@@ -230,7 +231,30 @@ export class WebGPURendererImpl implements WebGPURenderer {
     const textures = new Map<string, Texture2D>();
     for (const [name, prepared] of world.textures) textures.set(name, this.uploadPreparedTexture(name, prepared));
 
-    const state: WebGPUWorldRenderState = { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
+    let skybox: TextureCubeMap | undefined;
+    if (world.skybox) {
+      skybox = new TextureCubeMap(this.device, {
+        size: world.skybox.size,
+        format: 'rgba8unorm',
+        label: 'world-skybox',
+      });
+      for (let i = 0; i < 6; i++) {
+        skybox.uploadFace(i, world.skybox.faces[i]! as unknown as BufferSource);
+      }
+    }
+
+    const state: WebGPUWorldRenderState = skybox && world.skybox
+      ? {
+          map: world.map,
+          surfaces,
+          lightmaps,
+          textures,
+          lightStyles: world.lightStyles,
+          skybox,
+          skyboxRotate: world.skybox.rotate,
+          skyboxAxis: world.skybox.axis,
+        }
+      : { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
     // IRenderer hands the world back to renderFrame as an opaque value typed with WebGL's
     // defaults; renderFrame reads it as the WebGPU state it is.
     return state as unknown as WorldRenderState;

@@ -34,6 +34,8 @@ import type { RenderModeConfig } from '../frame.js';
 export interface SkyRenderState {
   readonly scrollSpeeds?: readonly [number, number];
   readonly cubemap?: TextureCubeMap;
+  readonly rotate?: number;
+  readonly axis?: readonly [number, number, number];
 }
 
 /** A world surface on WebGPU: the packed CPU data plus the GPU buffers uploadWorld made for it. */
@@ -44,13 +46,14 @@ export type WebGPUWorldSurface = PackedBspSurface & {
   worldVertexBuffer?: GPUBuffer;
 };
 
-export type WorldRenderState = SharedWorldRenderState<Texture2D, WebGPUWorldSurface>;
+export type WorldRenderState = SharedWorldRenderState<Texture2D, WebGPUWorldSurface, TextureCubeMap>;
 
 export interface FrameRenderOptions {
   readonly camera: Camera;
   readonly cameraState?: CameraState; // New: Optional CameraState for native path
   readonly world?: WorldRenderState;
-  readonly sky?: SkyRenderState;
+  /** Skybox override; pass `null` to suppress `world.skybox`. */
+  readonly sky?: SkyRenderState | null;
   readonly timeSeconds?: number;
   readonly deltaTime?: number;
   /** Live particles to draw after the world and models (the renderer passes its own system). */
@@ -366,13 +369,21 @@ export class FrameRenderer {
     const opaquePass = commandEncoder.beginRenderPass(opaquePassDescriptor);
 
     // Render Skybox
-    if (options.sky && options.sky.cubemap) {
+    const skyCubemap =
+      options.sky === null
+        ? undefined
+        : options.sky?.cubemap ?? (options.sky === undefined ? world?.skybox : undefined);
+    if (skyCubemap) {
         const cameraState = options.cameraState ?? options.camera.toState();
-        const scroll = computeSkyScroll(options.timeSeconds ?? 0, options.sky.scrollSpeeds ?? [0.01, 0.02]);
+        const scrollSpeeds = options.sky?.scrollSpeeds ?? (options.sky === undefined ? [0, 0] : [0.01, 0.02]);
+        const scroll = computeSkyScroll(options.timeSeconds ?? 0, scrollSpeeds);
         this.pipelines.skybox.draw(opaquePass, {
             cameraState,
             scroll,
-            cubemap: options.sky.cubemap
+            cubemap: skyCubemap,
+            rotate: options.sky?.rotate ?? (options.sky === undefined ? world?.skyboxRotate : undefined),
+            axis: options.sky?.axis ?? (options.sky === undefined ? world?.skyboxAxis : undefined),
+            timeSeconds: options.timeSeconds,
         });
         stats.skyDrawn = true;
     }

@@ -7,7 +7,7 @@ export interface PreparedTexture {
   readonly width: number;
   readonly height: number;
   readonly levels: readonly TextureLevel[];
-  readonly source: 'pcx' | 'wal' | 'tga';
+  readonly source: 'pcx' | 'wal' | 'tga' | 'png' | 'jpg' | 'webp';
 }
 
 export interface TextureLevel {

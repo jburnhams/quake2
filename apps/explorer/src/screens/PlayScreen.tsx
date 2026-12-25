@@ -37,7 +37,8 @@ import { Circle, Film, Gamepad2, Maximize, Minimize, Pause, Play, RotateCcw, Shu
 import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { BEASTS } from '@quake2ts/game';
 import { parseBodies } from '../play/scene';
-import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary, usePeople } from '../library/context';
+import type { FileSource } from '@quake2ts/engine';
+import { HD_PK2, OUTDOOR_MAPS, resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useHdPack, useLibrary, useOutdoor, usePeople } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
@@ -103,8 +104,21 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
   const bodyParam = searchParams.get('body') ?? '';
   const beasts = BEASTS.some((b) => arena?.enemies[b.id]) || (parseBodies(bodyParam).length > 0 && (bot !== '' || watch > 0));
-  const demo = usePeople(useBeasts(useDemoPak(undefined, activeGame?.id), beasts), bot !== '' || watch > 0);
+  const isOutdoorMap = OUTDOOR_MAPS.some((name) => name === mapParam.toLowerCase());
+  const hdEnabled = !activeGame && searchParams.get('hd') !== '0';
+  const baseDemo = useDemoPak(undefined, activeGame?.id);
+  const demo = usePeople(
+    useBeasts(
+      useHdPack(useOutdoor(baseDemo, !activeGame && isOutdoorMap), hdEnabled),
+      beasts,
+    ),
+    bot !== '' || watch > 0,
+  );
   const { library, version } = useLibrary();
+  const sessionFiles = React.useMemo(
+    () => (!activeGame && !hdEnabled ? library.vfs.without([HD_PK2]) : library.vfs),
+    [library, version, activeGame, hdEnabled],
+  );
   const pendingTransition = React.useRef<PendingTransition | null>(null);
   const [finished, setFinished] = React.useState<{ title: string; detail: string } | null>(null);
   const [runNonce, setRunNonce] = React.useState(0);
@@ -290,6 +304,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         <h1 className="type-label">Play {mapName}</h1>
         {catalog && activeGame ? (
           <NativeSelect
+            size="sm"
+            className="w-auto max-w-44"
             aria-label="Game or mod"
             value={activeGame.id}
             onChange={(e) => {
@@ -314,6 +330,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         ) : null}
         {availableMaps.length > 1 ? (
           <NativeSelect
+            size="sm"
+            className="w-auto max-w-44"
             aria-label="Map"
             value={mapName}
             onChange={(e) => {
@@ -368,6 +386,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         />
         {builtinReplays.length > 0 ? (
           <NativeSelect
+            size="sm"
+            className="w-auto max-w-44"
             aria-label="Built-in replay"
             value=""
             onChange={(e) => {
@@ -384,6 +404,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           </NativeSelect>
         ) : null}
         <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Renderer"
           value={renderer}
           onChange={(e) => setRendererParam(parseRendererKind(e.currentTarget.value))}
@@ -395,6 +417,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           ))}
         </NativeSelect>
         <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Render quality"
           value={preset}
           onChange={(e) => setPresetParam(parseRenderQualityPreset(e.currentTarget.value))}
@@ -406,6 +430,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           ))}
         </NativeSelect>
         <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Client physics rate (cl_maxfps)"
           value={String(clientFps)}
           onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
@@ -416,6 +442,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="125">125 Hz (Classic)</option>
         </NativeSelect>
         <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Engine gameplay ruleset"
           value={ruleset}
           disabled={replayPlaying}
@@ -429,6 +457,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <option value="v321">Classic v3.21 rules</option>
         </NativeSelect>
         <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Monster skills"
           value={skills}
           onChange={(e) => {
@@ -508,9 +538,11 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${renderer}:${preset}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
+            key={`${version}:${renderer}:${preset}:${mapName}:${hdEnabled ? 'hd' : 'classic'}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
             renderer={renderer}
+            files={sessionFiles}
             renderPreset={preset}
+            hiResTextures={activeGame ? true : hdEnabled}
             onRendererChange={setRendererParam}
             smartMonsters={smart}
             monsterSkills={skills}
@@ -563,7 +595,9 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 
 function Game({
   embed,
+  files,
   renderer,
+  hiResTextures,
   renderPreset,
   onRendererChange,
   arena,
@@ -592,7 +626,9 @@ function Game({
   shareLink: (session: GameSession | null) => string;
   follow: number | null;
   embed: boolean;
+  files: FileSource;
   renderer: RendererKind;
+  hiResTextures: boolean;
   renderPreset: RenderQualityPreset;
   onRendererChange: (next: RendererKind) => void;
   arena?: ArenaOptions;
@@ -638,8 +674,9 @@ function Game({
     }
     GameSession.start({
       canvas: el,
-      files: library.vfs,
+      files,
       renderer,
+      hiResTextures,
       renderPreset,
       map,
       gameId,
@@ -681,7 +718,7 @@ function Game({
       cancelled = true;
       stop();
     };
-  }, [library, gameId, map, renderer, renderPreset, pendingTransition, onChangeLevel]);
+  }, [files, gameId, map, renderer, renderPreset, hiResTextures, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
   React.useEffect(() => {
@@ -839,6 +876,8 @@ function Game({
                   Back
                 </ButtonLink>
                 <NativeSelect
+                  size="sm"
+                  className="w-auto"
                   aria-label="Renderer"
                   value={renderer}
                   onChange={(e) => onRendererChange(parseRendererKind(e.currentTarget.value))}
@@ -1003,7 +1042,9 @@ function Game({
           <div className="grid max-w-sm gap-3 rounded-surface border border-border bg-popover p-4 text-popover-foreground shadow-overlay">
             {embed ? (
               <p className="type-body-sm text-muted-foreground">
-                Quake 2's first level, demo1, on quake2ts: id Software's engine and game rewritten by hand in TypeScript, not compiled to WebAssembly. No sound yet.
+                {map === 'demo1'
+                  ? "Quake 2's first level, demo1, on quake2ts: id Software's engine and game rewritten by hand in TypeScript, not compiled to WebAssembly."
+                  : `Playing ${map} on quake2ts: id Software's Quake 2 engine and game rewritten by hand in TypeScript, not compiled to WebAssembly.`}
               </p>
             ) : null}
             {status?.dead && !arena && !bot ? (

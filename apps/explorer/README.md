@@ -109,7 +109,7 @@ own (`monster_beast_cow` and so on: cow, wolf, bull, horse, deer, velociraptor, 
 stegosaurus). Each has a box sized from its model and two blows, plus a charge, a leap or a ground stomp
 (`packages/game/src/entities/monsters/beast.ts`, the table in `beastSpecs.ts`). Spawn them in the monsters lab or a
 monster deathmatch; a bot deathmatch can draw the bots as animals (`?body=cow,wolf,raptor,deer,bull`; each animal
-has its own box as a player, `BODY_HULLS` in `play/scene.ts`). Their models are `public/beasts.pak`, mounted only where a beast can appear, and rebuilt by
+has its own box as a player, `BODY_HULLS` in `play/scene.ts`). Their models are `public/beasts.pk2`, mounted only where a beast can appear, and rebuilt by
 `scripts/build-beasts.py`.
 
 ## People
@@ -117,7 +117,7 @@ has its own box as a player, `BODY_HULLS` in `play/scene.ts`). Their models are 
 Where the game data has no player model (the demo), the other players are drawn as KayKit's five
 adventurers (CC0, by Kay Lousberg): knight, barbarian, mage, rogue and hooded rogue, by client
 number. With the full game they stay the marine; `?body=knight,mage` picks people there too.
-`public/people.pak` is built by `scripts/build-people.py`.
+`public/people.pk2` is built by `scripts/build-people.py`.
 
 Bots drawn as them fight as they look: the knight (sword), barbarian (axe) and rogue (knives)
 close in and strike, the mage throws rockets as spells and the hooded rogue shoots its crossbow
@@ -125,7 +125,15 @@ close in and strike, the mage throws rockets as spells and the hooded rogue shoo
 lunge to bite, claw and butt.
 
 Their voices and the weapons' swings are CC0 sounds (rubberduck, qubodup and Kenney, from
-opengameart.org) in `public/sounds.pak`, built by `scripts/build-sounds.py`.
+opengameart.org) in `public/sounds.pk2`, built by `scripts/build-sounds.py`.
+
+## Outdoor maps and HD pack
+
+`public/outdoor.pk2` ships five self-contained bright outdoor community Action Quake 2 maps
+(`teamjungle`, `beach`, `winter`, `dusty`, `actcity3`) with WebP skyboxes and 1:1 WebP textures,
+built by `scripts/build-outdoor.py`. `public/hd.pk2` ships Berserker@Quake2 WebP HD diffuse
+replacements and the `unit1_` skybox for `demo1`, built by `scripts/build-hd.py`. All `.pk2`
+archives are deterministically Zopfli-compressed via `scripts/pk2_util.py`.
 
 ## Still in the old explorer
 

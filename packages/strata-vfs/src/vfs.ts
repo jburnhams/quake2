@@ -122,6 +122,18 @@ export class VirtualFileSystem {
       this.files.clear();
   }
 
+  /** Returns a VirtualFileSystem containing all mounted archives except those named in `excludeNames`. */
+  without(excludeNames: Iterable<string>): VirtualFileSystem {
+    const excluded = new Set(excludeNames);
+    const filtered = new VirtualFileSystem();
+    for (const { pak, priority } of this.getPaks()) {
+      if (!excluded.has(pak.name)) {
+        filtered.mountPak(pak, priority);
+      }
+    }
+    return filtered;
+  }
+
   getPaks(): MountedPak[] {
       // Load order: lowest priority (the base game) first.
       return [...this.mounts].sort((a, b) => a.priority - b.priority);

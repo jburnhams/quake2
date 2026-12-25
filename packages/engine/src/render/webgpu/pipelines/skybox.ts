@@ -5,6 +5,7 @@ import { CameraState } from '../../types/camera.js';
 import { WebGPUMatrixBuilder } from '../../matrix/webgpu.js';
 import { mat4, mat3 } from 'gl-matrix';
 import { DEG2RAD } from '@quake2ts/shared';
+import { computeSkyRotationQuake } from '../../skybox.js';
 
 // Full-screen quad vertices (in NDC space)
 // Two triangles covering the screen with proper NDC coordinates
@@ -25,6 +26,9 @@ export interface SkyboxRenderOptions {
   cameraState?: CameraState;     // New
   scroll: readonly [number, number];
   cubemap: TextureCubeMap;
+  rotate?: number;
+  axis?: readonly [number, number, number];
+  timeSeconds?: number;
 }
 
 // Alias for compatibility
@@ -170,6 +174,18 @@ export class SkyboxPipeline {
         view[1], view[5], view[9],   // Second column becomes second row
         view[2], view[6], view[10]   // Third column becomes third row
     );
+    const skyRot = computeSkyRotationQuake(
+      options.timeSeconds ?? 0,
+      options.rotate ?? 0,
+      options.axis ?? [0, 0, 0],
+    );
+    if (skyRot) {
+      const rot4 = mat4.create();
+      mat4.fromRotation(rot4, -skyRot.angleRad, skyRot.axis);
+      const rot3 = mat3.create();
+      mat3.fromMat4(rot3, rot4);
+      mat3.multiply(inverseViewRotation, rot3, inverseViewRotation);
+    }
 
     // Compute projection parameters
     const tanHalfFov = Math.tan((camera.fov * DEG2RAD) / 2);

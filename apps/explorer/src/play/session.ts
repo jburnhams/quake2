@@ -19,6 +19,7 @@ import {
   parseBsp,
   parseRenderQualityPreset,
   prepareModels,
+  type BspMap,
   type FileSource,
   type RenderQualityPreset,
   type RenderableEntity,
@@ -60,6 +61,9 @@ import { readDemo, type DemoTimeline } from '../labs/demo/timeline';
 
 const FRAME_MS = 25;
 const MAX_CATCH_UP_FRAMES = 8;
+/** Near/far planes for /play: far=16384 avoids clipping big outdoor maps (up to 8,000+ units); near=4 preserves 24-bit depth precision. */
+const PLAY_NEAR = 4;
+const PLAY_FAR = 16384;
 // The usercmd button bits (PlayerButton in @quake2ts/shared): BUTTON_ATTACK, BUTTON_JUMP, BUTTON_CROUCH.
 const BUTTON_ATTACK = 1 << 0;
 const BUTTON_JUMP = 1 << 3;
@@ -176,6 +180,8 @@ export type SessionOptions = {
   files: FileSource;
   /** Which renderer backend to draw with (`'webgl'` default, `'webgpu'`, or `'soft'`). */
   renderer?: RendererKind;
+  /** Whether to load hi-res texture overrides (`.png/.tga/.jpg/.webp`). Defaults to `true`. */
+  hiResTextures?: boolean;
   /** Rendering quality preset (`'classic'` exact parity default, or `'enhanced'`). */
   renderPreset?: RenderQualityPreset;
   map?: string;
@@ -211,6 +217,20 @@ export type SessionOptions = {
   /** Called on `gamemap` or `endgame`. Return `false` to reject a transition and keep the loop running. */
   onChangeLevel?: (transition: LevelTransition) => boolean | void;
 };
+
+/** Places walkaround players at the first `info_player_deathmatch` when a map has no `info_player_start`. */
+export function applyDmFallbackSpawn(host: LocalHost, bsp: BspMap): boolean {
+  if (bsp.entities.entities.some((e) => e.classname === 'info_player_start')) return false;
+  const dmSpot = bsp.entities.entities.find((e) => e.classname === 'info_player_deathmatch');
+  if (!dmSpot?.properties.origin) return false;
+  const parts = dmSpot.properties.origin.trim().split(/\s+/).map(Number);
+  if (parts.length < 3 || !parts.every((n) => Number.isFinite(n))) return false;
+  const rawOrigin = { x: parts[0]!, y: parts[1]!, z: parts[2]! + 1 };
+  const validOrigin = validateStartPosition(host.map.world, rawOrigin, host.player ?? null) ?? rawOrigin;
+  const yaw = Number(dmSpot.properties.angle ?? dmSpot.properties.angles?.split(/\s+/)[1] ?? 0) || 0;
+  applyStartPose(host, { origin: validOrigin, yaw });
+  return true;
+}
 
 const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -265,6 +285,7 @@ export class GameSession {
     private readonly options: SessionOptions,
     private readonly backend: PlayRendererBackend,
     private readonly host: LocalHost,
+    private readonly bsp: BspMap,
     mapHash: string,
     private readonly effectiveRuleset: 'rerelease' | 'v321',
     private readonly arena: Arena | null,
@@ -276,7 +297,8 @@ export class GameSession {
       this.clientMsec = Math.max(1, Math.min(FRAME_MS, Math.round(1000 / options.clientFps)));
     }
     this.camera = new Camera(options.canvas.width, options.canvas.height);
-    this.camera.fov = 90;
+    const aspect = options.canvas.height > 0 ? options.canvas.width / options.canvas.height : 1;
+    this.camera.setPerspective(90, aspect, PLAY_NEAR, PLAY_FAR);
     this.audio = GameAudio.create(options.files, host);
     this.scene = new PlayScene(host, { audio: this.audio?.effects, bodies: options.bodies });
     const start = host.player?.angles;
@@ -318,6 +340,7 @@ export class GameSession {
       bsp,
       bspBytes,
       palette,
+      hiResTextures: options.hiResTextures,
       preset: renderPreset,
     });
     const effectiveRuleset: 'rerelease' | 'v321' = options.replay
@@ -379,6 +402,9 @@ export class GameSession {
     } else if (options.start && isValidStartPose(options.start)) {
       const validOrigin = validateStartPosition(host.map.world, options.start.origin, host.player ?? null);
       if (validOrigin) applyStartPose(host, { origin: validOrigin, yaw: options.start.yaw });
+    } else if (!bot) {
+      // DM-only maps (such as AQ2's beach) have no info_player_start; place walkaround at the first DM spawn.
+      applyDmFallbackSpawn(host, bsp);
     }
     let arena: Arena | null = null;
     if (options.arena) {
@@ -400,7 +426,7 @@ export class GameSession {
       duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null, bodies[1 % bodies.length]);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
-    return new GameSession({ ...options, bodies }, backend, host, mapHash, effectiveRuleset, arena, duel, melee);
+    return new GameSession({ ...options, bodies }, backend, host, bsp, mapHash, effectiveRuleset, arena, duel, melee);
   }
 
   /** Which backend is drawing this session. */
@@ -539,6 +565,9 @@ export class GameSession {
   restart(): void {
     this.audio?.stopAll();
     this.host.command(`map ${this.options.map ?? 'demo1'}`);
+    if (!this.arena && !this.duel && !this.melee) {
+      applyDmFallbackSpawn(this.host, this.bsp);
+    }
     this.scene.reset();
     this.yaw = this.host.player?.angles.y ?? 0;
     this.pitch = 0;

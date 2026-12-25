@@ -7,24 +7,54 @@ import type { PreparedTexture } from '../assets/texture.js';
 import { uploadBspGeometry } from './bsp.js';
 import type { WorldRenderState } from './frame.js';
 import type { PreparedWorld } from './prepareWorld.js';
-import { Texture2D } from './resources.js';
+import { Texture2D, TextureCubeMap } from './resources.js';
+import type { PreparedSkybox } from './skyboxLoader.js';
 
 /** Uploads every mip level with repeat wrapping and trilinear filtering, as surfaces tile. */
 export function uploadWorldTexture(gl: WebGL2RenderingContext, prepared: PreparedTexture): Texture2D {
   const texture = new Texture2D(gl);
+  const singleLevel = prepared.levels.length === 1;
   texture.setParameters({
     wrapS: gl.REPEAT,
     wrapT: gl.REPEAT,
-    minFilter: prepared.levels.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+    minFilter: gl.LINEAR_MIPMAP_LINEAR,
     magFilter: gl.LINEAR,
   });
   for (const level of prepared.levels) {
     texture.uploadImage(level.level, gl.RGBA, level.width, level.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, level.rgba);
   }
-  if (prepared.levels.length > 1) {
+  if (singleLevel) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+  } else if (prepared.levels.length > 1) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, prepared.levels.length - 1);
   }
   return texture;
+}
+
+/** Uploads a 6-face prepared skybox cubemap (layers 0..5 = +X, -X, +Y, -Y, +Z, -Z). */
+export function uploadWorldSkybox(gl: WebGL2RenderingContext, skybox: PreparedSkybox): TextureCubeMap {
+  const cubemap = new TextureCubeMap(gl);
+  cubemap.setParameters({
+    minFilter: gl.LINEAR,
+    magFilter: gl.LINEAR,
+    wrapS: gl.CLAMP_TO_EDGE,
+    wrapT: gl.CLAMP_TO_EDGE,
+    wrapR: gl.CLAMP_TO_EDGE,
+  });
+  for (let i = 0; i < 6; i++) {
+    cubemap.uploadFace(
+      gl.TEXTURE_CUBE_MAP_POSITIVE_X + i,
+      0,
+      gl.RGBA,
+      skybox.size,
+      skybox.size,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      skybox.faces[i]!,
+    );
+  }
+  return cubemap;
 }
 
 export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorld): WorldRenderState {
@@ -33,5 +63,17 @@ export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorl
   for (const [name, prepared] of world.textures) {
     textures.set(name, uploadWorldTexture(gl, prepared));
   }
-  return { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
+  const skybox = world.skybox ? uploadWorldSkybox(gl, world.skybox) : undefined;
+  return skybox && world.skybox
+    ? {
+        map: world.map,
+        surfaces,
+        lightmaps,
+        textures,
+        lightStyles: world.lightStyles,
+        skybox,
+        skyboxRotate: world.skybox.rotate,
+        skyboxAxis: world.skybox.axis,
+      }
+    : { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
 }

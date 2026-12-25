@@ -19,6 +19,7 @@ struct Uniforms {
 
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
 }
 
 @vertex
@@ -27,23 +28,14 @@ fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
 
   // Position is already in NDC space (-1 to 1)
   output.position = vec4<f32>(position, 0.999, 1.0);  // z near 1.0 for far plane
+  output.ndc = position;
 
   return output;
 }
 
-// Hard-coded screen size for now (should be passed as uniform)
-const SCREEN_SIZE: vec2<f32> = vec2<f32>(256.0, 256.0);
-
 @fragment
-fn fragmentMain(@builtin(position) fragCoord: vec4<f32>) -> @location(0) vec4<f32> {
-  // Compute NDC from fragment coordinates
-  // fragCoord.xy is in framebuffer coordinates (0 to width, 0 to height)
-  // NDC.x: 0 -> -1, width -> +1
-  // NDC.y: 0 -> +1, height -> -1 (Y is flipped in WebGPU framebuffer)
-  let ndc = vec2<f32>(
-    (fragCoord.x / SCREEN_SIZE.x) * 2.0 - 1.0,
-    1.0 - (fragCoord.y / SCREEN_SIZE.y) * 2.0
-  );
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  let ndc = input.ndc;
   // Get columns directly from uniforms
   let col0 = uniforms.inverseViewRotation_col0.xyz;
   let col1 = uniforms.inverseViewRotation_col1.xyz;

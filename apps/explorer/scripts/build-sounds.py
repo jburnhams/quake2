@@ -1,6 +1,10 @@
-"""Builds public/sounds.pak: the animals' voices and the hand weapons' swings, all CC0.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["zopfli"]
+# ///
+"""Builds public/sounds.pk2: the animals' voices and the hand weapons' swings, all CC0.
 
-    python apps/explorer/scripts/build-sounds.py <dir>
+    uv run --with zopfli python apps/explorer/scripts/build-sounds.py <dir>
 
 <dir> holds these, unpacked: cows/ (qubodup's sci-fi cow pack), creature/ (rubberduck's 80 CC0
 creature SFX) and rpg/ (Kenney's RPG sounds), all from opengameart.org:
@@ -13,8 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCE = Path(sys.argv[1])
-OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pak"
+from pk2_util import write_pk2
+
+OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pk2"
 
 # body -> (sight, attack, pain, death)
 ANIMALS = {
@@ -31,9 +36,9 @@ ANIMALS = {
 WEAPONS = {"knight": "knifeSlice", "barbarian": "chop", "rogue": "knifeSlice2"}
 
 
-def wav(name: str) -> bytes:
-    found = sorted(p for p in SOURCE.rglob(f"{name}.*") if p.suffix in (".wav", ".ogg"))
-    assert found, f"no sound {name} under {SOURCE}"
+def wav(source: Path, name: str) -> bytes:
+    found = sorted(p for p in source.rglob(f"{name}.*") if p.suffix in (".wav", ".ogg"))
+    assert found, f"no sound {name} under {source}"
     return subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(found[0]), "-ac", "1", "-ar", "22050",
          "-c:a", "pcm_s16le", "-map_metadata", "-1", "-fflags", "+bitexact", "-f", "wav", "-"],
@@ -55,12 +60,18 @@ def pak(files: dict[str, bytes]) -> bytes:
     return b"PACK" + struct.pack("<ii", 12 + len(body), len(directory)) + bytes(body) + bytes(directory)
 
 
-files: dict[str, bytes] = {}
-for body, names in ANIMALS.items():
-    for kind, name in zip(("sight", "attack", "pain", "death"), names, strict=True):
-        files[f"sound/bodies/{body}/{kind}.wav"] = sized(wav(name))
-for body, name in WEAPONS.items():
-    files[f"sound/bodies/{body}/attack.wav"] = sized(wav(name))
+def main() -> None:
+    source = Path(sys.argv[1])
+    files: dict[str, bytes] = {}
+    for body, names in ANIMALS.items():
+        for kind, name in zip(("sight", "attack", "pain", "death"), names, strict=True):
+            files[f"sound/bodies/{body}/{kind}.wav"] = sized(wav(source, name))
+    for body, name in WEAPONS.items():
+        files[f"sound/bodies/{body}/attack.wav"] = sized(wav(source, name))
 
-OUT.write_bytes(pak(files))
-print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
+    write_pk2(OUT, files)
+    print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    main()

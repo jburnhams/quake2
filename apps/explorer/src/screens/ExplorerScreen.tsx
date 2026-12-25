@@ -26,7 +26,7 @@ import {
   useWorkspaceState,
 } from 'strata-react';
 import { FolderOpen, Gamepad2 } from 'lucide-react';
-import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
+import { resolveCatalogGame, useCatalog, useDemoPak, useHdPack, useLibrary, useOutdoor } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { FileTree } from '../files/FileTree';
@@ -40,7 +40,7 @@ export function ExplorerScreen() {
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
-  const demo = useDemoPak(undefined, activeGame?.id);
+  const demo = useHdPack(useOutdoor(useDemoPak(undefined, activeGame?.id), !activeGame), !activeGame);
   const { library, version } = useLibrary();
   const [file, setFile] = useSearchParam<string>('file', { default: '' });
   const path = file && library.vfs.hasFile(file) ? file : null;
@@ -70,6 +70,8 @@ export function ExplorerScreen() {
           <h1 className="type-label">Quake 2 explorer</h1>
           {catalog && activeGame ? (
             <NativeSelect
+              size="sm"
+              className="w-auto max-w-48"
               aria-label="Game or mod"
               value={activeGame.id}
               onChange={(e) => {
@@ -104,7 +106,7 @@ export function ExplorerScreen() {
             <ButtonLink to="/" size="sm" variant="ghost">
               About quake2ts
             </ButtonLink>
-            <FileButton accept={['.pak']} multiple onFiles={openPaks} icon={FolderOpen} size="sm" variant="default">
+            <FileButton accept={['.pak', '.pk2', '.pk3', '.pkz', '.zip']} multiple onFiles={openPaks} icon={FolderOpen} size="sm" variant="default">
               Open PAK files
             </FileButton>
             <ShareButton />

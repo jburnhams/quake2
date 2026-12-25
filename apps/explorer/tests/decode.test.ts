@@ -62,4 +62,30 @@ describe('decode', () => {
     expect([...indexedToRgba(new Uint8Array([1, 2]), palette, 2)]).toEqual([10, 20, 30, 255, 0, 0, 0, 0]);
     expect([...indexedToRgba(new Uint8Array([7]), null)]).toEqual([7, 7, 7, 255]);
   });
+
+  it('decodes WebP, PNG, and JPEG files as browser blob images', async () => {
+    expect(kindOf('textures/custom/wall.webp')).toBe('image');
+    expect(kindOf('env/unit1_rt.png')).toBe('image');
+    expect(kindOf('textures/custom/sky.JPEG')).toBe('image');
+    const sample = new Uint8Array([1, 2, 3, 4]);
+    const buf = sample.buffer;
+    expect(await decode('textures/a.webp', buf, async () => null)).toEqual({
+      kind: 'blob-image',
+      format: 'WebP',
+      mime: 'image/webp',
+      bytes: sample,
+    });
+    expect(await decode('textures/b.png', buf, async () => null)).toEqual({
+      kind: 'blob-image',
+      format: 'PNG',
+      mime: 'image/png',
+      bytes: sample,
+    });
+    expect(await decode('textures/c.jpg', buf, async () => null)).toEqual({
+      kind: 'blob-image',
+      format: 'JPEG',
+      mime: 'image/jpeg',
+      bytes: sample,
+    });
+  });
 });

@@ -12,6 +12,40 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
+
+const inflateRaw = promisify(zlib.inflateRaw);
+
+const ZIP_EOCD_SIG = 0x06054b50;
+const ZIP_CD_SIG = 0x02014b50;
+const ZIP_LOCAL_SIG = 0x04034b50;
+const ZIP_UTF8_FLAG = 0x0800;
+const MAX_ZIP_INFLATE_BYTES = 64 * 1024 * 1024;
+const MAX_SYNC_BSP_TITLE_BYTES = 16 * 1024 * 1024;
+const ARCHIVE_ZIP_EXTS = new Set(['.pk2', '.pk3', '.pkz']);
+
+/** Code page 437 Unicode mappings for bytes 0x80..0xFF (default ZIP filename encoding when bit 11 is unset). */
+const CP437_HIGH = [
+  'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+  'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ',
+  'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»',
+  '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+  '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+  '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+  'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩',
+  '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u00a0',
+];
+
+function decodeZipFilename(buf, flags) {
+  if ((flags & ZIP_UTF8_FLAG) !== 0) return buf.toString('utf8');
+  let out = '';
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    out += b < 0x80 ? String.fromCharCode(b) : CP437_HIGH[b - 0x80];
+  }
+  return out;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXPLORER_DIR = path.resolve(__dirname, '..');
@@ -26,12 +60,16 @@ const KNOWN_GAMES = {
   jugfull: { name: 'Juggernaut', description: 'The New Story for Quake II (Canopy Games)', order: 5 },
   smd: { name: 'Strogg Must Die', description: 'Single-player campaign mod', order: 6 },
   q2dq2: { name: 'Quake II Done Quick 2', description: 'Full campaign Hard speedrun demos and recams (Q2dQ2)', order: 7 },
+  action: { name: 'Action Quake 2', description: 'Realistic urban & outdoor action maps and assets', order: 8 },
+  berserker: { name: 'Berserker@Quake2', description: 'HD retextures, skyboxes, feature samples and classic arena remakes', order: 9 },
+  quake4: { name: 'Quake 4 Demake', description: '37-map Quake 4 campaign recreated in Quake II', order: 10 },
   demo: { name: 'Quake II Demo', description: 'Shareware demo (demo1)', order: 99 },
 };
 
 const ALLOWED_LOOSE_EXTS = new Set([
-  '.bsp', '.wal', '.pcx', '.tga', '.md2', '.md3', '.sp2',
+  '.bsp', '.wal', '.pcx', '.tga', '.png', '.jpg', '.jpeg', '.webp', '.md2', '.md3', '.sp2',
   '.wav', '.ogg', '.dm2', '.q2rep', '.json', '.cin', '.lst', '.txt', '.ent', '.shader', '.def',
+  '.lit', '.fx', '.mtr',
 ]);
 const SKIPPED_LOOSE_DIRS = new Set(['save', 'scrnshot', 'screenshots', 'logs']);
 const ASSET_SUBDIRS = new Set(['maps', 'models', 'textures', 'sound', 'pics', 'sprites', 'demos', 'replays', 'music', 'players', 'video', 'env', 'scripts']);
@@ -174,7 +212,93 @@ function indexLooseFiles(dirPath, sourceName) {
   return { name: sourceName, files: entries.length, bytes: totalBytes, entries };
 }
 
-/** Reads bytes for one indexed entry from disk (byte-range seek for PAK, direct read for loose). */
+/** Reads a ZIP (.pk2/.pk3/.pkz) central directory from the tail without loading file bodies into RAM. */
+function indexZipFile(zipPath, sourceName) {
+  const stat = fs.statSync(zipPath);
+  if (stat.size < 22) return null;
+  const fd = fs.openSync(zipPath, 'r');
+  try {
+    const tailSize = Math.min(stat.size, 65557);
+    const tailStart = stat.size - tailSize;
+    const tail = Buffer.alloc(tailSize);
+    fs.readSync(fd, tail, 0, tailSize, tailStart);
+    let eocdOffset = -1;
+    for (let i = tailSize - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === ZIP_EOCD_SIG) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset === -1) return null;
+    const entryCount = tail.readUInt16LE(eocdOffset + 10);
+    const dirSize = tail.readUInt32LE(eocdOffset + 12);
+    const dirOffset = tail.readUInt32LE(eocdOffset + 16);
+    const absEocd = tailStart + eocdOffset;
+    const shift = absEocd - dirSize - dirOffset;
+    if (shift < 0 || dirOffset + shift < 0 || dirOffset + shift + dirSize > stat.size) return null;
+
+    const dirBuf = Buffer.alloc(dirSize);
+    fs.readSync(fd, dirBuf, 0, dirSize, dirOffset + shift);
+    const entries = [];
+    let at = 0;
+    for (let i = 0; i < entryCount && at + 46 <= dirSize; i++) {
+      if (dirBuf.readUInt32LE(at) !== ZIP_CD_SIG) break;
+      const flags = dirBuf.readUInt16LE(at + 8);
+      const method = dirBuf.readUInt16LE(at + 10);
+      const compressedSize = dirBuf.readUInt32LE(at + 20);
+      const size = dirBuf.readUInt32LE(at + 24);
+      const nameLen = dirBuf.readUInt16LE(at + 28);
+      const extraLen = dirBuf.readUInt16LE(at + 30);
+      const commentLen = dirBuf.readUInt16LE(at + 32);
+      const localHeaderOffset = dirBuf.readUInt32LE(at + 42) + shift;
+      const rawName = decodeZipFilename(dirBuf.subarray(at + 46, at + 46 + nameLen), flags);
+      at += 46 + nameLen + extraLen + commentLen;
+      if (rawName.endsWith('/') || rawName.endsWith('\\')) continue;
+      if (method !== 0 && method !== 8) continue;
+      const vfsPath = normalizeVfsPath(rawName);
+      if (!vfsPath) continue;
+      entries.push({
+        path: vfsPath,
+        size,
+        compressedSize,
+        method,
+        localHeaderOffset,
+        dataOffset: null,
+        sourceName,
+        kind: 'zip',
+        filePath: zipPath,
+        offset: 0,
+      });
+    }
+    return { name: sourceName, files: entries.length, bytes: stat.size, entries };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function resolveZipDataOffsetSync(fd, entry) {
+  if (entry.dataOffset !== null) return entry.dataOffset;
+  const header = Buffer.alloc(30);
+  if (fs.readSync(fd, header, 0, 30, entry.localHeaderOffset) < 30) return -1;
+  if (header.readUInt32LE(0) !== ZIP_LOCAL_SIG) return -1;
+  const nameLen = header.readUInt16LE(26);
+  const extraLen = header.readUInt16LE(28);
+  entry.dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+  return entry.dataOffset;
+}
+
+async function resolveZipDataOffset(fh, entry) {
+  if (entry.dataOffset !== null) return entry.dataOffset;
+  const header = Buffer.alloc(30);
+  const { bytesRead } = await fh.read(header, 0, 30, entry.localHeaderOffset);
+  if (bytesRead < 30 || header.readUInt32LE(0) !== ZIP_LOCAL_SIG) return -1;
+  const nameLen = header.readUInt16LE(26);
+  const extraLen = header.readUInt16LE(28);
+  entry.dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+  return entry.dataOffset;
+}
+
+/** Reads bytes for one indexed entry from disk (byte-range seek for PAK/stored ZIP, inflate for deflated ZIP, direct read for loose). */
 async function readEntryBytes(entry, maxBytes = null) {
   const length = maxBytes !== null ? Math.min(entry.size, maxBytes) : entry.size;
   if (length <= 0) return Buffer.alloc(0);
@@ -183,6 +307,35 @@ async function readEntryBytes(entry, maxBytes = null) {
   }
   const fh = await fsp.open(entry.filePath, 'r');
   try {
+    if (entry.kind === 'zip') {
+      if (entry.size > MAX_ZIP_INFLATE_BYTES || entry.compressedSize > MAX_ZIP_INFLATE_BYTES) {
+        throw new Error(`ZIP entry exceeds size limit (${MAX_ZIP_INFLATE_BYTES} bytes): ${entry.path}`);
+      }
+      const dataOffset = await resolveZipDataOffset(fh, entry);
+      if (dataOffset < 0) throw new Error(`Invalid ZIP local header for ${entry.path}`);
+      if (entry.method === 0) {
+        const toRead = Math.min(entry.compressedSize, length);
+        const buf = Buffer.alloc(toRead);
+        let read = 0;
+        while (read < toRead) {
+          const res = await fh.read(buf, read, toRead - read, dataOffset + read);
+          if (res.bytesRead === 0) break;
+          read += res.bytesRead;
+        }
+        return read === toRead ? buf : buf.subarray(0, read);
+      }
+      const comp = Buffer.alloc(entry.compressedSize);
+      let read = 0;
+      while (read < entry.compressedSize) {
+        const res = await fh.read(comp, read, entry.compressedSize - read, dataOffset + read);
+        if (res.bytesRead === 0) break;
+        read += res.bytesRead;
+      }
+      const inflated = await inflateRaw(read === comp.length ? comp : comp.subarray(0, read), {
+        maxOutputLength: MAX_ZIP_INFLATE_BYTES,
+      });
+      return maxBytes !== null && inflated.length > maxBytes ? inflated.subarray(0, maxBytes) : inflated;
+    }
     const buf = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
@@ -196,11 +349,46 @@ async function readEntryBytes(entry, maxBytes = null) {
   }
 }
 
+function parseWorldspawnTitle(text) {
+  const firstBlockEnd = text.indexOf('}');
+  const worldspawn = firstBlockEnd === -1 ? text : text.slice(0, firstBlockEnd);
+  const match = worldspawn.match(/"message"\s+"([^"]+)"/i);
+  return match ? match[1].replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim() : null;
+}
+
 /** Reads the worldspawn "message" title from a BSP's entities lump without reading the whole map. */
 function readBspTitleSync(entry) {
   try {
     const fd = fs.openSync(entry.filePath, 'r');
     try {
+      if (entry.kind === 'zip') {
+        const dataOffset = resolveZipDataOffsetSync(fd, entry);
+        if (dataOffset < 0) return null;
+        if (entry.method === 8) {
+          if (entry.size > MAX_SYNC_BSP_TITLE_BYTES || entry.compressedSize > MAX_SYNC_BSP_TITLE_BYTES) {
+            return null;
+          }
+          const comp = Buffer.alloc(entry.compressedSize);
+          fs.readSync(fd, comp, 0, entry.compressedSize, dataOffset);
+          const bsp = zlib.inflateRawSync(comp, { maxOutputLength: MAX_SYNC_BSP_TITLE_BYTES });
+          if (bsp.length < 16 || bsp.toString('ascii', 0, 4) !== 'IBSP') return null;
+          const entOffset = bsp.readInt32LE(8);
+          const entLength = bsp.readInt32LE(12);
+          if (entOffset <= 0 || entLength <= 0 || entOffset >= bsp.length) return null;
+          const toRead = Math.min(entLength, 4096, bsp.length - entOffset);
+          return parseWorldspawnTitle(bsp.subarray(entOffset, entOffset + toRead).toString('latin1'));
+        }
+        const header = Buffer.alloc(16);
+        if (fs.readSync(fd, header, 0, 16, dataOffset) < 16) return null;
+        if (header.toString('ascii', 0, 4) !== 'IBSP') return null;
+        const entOffset = header.readInt32LE(8);
+        const entLength = header.readInt32LE(12);
+        if (entOffset <= 0 || entLength <= 0 || entLength > 2 * 1024 * 1024) return null;
+        const toRead = Math.min(entLength, 4096);
+        const buf = Buffer.alloc(toRead);
+        fs.readSync(fd, buf, 0, toRead, dataOffset + entOffset);
+        return parseWorldspawnTitle(buf.toString('latin1'));
+      }
       const header = Buffer.alloc(16);
       if (fs.readSync(fd, header, 0, 16, entry.offset) < 16) return null;
       if (header.toString('ascii', 0, 4) !== 'IBSP') return null;
@@ -211,11 +399,7 @@ function readBspTitleSync(entry) {
       const toRead = Math.min(entLength, 4096);
       const buf = Buffer.alloc(toRead);
       fs.readSync(fd, buf, 0, toRead, entry.offset + entOffset);
-      const text = buf.toString('latin1');
-      const firstBlockEnd = text.indexOf('}');
-      const worldspawn = firstBlockEnd === -1 ? text : text.slice(0, firstBlockEnd);
-      const match = worldspawn.match(/"message"\s+"([^"]+)"/i);
-      return match ? match[1].trim() : null;
+      return parseWorldspawnTitle(buf.toString('latin1'));
     } finally {
       fs.closeSync(fd);
     }
@@ -234,13 +418,18 @@ function parseMapsLst(text) {
   return titles;
 }
 
-/** Indexes one directory into its ordered list of sources (loose < pak0 < pak1 < ...), matching Quake II's FS_AddGameDirectory. */
+/** Indexes one directory into its ordered list of sources (loose < .pak < .pk2/.pk3/.pkz), matching Quake II's FS_AddGameDirectory. */
 function indexGameDir(gameId, dirPath) {
   const dirents = fs.readdirSync(dirPath, { withFileTypes: true });
+  const naturalSort = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   const pakFiles = dirents
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.pak'))
     .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    .sort(naturalSort);
+  const zipFiles = dirents
+    .filter((d) => d.isFile() && ARCHIVE_ZIP_EXTS.has(path.extname(d.name).toLowerCase()))
+    .map((d) => d.name)
+    .sort(naturalSort);
 
   const sources = [];
   const loose = indexLooseFiles(dirPath, `${gameId}/files`);
@@ -249,13 +438,20 @@ function indexGameDir(gameId, dirPath) {
     const indexed = indexPakFile(path.join(dirPath, pakName), `${gameId}/${pakName}`);
     if (indexed) sources.push(indexed);
   }
+  for (const zipName of zipFiles) {
+    const indexed = indexZipFile(path.join(dirPath, zipName), `${gameId}/${zipName}`);
+    if (indexed) sources.push(indexed);
+  }
   return sources;
 }
 
 function isGameDir(dirPath) {
   const dirents = fs.readdirSync(dirPath, { withFileTypes: true });
   for (const d of dirents) {
-    if (d.isFile() && d.name.toLowerCase().endsWith('.pak')) return true;
+    if (d.isFile()) {
+      const ext = path.extname(d.name).toLowerCase();
+      if (ext === '.pak' || ARCHIVE_ZIP_EXTS.has(ext)) return true;
+    }
     if (d.isDirectory() && ASSET_SUBDIRS.has(d.name.toLowerCase())) return true;
   }
   return false;
@@ -473,9 +669,11 @@ export function createLocalServer(options) {
           return;
         }
         const bytes = await readEntryBytes(entry);
-        const ext = path.extname(vfsPath).toLowerCase();
         res.writeHead(200, {
-          'content-type': MIME_TYPES[ext] || 'application/octet-stream',
+          'content-type': 'application/octet-stream',
+          'content-disposition': 'attachment',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
           'content-length': bytes.length,
           'cache-control': 'public, max-age=3600',
         });

@@ -8,7 +8,7 @@ import { DIFFICULTY_CHOICES, SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
-import { useBeasts, useDemoPak, useLibrary } from '../library/context';
+import { useBeasts, useCatalog, useDemoPak, useLibrary, useOutdoor } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { MONSTER_KINDS } from '../labs/monsters/roster';
 import { MapStartPicker } from '../preview/MapStartPicker';
@@ -22,7 +22,10 @@ export const DEATHMATCH_PATH = '/deathmatch';
 const SKILLS = ['Easy', 'Normal', 'Hard', 'Nightmare'];
 
 export function DeathmatchScreen() {
-  const demo = useBeasts(useDemoPak());
+  const catalogLoad = useCatalog();
+  const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
+  const localActive = Boolean(catalog && catalog.games.length > 0);
+  const demo = useBeasts(useOutdoor(useDemoPak(), !localActive));
   const { library } = useLibrary();
   return (
     <main className="mx-auto grid max-w-2xl gap-4 p-4">
@@ -43,6 +46,7 @@ export function DeathmatchScreen() {
       >
         {() => (
           <Setup
+            localActive={localActive}
             maps={library.vfs
               .findByExtension('.bsp')
               .map((f) => f.path.replace(/^maps\//i, '').replace(/\.bsp$/i, ''))
@@ -54,7 +58,7 @@ export function DeathmatchScreen() {
   );
 }
 
-function Setup({ maps }: { maps: readonly string[] }) {
+function Setup({ maps, localActive }: { maps: readonly string[]; localActive: boolean }) {
   const { library } = useLibrary();
   const [map, setMap] = React.useState(maps[0] ?? '');
   const [where, setWhere] = React.useState<'random' | 'chosen'>('random');
@@ -67,6 +71,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [bot, setBot] = React.useState('');
   const [watch, setWatch] = React.useState(0);
   const [animals, setAnimals] = React.useState(false);
+  const [hd, setHd] = React.useState(true);
   const [renderer, setRenderer] = React.useState<RendererKind>('webgl');
   const [preset, setPreset] = React.useState<RenderQualityPreset>('classic');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
@@ -94,7 +99,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(renderer !== 'webgl' ? { renderer } : {}), ...(preset !== 'classic' ? { preset } : {}), ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(renderer !== 'webgl' ? { renderer } : {}), ...(preset !== 'classic' ? { preset } : {}), ...(!localActive && !hd ? { hd: '0' } : {}), ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
 
   const playHref = useHref(`/play?${query}`);
 
@@ -127,6 +132,14 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
+      {!localActive ? (
+        <Switch
+          label="HD textures (Berserker)"
+          detail="Uses Berserker@Quake2 replacement textures and the HD unit1_ skybox on demo1."
+          on={hd}
+          onChange={setHd}
+        />
+      ) : null}
       <Field label="Bot opponent" hint="A player like you, under deathmatch rules. Monsters are left out.">
         <NativeSelect value={bot} onChange={(e) => setBot(e.currentTarget.value)}>
           <option value="">None, fight monsters</option>

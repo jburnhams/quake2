@@ -67,6 +67,7 @@ export function Preview({ path }: { path: string }) {
 export function isEmptyFile(decoded: Decoded): boolean {
   return (
     (decoded.kind === 'binary' && decoded.bytes.length === 0) ||
+    (decoded.kind === 'blob-image' && decoded.bytes.length === 0) ||
     (decoded.kind === 'text' && decoded.text.length === 0) ||
     (decoded.kind === 'audio' && decoded.bytes.length === 0)
   );
@@ -89,6 +90,8 @@ function DecodedView({ path, decoded }: { path: string; decoded: Decoded }) {
           <Picture picture={decoded.picture} label={`${path}, ${decoded.picture.width} by ${decoded.picture.height} pixels`} />
         </div>
       );
+    case 'blob-image':
+      return <BlobImageView path={path} bytes={decoded.bytes} mime={decoded.mime} />;
     case 'map':
       return <MapView path={path} decoded={decoded} />;
     case 'md2':
@@ -169,6 +172,34 @@ function DecodedView({ path, decoded }: { path: string; decoded: Decoded }) {
   }
 }
 
+function BlobImageView({ path, bytes, mime }: { path: string; bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' | 'image/webp' }) {
+  const [url, setUrl] = React.useState<string | null>(null);
+  const [size, setSize] = React.useState<{ width: number; height: number } | null>(null);
+  React.useEffect(() => {
+    setSize(null);
+    const next = URL.createObjectURL(new Blob([bytes.slice()], { type: mime }));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [bytes, mime]);
+  return (
+    <div className="grid justify-items-start gap-2 p-4">
+      {url ? (
+        <img
+          src={url}
+          alt={size ? `${path}, ${size.width} by ${size.height} pixels` : path}
+          className="block max-w-full rounded-sm border border-border"
+          onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+        />
+      ) : null}
+      {size ? (
+        <p className="type-body-sm text-muted-foreground">
+          {size.width} × {size.height} pixels
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function SoundView({ path, bytes, mime }: { path: string; bytes: Uint8Array; mime: 'audio/wav' | 'audio/ogg' }) {
   const [url, setUrl] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -208,11 +239,19 @@ function entityRow(entity: BspEntity, index: number): EntityRow {
   return { index, classname: entity.classname ?? '', targetname: p.targetname ?? '', origin: p.origin ?? '', model: p.model ?? '' };
 }
 
+function resolveTexturePath(hasFile: (path: string) => boolean, texName: string): string {
+  for (const ext of ['wal', 'webp', 'png', 'jpg', 'jpeg', 'tga'] as const) {
+    const candidate = `textures/${texName}.${ext}`;
+    if (hasFile(candidate)) return candidate;
+  }
+  return `textures/${texName}.wal`;
+}
+
 function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { kind: 'map' }> }) {
   const { library } = useLibrary();
   const { map, textures } = decoded;
   const rows = React.useMemo(() => map.entities.entities.map(entityRow), [map]);
-  const title = map.entities.worldspawn?.properties.message;
+  const title = map.entities.worldspawn?.properties.message?.replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
   const mapName = path.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
   const playParams = new URLSearchParams({ map: mapName });
   if (library.activeGame) playParams.set('game', library.activeGame);
@@ -244,7 +283,7 @@ function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { 
         <ul className="grid gap-1 type-body-sm sm:grid-cols-3">
           {textures.map((t) => (
             <li key={t}>
-              <FileLink path={`textures/${t}.wal`}>{t}</FileLink>
+              <FileLink path={resolveTexturePath((p) => library.vfs.hasFile(p), t)}>{t}</FileLink>
             </li>
           ))}
         </ul>
