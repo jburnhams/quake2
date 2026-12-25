@@ -79,6 +79,14 @@ describe('monster routes', () => {
 
     const packed = packNavBinary(data, (buf) => deflateRawSync(buf, { level: 9 }));
     expect(await decodeNavBinary(packed)).toEqual(data);
+
+    const badFlags = raw.slice();
+    badFlags[5] = 0x02;
+    await expect(decodeNavBinary(badFlags)).rejects.toThrow(/flags/i);
+
+    const badReserved = raw.slice();
+    badReserved[6] = 1;
+    await expect(decodeNavBinary(badReserved)).rejects.toThrow(/reserved/i);
   });
 
   it('ships compact connected .q2nav graphs for all 5 outdoor maps and drives bots on beach', async () => {

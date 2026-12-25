@@ -101,6 +101,13 @@ export async function decodeNavBinary(bytes: Uint8Array): Promise<NavData> {
     throw new Error(`Unsupported .q2nav version: ${version}`);
   }
   const flags = bytes[5]!;
+  if ((flags & ~Q2NV_FLAG_DEFLATE_RAW) !== 0) {
+    throw new Error(`Unsupported .q2nav flags: 0x${flags.toString(16)}`);
+  }
+  const reserved = view.getUint16(6, true);
+  if (reserved !== 0) {
+    throw new Error(`Invalid .q2nav file: non-zero reserved header bytes (${reserved})`);
+  }
   let payload = bytes.subarray(Q2NV_HEADER_BYTES);
   if ((flags & Q2NV_FLAG_DEFLATE_RAW) !== 0) {
     const source = new ReadableStream<Uint8Array>({
