@@ -433,6 +433,18 @@ describe('WebGPU FrameRenderer parity plumbing', () => {
     expect(beamDispose).toHaveBeenCalledTimes(1);
     expect(spriteDispose).toHaveBeenCalledTimes(1);
   });
+
+  it('honors headless options.width and options.height in createWebGPURenderer', async () => {
+    const sized = await createWebGPURenderer(undefined, { width: 320, height: 240, headless: true });
+    expect(sized.width).toBe(320);
+    expect(sized.height).toBe(240);
+    sized.dispose();
+
+    const defaulted = await createWebGPURenderer(undefined, { headless: true });
+    expect(defaulted.width).toBe(800);
+    expect(defaulted.height).toBe(600);
+    defaulted.dispose();
+  });
 });
 
 describe('WebGL & WebGPU MD2 shell uniform plumbing', () => {

@@ -14,6 +14,7 @@ import { MONSTER_KINDS } from '../labs/monsters/roster';
 import { MapStartPicker } from '../preview/MapStartPicker';
 import { MAX_ENEMIES, formatEnemies } from '../play/arena';
 import { BEAST_BODIES } from '../play/scene';
+import { RENDER_PRESET_CHOICES, parseRenderQualityPreset, type RenderQualityPreset } from '@quake2ts/engine';
 import { RENDERER_CHOICES, parseRendererKind, type RendererKind } from '../play/rendererBackend';
 
 export const DEATHMATCH_PATH = '/deathmatch';
@@ -67,6 +68,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [watch, setWatch] = React.useState(0);
   const [animals, setAnimals] = React.useState(false);
   const [renderer, setRenderer] = React.useState<RendererKind>('webgl');
+  const [preset, setPreset] = React.useState<RenderQualityPreset>('classic');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -92,7 +94,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(renderer !== 'webgl' ? { renderer } : {}), ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(renderer !== 'webgl' ? { renderer } : {}), ...(preset !== 'classic' ? { preset } : {}), ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
 
   const playHref = useHref(`/play?${query}`);
 
@@ -112,6 +114,15 @@ function Setup({ maps }: { maps: readonly string[] }) {
           {RENDERER_CHOICES.map((r) => (
             <option key={r.id} value={r.id}>
               {r.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field label="Render quality" hint="Classic keeps exact parity settings; Enhanced enables bloom and higher software resolution.">
+        <NativeSelect value={preset} onChange={(e) => setPreset(parseRenderQualityPreset(e.currentTarget.value))}>
+          {RENDER_PRESET_CHOICES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
             </option>
           ))}
         </NativeSelect>

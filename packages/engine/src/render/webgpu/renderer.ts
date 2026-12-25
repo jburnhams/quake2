@@ -700,8 +700,8 @@ export async function createWebGPURenderer(
       context.width = canvas.width;
       context.height = canvas.height;
   } else {
-      context.width = 800;
-      context.height = 600;
+      context.width = options?.width ?? context.width ?? 800;
+      context.height = options?.height ?? context.height ?? 600;
   }
 
   const frameRenderer = new FrameRenderer(context, pipelines);

@@ -41,6 +41,7 @@ import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary, useP
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
+import { RENDER_PRESET_CHOICES, parseRenderQualityPreset, type RenderQualityPreset } from '@quake2ts/engine';
 import { RENDERER_CHOICES, parseRendererKind, rendererLabel, type RendererKind } from '../play/rendererBackend';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
 import { parseEnemies, type ArenaOptions } from '../play/arena';
@@ -80,6 +81,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const skills = searchParams.get('skills') ?? '';
   const bot = searchParams.get('bot') ?? '';
   const renderer: RendererKind = parseRendererKind(searchParams.get('renderer'));
+  const preset: RenderQualityPreset = parseRenderQualityPreset(searchParams.get('preset'));
   const watch = Math.max(0, Math.min(10, Number(searchParams.get('watch') ?? 0) || 0));
   const enemiesParam = bot || watch ? '' : (searchParams.get('enemies') ?? '');
   const skillParam = searchParams.get('skill');
@@ -191,6 +193,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       const next = new URLSearchParams(searchParams);
       if (nextRenderer === 'webgl') next.delete('renderer');
       else next.set('renderer', nextRenderer);
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const setPresetParam = React.useCallback(
+    (nextPreset: RenderQualityPreset) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextPreset === 'classic') next.delete('preset');
+      else next.set('preset', nextPreset);
       setSearchParams(next);
     },
     [searchParams, setSearchParams],
@@ -383,6 +395,17 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           ))}
         </NativeSelect>
         <NativeSelect
+          aria-label="Render quality"
+          value={preset}
+          onChange={(e) => setPresetParam(parseRenderQualityPreset(e.currentTarget.value))}
+        >
+          {RENDER_PRESET_CHOICES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </NativeSelect>
+        <NativeSelect
           aria-label="Client physics rate (cl_maxfps)"
           value={String(clientFps)}
           onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
@@ -485,8 +508,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${renderer}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
+            key={`${version}:${renderer}:${preset}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
             renderer={renderer}
+            renderPreset={preset}
             onRendererChange={setRendererParam}
             smartMonsters={smart}
             monsterSkills={skills}
@@ -540,6 +564,7 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 function Game({
   embed,
   renderer,
+  renderPreset,
   onRendererChange,
   arena,
   bot,
@@ -568,6 +593,7 @@ function Game({
   follow: number | null;
   embed: boolean;
   renderer: RendererKind;
+  renderPreset: RenderQualityPreset;
   onRendererChange: (next: RendererKind) => void;
   arena?: ArenaOptions;
   bot: string;
@@ -614,6 +640,7 @@ function Game({
       canvas: el,
       files: library.vfs,
       renderer,
+      renderPreset,
       map,
       gameId,
       spawnpoint: pending?.spawnpoint,
@@ -654,7 +681,7 @@ function Game({
       cancelled = true;
       stop();
     };
-  }, [library, gameId, map, renderer, pendingTransition, onChangeLevel]);
+  }, [library, gameId, map, renderer, renderPreset, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
   React.useEffect(() => {
