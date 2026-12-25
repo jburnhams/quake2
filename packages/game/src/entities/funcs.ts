@@ -959,22 +959,16 @@ const func_killbox: SpawnFunction = (entity, context) => {
 };
 
 const func_areaportal: SpawnFunction = (entity, context) => {
-    // Determine portal number from style or portalnum
+    // Match g_misc.c:44-48 / g_misc.cpp:25-29: always start closed (count = 0).
     const portalNum = (entity as any).style || (entity as any).portalnum || 0;
 
-    // Initial state:
-    // If targetname is set, it starts closed (false).
-    let isOpen = !entity.targetname;
-
-    // Set initial state in engine
     if (portalNum > 0) {
-        context.entities.engine.setAreaPortalState?.(portalNum, isOpen);
+        context.entities.engine.setAreaPortalState?.(portalNum, false);
     }
 
     entity.use = areaportalUse(context.entities);
-
-    // Set initial internal state
-    entity.state = isOpen ? DoorState.Open : DoorState.Closed;
+    entity.count = 0;
+    entity.state = DoorState.Closed;
 }
 
 // ============================================================================
@@ -1232,7 +1226,8 @@ const angleStepContinue = bound('entities/funcs:angleStepContinue', (context: En
   angle_move_calc(e, e.moveinfo!.dest!, context, moveDoneFunc(e));
 });
 const areaportalUse = bound('entities/funcs:areaportalUse', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => {
-  const isOpen = self.state !== DoorState.Open;
+  self.count = (self.count ?? 0) ^ 1;
+  const isOpen = self.count !== 0;
   self.state = isOpen ? DoorState.Open : DoorState.Closed;
   const portalNum = (self as any).style || (self as any).portalnum || 0;
   if (portalNum > 0) sys.engine.setAreaPortalState?.(portalNum, isOpen);

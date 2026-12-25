@@ -79,7 +79,7 @@ describe('Target Entities', () => {
         entities.beginFrame(1.0);
         target.think(target);
 
-        expect((activator as any).client.quake_time).toBeCloseTo(1.2);
+        expect((activator as any).client.quake_time).toBeCloseTo(2.0);
     }
   });
 

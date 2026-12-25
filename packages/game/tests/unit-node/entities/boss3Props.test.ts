@@ -160,11 +160,26 @@ describe('boss3 prop entities', () => {
     expect(body.maxs).toEqual({ x: 32, y: 32, z: 48 });
     expect(body.takedamage).toBe(true);
     expect(body.flags).toBe(EntityFlags.GodMode);
-    expect(body.renderfx & RenderFx.FrameLerp).toBeTruthy();
+    expect(body.renderfx & RenderFx.FrameLerp).toBe(0);
     expect(sys.soundIndex).toHaveBeenCalledWith('tank/thud.wav');
     expect(sys.soundIndex).toHaveBeenCalledWith('tank/pain.wav');
-    expect(body.nextthink).toBeCloseTo(sys.timeSeconds + 0.5, 5);
+    expect(body.nextthink).toBeCloseTo(sys.timeSeconds + 0.02, 5);
     expect(sys.linkentity).toHaveBeenCalledWith(body);
+  });
+
+  it('SP_monster_commander_body sets FrameLerp and 0.5s drop think in v321 ruleset', () => {
+    const sys = context.entities;
+    sys.ruleset = 'v321';
+    const body = createEntityFactory({
+      number: 5,
+      classname: 'monster_commander_body',
+      origin: { x: 50, y: 60, z: 70 },
+    });
+
+    SP_monster_commander_body(body, { ...context, keyValues: {} });
+
+    expect(body.renderfx & RenderFx.FrameLerp).toBeTruthy();
+    expect(body.nextthink).toBeCloseTo(sys.timeSeconds + 0.5, 5);
   });
 
   it('commander_body_drop switches to MOVETYPE_TOSS and raises origin.z by 2', () => {

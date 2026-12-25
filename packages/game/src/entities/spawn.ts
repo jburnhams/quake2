@@ -612,6 +612,10 @@ export function registerDefaultSpawns(registry: SpawnRegistry, game?: any): void
   // SP_info_player_intermission: nothing
   registry.register('info_player_intermission', () => {});
 
+  // SP_info_player_team1 / SP_info_player_team2 (ctf/g_ctf.cpp:1206-1215)
+  registry.register('info_player_team1', () => {});
+  registry.register('info_player_team2', () => {});
+
   registry.register('info_null', (entity, context) => {
     context.free(entity);
   });

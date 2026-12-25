@@ -113,14 +113,17 @@ export function SP_monster_commander_body(self: Entity, context: SpawnContext): 
   self.use = SP_monster_commander_body_use(sys);
   self.takedamage = true;
   self.flags = EntityFlags.GodMode;
-  self.renderfx |= RenderFx.FrameLerp;
+  if (sys.ruleset === 'v321') {
+    self.renderfx |= RenderFx.FrameLerp;
+  }
   sys.linkentity(self);
 
   sys.soundIndex('tank/thud.wav');
   sys.soundIndex('tank/pain.wav');
 
   self.think = SP_monster_commander_body_think;
-  self.nextthink = roundTime(sys.timeSeconds + 5 * FRAMETIME);
+  // g_misc.cpp:1421: level.time + 50_hz (20ms) in rerelease; 5 * FRAMETIME in v3.21.
+  self.nextthink = roundTime(sys.timeSeconds + (sys.ruleset === 'v321' ? 5 * FRAMETIME : 0.02));
 }
 
 export function registerBoss3PropSpawns(registry: SpawnRegistry): void {

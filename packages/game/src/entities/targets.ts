@@ -173,11 +173,11 @@ function target_earthquake_think(self: Entity, context: any) {
     context.entities.forEachEntity((ent: Entity) => {
         if (!ent.client) return;
 
-        ent.client.quake_time = context.entities.timeSeconds + 0.2;
+        ent.client.quake_time = roundMs(context.entities.timeSeconds + 1.0);
     });
 
     if (context.entities.timeSeconds < self.timestamp) {
-        self.nextthink = context.entities.timeSeconds + 0.1;
+        self.nextthink = roundMs(context.entities.timeSeconds + 0.1);
     }
 }
 
@@ -208,11 +208,11 @@ function useTargetEarthquake(self: Entity, other: Entity | null, activator: Enti
         if (self.style) {
             self.nextthink = 0;
         } else {
-            self.nextthink = context.entities.timeSeconds + 0.1;
+            self.nextthink = roundMs(context.entities.timeSeconds + 0.025);
         }
         self.style = !self.style ? 1 : 0;
     } else {
-        self.nextthink = context.entities.timeSeconds + 0.1;
+        self.nextthink = roundMs(context.entities.timeSeconds + 0.025);
         self.last_move_time = 0;
     }
 
@@ -946,6 +946,12 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.use = angerUse(context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
+
+  // SP_target_killplayers (rogue/g_rogue_newtarg.cpp:216-268)
+  registry.register('target_killplayers', (entity, context) => {
+    entity.use = killplayersUse(context.entities);
+    entity.svflags = ServerFlags.NoClient;
+  });
 }
 
 // Callbacks entities hold, named so a save can restore them.
@@ -1087,3 +1093,25 @@ const chainedLightUse = bound('entities/targets:chainedLightUse', (sys): NonNull
 });
 const steamStartThink = bound('entities/targets:steamStartThink', (sys): NonNullable<Entity['think']> => (self) => targetSteamStart(self, sys, contextOf(sys).warn));
 const angerUse = bound('entities/targets:angerUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => targetAngerUse(self, other ?? null, activator ?? null, sys, contextOf(sys).warn));
+const killplayersUse = bound('entities/targets:killplayersUse', (sys): NonNullable<Entity['use']> => (self) => {
+  const players: Entity[] = [];
+  for (let i = 1; i <= sys.maxClients; i++) {
+    const p = sys.getByIndex(i);
+    if (p && p.inUse && p.client) players.push(p);
+  }
+  const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
+  // kill any visible monsters/entities in PVS of any live client
+  sys.forEachEntity((ent) => {
+    if (!ent.inUse || ent.health < 1 || !ent.takedamage) return;
+    for (const player of players) {
+      if (sys.inPVS(player.origin, ent.origin)) {
+        T_Damage(ent as any, self as any, self as any, ZERO_VEC3, ent.origin, ZERO_VEC3, ent.health, 0, DamageFlags.NO_PROTECTION, DamageMod.TELEFRAG, sys.timeSeconds, multicast, undefined, sys);
+        break;
+      }
+    }
+  });
+  // kill the players
+  for (const player of players) {
+    T_Damage(player as any, self as any, self as any, ZERO_VEC3, self.origin, ZERO_VEC3, 100000, 0, DamageFlags.NO_PROTECTION, DamageMod.TELEFRAG, sys.timeSeconds, multicast, undefined, sys);
+  }
+});
