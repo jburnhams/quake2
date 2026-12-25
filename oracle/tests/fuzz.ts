@@ -18,7 +18,8 @@ import { MASK_PLAYERSOLID, MASK_SHOT, type Vec3 } from '@quake2ts/shared';
 import type { Entity } from '@quake2ts/game';
 import { compareRuns, type CompareOptions, type Difference } from './compare';
 import { SceneCheck } from './scene';
-import type { SoftRenderCheckOptions } from './render-check';
+import type { SoftRenderCheckOptions, SoftVisualDiffCapture } from './render-check';
+import type { pakAssets } from './demo/lockstep';
 import { displayDifferences } from './display';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 import { prng, type Rng } from './prng';
@@ -47,6 +48,10 @@ export interface GenerateOptions {
   commands?: boolean;
   /** A case on demo2 that follows the attract loop's player (demoroute.ts) between random behaviours. */
   demo?: boolean;
+  /** Optional multi-mod overrides for generating cases on retail/expansion/DM maps. */
+  readFile?: (path: string) => Uint8Array | undefined;
+  pakPath?: string;
+  deathmatch?: boolean;
 }
 
 export { prng };
@@ -139,12 +144,19 @@ export function generateCase(seed: number, opts: GenerateOptions = {}): FuzzCase
   const hunt = rng.chance(0.25);
   const god = hunt || rng.chance(0.15);
   const nomonsters = !hunt && rng.chance(0.15);
-  const base: RunOptions = { hunt, god, nomonsters };
+  const base: RunOptions = {
+    hunt,
+    god,
+    nomonsters,
+    readFile: opts.readFile,
+    pakPath: opts.pakPath,
+    deathmatch: opts.deathmatch,
+  };
   let start: string | undefined;
   if (loop) {
     const p = loop[0]!;
     start = `${Math.round(p.origin.x)},${Math.round(p.origin.y)},${Math.round(p.origin.z)},${Math.round(p.yaw)}`;
-  } else if (rng.chance(0.6)) {
+  } else if (!opts.deathmatch && rng.chance(0.6)) {
     const spots = startSpots(new TsGame(map, base));
     if (spots.length) start = rng.pick(spots);
   }
@@ -258,31 +270,76 @@ export interface CaseResult {
   c: Run;
   ts: Run;
   differences: Difference[];
+  firstVisualDiff?: SoftVisualDiffCapture;
+  framesChecked: number;
+  ticksChecked: number;
 }
 
 /** Runs a case through both games and compares them. `tag` keeps parallel runs' files apart. */
-export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptions & { display?: boolean; scene?: boolean; render?: boolean | SoftRenderCheckOptions } = { game: true, events: true, display: true, scene: true }): CaseResult {
+export function runCase(
+  fc: FuzzCase,
+  tag = `s${fc.seed}`,
+  compare: CompareOptions & {
+    display?: boolean;
+    scene?: boolean;
+    render?: boolean | SoftRenderCheckOptions;
+    readFile?: (path: string) => Uint8Array | undefined;
+    bspFile?: string;
+    pakPath?: string;
+    deathmatch?: boolean;
+    assets?: ReturnType<typeof pakAssets>;
+    timeoutMs?: number;
+  } = { game: true, events: true, display: true, scene: true },
+): CaseResult {
   mkdirSync(FUZZ_DIR, { recursive: true });
   const route = join(FUZZ_DIR, `${tag}.txt`);
   writeFileSync(route, caseText(fc));
-  const opts: RunOptions = { route, god: fc.god, hunt: fc.hunt, nomonsters: fc.nomonsters, start: fc.start, tag };
+  const opts: RunOptions = {
+    route,
+    god: fc.god,
+    hunt: fc.hunt,
+    nomonsters: fc.nomonsters,
+    start: fc.start,
+    tag,
+    readFile: compare.readFile,
+    bspFile: compare.bspFile,
+    pakPath: compare.pakPath,
+    deathmatch: compare.deathmatch,
+    timeoutMs: compare.timeoutMs,
+  };
   const c = runRerelease(fc.map, fc.lines.length, opts);
   let ts: Run;
   let scene: SceneCheck | undefined;
   try {
     ts = runTsGame(fc.map, fc.lines.length, {
       ...opts,
-      observe: compare.scene || compare.render ? (game, t) => (scene ??= new SceneCheck(game, undefined, compare.render)).tick(t, game.events) : undefined,
+      observe: compare.scene || compare.render ? (game, t) => (scene ??= new SceneCheck(game, undefined, compare.render, compare.assets)).tick(t, game.events) : undefined,
     });
   } catch (e) {
     // the TS game threw: a difference at the tick it threw on
     const tick = (e as { tick?: number }).tick ?? 0;
-    return { c, ts: { ticks: [], configstrings: new Map() }, differences: [{ tick, key: 'ts.threw', row: `TS threw: ${(e as Error).message}` }] };
+    return {
+      c,
+      ts: { ticks: [], configstrings: new Map() },
+      differences: [{ tick, key: 'ts.threw', row: `TS threw: ${(e as Error).message}` }],
+      framesChecked: 0,
+      ticksChecked: 0,
+    };
   }
   const differences = compareRuns(c, ts, { ...compare, limit: compare.limit ?? 40 });
-  if (compare.display) differences.push(...displayDifferences(c));
+  if (compare.display) {
+    const loadFile = compare.assets?.loadFile ?? (compare.readFile ? (p: string) => compare.readFile!(p) ?? null : undefined);
+    differences.push(...displayDifferences(c, loadFile));
+  }
   if (scene) differences.push(...scene.differences().filter((d) => (compare.scene ? true : d.key.startsWith('render.'))));
-  return { c, ts, differences: differences.sort((a, b) => a.tick - b.tick) };
+  return {
+    c,
+    ts,
+    differences: differences.sort((a, b) => a.tick - b.tick),
+    firstVisualDiff: scene?.getRenderCheck()?.firstVisualDiff,
+    framesChecked: scene?.getRenderCheck()?.comparedFrameCount ?? 0,
+    ticksChecked: Math.min(c.ticks.length, ts.ticks.length),
+  };
 }
 
 /** Whether a case still shows the difference `key`. */
