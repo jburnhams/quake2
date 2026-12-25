@@ -20,6 +20,8 @@ const DEMO_PAK = join(DEMO_PAK_DIR, 'baseq2', 'pak0.pak');
 const REPO_PAK = join(REPO_ROOT, 'pak.pak');
 const PAK = existsSync(DEMO_PAK) ? DEMO_PAK : REPO_PAK;
 const HAS_DEMO_PAK = existsSync(DEMO_PAK);
+const HAS_SOFT_BIN = existsSync(process.env.Q2REF_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2ref-soft'));
+const HAS_DEMO_SOFT_BIN = existsSync(process.env.Q2DEMO_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2demo-soft'));
 
 function softBin(): string {
   const bin = process.env.Q2REF_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2ref-soft');
@@ -85,7 +87,7 @@ function drawCmdToLine(cmd: SoftDrawCmd): string {
   }
 }
 
-describe(`TS ref_soft Slice 1 matches id C ref_soft (${HAS_DEMO_PAK ? 'demo pak0' : 'repo pak'})`, () => {
+describe.skipIf(!HAS_SOFT_BIN)(`TS ref_soft Slice 1 matches id C ref_soft (${HAS_DEMO_PAK ? 'demo pak0' : 'repo pak'})`, () => {
   let pak: PakArchive;
   let files: SoftFileSource;
 
@@ -313,7 +315,7 @@ describe(`TS ref_soft Slice 1 matches id C ref_soft (${HAS_DEMO_PAK ? 'demo pak0
     });
   }
 
-  it.skipIf(!HAS_DEMO_PAK)('replays real q2demo1.dm2 HUD draw lists byte-for-byte', () => {
+  it.skipIf(!HAS_DEMO_PAK || !HAS_DEMO_SOFT_BIN)('replays real q2demo1.dm2 HUD draw lists byte-for-byte', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'q2demo-soft-hud-'));
     try {
       execFileSync(demoSoftBin(), [DEMO_PAK_DIR, tmp, '25', '0'], { stdio: 'pipe' });

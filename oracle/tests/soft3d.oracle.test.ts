@@ -41,6 +41,8 @@ const REPO_ROOT = resolve(ORACLE_DIR, '..');
 const DEMO_PAK_DIR = join(REPO_ROOT, '.paks');
 const DEMO_PAK = join(DEMO_PAK_DIR, 'baseq2', 'pak0.pak');
 const HAS_DEMO_PAK = existsSync(DEMO_PAK);
+const HAS_SOFT_BIN = existsSync(process.env.Q2REF_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2ref-soft'));
+const HAS_DEMO_SOFT_BIN = existsSync(process.env.Q2DEMO_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2demo-soft'));
 
 function softBin(): string {
   const bin = process.env.Q2REF_SOFT_BIN ?? join(ORACLE_DIR, 'build', 'q2ref-soft');
@@ -192,7 +194,7 @@ function floatDiff(c: readonly number[], ts: readonly number[], label: string): 
   return null;
 }
 
-describe.skipIf(!HAS_DEMO_PAK)('TS ref_soft 3D matches id C ref_soft (demo pak0)', () => {
+describe.skipIf(!HAS_DEMO_PAK || !HAS_SOFT_BIN)('TS ref_soft 3D matches id C ref_soft (demo pak0)', () => {
   let pak: PakArchive;
   let files: SoftFileSource;
   let sky: { name: string; rotate: number; axis: [number, number, number] };
@@ -521,7 +523,7 @@ describe.skipIf(!HAS_DEMO_PAK)('TS ref_soft 3D matches id C ref_soft (demo pak0)
     runShots(0, 320, 240, { r_drawentities: 1 }, shots);
   });
 
-  it('q2demo1.dm2 full 3D (-3d.raw) and 3D+2D (.raw + .pal) pixel lockstep', () => {
+  it.skipIf(!HAS_DEMO_SOFT_BIN)('q2demo1.dm2 full 3D (-3d.raw) and 3D+2D (.raw + .pal) pixel lockstep', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'q2demo-soft-3d-'));
     try {
       execFileSync(demoSoftBin(), [DEMO_PAK_DIR, tmp, '25', '100'], { stdio: 'pipe' });
