@@ -33,6 +33,7 @@ import { ConfigStringIndex, MAX_LIGHTSTYLES, Original } from '@quake2ts/shared';
 import { viewBlend } from '@quake2ts/game';
 import type { EffectAudio } from './audio';
 import { FramePvs } from './pvs';
+import { BodyOwners } from './bodies';
 
 type Vec = { x: number; y: number; z: number };
 type V3 = [number, number, number];
@@ -116,7 +117,7 @@ export function tempEntityMessage(effect: { type: number; pos: Vec; pos2?: Vec; 
 }
 const vec = (v: readonly number[]): Vec => ({ x: v[0]!, y: v[1]!, z: v[2]! });
 
-/** Past every configstring's model index: a player drawn as one of the chosen animals. */
+/** Past every configstring's model index: BODY + a client number is that player drawn as an animal. */
 const BODY = 0x10000;
 const SVF_NOCLIENT = 1;
 const RF_TRANSLUCENT = 32;
@@ -153,11 +154,14 @@ export class PlayScene {
   /** The animals the other players are drawn as (BEAST_BODIES); none leaves them the marine. */
   private readonly bodies: readonly string[];
 
+  private readonly owners: BodyOwners;
+
   constructor(
     private readonly host: LocalHost,
     options: PlaySceneOptions = {},
   ) {
     this.audio = options.audio;
+    this.owners = new BodyOwners(() => host.map.game.entities.clientSlots);
     this.bodies = options.bodies ?? [];
     const scene = this;
     const fxHost: FxHost = {
@@ -191,6 +195,7 @@ export class PlayScene {
    */
   reset(): void {
     this.fx.clear();
+    this.owners.clear();
     this.centities.clear();
     this.host.takeEffects();
     this.host.takeEntityEvents();
@@ -328,7 +333,10 @@ export class PlayScene {
     };
     for (const ev of host.takeEntityEvents()) {
       if (!inFrame(ev.entity)) continue;
-      if (ev.event === EV_OTHER_TELEPORT) this.centities.delete(ev.entity); // no trail across the jump
+      if (ev.event === EV_OTHER_TELEPORT) {
+        this.centities.delete(ev.entity); // no trail across the jump
+        this.owners.corpse(ev.entity, ev.origin);
+      }
       attempt(() => fx.entityEvent({ ...this.state(ev.entity), origin: v3(ev.origin), event: ev.event }));
     }
     const impacts: SceneFrame['impacts'] = [];
@@ -348,7 +356,7 @@ export class PlayScene {
     const beams: SceneBeam[] = [];
     host.map.game.entities.forEachEntity((entity) => {
       const source: SceneEntitySource = {
-        modelindex: entity.modelindex === 255 && this.bodies.length ? BODY + entity.index : entity.modelindex,
+        modelindex: entity.modelindex === 255 && this.bodies.length ? BODY + this.owners.of(entity.index, entity.origin) : entity.modelindex,
         origin: entity.origin,
         angles: entity.angles,
         svflags: entity.svflags,
@@ -375,7 +383,7 @@ export class PlayScene {
       }
     });
     // a player's model is not a configstring's: 255 stands for the client's own choice of one
-    // past BODY, a player's entity number: which of the chosen bodies it is drawn as
+    // past BODY, a client number: which of the chosen bodies it is drawn as
     const modelName = (i: number) =>
       i === 255 ? PLAYER_MODEL : i > BODY ? bodyModel(this.bodies[(i - BODY) % this.bodies.length]!) : host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
