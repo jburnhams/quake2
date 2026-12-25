@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { getBlocklights, rAddDynamicLights } from '../../../src/render/soft/light.js';
+import { cFloatToInt32 } from '../../../src/render/soft/math.js';
+import type { SoftSurface } from '../../../src/render/soft/model.js';
+import { SoftState } from '../../../src/render/soft/state.js';
 import {
   MAXHEIGHT,
   MAXWIDTH,
@@ -623,5 +627,63 @@ describe('SoftRenderer', () => {
     expect(calcSoftFovY(90, 320, 240)).toBeCloseTo(73.739795, 5);
     expect(calcSoftFovY(90, 640, 360)).toBeCloseTo(58.715507, 4);
     expect(calcSoftFovY(0, 320, 240)).toBeCloseTo(73.739795, 5);
+  });
+
+  it('matches C unsigned += float promotion in rAddDynamicLights', () => {
+    const files = makeFileSource({});
+    const state = new SoftState(files, new SoftImageManager(files), makeVid());
+    const blocklights = getBlocklights(state);
+    blocklights[0] = 60000;
+
+    const surf: SoftSurface = {
+      visframe: 0,
+      dlightframe: 0,
+      dlightbits: 1,
+      plane: { normal: [0, 0, 1], dist: 0, type: 2, signbits: 0 },
+      flags: 0,
+      firstedge: 0,
+      numedges: 0,
+      cachespots: [null, null, null, null],
+      texturemins: [0, 0],
+      extents: [0, 0],
+      texinfo: {
+        vecs: [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+        ],
+        mipadjust: 0,
+        image: null,
+        flags: 0,
+        numframes: 0,
+        next: null,
+      },
+      styles: new Uint8Array([0, 255, 255, 255]),
+      samples: null,
+      nextalphasurface: null,
+    };
+
+    const intensity = Math.fround(32 + 1023 / 262144);
+    const delta = Math.fround(intensity * 256);
+    expect(60000 + Math.trunc(delta)).toBe(68192);
+    expect(Math.trunc(Math.fround(Math.fround(60000) + delta))).toBe(68193);
+
+    state.r_drawsurf.surf = surf;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(68193);
+  });
+
+  it('matches x86 cvttss2si overflow semantics in cFloatToInt32', () => {
+    expect(cFloatToInt32(0)).toBe(0);
+    expect(cFloatToInt32(123.9)).toBe(123);
+    expect(cFloatToInt32(-123.9)).toBe(-123);
+    expect(cFloatToInt32(2147483520)).toBe(2147483520);
+    expect(cFloatToInt32(2147483648)).toBe(-2147483648);
+    expect(cFloatToInt32(10397886464)).toBe(-2147483648);
+    expect(cFloatToInt32(-2147483648)).toBe(-2147483648);
+    expect(cFloatToInt32(-2147483649)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.NaN)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.POSITIVE_INFINITY)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.NEGATIVE_INFINITY)).toBe(-2147483648);
   });
 });

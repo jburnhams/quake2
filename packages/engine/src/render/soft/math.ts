@@ -1,5 +1,16 @@
 export const f = Math.fround;
 
+/**
+ * Port of x86/x86_64 C `(int)float` conversion with FP exceptions masked (cvttss2si):
+ * returns -2147483648 (0x80000000) when `v` is NaN or outside [-2147483648, 2147483648).
+ */
+export function cFloatToInt32(v: number): number {
+  if (!(v >= -2147483648 && v < 2147483648)) {
+    return -2147483648;
+  }
+  return Math.trunc(v) | 0;
+}
+
 export type Vec3 = [number, number, number];
 
 export const vec3Origin: Vec3 = [0, 0, 0];

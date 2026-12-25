@@ -2,6 +2,7 @@ import { rAliasClipTriangle } from './aclip.js';
 import { rLightPoint } from './light.js';
 import {
   angleVectors,
+  cFloatToInt32,
   dotProduct,
   f,
   rConcatTransforms,
@@ -240,7 +241,7 @@ export function rAliasProjectAndClipTestFinalVert(
   const z = fv.xyz[2];
   const zi = f(1.0 / z);
 
-  fv.zi = Math.trunc(f(zi * a.s_ziscale)) | 0;
+  fv.zi = cFloatToInt32(f(zi * a.s_ziscale));
   fv.u = Math.trunc(f(f(f(x * state.aliasxscale) * zi) + state.aliasxcenter)) | 0;
   fv.v = Math.trunc(f(f(f(y * state.aliasyscale) * zi) + state.aliasycenter)) | 0;
 

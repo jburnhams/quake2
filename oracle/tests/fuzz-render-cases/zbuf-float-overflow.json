@@ -1,0 +1,31 @@
+{
+  "seed": 36,
+  "map": "demo3",
+  "mode": 0,
+  "gamma": 0.7548118233680725,
+  "cvars": {},
+  "sky": {
+    "name": "unit1_",
+    "rotate": 0,
+    "axis": [0, 0, 0]
+  },
+  "frame": {
+    "x": 0,
+    "y": 0,
+    "width": 320,
+    "height": 240,
+    "fovX": 115.92961883544922,
+    "fovY": 100.32363337987707,
+    "vieworg": [954.5, 651.5, -1023.5],
+    "viewangles": [-72.15111541748047, 317.3495178222656, 26.275178909301758],
+    "blend": [0, 0, 0, 0],
+    "time": 114.78298950195312,
+    "rdflags": 1,
+    "areabits": null,
+    "entities": [],
+    "dlights": [],
+    "particles": []
+  },
+  "drawCmds": [],
+  "checkZ": true
+}

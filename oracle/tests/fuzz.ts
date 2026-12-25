@@ -18,6 +18,7 @@ import { MASK_PLAYERSOLID, MASK_SHOT, type Vec3 } from '@quake2ts/shared';
 import type { Entity } from '@quake2ts/game';
 import { compareRuns, type CompareOptions, type Difference } from './compare';
 import { SceneCheck } from './scene';
+import type { SoftRenderCheckOptions } from './render-check';
 import { displayDifferences } from './display';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 import { prng, type Rng } from './prng';
@@ -260,7 +261,7 @@ export interface CaseResult {
 }
 
 /** Runs a case through both games and compares them. `tag` keeps parallel runs' files apart. */
-export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptions & { display?: boolean; scene?: boolean } = { game: true, events: true, display: true, scene: true }): CaseResult {
+export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptions & { display?: boolean; scene?: boolean; render?: boolean | SoftRenderCheckOptions } = { game: true, events: true, display: true, scene: true }): CaseResult {
   mkdirSync(FUZZ_DIR, { recursive: true });
   const route = join(FUZZ_DIR, `${tag}.txt`);
   writeFileSync(route, caseText(fc));
@@ -271,7 +272,7 @@ export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptio
   try {
     ts = runTsGame(fc.map, fc.lines.length, {
       ...opts,
-      observe: compare.scene ? (game, t) => (scene ??= new SceneCheck(game)).tick(t, game.events) : undefined,
+      observe: compare.scene || compare.render ? (game, t) => (scene ??= new SceneCheck(game, undefined, compare.render)).tick(t, game.events) : undefined,
     });
   } catch (e) {
     // the TS game threw: a difference at the tick it threw on
@@ -286,7 +287,7 @@ export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptio
 
 /** Whether a case still shows the difference `key`. */
 const SHRINK_COMPARE = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
-const shows = (fc: FuzzCase, key: string, tag: string) => runCase(fc, tag, SHRINK_COMPARE).differences.some((d) => d.key === key);
+const shows = (fc: FuzzCase, key: string, tag: string) => runCase(fc, tag, { ...SHRINK_COMPARE, render: key.startsWith('render.') }).differences.some((d) => d.key === key);
 
 /** A quiet tick: no movement, buttons or commands, the view held where the line had it. */
 function quiet(l: string): string {
@@ -311,7 +312,7 @@ export function shrinkCase(fc: FuzzCase, key: string, budget = 60): FuzzCase {
     return true;
   };
   const cut = () => {
-    const first = runCase(best, tag, SHRINK_COMPARE).differences.find((d) => d.key === key);
+    const first = runCase(best, tag, { ...SHRINK_COMPARE, render: key.startsWith('render.') }).differences.find((d) => d.key === key);
     runs++;
     if (!first || first.tick + 1 >= best.lines.length) return;
     // keep the cut only if it still shows the key (a crash reported at the wrong tick would lose it)

@@ -42,7 +42,7 @@ const makeCorpus = (kind: 'seed' | 'rand') => {
   }
 };
 
-const everything = { game: true, events: true, display: true, scene: true, limit: 100_000, firstOnly: true };
+const everything = { game: true, events: true, display: true, scene: true, render: !process.env.FUZZ_NO_RENDER, limit: 100_000, firstOnly: true };
 
 describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
   const repros = existsSync(CASES_DIR) ? readdirSync(CASES_DIR).filter((f) => f.endsWith('.txt') && (!process.env.FUZZ_ONLY || process.env.FUZZ_ONLY.split(',').includes(f.replace(/\.txt$/, '')))).sort() : [];
@@ -55,7 +55,7 @@ describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
       // `# key *` (a monster's arena case): no difference at all, but those `# allow` names
       const allow = lines.find((l) => l.startsWith('# allow '))?.slice('# allow '.length).split(' ') ?? [];
       const fc = readCase(path);
-      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, everything).differences.filter((d) =>
+      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, { ...everything, render: key.startsWith('render.') }).differences.filter((d) =>
         key === '*' ? !allow.includes(d.key) : d.key === key,
       );
       expect(shown.map((d) => d.row)).toEqual([]);

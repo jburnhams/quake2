@@ -1,4 +1,5 @@
 import {
+  cFloatToInt32,
   crossProduct,
   dotProduct,
   f,
@@ -690,7 +691,7 @@ function rPolygonDrawSpans(state: SoftState, iswater: boolean): void {
   const tdivzspanletstepu = f(state.d_tdivzstepu * AFFINE_SPANLET_SIZE);
   const zispanletstepu = f(state.d_zistepu * AFFINE_SPANLET_SIZE);
 
-  sSpanletVars.izistep = Math.trunc(f(f(state.d_zistepu * 0x8000) * 0x10000)) | 0;
+  sSpanletVars.izistep = cFloatToInt32(f(f(state.d_zistepu * 0x8000) * 0x10000));
   sSpanletVars.izistep_times_2 = Math.imul(sSpanletVars.izistep, 2);
 
   sSpanletVars.pz = 0;
@@ -726,7 +727,7 @@ function rPolygonDrawSpans(state: SoftState, iswater: boolean): void {
 
       let zi = f(f(state.d_ziorigin + f(dv * state.d_zistepv)) + f(du * state.d_zistepu));
       let z = f(0x10000 / zi); // prescale to 16.16 fixed-point
-      sSpanletVars.izi = Math.trunc(f(f(zi * 0x8000) * 0x10000)) | 0;
+      sSpanletVars.izi = cFloatToInt32(f(f(zi * 0x8000) * 0x10000));
 
       sSpanletVars.s = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
       sSpanletVars.t = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
