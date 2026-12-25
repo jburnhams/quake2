@@ -33,12 +33,14 @@ export interface CFrame {
   snds: Line[];
 }
 
-/** Runs q2demo (unless Q2DEMO_OUT names a finished run) and groups its output by client frame. */
+/** Runs q2demo or q2demo-soft (unless Q2DEMO_OUT names a finished run) and groups its output by client frame. */
 export function runCDemo(options: { msec?: number; shotEvery?: number } = {}): { dir: string; frames: CFrame[] } {
   let dir = process.env.Q2DEMO_OUT;
   if (!dir) {
-    const bin = process.env.Q2DEMO_BIN ?? join(ORACLE_DIR, 'build', 'q2demo');
-    if (!existsSync(bin)) throw new Error(`${bin} is not built (oracle/demo/build.sh; needs OSMesa)`);
+    const glBin = join(ORACLE_DIR, 'build', 'q2demo');
+    const softBin = join(ORACLE_DIR, 'build', 'q2demo-soft');
+    const bin = process.env.Q2DEMO_BIN ?? process.env.Q2DEMO_SOFT_BIN ?? (existsSync(glBin) ? glBin : softBin);
+    if (!existsSync(bin)) throw new Error(`${bin} is not built (oracle/demo/build.sh or oracle/soft/build.sh)`);
     dir = mkdtempSync(join(tmpdir(), 'q2demo-'));
     execFileSync(bin, [DEMO_PAK_DIR, dir, String(options.msec ?? 25), String(options.shotEvery ?? 0)], { stdio: 'pipe' });
   }
@@ -108,7 +110,7 @@ function diffFloats(prefix: string, c: number[], ts: readonly number[]): string 
 }
 
 /** A refdef entity as one comparable string (the C sorts its list by model and skin pointers). */
-function entityKey(e: { model: string | null; frame: number; oldframe: number; backlerp: number; origin: number[]; oldorigin: number[]; angles: number[]; skinnum: number; skin: string | null; flags: number; lightstyle: number; alpha: number }): string {
+export function entityKey(e: { model: string | null; frame: number; oldframe: number; backlerp: number; origin: number[]; oldorigin: number[]; angles: number[]; skinnum: number; skin: string | null; flags: number; lightstyle: number; alpha: number }): string {
   const n = (v: number) => F(v).toString();
   return [e.model, e.frame, e.oldframe, n(e.backlerp), e.origin.map(n).join(' '), e.oldorigin.map(n).join(' '), e.angles.map(n).join(' '), e.skinnum, e.skin, e.flags, e.lightstyle, n(e.alpha)].join('|');
 }
@@ -137,7 +139,29 @@ export function lockstep(frames: CFrame[], pcm?: Int16Array): LockstepReport {
   // the harness's sound device: the "hardware" plays at the virtual clock, 22,050 Hz, 16-bit stereo
   let clock = 0;
   const device = virtualDevice(() => clock);
-  const client = new OriginalClient({ assets: pakAssets(), soundDevice: device, sound: { loadas8bit: true } });
+  const assets = pakAssets();
+  // Qcommon_Init executes default.cfg from pak0.pak (which sets crosshair 1, viewsize 100).
+  const defaultCfgBytes = assets.loadFile('default.cfg');
+  const defaultCfg = defaultCfgBytes ? new TextDecoder().decode(defaultCfgBytes) : '';
+  const cfgNum = (name: string, fallback: number) => {
+    const m = defaultCfg.match(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?\\d+(?:\\.\\d+)?)"?`, 'm'));
+    return m ? Number(m[1]) : fallback;
+  };
+  const firstVid = frames.find((f) => Array.isArray(f.frame?.vid))?.frame?.vid as [number, number] | undefined;
+  const firstRef = frames.find((f) => f.ref)?.ref;
+  const vrect = firstVid
+    ? { x: 0, y: 0, width: firstVid[0], height: firstVid[1] }
+    : firstRef
+      ? { x: firstRef.x, y: firstRef.y, width: firstRef.w, height: firstRef.h }
+      : undefined;
+  const client = new OriginalClient({
+    assets,
+    soundDevice: device,
+    sound: { loadas8bit: true },
+    vrect,
+    viewsize: cfgNum('viewsize', 100),
+    crosshair: cfgNum('crosshair', 0),
+  });
   const mixed: number[] = [];
   let written = 0;
   const timing = new Layer('timing (cl.time, lerpfrac)');
@@ -148,6 +172,7 @@ export function lockstep(frames: CFrame[], pcm?: Int16Array): LockstepReport {
   const entities = new Layer('entity list');
   const dlights = new Layer('dynamic lights');
   const particles = new Layer('particles');
+  const draws = new Layer('2d draw list', { items: 'drawn', compared: 'frames' });
   const sounds = new Layer('sound starts', { items: 'started', compared: 'frames' });
   const channels = new Layer('sound channels', { items: 'channel-frames playing', compared: 'frames' });
 
@@ -268,6 +293,23 @@ export function lockstep(frames: CFrame[], pcm?: Int16Array): LockstepReport {
       }
     }
 
+    // 2D draw list (HUD, centerprint, notify, inventory, crosshair)
+    {
+      const norm = (c: any[]) => (c[0] === 'char' ? ['char', c[1], c[2], c[3] & 255] : c);
+      const c = ((cf.draw?.d ?? []) as any[]).map(norm);
+      const ts = (out.ran && client.state === 'active' ? client.draws : []).map(norm);
+      const cKeys = c.map((cmd) => JSON.stringify(cmd));
+      const tsKeys = ts.map((cmd) => JSON.stringify(cmd));
+      const i = firstDiff(cKeys, tsKeys);
+      draws.check(
+        f,
+        i < 0 ? null : cKeys.length !== tsKeys.length ? `count ${cKeys.length} vs ${tsKeys.length}, first differing ${i}` : `draw ${i}`,
+        i < 0 ? null : c[i],
+        i < 0 ? null : ts[i],
+        c.length,
+      );
+    }
+
     const cr = cf.ref;
     const rd = out.refdef;
     if (!cr && !rd) continue;
@@ -278,7 +320,7 @@ export function lockstep(frames: CFrame[], pcm?: Int16Array): LockstepReport {
     compareRefdef(f, cr, rd, view, styles, entities, dlights, particles, (s) => (cStyles = s ?? cStyles), () => cStyles);
   }
 
-  const layers = [timing, state, prediction, view, styles, entities, dlights, particles, sounds, channels];
+  const layers = [timing, state, prediction, view, styles, entities, dlights, particles, draws, sounds, channels];
   if (pcm) {
     // the mixed audio, sample for sample (left and right interleaved), at 22,050 pairs a second
     const audio = new Layer('mixed audio', { items: 'in the C run', compared: 'stereo samples' });

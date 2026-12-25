@@ -41,6 +41,12 @@ export default function setup() {
       }
     }
   }
+  // q2ref-soft and q2demo-soft need only a C compiler and libm.
+  if (!process.env.Q2REF_SOFT_BIN || !process.env.Q2DEMO_SOFT_BIN) {
+    execFileSync('sh', [join(dir, 'soft', 'build.sh')], { stdio: 'pipe' });
+    process.env.Q2REF_SOFT_BIN ??= join(dir, 'build', 'q2ref-soft');
+    process.env.Q2DEMO_SOFT_BIN ??= join(dir, 'build', 'q2demo-soft');
+  }
   // q2demo is id's whole client and ref_gl, which needs OSMesa. Without it the demo lockstep
   // test skips locally; CI installs libosmesa6-dev, so there a failed build fails the run.
   if (!process.env.Q2DEMO_BIN && !process.env.Q2DEMO_OUT) {
