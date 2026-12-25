@@ -195,6 +195,7 @@ function parseArgs(argv: string[]): SweepOptions {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
+    if (a === '--') continue;
     if (a === '--suites') {
       const list = (argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean) as SuiteName[];
       for (const s of list) {
