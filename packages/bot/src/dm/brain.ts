@@ -66,7 +66,16 @@ const turnTo = (from: number, to: number, most: number) => {
   return from + Math.max(-most, Math.min(most, d));
 };
 
+/** How a bot with no gun fights: it closes in, and whoever runs it strikes when `wantsStrike` is set. */
+export interface BotStyle {
+  readonly melee?: boolean;
+  /** The one gun it uses (its console name), whatever else it carries. */
+  readonly only?: string;
+}
+
 export class DeathmatchBot {
+  /** A melee bot's: it is facing the enemy it sees, and has had time to react. */
+  wantsStrike = false;
   private readonly skills: MonsterTraits;
   private target: Entity | null = null;
   private yaw = 0;
@@ -87,6 +96,7 @@ export class DeathmatchBot {
     private readonly host: LocalHost,
     readonly entity: Entity,
     skills = 'regular',
+    private readonly style: BotStyle = {},
   ) {
     this.skills = traitsFor(parseMonsterSkills(skills), entity.index);
     // many bots plan on different frames
@@ -103,6 +113,7 @@ export class DeathmatchBot {
       this.known = null;
       this.way = [];
       this.health = 100;
+      this.wantsStrike = false;
       return { msec };
     }
     const enemy = this.pick(enemies);
@@ -133,8 +144,18 @@ export class DeathmatchBot {
       this.stuckAt = { ...me.origin };
     }
 
-    const buttons = fighting ? this.fight(enemy, now, msec) : 0;
-    if (fighting) {
+    const trigger = fighting ? this.fight(enemy, now, msec) : 0;
+    this.wantsStrike = this.style.melee === true && trigger !== 0;
+    const buttons = this.style.melee ? 0 : trigger;
+    if (fighting && this.style.melee) {
+      // close: straight at them, weaving. Further off, or above or below, the way there.
+      const d = Math.hypot(enemy.origin.x - me.origin.x, enemy.origin.y - me.origin.y);
+      if (d < 320 && Math.abs(enemy.origin.z - me.origin.z) < 48) {
+        const weave = d > 96 ? (Math.floor(now * 2 + me.index) % 2 === 0 ? 0.5 : -0.5) : 0;
+        [forward, side, jump] = [d > 40 ? 1 : 0, weave, false];
+        moveYaw = null;
+      }
+    } else if (fighting) {
       const period = Math.max(4, Math.round(16 - this.skills.reasoning));
       if (this.ticks % period === 0) this.move = this.tactic(enemy);
       [forward, side, jump] = this.move;
@@ -208,7 +229,7 @@ export class DeathmatchBot {
     const me = this.entity;
     const inventory = me.client!.inventory;
     const armed = [...inventory.ownedWeapons].some((w) => w !== WeaponId.Blaster);
-    const bold = me.health > 70 - this.skills.aggression * 4 && (armed || this.skills.aggression >= 7);
+    const bold = this.style.melee || (me.health > 70 - this.skills.aggression * 4 && (armed || this.skills.aggression >= 7));
     let goal: Vec3 | null = this.known && bold ? this.known.at : null;
     // every so often an armed or eager bot stops collecting and goes looking about the level
     const prowl = !goal && me.health > 40 && (armed || this.skills.aggression >= 7) && Math.floor(now / 10) % 2 === 1;
@@ -272,7 +293,10 @@ export class DeathmatchBot {
     const inventory = me.client!.inventory;
     const d = distance(me.origin, enemy.origin);
     const usable = (w: (typeof WEAPONS)[number]) => inventory.ownedWeapons.has(w[0]) && (w[1] === null || (inventory.ammo.counts[w[1]] ?? 0) >= w[2]);
-    const best = WEAPONS.find((w) => usable(w) && d >= w[5] && d <= w[6]) ?? WEAPONS[WEAPONS.length - 1]!;
+    const best =
+      WEAPONS.find((w) => w[3] === this.style.only && usable(w)) ??
+      WEAPONS.find((w) => !this.style.only && usable(w) && d >= w[5] && d <= w[6]) ??
+      WEAPONS[WEAPONS.length - 1]!;
     // asked now and then, as a request stands while the old weapon is put away
     if (best[0] !== inventory.currentWeapon && this.ticks % 40 === 0) this.host.map.game.clientCommand(me, ['use', ...best[3].split(' ')]);
 

@@ -37,7 +37,7 @@ import { Circle, Film, Gamepad2, Maximize, Minimize, Pause, Play, RotateCcw, Shu
 import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { BEASTS } from '@quake2ts/game';
 import { parseBodies } from '../play/scene';
-import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary } from '../library/context';
+import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary, usePeople } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
@@ -98,7 +98,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
   const bodyParam = searchParams.get('body') ?? '';
   const beasts = BEASTS.some((b) => arena?.enemies[b.id]) || (parseBodies(bodyParam).length > 0 && (bot !== '' || watch > 0));
-  const demo = useBeasts(useDemoPak(undefined, activeGame?.id), beasts);
+  const demo = usePeople(useBeasts(useDemoPak(undefined, activeGame?.id), beasts), bot !== '' || watch > 0);
   const { library, version } = useLibrary();
   const pendingTransition = React.useRef<PendingTransition | null>(null);
   const [finished, setFinished] = React.useState<{ title: string; detail: string } | null>(null);

@@ -37,11 +37,9 @@ const CHAN_WEAPON = 1;
 const CHAN_VOICE = 2;
 const ATTN_NORM = 1;
 
+/** Each beast's own voice (the app's sounds.pak), and the blows it shares with id's monsters. */
+const voice = (id: string, kind: 'sight' | 'attack' | 'pain' | 'death') => `bodies/${id}/${kind}.wav`;
 const sound = {
-  sight: 'infantry/infsght1.wav',
-  pain: 'infantry/infpain1.wav',
-  death: 'infantry/infdeth1.wav',
-  swing: 'berserk/attack.wav',
   hit: 'infantry/melee2.wav',
   thud: 'world/explod2.wav',
 };
@@ -86,7 +84,7 @@ function beast_run(self: Entity, sys: EntitySystem): void {
 
 function blow(self: Entity, b: BeastBlow, sys: EntitySystem): void {
   const hit = fire_hit(self, { x: MELEE_DISTANCE, y: 0, z: 8 }, b.damage, b.kick, sys);
-  sys.sound(self, CHAN_WEAPON, hit ? sound.hit : sound.swing, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_WEAPON, hit ? sound.hit : voice(specOf(self).id, 'attack'), 1, ATTN_NORM, 0);
 }
 function beast_bite(self: Entity, sys: EntitySystem): void {
   blow(self, specOf(self).bite, sys);
@@ -156,7 +154,7 @@ function beast_takeoff(self: Entity, sys: EntitySystem): void {
   self.groundentity = null;
   self.style = 1;
   self.touch = beast_leap_touching(sys);
-  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'sight'), 1, ATTN_NORM, 0);
 }
 
 /** Hold the airborne frame until it lands, for at most three seconds. */
@@ -231,7 +229,7 @@ function beast_pain(self: Entity, damage: number, mod: DamageMod, sys: EntitySys
   beast_setskin(self);
   if (sys.timeSeconds < self.pain_debounce_time) return;
   self.pain_debounce_time = sys.timeSeconds + 3;
-  sys.sound(self, CHAN_VOICE, sound.pain, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'pain'), 1, ATTN_NORM, 0);
   // a heavy beast walks through light hits
   if (damage * 20 < self.max_health || !M_ShouldReactToPain(self, mod, sys)) return;
   self.style = 0;
@@ -262,14 +260,14 @@ function beast_die(self: Entity, damage: number, mod: DamageMod, sys: EntitySyst
     return;
   }
   if (self.deadflag) return;
-  sys.sound(self, CHAN_VOICE, sound.death, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'death'), 1, ATTN_NORM, 0);
   self.deadflag = DeadFlag.Dead;
   self.takedamage = true;
   M_SetAnimation(self, beast_move_death, sys);
 }
 
 function beast_sight(self: Entity, sys: EntitySystem): void {
-  sys.sound(self, CHAN_VOICE, sound.sight, 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'sight'), 1, ATTN_NORM, 0);
 }
 
 function SP_monster_beast(self: Entity, context: SpawnContext): void {
@@ -280,6 +278,7 @@ function SP_monster_beast(self: Entity, context: SpawnContext): void {
     return;
   }
   for (const name of Object.values(sound)) sys.soundIndex(name);
+  for (const kind of ['sight', 'attack', 'pain', 'death'] as const) sys.soundIndex(voice(specOf(self).id, kind));
 
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;

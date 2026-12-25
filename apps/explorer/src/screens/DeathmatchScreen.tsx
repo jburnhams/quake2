@@ -125,7 +125,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
-      {bot || watch ? <Switch label="Animal bots" detail="The bots are drawn as a cow, a wolf, a velociraptor, a deer and a bull. Their box and weapons are a player’s." on={animals} onChange={setAnimals} /> : null}
+      {bot || watch ? <Switch label="Animal bots" detail="The bots are drawn as a cow, a wolf, a velociraptor, a deer and a bull. Each has its own box, so the wolf is smaller to hit and the cow and bull wider; the weapons are a player’s." on={animals} onChange={setAnimals} /> : null}
       <ChoiceGroup
         legend="Starting position"
         name="start"

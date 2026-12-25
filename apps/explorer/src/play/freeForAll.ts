@@ -9,6 +9,7 @@ import { validateStartPosition, type LocalHost } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully } from './arena';
 import { connected } from './duel';
+import { Clock, cry, MELEE, strike, styleOf } from './melee';
 
 const RESPAWN_SECONDS = 3;
 
@@ -18,6 +19,8 @@ export class FreeForAll {
   private readonly brains = new Map<Entity, DeathmatchBot>();
   private readonly died = new Map<Entity, number>();
   private readonly spots: readonly Vec3[];
+  private readonly clock = new Clock();
+  private readonly health = new Map<Entity, number>();
 
   constructor(
     private readonly host: LocalHost,
@@ -25,13 +28,15 @@ export class FreeForAll {
     spots: readonly Vec3[],
     private readonly arsenal = true,
     private readonly rand: () => number = Math.random,
+    /** What the players are drawn as, by client number: some bodies fight without guns. */
+    private readonly bodies: readonly string[] = [],
   ) {
     this.spots = connected(host, spots);
     // the bots' beginning at the map's start killed the player
     if (host.player!.health <= 0) host.map.game.respawn(host.player!);
     this.retire(host.player!);
     // all began at the map's start, each killing the one before
-    for (const bot of host.bots) this.brains.set(bot, new DeathmatchBot(host, bot, skills));
+    for (const bot of host.bots) this.brains.set(bot, new DeathmatchBot(host, bot, skills, styleOf(this.body(bot))));
     // a later one coming in at the start kills whoever was placed on it, so go round again
     for (let round = 0; round < 3; round++) {
       for (const bot of host.bots) {
@@ -56,6 +61,8 @@ export class FreeForAll {
   tick(): void {
     const now = this.host.timeSeconds;
     for (const bot of this.host.bots) {
+      this.blow(bot);
+      this.voice(bot);
       const since = this.died.get(bot);
       if (bot.health <= 0 && since === undefined) this.died.set(bot, now);
       else if (since !== undefined && (bot.health > 0 || now - since >= RESPAWN_SECONDS)) {
@@ -65,6 +72,27 @@ export class FreeForAll {
         this.place(bot);
       }
     }
+  }
+
+  private body(bot: Entity): string | undefined {
+    return this.bodies[(bot.index - 1) % this.bodies.length];
+  }
+
+  /** A melee fighter facing its enemy hits the nearest it can get at. */
+  private blow(bot: Entity): void {
+    const body = this.body(bot);
+    if (!body || !MELEE[body] || !this.brains.get(bot)!.wantsStrike) return;
+    const near = this.host.bots
+      .filter((other) => other !== bot && other.health > 0)
+      .sort((a, b) => Math.hypot(a.origin.x - bot.origin.x, a.origin.y - bot.origin.y) - Math.hypot(b.origin.x - bot.origin.x, b.origin.y - bot.origin.y));
+    near.some((other) => strike(this.host, bot, other, body, this.clock));
+  }
+
+  /** Cries out when hurt, and as it dies. */
+  private voice(bot: Entity): void {
+    const before = this.health.get(bot) ?? bot.health;
+    this.health.set(bot, bot.health);
+    if (bot.health < before && before > 0) cry(this.host, bot, this.body(bot), bot.health > 0 ? 'pain' : 'death');
   }
 
   /** Highest first. */
