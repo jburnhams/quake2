@@ -1,5 +1,5 @@
 import { rDrawBEntitiesOnList, rRenderWorld, rRotateBmodel } from './bsp.js';
-import { dotProduct, f, vectorCopy, vectorScale, vectorSubtract, type Vec3 } from './math.js';
+import { vectorCopy, vectorScale, vectorSubtract, type Vec3 } from './math.js';
 import {
   SURF_DRAWBACKGROUND,
   SURF_DRAWSKYBOX,
@@ -18,6 +18,8 @@ import {
   type SoftSurf,
 } from './state.js';
 import { dCacheSurface, dMipLevelForScale } from './surf.js';
+
+const f = Math.fround;
 
 // Module-level span scanning & surface filling state (mirrors r_edge.c statics/globals)
 let pdrawfunc: (state: SoftState) => void = rGenerateSpans;
@@ -369,22 +371,128 @@ function rLeadingEdge(state: SoftState, edge: SoftEdge): void {
  * Port of ref_soft/r_edge.c:R_GenerateSpans (!id386 portable path).
  */
 function rGenerateSpans(state: SoftState): void {
-  const bg = state.surfaces[1]!;
+  const surfaces = state.surfaces;
+  const bg = surfaces[1]!;
   bg.next = bg;
   bg.prev = bg;
   bg.last_u = state.edge_head_u_shift20;
 
   const edge_tail = state.edge_tail;
+  const current_iv = state.current_iv;
+  const fv = state.fv;
+  const f99 = f(0.99);
+  const f101 = f(1.01);
+  const invShift20 = 1.0 / 0x100000;
+
   for (let edge = state.edge_head.next!; edge !== edge_tail; edge = edge.next!) {
-    if (edge.surfs[0] !== 0) {
-      const surf = state.surfaces[edge.surfs[0]]!;
-      rTrailingEdge(state, surf, edge);
-      if (edge.surfs[1] === 0) {
+    const s0 = edge.surfs[0];
+    const s1 = edge.surfs[1];
+
+    if (s0 !== 0) {
+      const surf = surfaces[s0]!;
+      const ns = (surf.spanstate - 1) | 0;
+      surf.spanstate = ns;
+      if (ns === 0) {
+        if (surf === bg.next) {
+          const iu = edge.u >> 20;
+          if (iu > surf.last_u) {
+            const span = span_p < spanPool.length ? spanPool[span_p++]! : allocSpan();
+            span.u = surf.last_u;
+            span.count = (iu - span.u) | 0;
+            span.v = current_iv;
+            span.pnext = surf.spans;
+            surf.spans = span;
+          }
+          surf.next!.last_u = iu;
+        }
+        surf.prev!.next = surf.next;
+        surf.next!.prev = surf.prev;
+      }
+      if (s1 === 0) {
         continue;
       }
     }
 
-    rLeadingEdge(state, edge);
+    if (s1 === 0) {
+      continue;
+    }
+
+    const surf = surfaces[s1]!;
+    const ns = (surf.spanstate + 1) | 0;
+    surf.spanstate = ns;
+    if (ns !== 1) {
+      continue;
+    }
+
+    let surf2 = bg.next!;
+    let isNewTop = false;
+    const surfKey = surf.key;
+
+    if (surfKey < surf2.key) {
+      isNewTop = true;
+    } else if (surf.insubmodel && surfKey === surf2.key) {
+      const fu = f(f((edge.u - 0xfffff) | 0) * invShift20);
+      const newzi = f(f(surf.d_ziorigin + f(fv * surf.d_zistepv)) + f(fu * surf.d_zistepu));
+      const newzibottom = f(newzi * f99);
+      const testzi = f(
+        f(surf2.d_ziorigin + f(fv * surf2.d_zistepv)) + f(fu * surf2.d_zistepu),
+      );
+      if (newzibottom >= testzi) {
+        isNewTop = true;
+      } else {
+        const newzitop = f(newzi * f101);
+        if (newzitop >= testzi && surf.d_zistepu >= surf2.d_zistepu) {
+          isNewTop = true;
+        }
+      }
+    }
+
+    if (!isNewTop) {
+      while (true) {
+        do {
+          surf2 = surf2.next!;
+        } while (surfKey > surf2.key);
+
+        if (surfKey === surf2.key) {
+          if (!surf.insubmodel) {
+            continue;
+          }
+          const fu = f(f((edge.u - 0xfffff) | 0) * invShift20);
+          const newzi = f(
+            f(surf.d_ziorigin + f(fv * surf.d_zistepv)) + f(fu * surf.d_zistepu),
+          );
+          const newzibottom = f(newzi * f99);
+          const testzi = f(
+            f(surf2.d_ziorigin + f(fv * surf2.d_zistepv)) + f(fu * surf2.d_zistepu),
+          );
+          if (newzibottom >= testzi) {
+            break;
+          }
+          const newzitop = f(newzi * f101);
+          if (newzitop >= testzi && surf.d_zistepu >= surf2.d_zistepu) {
+            break;
+          }
+          continue;
+        }
+        break;
+      }
+    } else {
+      const iu = edge.u >> 20;
+      if (iu > surf2.last_u) {
+        const span = span_p < spanPool.length ? spanPool[span_p++]! : allocSpan();
+        span.u = surf2.last_u;
+        span.count = (iu - span.u) | 0;
+        span.v = current_iv;
+        span.pnext = surf2.spans;
+        surf2.spans = span;
+      }
+      surf.last_u = iu;
+    }
+
+    surf.next = surf2;
+    surf.prev = surf2.prev;
+    surf2.prev!.next = surf;
+    surf2.prev = surf;
   }
 
   rCleanupSpan(state);
@@ -471,7 +579,11 @@ export function rScanEdges(state: SoftState): void {
       rInsertNewEdges(addEdge, edge_head.next!);
     }
 
-    pdrawfunc(state);
+    if (pdrawfunc === rGenerateSpans) {
+      rGenerateSpans(state);
+    } else {
+      rGenerateSpansBackward(state);
+    }
 
     // flush the span list if we can't be sure we have enough spans left for the next scan
     if (span_p > max_span_p) {
@@ -538,37 +650,50 @@ function dCalcGradients(state: SoftState, face: SoftSurface): void {
 
   const v0 = face.texinfo.vecs[0];
   const v1 = face.texinfo.vecs[1];
-  state.transformVector([v0[0], v0[1], v0[2]], scratchSaxis);
-  state.transformVector([v1[0], v1[1], v1[2]], scratchTaxis);
+  const vr = state.vright;
+  const vu = state.vup;
+  const vn = state.vpn;
+  const sx = f(f(f(v0[0] * vr[0]) + f(v0[1] * vr[1])) + f(v0[2] * vr[2]));
+  const sy = f(f(f(v0[0] * vu[0]) + f(v0[1] * vu[1])) + f(v0[2] * vu[2]));
+  const sz = f(f(f(v0[0] * vn[0]) + f(v0[1] * vn[1])) + f(v0[2] * vn[2]));
+  const tx = f(f(f(v1[0] * vr[0]) + f(v1[1] * vr[1])) + f(v1[2] * vr[2]));
+  const ty = f(f(f(v1[0] * vu[0]) + f(v1[1] * vu[1])) + f(v1[2] * vu[2]));
+  const tz = f(f(f(v1[0] * vn[0]) + f(v1[1] * vn[1])) + f(v1[2] * vn[2]));
 
   let t = f(state.xscaleinv * mipscale);
-  state.d_sdivzstepu = f(scratchSaxis[0] * t);
-  state.d_tdivzstepu = f(scratchTaxis[0] * t);
+  const sdivzstepu = f(sx * t);
+  const tdivzstepu = f(tx * t);
+  state.d_sdivzstepu = sdivzstepu;
+  state.d_tdivzstepu = tdivzstepu;
 
   t = f(state.yscaleinv * mipscale);
-  state.d_sdivzstepv = f(-scratchSaxis[1] * t);
-  state.d_tdivzstepv = f(-scratchTaxis[1] * t);
+  const sdivzstepv = f(-sy * t);
+  const tdivzstepv = f(-ty * t);
+  state.d_sdivzstepv = sdivzstepv;
+  state.d_tdivzstepv = tdivzstepv;
 
   state.d_sdivzorigin = f(
-    f(f(scratchSaxis[2] * mipscale) - f(state.xcenter * state.d_sdivzstepu)) -
-      f(state.ycenter * state.d_sdivzstepv),
+    f(f(sz * mipscale) - f(state.xcenter * sdivzstepu)) -
+      f(state.ycenter * sdivzstepv),
   );
   state.d_tdivzorigin = f(
-    f(f(scratchTaxis[2] * mipscale) - f(state.xcenter * state.d_tdivzstepu)) -
-      f(state.ycenter * state.d_tdivzstepv),
+    f(f(tz * mipscale) - f(state.xcenter * tdivzstepu)) -
+      f(state.ycenter * tdivzstepv),
   );
 
-  vectorScale(transformed_modelorg, mipscale, scratchTemp1);
+  const t0 = f(transformed_modelorg[0] * mipscale);
+  const t1 = f(transformed_modelorg[1] * mipscale);
+  const t2 = f(transformed_modelorg[2] * mipscale);
 
   t = f(0x10000 * mipscale);
   // In C, `+ 0.5` promotes DotProduct * 0x10000 to double before truncating to fixed16_t.
-  const sdot = Math.trunc(dotProduct(scratchTemp1, scratchSaxis) * 0x10000 + 0.5) | 0;
-  const tdot = Math.trunc(dotProduct(scratchTemp1, scratchTaxis) * 0x10000 + 0.5) | 0;
+  const sdot = Math.trunc(f(f(f(t0 * sx) + f(t1 * sy)) + f(t2 * sz)) * 0x10000 + 0.5) | 0;
+  const tdot = Math.trunc(f(f(f(t0 * tx) + f(t1 * ty)) + f(t2 * tz)) * 0x10000 + 0.5) | 0;
 
   const sbase = (sdot - ((face.texturemins[0] << 16) >> miplevel)) | 0;
   const tbase = (tdot - ((face.texturemins[1] << 16) >> miplevel)) | 0;
-  state.sadjust = Math.trunc(f(f(sbase) + f(face.texinfo.vecs[0][3] * t))) | 0;
-  state.tadjust = Math.trunc(f(f(tbase) + f(face.texinfo.vecs[1][3] * t))) | 0;
+  state.sadjust = Math.trunc(f(f(sbase) + f(v0[3] * t))) | 0;
+  state.tadjust = Math.trunc(f(f(tbase) + f(v1[3] * t))) | 0;
 
   // PGM - changing flow speed for non-warping textures.
   if (face.texinfo.flags & TEX_SURF_FLOWING) {

@@ -43,9 +43,10 @@ struct GlobalUniforms {
   gamma: f32,
   globalAmbient: f32,
   fullbright: u32, // boolean as u32
-  pad5: f32,
-  pad6: f32,
+  shellEnabled: u32, // boolean as u32
+  shellScale: f32,
   pad7: f32,
+  shellColor: vec4<f32>,
 
   dlights: array<DLight, 32>,
 }
@@ -64,8 +65,9 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   var output: VertexOutput;
 
   // Interpolate position and normal
-  let position = mix(input.positionFrame1, input.positionFrame2, frame.frameBlend);
+  let rawPosition = mix(input.positionFrame1, input.positionFrame2, frame.frameBlend);
   let normal = normalize(mix(input.normalFrame1, input.normalFrame2, frame.frameBlend));
+  let position = select(rawPosition, rawPosition + normal * global.shellScale, global.shellEnabled != 0u);
 
   // Directional Light (Lambert)
   let dotL = max(dot(normal, normalize(global.lightDir)), 0.0);
@@ -97,6 +99,10 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  if (global.shellEnabled != 0u) {
+    return vec4<f32>(global.shellColor.rgb, global.tint.a);
+  }
+
   var finalColor: vec4<f32>;
 
   if (global.renderMode == 0u) {

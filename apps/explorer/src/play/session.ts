@@ -17,8 +17,10 @@ import {
   Camera,
   loadPalette,
   parseBsp,
+  parseRenderQualityPreset,
   prepareModels,
   type FileSource,
+  type RenderQualityPreset,
   type RenderableEntity,
 } from '@quake2ts/engine';
 import {
@@ -174,6 +176,8 @@ export type SessionOptions = {
   files: FileSource;
   /** Which renderer backend to draw with (`'webgl'` default, `'webgpu'`, or `'soft'`). */
   renderer?: RendererKind;
+  /** Rendering quality preset (`'classic'` exact parity default, or `'enhanced'`). */
+  renderPreset?: RenderQualityPreset;
   map?: string;
   gameId?: string;
   spawnpoint?: string;
@@ -306,6 +310,7 @@ export class GameSession {
     const bsp = parseBsp(toArrayBuffer(bspBytes));
     const palette = await loadPalette(options.files);
     const rendererKind = parseRendererKind(options.renderer);
+    const renderPreset = parseRenderQualityPreset(options.renderPreset);
     const backend = await createPlayRendererBackend(rendererKind, {
       canvas: options.canvas,
       files: options.files,
@@ -313,6 +318,7 @@ export class GameSession {
       bsp,
       bspBytes,
       palette,
+      preset: renderPreset,
     });
     const effectiveRuleset: 'rerelease' | 'v321' = options.replay
       ? (options.replay.metadata.ruleset ?? 'rerelease')

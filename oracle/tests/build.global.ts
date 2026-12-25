@@ -52,6 +52,16 @@ export default function setup() {
       console.warn(`q2ref-soft/q2demo-soft not built; the software renderer oracle tests skip:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
     }
   }
+  // q2ref-gl hosts id's ref_gl via headless EGL pbuffer or OSMesa (CI installs libosmesa6-dev).
+  if (!process.env.Q2REF_GL_BIN) {
+    try {
+      execFileSync('sh', [join(dir, 'gl', 'build.sh')], { stdio: 'pipe' });
+      process.env.Q2REF_GL_BIN = join(dir, 'build', 'q2ref-gl');
+    } catch (e) {
+      if (process.env.CI) throw e;
+      console.warn(`q2ref-gl not built (needs EGL or libosmesa6-dev); the GL oracle tests skip:\n${(e as { stderr?: Buffer }).stderr ?? e}`);
+    }
+  }
   // q2demo is id's whole client and ref_gl, which needs OSMesa. Without it the demo lockstep
   // test skips locally; CI installs libosmesa6-dev, so there a failed build fails the run.
   if (!process.env.Q2DEMO_BIN && !process.env.Q2DEMO_OUT) {

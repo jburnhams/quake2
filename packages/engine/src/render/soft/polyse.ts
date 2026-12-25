@@ -509,18 +509,29 @@ export function rPolysetDrawSpans8_33(state: SoftState, startIdx: number): void 
   const colormap = state.vid.colormap;
   const alphamap = state.vid.alphamap;
   const a_spans = p.a_spans;
+  const r_zistepx = p.r_zistepx | 0;
+  const r_lstepx = p.r_lstepx | 0;
+  const a_ststepxwhole = p.a_ststepxwhole | 0;
+  const a_sstepxfrac = p.a_sstepxfrac | 0;
+  const a_tstepxfrac = p.a_tstepxfrac | 0;
+  const erroradjustup = p.erroradjustup | 0;
+  const erroradjustdown = p.erroradjustdown | 0;
+  const d_countextrastep = p.d_countextrastep | 0;
+  const ubasestep = p.ubasestep | 0;
+  let d_aspancount = p.d_aspancount | 0;
+  let errorterm = p.errorterm | 0;
 
   let idx = startIdx | 0;
   while (true) {
     const sp = a_spans[idx]!;
-    let lcount = (p.d_aspancount - sp.count) | 0;
+    let lcount = (d_aspancount - sp.count) | 0;
 
-    p.errorterm = (p.errorterm + p.erroradjustup) | 0;
-    if (p.errorterm >= 0) {
-      p.d_aspancount = (p.d_aspancount + p.d_countextrastep) | 0;
-      p.errorterm = (p.errorterm - p.erroradjustdown) | 0;
+    errorterm = (errorterm + erroradjustup) | 0;
+    if (errorterm >= 0) {
+      d_aspancount = (d_aspancount + d_countextrastep) | 0;
+      errorterm = (errorterm - erroradjustdown) | 0;
     } else {
-      p.d_aspancount = (p.d_aspancount + p.ubasestep) | 0;
+      d_aspancount = (d_aspancount + ubasestep) | 0;
     }
 
     if (lcount > 0) {
@@ -535,18 +546,18 @@ export function rPolysetDrawSpans8_33(state: SoftState, startIdx: number): void 
       do {
         if ((lzi >> 16) >= pz[lpz]!) {
           const temp = colormap[(pskin[lptex] ?? 0) + (llight & 0xff00)]!;
-          dest[lpdest] = alphamap[temp + dest[lpdest]! * 256]!;
+          dest[lpdest] = alphamap[temp + (dest[lpdest]! << 8)]!;
         }
 
         lpdest = (lpdest + 1) | 0;
-        lzi = (lzi + p.r_zistepx) | 0;
+        lzi = (lzi + r_zistepx) | 0;
         lpz = (lpz + 1) | 0;
-        llight = (llight + p.r_lstepx) | 0;
-        lptex = (lptex + p.a_ststepxwhole) | 0;
-        lsfrac = (lsfrac + p.a_sstepxfrac) | 0;
+        llight = (llight + r_lstepx) | 0;
+        lptex = (lptex + a_ststepxwhole) | 0;
+        lsfrac = (lsfrac + a_sstepxfrac) | 0;
         lptex = (lptex + (lsfrac >> 16)) | 0;
         lsfrac &= 0xffff;
-        ltfrac = (ltfrac + p.a_tstepxfrac) | 0;
+        ltfrac = (ltfrac + a_tstepxfrac) | 0;
         if (ltfrac & 0x10000) {
           lptex = (lptex + skinwidth) | 0;
           ltfrac &= 0xffff;
@@ -560,6 +571,8 @@ export function rPolysetDrawSpans8_33(state: SoftState, startIdx: number): void 
       break;
     }
   }
+  p.d_aspancount = d_aspancount;
+  p.errorterm = errorterm;
 }
 
 /**
@@ -624,18 +637,29 @@ export function rPolysetDrawSpans8_66(state: SoftState, startIdx: number): void 
   const colormap = state.vid.colormap;
   const alphamap = state.vid.alphamap;
   const a_spans = p.a_spans;
+  const r_zistepx = p.r_zistepx | 0;
+  const r_lstepx = p.r_lstepx | 0;
+  const a_ststepxwhole = p.a_ststepxwhole | 0;
+  const a_sstepxfrac = p.a_sstepxfrac | 0;
+  const a_tstepxfrac = p.a_tstepxfrac | 0;
+  const erroradjustup = p.erroradjustup | 0;
+  const erroradjustdown = p.erroradjustdown | 0;
+  const d_countextrastep = p.d_countextrastep | 0;
+  const ubasestep = p.ubasestep | 0;
+  let d_aspancount = p.d_aspancount | 0;
+  let errorterm = p.errorterm | 0;
 
   let idx = startIdx | 0;
   while (true) {
     const sp = a_spans[idx]!;
-    let lcount = (p.d_aspancount - sp.count) | 0;
+    let lcount = (d_aspancount - sp.count) | 0;
 
-    p.errorterm = (p.errorterm + p.erroradjustup) | 0;
-    if (p.errorterm >= 0) {
-      p.d_aspancount = (p.d_aspancount + p.d_countextrastep) | 0;
-      p.errorterm = (p.errorterm - p.erroradjustdown) | 0;
+    errorterm = (errorterm + erroradjustup) | 0;
+    if (errorterm >= 0) {
+      d_aspancount = (d_aspancount + d_countextrastep) | 0;
+      errorterm = (errorterm - erroradjustdown) | 0;
     } else {
-      p.d_aspancount = (p.d_aspancount + p.ubasestep) | 0;
+      d_aspancount = (d_aspancount + ubasestep) | 0;
     }
 
     if (lcount > 0) {
@@ -650,19 +674,19 @@ export function rPolysetDrawSpans8_66(state: SoftState, startIdx: number): void 
       do {
         if ((lzi >> 16) >= pz[lpz]!) {
           const temp = colormap[(pskin[lptex] ?? 0) + (llight & 0xff00)]!;
-          dest[lpdest] = alphamap[temp * 256 + dest[lpdest]!]!;
+          dest[lpdest] = alphamap[(temp << 8) + dest[lpdest]!]!;
           pz[lpz] = lzi >> 16;
         }
 
         lpdest = (lpdest + 1) | 0;
-        lzi = (lzi + p.r_zistepx) | 0;
+        lzi = (lzi + r_zistepx) | 0;
         lpz = (lpz + 1) | 0;
-        llight = (llight + p.r_lstepx) | 0;
-        lptex = (lptex + p.a_ststepxwhole) | 0;
-        lsfrac = (lsfrac + p.a_sstepxfrac) | 0;
+        llight = (llight + r_lstepx) | 0;
+        lptex = (lptex + a_ststepxwhole) | 0;
+        lsfrac = (lsfrac + a_sstepxfrac) | 0;
         lptex = (lptex + (lsfrac >> 16)) | 0;
         lsfrac &= 0xffff;
-        ltfrac = (ltfrac + p.a_tstepxfrac) | 0;
+        ltfrac = (ltfrac + a_tstepxfrac) | 0;
         if (ltfrac & 0x10000) {
           lptex = (lptex + skinwidth) | 0;
           ltfrac &= 0xffff;
@@ -676,6 +700,8 @@ export function rPolysetDrawSpans8_66(state: SoftState, startIdx: number): void 
       break;
     }
   }
+  p.d_aspancount = d_aspancount;
+  p.errorterm = errorterm;
 }
 
 /**
@@ -743,62 +769,120 @@ export function rPolysetDrawSpans8Opaque(state: SoftState, startIdx: number): vo
     state.currententity !== null &&
     (state.currententity.flags & RF_IR_VISIBLE) !== 0;
   const a_spans = p.a_spans;
+  const r_zistepx = p.r_zistepx | 0;
+  const r_lstepx = p.r_lstepx | 0;
+  const a_ststepxwhole = p.a_ststepxwhole | 0;
+  const a_sstepxfrac = p.a_sstepxfrac | 0;
+  const a_tstepxfrac = p.a_tstepxfrac | 0;
+  const erroradjustup = p.erroradjustup | 0;
+  const erroradjustdown = p.erroradjustdown | 0;
+  const d_countextrastep = p.d_countextrastep | 0;
+  const ubasestep = p.ubasestep | 0;
+  let d_aspancount = p.d_aspancount | 0;
+  let errorterm = p.errorterm | 0;
 
   let idx = startIdx | 0;
-  while (true) {
-    const sp = a_spans[idx]!;
-    let lcount = (p.d_aspancount - sp.count) | 0;
+  if (!useIr) {
+    while (true) {
+      const sp = a_spans[idx]!;
+      let lcount = (d_aspancount - sp.count) | 0;
 
-    p.errorterm = (p.errorterm + p.erroradjustup) | 0;
-    if (p.errorterm >= 0) {
-      p.d_aspancount = (p.d_aspancount + p.d_countextrastep) | 0;
-      p.errorterm = (p.errorterm - p.erroradjustdown) | 0;
-    } else {
-      p.d_aspancount = (p.d_aspancount + p.ubasestep) | 0;
-    }
+      errorterm = (errorterm + erroradjustup) | 0;
+      if (errorterm >= 0) {
+        d_aspancount = (d_aspancount + d_countextrastep) | 0;
+        errorterm = (errorterm - erroradjustdown) | 0;
+      } else {
+        d_aspancount = (d_aspancount + ubasestep) | 0;
+      }
 
-    if (lcount > 0) {
-      let lpdest = sp.pdest;
-      let lptex = sp.ptex;
-      let lpz = sp.pz;
-      let lsfrac = sp.sfrac;
-      let ltfrac = sp.tfrac;
-      let llight = sp.light;
-      let lzi = sp.zi;
+      if (lcount > 0) {
+        let lpdest = sp.pdest;
+        let lptex = sp.ptex;
+        let lpz = sp.pz;
+        let lsfrac = sp.sfrac;
+        let ltfrac = sp.tfrac;
+        let llight = sp.light;
+        let lzi = sp.zi;
 
-      do {
-        if ((lzi >> 16) >= pz[lpz]!) {
-          const texel = pskin[lptex] ?? 0;
-          if (useIr) {
-            dest[lpdest] = colormap[IRTABLE[texel]!]!;
-          } else {
-            dest[lpdest] = colormap[texel + (llight & 0xff00)]!;
+        do {
+          const izi16 = lzi >> 16;
+          if (izi16 >= pz[lpz]!) {
+            dest[lpdest] = colormap[(pskin[lptex]! | 0) + (llight & 0xff00)]!;
+            pz[lpz] = izi16;
           }
-          pz[lpz] = lzi >> 16;
-        }
 
-        lpdest = (lpdest + 1) | 0;
-        lzi = (lzi + p.r_zistepx) | 0;
-        lpz = (lpz + 1) | 0;
-        llight = (llight + p.r_lstepx) | 0;
-        lptex = (lptex + p.a_ststepxwhole) | 0;
-        lsfrac = (lsfrac + p.a_sstepxfrac) | 0;
-        lptex = (lptex + (lsfrac >> 16)) | 0;
-        lsfrac &= 0xffff;
-        ltfrac = (ltfrac + p.a_tstepxfrac) | 0;
-        if (ltfrac & 0x10000) {
-          lptex = (lptex + skinwidth) | 0;
+          lpdest = (lpdest + 1) | 0;
+          lzi = (lzi + r_zistepx) | 0;
+          lpz = (lpz + 1) | 0;
+          llight = (llight + r_lstepx) | 0;
+          lptex = (lptex + a_ststepxwhole) | 0;
+          lsfrac = (lsfrac + a_sstepxfrac) | 0;
+          lptex = (lptex + (lsfrac >> 16)) | 0;
+          lsfrac &= 0xffff;
+          ltfrac = (ltfrac + a_tstepxfrac) | 0;
+          lptex = (lptex + Math.imul(ltfrac >> 16, skinwidth)) | 0;
           ltfrac &= 0xffff;
-        }
-        lcount = (lcount - 1) | 0;
-      } while (lcount !== 0);
-    }
+          lcount = (lcount - 1) | 0;
+        } while (lcount !== 0);
+      }
 
-    idx = (idx + 1) | 0;
-    if (a_spans[idx]!.count === -999999) {
-      break;
+      idx = (idx + 1) | 0;
+      if (a_spans[idx]!.count === -999999) {
+        break;
+      }
+    }
+  } else {
+    while (true) {
+      const sp = a_spans[idx]!;
+      let lcount = (d_aspancount - sp.count) | 0;
+
+      errorterm = (errorterm + erroradjustup) | 0;
+      if (errorterm >= 0) {
+        d_aspancount = (d_aspancount + d_countextrastep) | 0;
+        errorterm = (errorterm - erroradjustdown) | 0;
+      } else {
+        d_aspancount = (d_aspancount + ubasestep) | 0;
+      }
+
+      if (lcount > 0) {
+        let lpdest = sp.pdest;
+        let lptex = sp.ptex;
+        let lpz = sp.pz;
+        let lsfrac = sp.sfrac;
+        let ltfrac = sp.tfrac;
+        let lzi = sp.zi;
+
+        do {
+          const izi16 = lzi >> 16;
+          if (izi16 >= pz[lpz]!) {
+            dest[lpdest] = colormap[IRTABLE[pskin[lptex] ?? 0]!]!;
+            pz[lpz] = izi16;
+          }
+
+          lpdest = (lpdest + 1) | 0;
+          lzi = (lzi + r_zistepx) | 0;
+          lpz = (lpz + 1) | 0;
+          lptex = (lptex + a_ststepxwhole) | 0;
+          lsfrac = (lsfrac + a_sstepxfrac) | 0;
+          lptex = (lptex + (lsfrac >> 16)) | 0;
+          lsfrac &= 0xffff;
+          ltfrac = (ltfrac + a_tstepxfrac) | 0;
+          if (ltfrac & 0x10000) {
+            lptex = (lptex + skinwidth) | 0;
+            ltfrac &= 0xffff;
+          }
+          lcount = (lcount - 1) | 0;
+        } while (lcount !== 0);
+      }
+
+      idx = (idx + 1) | 0;
+      if (a_spans[idx]!.count === -999999) {
+        break;
+      }
     }
   }
+  p.d_aspancount = d_aspancount;
+  p.errorterm = errorterm;
 }
 
 /**

@@ -376,7 +376,14 @@ export { createRenderer, type Pic, type Renderer } from './render/renderer.js';
 export { createWebGPURenderer } from './render/webgpu/renderer.js';
 export { type FrameRenderStats, type FrameRenderOptions, type WorldRenderState, type FrameRenderer, type RenderModeConfig } from './render/frame.js'; // Export FrameRenderer and RenderModeConfig
 export { SpriteRenderer } from './render/sprite.js'; // Export SpriteRenderer
-export type { RenderOptions } from './render/options.js'; // Export RenderOptions
+export {
+  RENDER_PRESET_CHOICES,
+  getRenderPresetConfig,
+  parseRenderQualityPreset,
+  type RenderOptions,
+  type RenderPresetConfig,
+  type RenderQualityPreset,
+} from './render/options.js'; // Export RenderOptions and quality presets
 export type { RenderableEntity } from './render/scene.js'; // Added export
 export { DemoPlaybackController, PlaybackState, DemoReader, DemoRecorder, NetworkMessageParser, UnsupportedProtocolError, UNSUPPORTED_PROTOCOLS } from './demo/index.js';
 export { MessageWriter } from './demo/writer.js'; // Exporting MessageWriter

@@ -3,7 +3,7 @@
  * (`packages/engine/src/render/soft/`) against id's unmodified C `q2ref-soft`.
  *
  * Unlike `SoftRenderCheck` (which renders real gameplay `RefDef` frames from `OriginalClient`),
- * this generator synthesizes adversarial frames directly: randomized demo maps (`demo1`, `demo2`, `demo3`),
+ * this generator synthesizes adversarial frames directly: randomized demo maps (`demo1`, `demo2`, `demo3`) and procedural `rand-*` maps,
  * video modes, gamma, cvars, sub-viewports, FOVs, camera poses (including real water leaves with
  * `RDF_UNDERWATER`), screen blends (including alpha > 1), `areabits`, light styles, brush
  * submodels, MD2 models (all `RF_*` flags/shells/lerps/near-clip/view weapon), SP2 sprites,
@@ -254,7 +254,7 @@ export function generateRenderCase(
 ): RenderFuzzCase {
   const rng = prng(seed);
   const assets = discoverAssets();
-  const mapChoices = opts.maps ?? ['demo1', 'demo2', 'demo3'];
+  const mapChoices = opts.maps ?? ['demo1', 'demo2', 'demo3', 'rand'];
   const picked = rng.pick(mapChoices);
   const map = picked === 'rand' ? `rand-${seed}` : picked;
   const info = getMapInfo(map);

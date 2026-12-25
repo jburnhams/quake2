@@ -1,23 +1,8 @@
 import { getBlocklights, rBuildLightMap } from './light.js';
-import { f } from './math.js';
 import { MAXLIGHTMAPS, type SoftSurfCache, type SoftSurface } from './model.js';
 import type { SoftState } from './state.js';
 
-interface SurfDrawCtx {
-  blocklights: Uint32Array;
-  colormap: Uint8Array;
-  r_source: Uint8Array;
-  surfdat: Uint8Array;
-  r_lightptr: number;
-  r_lightwidth: number;
-  r_numvblocks: number;
-  pbasesource: number;
-  prowdestbase: number;
-  sourcetstep: number;
-  surfrowbytes: number;
-  r_sourcemax: number;
-  r_stepback: number;
-}
+const f = Math.fround;
 
 /**
  * Port of ref_soft/r_edge.c:D_MipLevelForScale.
@@ -43,25 +28,35 @@ export function dMipLevelForScale(state: SoftState, scale: number): number {
   return lmiplevel;
 }
 
+let sBlocklights: Uint32Array = new Uint32Array(0);
+let sColormap: Uint8Array = new Uint8Array(0);
+let sSource: Uint8Array = new Uint8Array(0);
+let sSurfdat: Uint8Array = new Uint8Array(0);
+let sLightwidth = 0;
+let sNumvblocks = 0;
+let sSourcetstep = 0;
+let sSurfrowbytes = 0;
+let sSourcemax = 0;
+let sStepback = 0;
+
 /**
  * Port of ref_soft/r_surf.c:R_DrawSurfaceBlock8_mip0.
  */
-function rDrawSurfaceBlock8Mip0(ctx: SurfDrawCtx): void {
-  const {
-    blocklights,
-    colormap,
-    r_source,
-    surfdat,
-    r_lightwidth,
-    r_numvblocks,
-    sourcetstep,
-    surfrowbytes,
-    r_sourcemax,
-    r_stepback,
-  } = ctx;
-  let lightptr = ctx.r_lightptr;
-  let psource = ctx.pbasesource;
-  let prowdest = ctx.prowdestbase;
+function rDrawSurfaceBlock8Mip0(
+  lightptr: number,
+  psource: number,
+  prowdest: number,
+): void {
+  const blocklights = sBlocklights;
+  const colormap = sColormap;
+  const r_source = sSource;
+  const surfdat = sSurfdat;
+  const r_lightwidth = sLightwidth;
+  const r_numvblocks = sNumvblocks;
+  const sourcetstep = sSourcetstep;
+  const surfrowbytes = sSurfrowbytes;
+  const r_sourcemax = sSourcemax;
+  const r_stepback = sStepback;
 
   for (let v = 0; v < r_numvblocks; v++) {
     let lightleft = blocklights[lightptr]! | 0;
@@ -71,15 +66,25 @@ function rDrawSurfaceBlock8Mip0(ctx: SurfDrawCtx): void {
     const lightrightstep = ((blocklights[lightptr + 1]! | 0) - lightright) >> 4;
 
     for (let i = 0; i < 16; i++) {
-      const lighttemp = (lightleft - lightright) | 0;
-      const lightstep = lighttemp >> 4;
+      const lightstep = ((lightleft - lightright) | 0) >> 4;
       let light = lightright;
 
-      for (let b = 15; b >= 0; b--) {
-        const pix = r_source[psource + b]!;
-        surfdat[prowdest + b] = colormap[(light & 0xff00) + pix]!;
-        light = (light + lightstep) | 0;
-      }
+      surfdat[prowdest + 15] = colormap[(light & 0xff00) + r_source[psource + 15]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 14] = colormap[(light & 0xff00) + r_source[psource + 14]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 13] = colormap[(light & 0xff00) + r_source[psource + 13]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 12] = colormap[(light & 0xff00) + r_source[psource + 12]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 11] = colormap[(light & 0xff00) + r_source[psource + 11]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 10] = colormap[(light & 0xff00) + r_source[psource + 10]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 9] = colormap[(light & 0xff00) + r_source[psource + 9]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 8] = colormap[(light & 0xff00) + r_source[psource + 8]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 7] = colormap[(light & 0xff00) + r_source[psource + 7]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 6] = colormap[(light & 0xff00) + r_source[psource + 6]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 5] = colormap[(light & 0xff00) + r_source[psource + 5]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 4] = colormap[(light & 0xff00) + r_source[psource + 4]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 3] = colormap[(light & 0xff00) + r_source[psource + 3]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 2] = colormap[(light & 0xff00) + r_source[psource + 2]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 1] = colormap[(light & 0xff00) + r_source[psource + 1]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest] = colormap[(light & 0xff00) + r_source[psource]!]!;
 
       psource += sourcetstep;
       lightright = (lightright + lightrightstep) | 0;
@@ -96,22 +101,21 @@ function rDrawSurfaceBlock8Mip0(ctx: SurfDrawCtx): void {
 /**
  * Port of ref_soft/r_surf.c:R_DrawSurfaceBlock8_mip1.
  */
-function rDrawSurfaceBlock8Mip1(ctx: SurfDrawCtx): void {
-  const {
-    blocklights,
-    colormap,
-    r_source,
-    surfdat,
-    r_lightwidth,
-    r_numvblocks,
-    sourcetstep,
-    surfrowbytes,
-    r_sourcemax,
-    r_stepback,
-  } = ctx;
-  let lightptr = ctx.r_lightptr;
-  let psource = ctx.pbasesource;
-  let prowdest = ctx.prowdestbase;
+function rDrawSurfaceBlock8Mip1(
+  lightptr: number,
+  psource: number,
+  prowdest: number,
+): void {
+  const blocklights = sBlocklights;
+  const colormap = sColormap;
+  const r_source = sSource;
+  const surfdat = sSurfdat;
+  const r_lightwidth = sLightwidth;
+  const r_numvblocks = sNumvblocks;
+  const sourcetstep = sSourcetstep;
+  const surfrowbytes = sSurfrowbytes;
+  const r_sourcemax = sSourcemax;
+  const r_stepback = sStepback;
 
   for (let v = 0; v < r_numvblocks; v++) {
     let lightleft = blocklights[lightptr]! | 0;
@@ -121,15 +125,17 @@ function rDrawSurfaceBlock8Mip1(ctx: SurfDrawCtx): void {
     const lightrightstep = ((blocklights[lightptr + 1]! | 0) - lightright) >> 3;
 
     for (let i = 0; i < 8; i++) {
-      const lighttemp = (lightleft - lightright) | 0;
-      const lightstep = lighttemp >> 3;
+      const lightstep = ((lightleft - lightright) | 0) >> 3;
       let light = lightright;
 
-      for (let b = 7; b >= 0; b--) {
-        const pix = r_source[psource + b]!;
-        surfdat[prowdest + b] = colormap[(light & 0xff00) + pix]!;
-        light = (light + lightstep) | 0;
-      }
+      surfdat[prowdest + 7] = colormap[(light & 0xff00) + r_source[psource + 7]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 6] = colormap[(light & 0xff00) + r_source[psource + 6]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 5] = colormap[(light & 0xff00) + r_source[psource + 5]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 4] = colormap[(light & 0xff00) + r_source[psource + 4]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 3] = colormap[(light & 0xff00) + r_source[psource + 3]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 2] = colormap[(light & 0xff00) + r_source[psource + 2]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 1] = colormap[(light & 0xff00) + r_source[psource + 1]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest] = colormap[(light & 0xff00) + r_source[psource]!]!;
 
       psource += sourcetstep;
       lightright = (lightright + lightrightstep) | 0;
@@ -146,22 +152,21 @@ function rDrawSurfaceBlock8Mip1(ctx: SurfDrawCtx): void {
 /**
  * Port of ref_soft/r_surf.c:R_DrawSurfaceBlock8_mip2.
  */
-function rDrawSurfaceBlock8Mip2(ctx: SurfDrawCtx): void {
-  const {
-    blocklights,
-    colormap,
-    r_source,
-    surfdat,
-    r_lightwidth,
-    r_numvblocks,
-    sourcetstep,
-    surfrowbytes,
-    r_sourcemax,
-    r_stepback,
-  } = ctx;
-  let lightptr = ctx.r_lightptr;
-  let psource = ctx.pbasesource;
-  let prowdest = ctx.prowdestbase;
+function rDrawSurfaceBlock8Mip2(
+  lightptr: number,
+  psource: number,
+  prowdest: number,
+): void {
+  const blocklights = sBlocklights;
+  const colormap = sColormap;
+  const r_source = sSource;
+  const surfdat = sSurfdat;
+  const r_lightwidth = sLightwidth;
+  const r_numvblocks = sNumvblocks;
+  const sourcetstep = sSourcetstep;
+  const surfrowbytes = sSurfrowbytes;
+  const r_sourcemax = sSourcemax;
+  const r_stepback = sStepback;
 
   for (let v = 0; v < r_numvblocks; v++) {
     let lightleft = blocklights[lightptr]! | 0;
@@ -171,15 +176,13 @@ function rDrawSurfaceBlock8Mip2(ctx: SurfDrawCtx): void {
     const lightrightstep = ((blocklights[lightptr + 1]! | 0) - lightright) >> 2;
 
     for (let i = 0; i < 4; i++) {
-      const lighttemp = (lightleft - lightright) | 0;
-      const lightstep = lighttemp >> 2;
+      const lightstep = ((lightleft - lightright) | 0) >> 2;
       let light = lightright;
 
-      for (let b = 3; b >= 0; b--) {
-        const pix = r_source[psource + b]!;
-        surfdat[prowdest + b] = colormap[(light & 0xff00) + pix]!;
-        light = (light + lightstep) | 0;
-      }
+      surfdat[prowdest + 3] = colormap[(light & 0xff00) + r_source[psource + 3]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 2] = colormap[(light & 0xff00) + r_source[psource + 2]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest + 1] = colormap[(light & 0xff00) + r_source[psource + 1]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest] = colormap[(light & 0xff00) + r_source[psource]!]!;
 
       psource += sourcetstep;
       lightright = (lightright + lightrightstep) | 0;
@@ -196,22 +199,21 @@ function rDrawSurfaceBlock8Mip2(ctx: SurfDrawCtx): void {
 /**
  * Port of ref_soft/r_surf.c:R_DrawSurfaceBlock8_mip3.
  */
-function rDrawSurfaceBlock8Mip3(ctx: SurfDrawCtx): void {
-  const {
-    blocklights,
-    colormap,
-    r_source,
-    surfdat,
-    r_lightwidth,
-    r_numvblocks,
-    sourcetstep,
-    surfrowbytes,
-    r_sourcemax,
-    r_stepback,
-  } = ctx;
-  let lightptr = ctx.r_lightptr;
-  let psource = ctx.pbasesource;
-  let prowdest = ctx.prowdestbase;
+function rDrawSurfaceBlock8Mip3(
+  lightptr: number,
+  psource: number,
+  prowdest: number,
+): void {
+  const blocklights = sBlocklights;
+  const colormap = sColormap;
+  const r_source = sSource;
+  const surfdat = sSurfdat;
+  const r_lightwidth = sLightwidth;
+  const r_numvblocks = sNumvblocks;
+  const sourcetstep = sSourcetstep;
+  const surfrowbytes = sSurfrowbytes;
+  const r_sourcemax = sSourcemax;
+  const r_stepback = sStepback;
 
   for (let v = 0; v < r_numvblocks; v++) {
     let lightleft = blocklights[lightptr]! | 0;
@@ -221,15 +223,11 @@ function rDrawSurfaceBlock8Mip3(ctx: SurfDrawCtx): void {
     const lightrightstep = ((blocklights[lightptr + 1]! | 0) - lightright) >> 1;
 
     for (let i = 0; i < 2; i++) {
-      const lighttemp = (lightleft - lightright) | 0;
-      const lightstep = lighttemp >> 1;
+      const lightstep = ((lightleft - lightright) | 0) >> 1;
       let light = lightright;
 
-      for (let b = 1; b >= 0; b--) {
-        const pix = r_source[psource + b]!;
-        surfdat[prowdest + b] = colormap[(light & 0xff00) + pix]!;
-        light = (light + lightstep) | 0;
-      }
+      surfdat[prowdest + 1] = colormap[(light & 0xff00) + r_source[psource + 1]!]!; light = (light + lightstep) | 0;
+      surfdat[prowdest] = colormap[(light & 0xff00) + r_source[psource]!]!;
 
       psource += sourcetstep;
       lightright = (lightright + lightrightstep) | 0;
@@ -242,13 +240,6 @@ function rDrawSurfaceBlock8Mip3(ctx: SurfDrawCtx): void {
     }
   }
 }
-
-const surfMipTable: readonly ((ctx: SurfDrawCtx) => void)[] = [
-  rDrawSurfaceBlock8Mip0,
-  rDrawSurfaceBlock8Mip1,
-  rDrawSurfaceBlock8Mip2,
-  rDrawSurfaceBlock8Mip3,
-];
 
 /**
  * Port of ref_soft/r_surf.c:R_DrawSurface.
@@ -272,56 +263,56 @@ export function rDrawSurface(state: SoftState): void {
   const blocksize = 16 >> surfmip;
   const blockdivshift = 4 - surfmip;
 
-  const r_lightwidth = (surf.extents[0] >> 4) + 1;
   const r_numhblocks = r_drawsurf.surfwidth >> blockdivshift;
-  const r_numvblocks = r_drawsurf.surfheight >> blockdivshift;
-
-  const pblockdrawer = surfMipTable[surfmip]!;
-  const horzblockstep = blocksize;
-
   const smax = mt.width >> surfmip;
-  const twidth = texwidth;
   const tmax = mt.height >> surfmip;
-  const sourcetstep = texwidth;
-  const r_stepback = tmax * twidth;
-  const r_sourcemax = tmax * smax;
 
   // << 16 components guarantee positive values for %
   let soffset = ((surf.texturemins[0] >> surfmip) + (smax << 16)) % smax;
   const basetoffset =
-    (((surf.texturemins[1] >> surfmip) + (tmax << 16)) % tmax) * twidth;
+    (((surf.texturemins[1] >> surfmip) + (tmax << 16)) % tmax) * texwidth;
 
-  const ctx: SurfDrawCtx = {
-    blocklights: getBlocklights(state),
-    colormap: state.vid.colormap,
-    r_source,
-    surfdat,
-    r_lightptr: 0,
-    r_lightwidth,
-    r_numvblocks,
-    pbasesource: 0,
-    prowdestbase: 0,
-    sourcetstep,
-    surfrowbytes: r_drawsurf.rowbytes,
-    r_sourcemax,
-    r_stepback,
-  };
+  sBlocklights = getBlocklights(state);
+  sColormap = state.vid.colormap;
+  sSource = r_source;
+  sSurfdat = surfdat;
+  sLightwidth = (surf.extents[0] >> 4) + 1;
+  sNumvblocks = r_drawsurf.surfheight >> blockdivshift;
+  sSourcetstep = texwidth;
+  sSurfrowbytes = r_drawsurf.rowbytes;
+  sSourcemax = tmax * smax;
+  sStepback = tmax * texwidth;
 
   let pcolumndest = 0;
 
-  for (let u = 0; u < r_numhblocks; u++) {
-    ctx.r_lightptr = u;
-    ctx.prowdestbase = pcolumndest;
-    ctx.pbasesource = basetoffset + soffset;
-
-    pblockdrawer(ctx);
-
-    soffset = soffset + blocksize;
-    if (soffset >= smax) {
-      soffset = 0;
+  if (surfmip === 0) {
+    for (let u = 0; u < r_numhblocks; u++) {
+      rDrawSurfaceBlock8Mip0(u, basetoffset + soffset, pcolumndest);
+      soffset += blocksize;
+      if (soffset >= smax) soffset = 0;
+      pcolumndest += blocksize;
     }
-
-    pcolumndest += horzblockstep;
+  } else if (surfmip === 1) {
+    for (let u = 0; u < r_numhblocks; u++) {
+      rDrawSurfaceBlock8Mip1(u, basetoffset + soffset, pcolumndest);
+      soffset += blocksize;
+      if (soffset >= smax) soffset = 0;
+      pcolumndest += blocksize;
+    }
+  } else if (surfmip === 2) {
+    for (let u = 0; u < r_numhblocks; u++) {
+      rDrawSurfaceBlock8Mip2(u, basetoffset + soffset, pcolumndest);
+      soffset += blocksize;
+      if (soffset >= smax) soffset = 0;
+      pcolumndest += blocksize;
+    }
+  } else {
+    for (let u = 0; u < r_numhblocks; u++) {
+      rDrawSurfaceBlock8Mip3(u, basetoffset + soffset, pcolumndest);
+      soffset += blocksize;
+      if (soffset >= smax) soffset = 0;
+      pcolumndest += blocksize;
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getBlocklights, rAddDynamicLights } from '../../../src/render/soft/light.js';
 import { cFloatToInt32 } from '../../../src/render/soft/math.js';
+import { dDrawZSpans } from '../../../src/render/soft/scan.js';
 import type { SoftSurface } from '../../../src/render/soft/model.js';
 import { SoftState } from '../../../src/render/soft/state.js';
 import {
@@ -696,5 +697,32 @@ describe('SoftRenderer', () => {
     expect(cFloatToInt32(Number.NaN)).toBe(-2147483648);
     expect(cFloatToInt32(Number.POSITIVE_INFINITY)).toBe(-2147483648);
     expect(cFloatToInt32(Number.NEGATIVE_INFINITY)).toBe(-2147483648);
+  });
+
+  it('matches ref_soft/r_scan.c:575 signed shift in dDrawZSpans packing', () => {
+    const files = makeFileSource({});
+    const state = new SoftState(files, new SoftImageManager(files), makeVid());
+    const zbuf = new Int16Array(16);
+    state.d_pzbuffer = zbuf;
+    state.zspantable = [0];
+
+    // Overflowing zi -> cvttss2si returns -2147483648 (0x80000000).
+    // Signed `izi >> 16` yields 0xFFFF8000, so `ltemp |= izi & 0xFFFF0000`
+    // leaves the second sample in the even-aligned pair as -1 (0xFFFF).
+    state.d_ziorigin = 1e10;
+    state.d_zistepu = 0;
+    state.d_zistepv = 0;
+    dDrawZSpans(state, { u: 0, v: 0, count: 2, pnext: null });
+    expect(zbuf[0]).toBe(-32768);
+    expect(zbuf[1]).toBe(-1);
+
+    // Normal positive zi pair.
+    zbuf.fill(0);
+    state.d_ziorigin = 0.25;
+    state.d_zistepu = 0.0625;
+    state.d_zistepv = 0;
+    dDrawZSpans(state, { u: 0, v: 0, count: 2, pnext: null });
+    expect(zbuf[0]).toBe(8192);
+    expect(zbuf[1]).toBe(10240);
   });
 });
