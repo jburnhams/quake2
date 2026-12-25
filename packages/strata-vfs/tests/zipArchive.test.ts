@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
 import { VirtualFileSystem, ZipArchive, ZipError, isZipBuffer, listZip, readZipMember, type Archive, type ArchiveEntry } from '../src/index.js';
 
-function makeZip(entries: readonly { name: string; data: Buffer | string; deflate?: boolean }[], prefixStub?: Buffer): ArrayBuffer {
+function makeZip(entries: readonly { name: string | Buffer; data: Buffer | string; deflate?: boolean; flags?: number }[], prefixStub?: Buffer): ArrayBuffer {
   const localParts: Buffer[] = [];
   const cdParts: Buffer[] = [];
   let localOffset = 0;
 
   for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const nameBuf = typeof entry.name === 'string' ? Buffer.from(entry.name, 'utf8') : entry.name;
+    const flags = entry.flags ?? 0;
     const raw = typeof entry.data === 'string' ? Buffer.from(entry.data, 'utf8') : entry.data;
     const method = entry.deflate ? 8 : 0;
     const payload = entry.deflate ? deflateRawSync(raw) : raw;
@@ -16,6 +17,7 @@ function makeZip(entries: readonly { name: string; data: Buffer | string; deflat
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE(payload.length, 18);
     local.writeUInt32LE(raw.length, 22);
@@ -27,6 +29,7 @@ function makeZip(entries: readonly { name: string; data: Buffer | string; deflat
     cd.writeUInt32LE(0x02014b50, 0);
     cd.writeUInt16LE(20, 4);
     cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(flags, 8);
     cd.writeUInt16LE(method, 10);
     cd.writeUInt32LE(payload.length, 20);
     cd.writeUInt32LE(raw.length, 24);
@@ -104,5 +107,16 @@ describe('ZipArchive and ZIP helpers', () => {
     expect(new TextDecoder().decode(await vfs.readFile('shared.txt'))).toBe('from-pk2');
     expect(new TextDecoder().decode(await vfs.readFile('textures/wall.wal'))).toBe('wal');
     expect(vfs.hasFile('env/skyrt.png')).toBe(true);
+  });
+
+  it('decodes CP437 member names when UTF-8 flag is unset and UTF-8 when bit 11 is set', async () => {
+    const buf = makeZip([
+      { name: Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74]), data: 'cp437', flags: 0 },
+      { name: 'café-utf8.txt', data: 'utf8', flags: 0x0800 },
+    ]);
+    expect(listZip(buf).map((m) => m.name)).toEqual(['café.txt', 'café-utf8.txt']);
+    const archive = ZipArchive.fromArrayBuffer('enc.pk2', buf);
+    expect(new TextDecoder().decode(await archive.readFile('café.txt'))).toBe('cp437');
+    expect(new TextDecoder().decode(await archive.readFile('café-utf8.txt'))).toBe('utf8');
   });
 });

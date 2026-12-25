@@ -20,7 +20,32 @@ const inflateRaw = promisify(zlib.inflateRaw);
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_CD_SIG = 0x02014b50;
 const ZIP_LOCAL_SIG = 0x04034b50;
+const ZIP_UTF8_FLAG = 0x0800;
+const MAX_ZIP_INFLATE_BYTES = 64 * 1024 * 1024;
+const MAX_SYNC_BSP_TITLE_BYTES = 16 * 1024 * 1024;
 const ARCHIVE_ZIP_EXTS = new Set(['.pk2', '.pk3', '.pkz']);
+
+/** Code page 437 Unicode mappings for bytes 0x80..0xFF (default ZIP filename encoding when bit 11 is unset). */
+const CP437_HIGH = [
+  'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+  'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ',
+  'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»',
+  '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+  '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+  '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+  'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩',
+  '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u00a0',
+];
+
+function decodeZipFilename(buf, flags) {
+  if ((flags & ZIP_UTF8_FLAG) !== 0) return buf.toString('utf8');
+  let out = '';
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    out += b < 0x80 ? String.fromCharCode(b) : CP437_HIGH[b - 0x80];
+  }
+  return out;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXPLORER_DIR = path.resolve(__dirname, '..');
@@ -218,6 +243,7 @@ function indexZipFile(zipPath, sourceName) {
     let at = 0;
     for (let i = 0; i < entryCount && at + 46 <= dirSize; i++) {
       if (dirBuf.readUInt32LE(at) !== ZIP_CD_SIG) break;
+      const flags = dirBuf.readUInt16LE(at + 8);
       const method = dirBuf.readUInt16LE(at + 10);
       const compressedSize = dirBuf.readUInt32LE(at + 20);
       const size = dirBuf.readUInt32LE(at + 24);
@@ -225,7 +251,7 @@ function indexZipFile(zipPath, sourceName) {
       const extraLen = dirBuf.readUInt16LE(at + 30);
       const commentLen = dirBuf.readUInt16LE(at + 32);
       const localHeaderOffset = dirBuf.readUInt32LE(at + 42) + shift;
-      const rawName = dirBuf.toString('utf8', at + 46, at + 46 + nameLen);
+      const rawName = decodeZipFilename(dirBuf.subarray(at + 46, at + 46 + nameLen), flags);
       at += 46 + nameLen + extraLen + commentLen;
       if (rawName.endsWith('/') || rawName.endsWith('\\')) continue;
       if (method !== 0 && method !== 8) continue;
@@ -282,6 +308,9 @@ async function readEntryBytes(entry, maxBytes = null) {
   const fh = await fsp.open(entry.filePath, 'r');
   try {
     if (entry.kind === 'zip') {
+      if (entry.size > MAX_ZIP_INFLATE_BYTES || entry.compressedSize > MAX_ZIP_INFLATE_BYTES) {
+        throw new Error(`ZIP entry exceeds size limit (${MAX_ZIP_INFLATE_BYTES} bytes): ${entry.path}`);
+      }
       const dataOffset = await resolveZipDataOffset(fh, entry);
       if (dataOffset < 0) throw new Error(`Invalid ZIP local header for ${entry.path}`);
       if (entry.method === 0) {
@@ -302,7 +331,9 @@ async function readEntryBytes(entry, maxBytes = null) {
         if (res.bytesRead === 0) break;
         read += res.bytesRead;
       }
-      const inflated = await inflateRaw(read === comp.length ? comp : comp.subarray(0, read));
+      const inflated = await inflateRaw(read === comp.length ? comp : comp.subarray(0, read), {
+        maxOutputLength: MAX_ZIP_INFLATE_BYTES,
+      });
       return maxBytes !== null && inflated.length > maxBytes ? inflated.subarray(0, maxBytes) : inflated;
     }
     const buf = Buffer.alloc(length);
@@ -334,9 +365,12 @@ function readBspTitleSync(entry) {
         const dataOffset = resolveZipDataOffsetSync(fd, entry);
         if (dataOffset < 0) return null;
         if (entry.method === 8) {
+          if (entry.size > MAX_SYNC_BSP_TITLE_BYTES || entry.compressedSize > MAX_SYNC_BSP_TITLE_BYTES) {
+            return null;
+          }
           const comp = Buffer.alloc(entry.compressedSize);
           fs.readSync(fd, comp, 0, entry.compressedSize, dataOffset);
-          const bsp = zlib.inflateRawSync(comp);
+          const bsp = zlib.inflateRawSync(comp, { maxOutputLength: MAX_SYNC_BSP_TITLE_BYTES });
           if (bsp.length < 16 || bsp.toString('ascii', 0, 4) !== 'IBSP') return null;
           const entOffset = bsp.readInt32LE(8);
           const entLength = bsp.readInt32LE(12);
@@ -635,9 +669,11 @@ export function createLocalServer(options) {
           return;
         }
         const bytes = await readEntryBytes(entry);
-        const ext = path.extname(vfsPath).toLowerCase();
         res.writeHead(200, {
-          'content-type': MIME_TYPES[ext] || 'application/octet-stream',
+          'content-type': 'application/octet-stream',
+          'content-disposition': 'attachment',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
           'content-length': bytes.length,
           'cache-control': 'public, max-age=3600',
         });

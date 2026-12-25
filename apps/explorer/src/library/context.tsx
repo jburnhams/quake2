@@ -110,7 +110,7 @@ export function useDemoPak(
     queryFn: async () => {
       if (library.mounted.some((p) => p.name === source.name)) return library.version;
       try {
-        library.mount(source.name, await fetchDemoPak(source, setProgress));
+        library.mount(source.name, await fetchDemoPak(source, setProgress), 0);
       } finally {
         setProgress(null);
       }
@@ -165,7 +165,7 @@ function useOwnPak(name: string, game: Load<number>, enabled: boolean): Load<num
       if (library.mounted.some((p) => p.name === name)) return true;
       try {
         const response = await fetch(new URL(`${import.meta.env.BASE_URL}${name}`, document.baseURI).href);
-        if (response.ok) library.mount(name, await response.arrayBuffer());
+        if (response.ok) library.mount(name, await response.arrayBuffer(), OWN_PAK_PRIORITY[name]);
       } catch {
         // offline or not published: the game goes on without them
       }
@@ -184,6 +184,18 @@ export const OUTDOOR_PK2 = 'outdoor.pk2';
 
 /** Berserker@Quake2 HD textures and unit1_ skybox for demo1 (scripts/build-hd.py). */
 export const HD_PK2 = 'hd.pk2';
+
+/**
+ * Explicit VFS priorities for built-in app packs so texture/model precedence never depends on
+ * navigation order (base game is 0+, user-opened archives default to 200+).
+ */
+export const OWN_PAK_PRIORITY: Readonly<Record<string, number>> = {
+  [BEASTS_PAK]: 100,
+  [PEOPLE_PAK]: 101,
+  [SOUNDS_PAK]: 102,
+  [OUTDOOR_PK2]: 105,
+  [HD_PK2]: 110,
+};
 
 /** Map names shipped inside {@link OUTDOOR_PK2}. */
 export const OUTDOOR_MAPS = ['teamjungle', 'beach', 'winter', 'dusty', 'actcity3'] as const;

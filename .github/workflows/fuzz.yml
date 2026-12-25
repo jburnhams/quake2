@@ -19,6 +19,9 @@ on:
       seed:
         description: 'First seed (default: the date)'
         default: ''
+      render_cases:
+        description: Direct renderer fuzz cases to run
+        default: '60'
       strict:
         description: Fail if any case differs
         type: boolean
@@ -47,12 +50,13 @@ jobs:
         uses: ./.github/actions/id-source
       - name: Demo paks
         uses: ./.github/actions/demo-paks
-      - name: Build the rerelease host
-        run: sh oracle/build.sh && sh oracle/rerelease/build.sh
+      - name: Build the rerelease and soft renderer hosts
+        run: sh oracle/build.sh && sh oracle/rerelease/build.sh && sh oracle/soft/build.sh
       - name: Fuzz
         env:
           Q2ORACLE_BIN: ${{ github.workspace }}/oracle/build/q2oracle
           Q2RGAME_BIN: ${{ github.workspace }}/oracle/build/q2rgame
+          Q2REF_SOFT_BIN: ${{ github.workspace }}/oracle/build/q2ref-soft
           Q2DEMO_BIN: /nonexistent
           NODE_OPTIONS: --max-old-space-size=6144
           FUZZ_CASES: ${{ inputs.cases || '40' }}
@@ -60,9 +64,23 @@ jobs:
           FUZZ_SEED: ${{ inputs.seed }}
           FUZZ_STRICT: ${{ inputs.strict && '1' || '' }}
         run: pnpm vitest run -c oracle/vitest.config.ts oracle/tests/fuzz.oracle.test.ts -t "fresh cases"
+      - name: Fuzz the software renderer directly
+        env:
+          Q2ORACLE_BIN: ${{ github.workspace }}/oracle/build/q2oracle
+          Q2RGAME_BIN: ${{ github.workspace }}/oracle/build/q2rgame
+          Q2REF_SOFT_BIN: ${{ github.workspace }}/oracle/build/q2ref-soft
+          Q2DEMO_BIN: /nonexistent
+          NODE_OPTIONS: --max-old-space-size=6144
+          FUZZ_RENDER_CASES: ${{ inputs.render_cases || '60' }}
+          FUZZ_RENDER_SEED: ${{ inputs.seed }}
+          FUZZ_RENDER_MAX_MODE: '5'
+          FUZZ_RENDER_STRICT: ${{ inputs.strict && '1' || '' }}
+        run: pnpm vitest run -c oracle/vitest.config.ts oracle/tests/fuzz-render.oracle.test.ts -t "fresh renderer cases"
       - name: Summary
         if: always()
-        run: test -f oracle/build/fuzz/summary.md && cat oracle/build/fuzz/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          test -f oracle/build/fuzz/summary.md && cat oracle/build/fuzz/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          test -f oracle/build/fuzz-render/summary.md && cat oracle/build/fuzz-render/summary.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -70,4 +88,6 @@ jobs:
           path: |
             oracle/build/fuzz/repros
             oracle/build/fuzz/summary.md
+            oracle/build/fuzz-render/repros
+            oracle/build/fuzz-render/summary.md
           if-no-files-found: ignore

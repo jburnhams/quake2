@@ -37,10 +37,12 @@ import { Circle, Film, Gamepad2, Maximize, Minimize, Pause, Play, RotateCcw, Shu
 import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { BEASTS } from '@quake2ts/game';
 import { parseBodies } from '../play/scene';
-import { OUTDOOR_MAPS, resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useHdPack, useLibrary, useOutdoor, usePeople } from '../library/context';
+import type { FileSource } from '@quake2ts/engine';
+import { HD_PK2, OUTDOOR_MAPS, resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useHdPack, useLibrary, useOutdoor, usePeople } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
+import { RENDER_PRESET_CHOICES, parseRenderQualityPreset, type RenderQualityPreset } from '@quake2ts/engine';
 import { RENDERER_CHOICES, parseRendererKind, rendererLabel, type RendererKind } from '../play/rendererBackend';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
 import { parseEnemies, type ArenaOptions } from '../play/arena';
@@ -80,6 +82,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const skills = searchParams.get('skills') ?? '';
   const bot = searchParams.get('bot') ?? '';
   const renderer: RendererKind = parseRendererKind(searchParams.get('renderer'));
+  const preset: RenderQualityPreset = parseRenderQualityPreset(searchParams.get('preset'));
   const watch = Math.max(0, Math.min(10, Number(searchParams.get('watch') ?? 0) || 0));
   const enemiesParam = bot || watch ? '' : (searchParams.get('enemies') ?? '');
   const skillParam = searchParams.get('skill');
@@ -112,6 +115,10 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     bot !== '' || watch > 0,
   );
   const { library, version } = useLibrary();
+  const sessionFiles = React.useMemo(
+    () => (!activeGame && !hdEnabled ? library.vfs.without([HD_PK2]) : library.vfs),
+    [library, version, activeGame, hdEnabled],
+  );
   const pendingTransition = React.useRef<PendingTransition | null>(null);
   const [finished, setFinished] = React.useState<{ title: string; detail: string } | null>(null);
   const [runNonce, setRunNonce] = React.useState(0);
@@ -200,6 +207,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       const next = new URLSearchParams(searchParams);
       if (nextRenderer === 'webgl') next.delete('renderer');
       else next.set('renderer', nextRenderer);
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const setPresetParam = React.useCallback(
+    (nextPreset: RenderQualityPreset) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextPreset === 'classic') next.delete('preset');
+      else next.set('preset', nextPreset);
       setSearchParams(next);
     },
     [searchParams, setSearchParams],
@@ -402,6 +419,19 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
         <NativeSelect
           size="sm"
           className="w-auto"
+          aria-label="Render quality"
+          value={preset}
+          onChange={(e) => setPresetParam(parseRenderQualityPreset(e.currentTarget.value))}
+        >
+          {RENDER_PRESET_CHOICES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </NativeSelect>
+        <NativeSelect
+          size="sm"
+          className="w-auto"
           aria-label="Client physics rate (cl_maxfps)"
           value={String(clientFps)}
           onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
@@ -508,8 +538,10 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${renderer}:${mapName}:${hdEnabled ? 'hd' : 'classic'}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
+            key={`${version}:${renderer}:${preset}:${mapName}:${hdEnabled ? 'hd' : 'classic'}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
             renderer={renderer}
+            files={sessionFiles}
+            renderPreset={preset}
             hiResTextures={activeGame ? true : hdEnabled}
             onRendererChange={setRendererParam}
             smartMonsters={smart}
@@ -563,8 +595,10 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 
 function Game({
   embed,
+  files,
   renderer,
   hiResTextures,
+  renderPreset,
   onRendererChange,
   arena,
   bot,
@@ -592,8 +626,10 @@ function Game({
   shareLink: (session: GameSession | null) => string;
   follow: number | null;
   embed: boolean;
+  files: FileSource;
   renderer: RendererKind;
   hiResTextures: boolean;
+  renderPreset: RenderQualityPreset;
   onRendererChange: (next: RendererKind) => void;
   arena?: ArenaOptions;
   bot: string;
@@ -638,9 +674,10 @@ function Game({
     }
     GameSession.start({
       canvas: el,
-      files: library.vfs,
+      files,
       renderer,
       hiResTextures,
+      renderPreset,
       map,
       gameId,
       spawnpoint: pending?.spawnpoint,
@@ -681,7 +718,7 @@ function Game({
       cancelled = true;
       stop();
     };
-  }, [library, gameId, map, renderer, hiResTextures, pendingTransition, onChangeLevel]);
+  }, [files, gameId, map, renderer, renderPreset, hiResTextures, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
   React.useEffect(() => {

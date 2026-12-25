@@ -32,6 +32,7 @@ struct PostProcessUniforms {
     strength: f32,
     gamma: f32,
     brightness: f32,
+    waterTint: vec4f,
 };
 
 @group(0) @binding(0) var uTexture: texture_2d<f32>;
@@ -59,6 +60,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     if (uniforms.gamma != 1.0) {
         // Avoid negative/zero base for pow
         color = vec4f(pow(abs(color.rgb), vec3f(1.0 / uniforms.gamma)), color.a);
+    }
+
+    // Water tint / screen blend (R_PolyBlend)
+    if (uniforms.waterTint.a > 0.0) {
+        color = vec4f(mix(color.rgb, uniforms.waterTint.rgb, uniforms.waterTint.a), color.a);
     }
 
     return color;

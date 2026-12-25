@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { parseWal } from '@quake2ts/formats';
-import { buildPaletteLut, encodeWalFromRgba } from '../src/play/softWalFallback';
+import { loadWal8 } from '@quake2ts/engine';
+import { buildPaletteLut, encodeWalFromRgba, resampleRgba } from '../src/play/softWalFallback';
 
 describe('softWalFallback', () => {
   it('encodes RGBA textures to valid 4-mip WAL files and reserves index 255 for alpha', () => {
@@ -47,5 +48,37 @@ describe('softWalFallback', () => {
     expect(wal.mipmaps[0]!.data[1]).toBe(1);
     expect(wal.mipmaps[0]!.data[2]).toBe(2);
     expect(wal.mipmaps[0]!.data[3]).toBe(3);
+  });
+
+  it('produces WAL buffers accepted by both parseWal and ref_soft loadWal8 across odd dimensions', () => {
+    const palette = new Uint8Array(768);
+    palette.set([200, 100, 50], 1 * 3);
+    const lut = buildPaletteLut(palette);
+
+    for (const [w, h] of [[8, 8], [10, 10], [12, 6], [1, 1]] as const) {
+      const rgba = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        rgba.set([200, 100, 50, 255], i * 4);
+      }
+      const bytes = encodeWalFromRgba(`odd/${w}x${h}`, w, h, rgba, palette, lut);
+      const parsed = parseWal(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      const softWal = loadWal8(bytes);
+      expect(parsed.width).toBe(w);
+      expect(parsed.height).toBe(h);
+      expect(softWal).not.toBeNull();
+      expect(softWal!.width).toBe(w);
+      expect(softWal!.height).toBe(h);
+    }
+  });
+
+  it('resamples HD RGBA images back to target WAL dimensions', () => {
+    const src = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < 16; i++) {
+      src.set([100, 150, 200, 255], i * 4);
+    }
+    expect(resampleRgba(src, 4, 4, 4, 4)).toBe(src);
+    const out = resampleRgba(src, 4, 4, 2, 2);
+    expect(out.byteLength).toBe(2 * 2 * 4);
+    expect(Array.from(out.slice(0, 4))).toEqual([100, 150, 200, 255]);
   });
 });

@@ -13,17 +13,33 @@ export class Library {
   private ver = 0;
   private gameId: string | null = null;
 
-  /** Mounts a PAK or ZIP-based pack (.pk2, .pk3, .pkz, .zip) above everything already open. */
-  mount(name: string, buffer: ArrayBuffer): MountedPak {
+  /** Next priority for mounts without an explicit priority (above built-in packs). */
+  private nextUserPriority = 200;
+
+  /**
+   * Mounts a PAK or ZIP-based pack (.pk2, .pk3, .pkz, .zip). Pass `priority` for deterministic
+   * layering across async loads; omitted priorities mount above earlier and built-in packs.
+   */
+  mount(name: string, buffer: ArrayBuffer, priority?: number): MountedPak {
     const archive = isZipBuffer(buffer)
       ? ZipArchive.fromArrayBuffer(name, buffer)
       : PakArchive.fromArrayBuffer(name, buffer);
-    return this.mountArchive(archive);
+    return this.mountArchive(archive, priority);
   }
 
-  /** Mounts any strata-vfs Archive (e.g. a local PAK or an on-demand RemoteArchive) above everything already open. */
-  mountArchive(archive: Archive): MountedPak {
-    this.vfs.mount(archive, this.paks.length);
+  /**
+   * Mounts any strata-vfs Archive (e.g. a local PAK or an on-demand RemoteArchive).
+   * Pass `priority` for deterministic layering; otherwise mounts above all currently mounted packs.
+   */
+  mountArchive(archive: Archive, priority?: number): MountedPak {
+    const resolved =
+      priority !== undefined
+        ? priority
+        : Math.max(this.nextUserPriority, ...this.vfs.getPaks().map((m) => m.priority + 1));
+    if (priority === undefined || resolved >= this.nextUserPriority) {
+      this.nextUserPriority = resolved + 1;
+    }
+    this.vfs.mount(archive, resolved);
     const pak = { name: archive.name, files: archive.listEntries().length, bytes: archive.size };
     this.paks = [...this.paks, pak];
     this.ver += 1;
@@ -36,6 +52,7 @@ export class Library {
     this.vfs.clear();
     this.paks = [];
     this.gameId = null;
+    this.nextUserPriority = 200;
     this.ver += 1;
     this.listeners.forEach((l) => l());
   }

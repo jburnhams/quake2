@@ -29,6 +29,8 @@ interface SkyRenderState {
   readonly scrollSpeeds?: readonly [number, number];
   readonly textureUnit?: number;
   readonly cubemap?: TextureCubeMap;
+  readonly rotate?: number;
+  readonly axis?: readonly [number, number, number];
 }
 
 export interface ViewModelRenderState {
@@ -59,6 +61,8 @@ export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDr
   readonly materials?: MaterialManager;
   readonly lightStyles?: ReadonlyArray<number>;
   readonly skybox?: TSkybox;
+  readonly skyboxRotate?: number;
+  readonly skyboxAxis?: readonly [number, number, number];
 }
 
 /** `worldpos-debug` and `distance-debug` are drawn by the WebGPU backend only. */
@@ -146,6 +150,9 @@ function renderSky(
     scroll,
     textureUnit: options.textureUnit ?? 0,
     cubemap: options.cubemap,
+    rotate: options.rotate,
+    axis: options.axis,
+    timeSeconds,
   } satisfies SkyboxBindOptions);
 
   skyboxPipeline.draw();
@@ -349,7 +356,7 @@ export const createFrameRenderer = (
         : sky !== undefined
           ? sky
           : world?.skybox
-            ? { cubemap: world.skybox, scrollSpeeds: [0, 0] }
+            ? { cubemap: world.skybox, scrollSpeeds: [0, 0], rotate: world.skyboxRotate, axis: world.skyboxAxis }
             : undefined;
     renderSky(skyboxPipeline, cameraState, timeSeconds, effectiveSky, deps);
     stats.skyDrawn = Boolean(effectiveSky);

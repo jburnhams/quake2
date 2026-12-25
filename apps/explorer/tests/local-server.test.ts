@@ -199,6 +199,10 @@ describe('local full-game server (server/local.mjs)', () => {
 
       const fileRes = await fetch(`${baseUrl}${prefix}/api/games/baseq2/files/shared.txt`);
       expect(fileRes.status).toBe(200);
+      expect(fileRes.headers.get('content-type')).toBe('application/octet-stream');
+      expect(fileRes.headers.get('content-disposition')).toBe('attachment');
+      expect(fileRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(fileRes.headers.get('content-security-policy')).toContain('sandbox');
       expect(await fileRes.text()).toBe('from-pak1');
 
       const modFileRes = await fetch(`${baseUrl}${prefix}/api/games/xatrix/files/shared.txt`);

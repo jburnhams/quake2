@@ -71,4 +71,20 @@ describe('VirtualFileSystem', () => {
     const vfs = new VirtualFileSystem([base]);
     await expect(vfs.readFile('nope.txt')).rejects.toThrow('File not found in VFS: nope.txt');
   });
+
+  it('creates a filtered view via without() preserving lower-priority fallback and equal-priority order', async () => {
+    const extra = archive('hd.pk2', { 'maps/a.bsp': 'hd-a', 'env/unit1_rt.webp': 'hd-sky' });
+    const vfs = new VirtualFileSystem();
+    vfs.mount(base, 0);
+    vfs.mount(mod, 10);
+    vfs.mount(extra, 20);
+
+    const filtered = vfs.without(['hd.pk2']);
+    expect(filtered.hasFile('env/unit1_rt.webp')).toBe(false);
+    expect(await filtered.readTextFile('maps/a.bsp')).toBe('mod-a');
+    expect(filtered.stat('maps/a.bsp')?.sourcePak).toBe('mod');
+    // Original VFS is untouched
+    expect(vfs.hasFile('env/unit1_rt.webp')).toBe(true);
+    expect(await vfs.readTextFile('maps/a.bsp')).toBe('hd-a');
+  });
 });

@@ -9,13 +9,17 @@ import {
   createWebGPURenderer,
   decodeTextureBytes,
   evaluateLightStyle,
+  getRenderPresetConfig,
+  loadWalSizeManifest,
   mapTextureNames,
+  parseRenderQualityPreset,
   prepareWorld,
   type BspMap,
   type Camera,
   type FileSource,
   type ParticleSystem,
   type PreparedModels,
+  type RenderQualityPreset,
   type SoftDLight,
   type SoftEntityInput,
   type SoftFileSource,
@@ -23,7 +27,7 @@ import {
 } from '@quake2ts/engine';
 import { MAX_LIGHTSTYLES } from '@quake2ts/shared';
 import type { SceneFrame } from './scene';
-import { buildPaletteLut, encodeWalFromRgba } from './softWalFallback';
+import { buildPaletteLut, encodeWalFromRgba, resampleRgba } from './softWalFallback';
 
 export type RendererKind = 'webgl' | 'webgpu' | 'soft';
 
@@ -51,12 +55,18 @@ const SKY_SUFFIXES = ['rt', 'bk', 'lf', 'ft', 'up', 'dn'] as const;
 
 /**
  * Computes the software framebuffer size for a target canvas pixel size: preserves aspect ratio,
- * caps height at SOFT_MAX_HEIGHT (and width at 1024), and never upscales small viewports.
+ * caps height at `maxHeight` (and width at `maxWidth`), and never upscales small viewports.
  */
-export function softResolution(targetWidth: number, targetHeight: number): { width: number; height: number } {
+export function softResolution(
+  targetWidth: number,
+  targetHeight: number,
+  maxHeight = SOFT_MAX_HEIGHT,
+  maxWidth = SOFT_MAX_WIDTH,
+): { width: number; height: number } {
   const w = Number.isFinite(targetWidth) ? Math.max(1, Math.trunc(targetWidth)) : 1;
   const h = Number.isFinite(targetHeight) ? Math.max(1, Math.trunc(targetHeight)) : 1;
-  const scale = Math.min(1, SOFT_MAX_HEIGHT / h, SOFT_MAX_WIDTH / w);
+  const capW = Math.min(maxWidth, MAXWIDTH);
+  const scale = Math.min(1, maxHeight / h, capW / w);
   return {
     width: Math.max(1, Math.min(MAXWIDTH, Math.round(w * scale))),
     height: Math.max(1, Math.min(MAXHEIGHT, Math.round(h * scale))),
@@ -125,6 +135,7 @@ export interface CreatePlayRendererBackendOptions {
   readonly bspBytes: Uint8Array;
   readonly palette: Uint8Array;
   readonly hiResTextures?: boolean;
+  readonly preset?: RenderQualityPreset;
 }
 
 function syncParticles(system: ParticleSystem, particles: SceneFrame['particles'], palette: Uint8Array): void {
@@ -172,6 +183,7 @@ export async function createPlayRendererBackend(
   opts: CreatePlayRendererBackendOptions,
 ): Promise<PlayRendererBackend> {
   const { canvas, files, map, bsp, bspBytes, palette } = opts;
+  const presetCfg = getRenderPresetConfig(parseRenderQualityPreset(opts.preset));
 
   if (kind === 'webgl') {
     const gl = canvas.getContext('webgl2', { antialias: true });
@@ -180,6 +192,8 @@ export async function createPlayRendererBackend(
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
+    renderer.setBloom?.(presetCfg.bloom);
+    renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     return {
       kind: 'webgl',
       resize(width, height) {
@@ -190,8 +204,9 @@ export async function createPlayRendererBackend(
       async uploadModels(preparedModels) {
         renderer.uploadModels(world, preparedModels);
       },
-      render(frame, camera, deltaTime) {
+      render(frame, camera, deltaTime, underwater) {
         gl.viewport(0, 0, canvas.width, canvas.height);
+        renderer.setUnderwaterWarp?.(presetCfg.underwaterWarp && underwater);
         syncLightStyles(lastLightStyles, frame.lightStyles, (i, pattern) => renderer.setLightStyle(i, pattern));
         syncParticles(renderer.particleSystem, frame.particles, palette);
         renderer.renderFrame(
@@ -231,6 +246,8 @@ export async function createPlayRendererBackend(
     const renderer = await createWebGPURenderer(canvas);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
+    renderer.setBloom?.(presetCfg.bloom);
+    renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     return {
       kind: 'webgpu',
       resize(width, height) {
@@ -242,7 +259,8 @@ export async function createPlayRendererBackend(
       async uploadModels(preparedModels) {
         renderer.uploadModels(world, preparedModels);
       },
-      render(frame, camera, deltaTime) {
+      render(frame, camera, deltaTime, underwater) {
+        renderer.setUnderwaterWarp?.(presetCfg.underwaterWarp && underwater);
         syncLightStyles(lastLightStyles, frame.lightStyles, (i, pattern) => renderer.setLightStyle(i, pattern));
         syncParticles(renderer.particleSystem, frame.particles, palette);
         renderer.renderFrame(
@@ -254,6 +272,18 @@ export async function createPlayRendererBackend(
             deltaTime,
             dlights: frame.dlights,
             brushModels: frame.brushModels,
+            sprites: frame.sprites,
+            beams: frame.beams.map((b) => ({
+              start: { x: b.start[0], y: b.start[1], z: b.start[2] },
+              end: { x: b.end[0], y: b.end[1], z: b.end[2] },
+              diameter: b.diameter,
+              color: [palette[b.color * 3]! / 255, palette[b.color * 3 + 1]! / 255, palette[b.color * 3 + 2]! / 255] as const,
+              alpha: b.alpha,
+            })),
+            ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
+            bloom: presetCfg.bloom,
+            bloomIntensity: presetCfg.bloomIntensity,
+            underwaterWarp: presetCfg.underwaterWarp && underwater,
           },
           frame.entities,
         );
@@ -286,6 +316,7 @@ export async function createPlayRendererBackend(
   const missingWalNames = textureNames.filter((name) => !cache.readFile(`textures/${name}.wal`));
   if (missingWalNames.length > 0) {
     const lut = buildPaletteLut(palette);
+    const walSizeManifest = await loadWalSizeManifest(files);
     const exts = ['webp', 'png', 'tga', 'jpg', 'jpeg'] as const;
     await Promise.all(
       missingWalNames.map(async (name) => {
@@ -297,7 +328,11 @@ export async function createPlayRendererBackend(
             const decoded = await decodeTextureBytes(bytes, ext);
             const rgba = decoded?.levels[0]?.rgba;
             if (decoded && rgba && decoded.width > 0 && decoded.height > 0) {
-              cache.set(`textures/${name}.wal`, encodeWalFromRgba(name, decoded.width, decoded.height, rgba, palette, lut));
+              const target = walSizeManifest.get(name.toLowerCase());
+              const targetW = target?.width ?? decoded.width;
+              const targetH = target?.height ?? decoded.height;
+              const resampled = resampleRgba(rgba, decoded.width, decoded.height, targetW, targetH);
+              cache.set(`textures/${name}.wal`, encodeWalFromRgba(name, targetW, targetH, resampled, palette, lut));
               return;
             }
           } catch {
@@ -309,9 +344,10 @@ export async function createPlayRendererBackend(
   }
 
   const soft = new SoftRenderer(cache);
-  const initial = softResolution(canvas.width || 640, canvas.height || 360);
+  const initial = softResolution(canvas.width || 640, canvas.height || 360, presetCfg.softMaxHeight, presetCfg.softMaxWidth);
   canvas.width = initial.width;
   canvas.height = initial.height;
+  if (canvas.style) canvas.style.imageRendering = presetCfg.softPixelated ? 'pixelated' : '';
   soft.setSize(initial.width, initial.height);
   let imageData = ctx.createImageData(initial.width, initial.height);
 
@@ -325,7 +361,8 @@ export async function createPlayRendererBackend(
   return {
     kind: 'soft',
     resize(width, height) {
-      const next = softResolution(width, height);
+      const next = softResolution(width, height, presetCfg.softMaxHeight, presetCfg.softMaxWidth);
+      if (canvas.style) canvas.style.imageRendering = presetCfg.softPixelated ? 'pixelated' : '';
       if (canvas.width === next.width && canvas.height === next.height && soft.width === next.width && soft.height === next.height) {
         return;
       }

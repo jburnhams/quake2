@@ -49,6 +49,9 @@ export interface Renderer extends IRenderer {
     getTextures(): ReadonlyMap<string, Pic>;
 }
 
+const RF_SHELL_MASK =
+    RF.SHELL_RED | RF.SHELL_GREEN | RF.SHELL_BLUE | RF.SHELL_DOUBLE | RF.SHELL_HALF_DAM;
+
 // Helper to generate a stable pseudo-random color from a number
 function colorFromId(id: number): [number, number, number, number] {
     // Simple hash function to generate RGB
@@ -525,6 +528,32 @@ export const createRenderer = (
                         }
                         entityDrawCalls++;
                         entityVertices += mesh.geometry.vertices.length;
+
+                        // RF_SHELL_*: additive extruded powerup shell pass along vertex normals
+                        const entityFlags = md2Entity.flags ?? 0;
+                        if ((entityFlags & RF_SHELL_MASK) !== 0 && activeRenderMode?.mode !== 'wireframe') {
+                            const shellAlpha = alpha < 1 ? alpha * 0.3 : 0.3;
+                            md2Pipeline.bind({
+                                cameraState: cameraState!,
+                                modelViewProjection,
+                                modelMatrix: entity.transform,
+                                lightDirection: MODEL_LIGHT_DIRECTION,
+                                ambientLight: 1.0,
+                                tint: [1, 1, 1, shellAlpha],
+                                brightness: 1.0,
+                                gamma: 1.0,
+                                fullbright: true,
+                                ambient: 0.0,
+                                shellFlags: entityFlags,
+                            });
+                            gl.enable(gl.BLEND);
+                            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+                            gl.depthMask(false);
+                            md2Pipeline.draw(mesh);
+                            gl.depthMask(true);
+                            gl.disable(gl.BLEND);
+                            entityDrawCalls++;
+                        }
 
                         if (highlightColor) {
                              const highlightMode: RenderModeConfig = {

@@ -2,14 +2,16 @@ import { rAliasClipTriangle } from './aclip.js';
 import { rLightPoint } from './light.js';
 import {
   angleVectors,
+  cFloatToInt32,
   dotProduct,
-  f,
   rConcatTransforms,
   vectorAdd,
   vectorSubtract,
   type Mat3x4,
   type Vec3,
 } from './math.js';
+
+const f = Math.fround;
 import type { SoftMd2Data, SoftMd2Frame } from './model.js';
 import {
   rDrawTriangle,
@@ -127,9 +129,11 @@ function rAliasTransformVector(
   out: Vec3,
   xf: Mat3x4,
 ): void {
-  out[0] = f(dotProduct(inp, [xf[0][0], xf[0][1], xf[0][2]]) + xf[0][3]);
-  out[1] = f(dotProduct(inp, [xf[1][0], xf[1][1], xf[1][2]]) + xf[1][3]);
-  out[2] = f(dotProduct(inp, [xf[2][0], xf[2][1], xf[2][2]]) + xf[2][3]);
+  const x0 = xf[0], x1 = xf[1], x2 = xf[2];
+  const i0 = inp[0], i1 = inp[1], i2 = inp[2];
+  out[0] = f(f(f(f(i0 * x0[0]) + f(i1 * x0[1])) + f(i2 * x0[2])) + x0[3]);
+  out[1] = f(f(f(f(i0 * x1[0]) + f(i1 * x1[1])) + f(i2 * x1[2])) + x1[3]);
+  out[2] = f(f(f(f(i0 * x2[0]) + f(i1 * x2[1])) + f(i2 * x2[2])) + x2[3]);
 }
 
 /**
@@ -240,7 +244,7 @@ export function rAliasProjectAndClipTestFinalVert(
   const z = fv.xyz[2];
   const zi = f(1.0 / z);
 
-  fv.zi = Math.trunc(f(zi * a.s_ziscale)) | 0;
+  fv.zi = cFloatToInt32(f(zi * a.s_ziscale));
   fv.u = Math.trunc(f(f(f(x * state.aliasxscale) * zi) + state.aliasxcenter)) | 0;
   fv.v = Math.trunc(f(f(f(y * state.aliasyscale) * zi) + state.aliasycenter)) | 0;
 
@@ -270,65 +274,66 @@ function rAliasTransformFinalVerts(
   newv: Uint8Array,
 ): void {
   const lerpMove = a.r_lerp_move;
+  const lm0 = lerpMove[0], lm1 = lerpMove[1], lm2 = lerpMove[2];
   const lerpBackv = a.r_lerp_backv;
+  const lb0 = lerpBackv[0], lb1 = lerpBackv[1], lb2 = lerpBackv[2];
   const lerpFrontv = a.r_lerp_frontv;
+  const lf0 = lerpFrontv[0], lf1 = lerpFrontv[1], lf2 = lerpFrontv[2];
   const at = state.aliastransform;
-  const at0 = at[0];
-  const at1 = at[1];
-  const at2 = at[2];
+  const at0 = at[0], at1 = at[1], at2 = at[2];
+  const at00 = at0[0], at01 = at0[1], at02 = at0[2], at03 = at0[3];
+  const at10 = at1[0], at11 = at1[1], at12 = at1[2], at13 = at1[3];
+  const at20 = at2[0], at21 = at2[1], at22 = at2[2], at23 = at2[3];
   const isShell = (state.currententity!.flags & RF_SHELL_MASK) !== 0;
   const plightvec = a.r_plightvec;
-  const ambientlight = a.r_ambientlight;
+  const pv0 = plightvec[0], pv1 = plightvec[1], pv2 = plightvec[2];
+  const ambientlight = a.r_ambientlight | 0;
   const shadelight = a.r_shadelight;
-
-  const lerped: Vec3 = [0, 0, 0];
+  const ziscale = a.s_ziscale;
+  const xscale = state.aliasxscale;
+  const yscale = state.aliasyscale;
+  const xcenter = state.aliasxcenter;
+  const ycenter = state.aliasycenter;
+  const vrectx = state.r_refdef.aliasvrect.x;
+  const vrecty = state.r_refdef.aliasvrect.y;
+  const vrectright = state.r_refdef.aliasvrectright;
+  const vrectbottom = state.r_refdef.aliasvrectbottom;
 
   for (let i = 0; i < numpoints; i++) {
     const fv = fvs[i]!;
-    const ofs = i * 4;
+    const ofs = i << 2;
 
-    lerped[0] = f(
-      f(lerpMove[0] + f(oldv[ofs]! * lerpBackv[0])) + f(newv[ofs]! * lerpFrontv[0]),
-    );
-    lerped[1] = f(
-      f(lerpMove[1] + f(oldv[ofs + 1]! * lerpBackv[1])) + f(newv[ofs + 1]! * lerpFrontv[1]),
-    );
-    lerped[2] = f(
-      f(lerpMove[2] + f(oldv[ofs + 2]! * lerpBackv[2])) + f(newv[ofs + 2]! * lerpFrontv[2]),
-    );
+    let lx = f(f(lm0 + f(oldv[ofs]! * lb0)) + f(newv[ofs]! * lf0));
+    let ly = f(f(lm1 + f(oldv[ofs + 1]! * lb1)) + f(newv[ofs + 1]! * lf1));
+    let lz = f(f(lm2 + f(oldv[ofs + 2]! * lb2)) + f(newv[ofs + 2]! * lf2));
 
     const nOfs = newv[ofs + 3]! * 3;
     const nx = R_AVERTEXNORMALS[nOfs]!;
     const ny = R_AVERTEXNORMALS[nOfs + 1]!;
     const nz = R_AVERTEXNORMALS[nOfs + 2]!;
 
-    // PMM - added double damage shell
     if (isShell) {
-      lerped[0] = f(lerped[0] + f(nx * POWERSUIT_SCALE));
-      lerped[1] = f(lerped[1] + f(ny * POWERSUIT_SCALE));
-      lerped[2] = f(lerped[2] + f(nz * POWERSUIT_SCALE));
+      lx = f(lx + f(nx * POWERSUIT_SCALE));
+      ly = f(ly + f(ny * POWERSUIT_SCALE));
+      lz = f(lz + f(nz * POWERSUIT_SCALE));
     }
 
-    fv.xyz[0] = f(
-      f(f(f(lerped[0] * at0[0]) + f(lerped[1] * at0[1])) + f(lerped[2] * at0[2])) + at0[3],
-    );
-    fv.xyz[1] = f(
-      f(f(f(lerped[0] * at1[0]) + f(lerped[1] * at1[1])) + f(lerped[2] * at1[2])) + at1[3],
-    );
-    fv.xyz[2] = f(
-      f(f(f(lerped[0] * at2[0]) + f(lerped[1] * at2[1])) + f(lerped[2] * at2[2])) + at2[3],
-    );
+    const fx = f(f(f(f(lx * at00) + f(ly * at01)) + f(lz * at02)) + at03);
+    const fy = f(f(f(f(lx * at10) + f(ly * at11)) + f(lz * at12)) + at13);
+    const fz = f(f(f(f(lx * at20) + f(ly * at21)) + f(lz * at22)) + at23);
+    const xyz = fv.xyz;
+    xyz[0] = fx;
+    xyz[1] = fy;
+    xyz[2] = fz;
 
-    fv.flags = 0;
+    let flags = 0;
 
     // lighting
-    const lightcos = f(f(f(nx * plightvec[0]) + f(ny * plightvec[1])) + f(nz * plightvec[2]));
-    let temp = ambientlight | 0;
+    const lightcos = f(f(f(nx * pv0) + f(ny * pv1)) + f(nz * pv2));
+    let temp = ambientlight;
 
     if (lightcos < 0) {
       temp = (temp + (Math.trunc(f(shadelight * lightcos)) | 0)) | 0;
-      // clamp; because we limited the minimum ambient and shading light, we
-      // don't have to clamp low light, just bright
       if (temp < 0) {
         temp = 0;
       }
@@ -336,11 +341,22 @@ function rAliasTransformFinalVerts(
 
     fv.l = temp;
 
-    if (fv.xyz[2] < ALIAS_Z_CLIP_PLANE) {
-      fv.flags |= ALIAS_Z_CLIP;
+    if (fz < ALIAS_Z_CLIP_PLANE) {
+      flags |= ALIAS_Z_CLIP;
     } else {
-      rAliasProjectAndClipTestFinalVert(state, fv);
+      const zi = f(1.0 / fz);
+      fv.zi = cFloatToInt32(f(zi * ziscale));
+      const u = Math.trunc(f(f(f(fx * xscale) * zi) + xcenter)) | 0;
+      const v = Math.trunc(f(f(f(fy * yscale) * zi) + ycenter)) | 0;
+      fv.u = u;
+      fv.v = v;
+      if (u < vrectx) flags |= ALIAS_LEFT_CLIP;
+      if (v < vrecty) flags |= ALIAS_TOP_CLIP;
+      if (u > vrectright) flags |= ALIAS_RIGHT_CLIP;
+      if (v > vrectbottom) flags |= ALIAS_BOTTOM_CLIP;
     }
+
+    fv.flags = flags;
   }
 }
 

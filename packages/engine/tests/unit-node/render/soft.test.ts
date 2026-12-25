@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { getBlocklights, rAddDynamicLights } from '../../../src/render/soft/light.js';
+import { cFloatToInt32 } from '../../../src/render/soft/math.js';
+import { dDrawZSpans } from '../../../src/render/soft/scan.js';
+import type { SoftSurface } from '../../../src/render/soft/model.js';
+import { SoftState } from '../../../src/render/soft/state.js';
 import {
   MAXHEIGHT,
   MAXWIDTH,
@@ -623,5 +628,101 @@ describe('SoftRenderer', () => {
     expect(calcSoftFovY(90, 320, 240)).toBeCloseTo(73.739795, 5);
     expect(calcSoftFovY(90, 640, 360)).toBeCloseTo(58.715507, 4);
     expect(calcSoftFovY(0, 320, 240)).toBeCloseTo(73.739795, 5);
+  });
+
+  it('matches C unsigned += float promotion in rAddDynamicLights', () => {
+    const files = makeFileSource({});
+    const state = new SoftState(files, new SoftImageManager(files), makeVid());
+    const blocklights = getBlocklights(state);
+    blocklights[0] = 60000;
+
+    const surf: SoftSurface = {
+      visframe: 0,
+      dlightframe: 0,
+      dlightbits: 1,
+      plane: { normal: [0, 0, 1], dist: 0, type: 2, signbits: 0 },
+      flags: 0,
+      firstedge: 0,
+      numedges: 0,
+      cachespots: [null, null, null, null],
+      texturemins: [0, 0],
+      extents: [0, 0],
+      texinfo: {
+        vecs: [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+        ],
+        mipadjust: 0,
+        image: null,
+        flags: 0,
+        numframes: 0,
+        next: null,
+      },
+      styles: new Uint8Array([0, 255, 255, 255]),
+      samples: null,
+      nextalphasurface: null,
+    };
+
+    const intensity = Math.fround(32 + 1023 / 262144);
+    const delta = Math.fround(intensity * 256);
+    expect(60000 + Math.trunc(delta)).toBe(68192);
+    expect(Math.trunc(Math.fround(Math.fround(60000) + delta))).toBe(68193);
+
+    state.r_drawsurf.surf = surf;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(68193);
+
+    // Negative light branch: float32 subtraction rounding and < minlight clamp.
+    blocklights[0] = 68193;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity: -intensity }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(60000);
+
+    blocklights[0] = 8833;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity: -34.5 }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(2);
+  });
+
+  it('matches x86 cvttss2si overflow semantics in cFloatToInt32', () => {
+    expect(cFloatToInt32(0)).toBe(0);
+    expect(cFloatToInt32(123.9)).toBe(123);
+    expect(cFloatToInt32(-123.9)).toBe(-123);
+    expect(cFloatToInt32(2147483520)).toBe(2147483520);
+    expect(cFloatToInt32(2147483648)).toBe(-2147483648);
+    expect(cFloatToInt32(10397886464)).toBe(-2147483648);
+    expect(cFloatToInt32(-2147483648)).toBe(-2147483648);
+    expect(cFloatToInt32(-2147483649)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.NaN)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.POSITIVE_INFINITY)).toBe(-2147483648);
+    expect(cFloatToInt32(Number.NEGATIVE_INFINITY)).toBe(-2147483648);
+  });
+
+  it('matches ref_soft/r_scan.c:575 signed shift in dDrawZSpans packing', () => {
+    const files = makeFileSource({});
+    const state = new SoftState(files, new SoftImageManager(files), makeVid());
+    const zbuf = new Int16Array(16);
+    state.d_pzbuffer = zbuf;
+    state.zspantable = [0];
+
+    // Overflowing zi -> cvttss2si returns -2147483648 (0x80000000).
+    // Signed `izi >> 16` yields 0xFFFF8000, so `ltemp |= izi & 0xFFFF0000`
+    // leaves the second sample in the even-aligned pair as -1 (0xFFFF).
+    state.d_ziorigin = 1e10;
+    state.d_zistepu = 0;
+    state.d_zistepv = 0;
+    dDrawZSpans(state, { u: 0, v: 0, count: 2, pnext: null });
+    expect(zbuf[0]).toBe(-32768);
+    expect(zbuf[1]).toBe(-1);
+
+    // Normal positive zi pair.
+    zbuf.fill(0);
+    state.d_ziorigin = 0.25;
+    state.d_zistepu = 0.0625;
+    state.d_zistepv = 0;
+    dDrawZSpans(state, { u: 0, v: 0, count: 2, pnext: null });
+    expect(zbuf[0]).toBe(8192);
+    expect(zbuf[1]).toBe(10240);
   });
 });

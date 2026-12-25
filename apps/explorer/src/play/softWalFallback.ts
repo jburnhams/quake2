@@ -85,8 +85,51 @@ function downsampleRgba(
 }
 
 /**
+ * Bilinearly resamples a row-major RGBA image to `dstW × dstH`. Returns `rgba` unchanged when
+ * dimensions already match.
+ */
+export function resampleRgba(
+  rgba: Uint8Array,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): Uint8Array {
+  if (srcW === dstW && srcH === dstH) {
+    return rgba;
+  }
+  const out = new Uint8Array(dstW * dstH * 4);
+  for (let y = 0; y < dstH; y++) {
+    const sy = dstH > 1 ? ((y + 0.5) / dstH) * srcH - 0.5 : (srcH - 1) * 0.5;
+    const clampedY = Math.max(0, Math.min(srcH - 1, sy));
+    const y0 = Math.floor(clampedY);
+    const y1 = Math.min(srcH - 1, y0 + 1);
+    const fy = clampedY - y0;
+    for (let x = 0; x < dstW; x++) {
+      const sx = dstW > 1 ? ((x + 0.5) / dstW) * srcW - 0.5 : (srcW - 1) * 0.5;
+      const clampedX = Math.max(0, Math.min(srcW - 1, sx));
+      const x0 = Math.floor(clampedX);
+      const x1 = Math.min(srcW - 1, x0 + 1);
+      const fx = clampedX - x0;
+      const i00 = (y0 * srcW + x0) * 4;
+      const i10 = (y0 * srcW + x1) * 4;
+      const i01 = (y1 * srcW + x0) * 4;
+      const i11 = (y1 * srcW + x1) * 4;
+      const dst = (y * dstW + x) * 4;
+      for (let c = 0; c < 4; c++) {
+        const top = rgba[i00 + c]! * (1 - fx) + rgba[i10 + c]! * fx;
+        const bot = rgba[i01 + c]! * (1 - fx) + rgba[i11 + c]! * fx;
+        out[dst + c] = Math.round(top * (1 - fy) + bot * fy);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Encodes a row-major RGBA image as a 4-mip Quake II `.wal` file using `palette` (or a precomputed
- * `lut` from {@link buildPaletteLut}).
+ * `lut` from {@link buildPaletteLut}). Slot sizes are padded when needed to satisfy `ref_soft`'s
+ * `loadWal8` contiguous mip-size check (`Math.trunc(w*h*340/256)`) on non-multiple-of-8 dimensions.
  */
 export function encodeWalFromRgba(
   name: string,
@@ -111,7 +154,15 @@ export function encodeWalFromRgba(
     }
   }
 
-  const totalBytes = WAL_HEADER_BYTES + mips.reduce((sum, m) => sum + m.byteLength, 0);
+  const mip0Size = width * height;
+  const loadWal8Total = Math.trunc((mip0Size * (256 + 64 + 16 + 4)) / 256);
+  const slot0 = mips[0]!.byteLength;
+  const slot1 = Math.max(mips[1]!.byteLength, Math.trunc(mip0Size / 4));
+  const slot2 = Math.max(mips[2]!.byteLength, Math.trunc(mip0Size / 16));
+  const slot3 = Math.max(mips[3]!.byteLength, Math.max(0, loadWal8Total - slot0 - slot1 - slot2));
+  const slots = [slot0, slot1, slot2, slot3];
+
+  const totalBytes = WAL_HEADER_BYTES + slot0 + slot1 + slot2 + slot3;
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
 
@@ -128,7 +179,7 @@ export function encodeWalFromRgba(
   for (let level = 0; level < 4; level++) {
     view.setUint32(40 + level * 4, offset, true);
     out.set(mips[level]!, offset);
-    offset += mips[level]!.byteLength;
+    offset += slots[level]!;
   }
   return out;
 }

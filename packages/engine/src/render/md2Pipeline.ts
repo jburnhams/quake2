@@ -9,6 +9,62 @@ import { CameraState } from './types/camera.js';
 import { WebGLMatrixBuilder } from './matrix/webgl.js';
 import { buildMatrices } from './matrix/builders.js';
 import { mat4 } from 'gl-matrix';
+import { RF } from './sceneEntities.js';
+
+/** Normal extrusion scale for RF_SHELL_* powerup shells (ref_gl POWERSUIT_SCALE). */
+export const POWERSUIT_SCALE = 4.0;
+
+/** Bitmask of all entity RF_SHELL_* flags. */
+export const RF_SHELL_MASK =
+  RF.SHELL_RED | RF.SHELL_GREEN | RF.SHELL_BLUE | RF.SHELL_DOUBLE | RF.SHELL_HALF_DAM;
+
+/**
+ * Computes the powerup shell RGB color (0-1) for entity `RF_SHELL_*` flags, matching
+ * `ref_gl`'s `R_DrawAliasModel` (`gl_mesh.c`). Returns `null` when no shell bit is set.
+ */
+export function shellColorForFlags(flags: number): readonly [number, number, number] | null {
+  if ((flags & RF_SHELL_MASK) === 0) {
+    return null;
+  }
+
+  // Special case for godmode (red + green + blue)
+  if ((flags & RF.SHELL_RED) && (flags & RF.SHELL_BLUE) && (flags & RF.SHELL_GREEN)) {
+    return [1.0, 1.0, 1.0];
+  }
+
+  if (flags & (RF.SHELL_RED | RF.SHELL_BLUE | RF.SHELL_DOUBLE)) {
+    if (flags & RF.SHELL_RED) {
+      if (flags & (RF.SHELL_BLUE | RF.SHELL_DOUBLE)) {
+        return [1.0, 0.0, 1.0];
+      }
+      return [1.0, 0.0, 0.0];
+    }
+    if (flags & RF.SHELL_BLUE) {
+      if (flags & RF.SHELL_DOUBLE) {
+        return [0.0, 1.0, 1.0];
+      }
+      return [0.0, 0.0, 1.0];
+    }
+    return [0.9, 0.7, 0.0];
+  }
+
+  if (flags & (RF.SHELL_HALF_DAM | RF.SHELL_GREEN)) {
+    let r = 0.0;
+    let g = 0.0;
+    let b = 0.0;
+    if (flags & RF.SHELL_HALF_DAM) {
+      r = 0.56;
+      g = 0.59;
+      b = 0.45;
+    }
+    if (flags & RF.SHELL_GREEN) {
+      g = 1.0;
+    }
+    return [r, g, b];
+  }
+
+  return null;
+}
 
 export interface Md2DrawVertex {
   readonly vertexIndex: number;
@@ -43,6 +99,12 @@ export interface Md2BindOptions {
   readonly gamma?: number;
   readonly fullbright?: boolean;
   readonly ambient?: number;
+  /** When set, draws an unlit flat-colored powerup shell extruded along vertex normals. */
+  readonly shellColor?: readonly [number, number, number];
+  /** Extrusion distance along vertex normals for shell rendering (defaults to POWERSUIT_SCALE). */
+  readonly shellScale?: number;
+  /** Optional entity RF_* flags; resolves shellColor via shellColorForFlags when shellColor is omitted. */
+  readonly shellFlags?: number;
 }
 
 export const MD2_VERTEX_SHADER = `#version 300 es
@@ -64,6 +126,7 @@ uniform mat4 u_modelViewProjection;
 uniform mat4 u_modelMatrix;
 uniform vec3 u_lightDir;
 uniform float u_ambient;
+uniform float u_shellScale;
 
 uniform int u_numDlights;
 uniform DLight u_dlights[MAX_DLIGHTS];
@@ -74,13 +137,14 @@ out vec3 v_position; // For faceted shading
 
 void main() {
   vec3 normal = normalize(a_normal);
+  vec3 displacedPos = a_position + normal * u_shellScale;
 
   // Directional Light (simple Lambert)
   float dotL = max(dot(normal, normalize(u_lightDir)), 0.0);
   vec3 lightAcc = vec3(min(1.0, u_ambient + dotL)); // White light assumed for directional/ambient
 
   // Dynamic Lights
-  vec4 worldPos = u_modelMatrix * vec4(a_position, 1.0);
+  vec4 worldPos = u_modelMatrix * vec4(displacedPos, 1.0);
 
   for (int i = 0; i < MAX_DLIGHTS; i++) {
       if (i >= u_numDlights) break;
@@ -96,7 +160,7 @@ void main() {
   v_lightColor = lightAcc;
   v_texCoord = a_texCoord;
   v_position = worldPos.xyz;
-  gl_Position = u_modelViewProjection * vec4(a_position, 1.0);
+  gl_Position = u_modelViewProjection * vec4(displacedPos, 1.0);
 }`;
 
 export const MD2_FRAGMENT_SHADER = `#version 300 es
@@ -117,10 +181,17 @@ uniform float u_brightness;
 uniform float u_gamma;
 uniform bool u_fullbright;
 uniform float u_globalAmbient;
+uniform bool u_shellEnabled;
+uniform vec3 u_shellColor;
 
 out vec4 o_color;
 
 void main() {
+  if (u_shellEnabled) {
+      o_color = vec4(u_shellColor, u_tint.a);
+      return;
+  }
+
   vec4 finalColor;
 
   if (u_renderMode == 0) {
@@ -352,6 +423,9 @@ export class Md2Pipeline {
   private readonly uniformGamma: WebGLUniformLocation | null;
   private readonly uniformFullbright: WebGLUniformLocation | null;
   private readonly uniformGlobalAmbient: WebGLUniformLocation | null;
+  private readonly uniformShellScale: WebGLUniformLocation | null;
+  private readonly uniformShellEnabled: WebGLUniformLocation | null;
+  private readonly uniformShellColor: WebGLUniformLocation | null;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -384,6 +458,9 @@ export class Md2Pipeline {
     this.uniformGamma = this.program.getUniformLocation('u_gamma');
     this.uniformFullbright = this.program.getUniformLocation('u_fullbright');
     this.uniformGlobalAmbient = this.program.getUniformLocation('u_globalAmbient');
+    this.uniformShellScale = this.program.getUniformLocation('u_shellScale');
+    this.uniformShellEnabled = this.program.getUniformLocation('u_shellEnabled');
+    this.uniformShellColor = this.program.getUniformLocation('u_shellColor');
   }
 
   get shaderSize(): number {
@@ -404,8 +481,14 @@ export class Md2Pipeline {
         brightness = 1.0,
         gamma = 1.0,
         fullbright = false,
-        ambient = 0.0
+        ambient = 0.0,
+        shellColor,
+        shellScale,
+        shellFlags
     } = options;
+
+    const resolvedShellColor = shellColor ?? (shellFlags !== undefined ? shellColorForFlags(shellFlags) : null);
+    const resolvedShellScale = resolvedShellColor ? (shellScale ?? POWERSUIT_SCALE) : 0.0;
 
     // Build matrices from CameraState unless override provided
     let mvp: Float32List;
@@ -469,6 +552,14 @@ export class Md2Pipeline {
     this.gl.uniform1f(this.uniformGamma, gamma);
     this.gl.uniform1i(this.uniformFullbright, fullbright ? 1 : 0);
     this.gl.uniform1f(this.uniformGlobalAmbient, ambient);
+    this.gl.uniform1f(this.uniformShellScale, resolvedShellScale);
+    this.gl.uniform1i(this.uniformShellEnabled, resolvedShellColor ? 1 : 0);
+    this.gl.uniform3f(
+      this.uniformShellColor,
+      resolvedShellColor ? resolvedShellColor[0] : 0,
+      resolvedShellColor ? resolvedShellColor[1] : 0,
+      resolvedShellColor ? resolvedShellColor[2] : 0
+    );
   }
 
   draw(mesh: Md2MeshBuffers, renderMode?: RenderModeConfig): void {

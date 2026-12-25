@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { LocalHost } from '@quake2ts/server';
 import { PakArchive } from '@quake2ts/formats';
-import { toUserCommand } from '../src/play/session';
+import type { BspMap } from '@quake2ts/engine';
+import { applyDmFallbackSpawn, toUserCommand } from '../src/play/session';
 import { demoPak } from './setup';
 
 function start(): LocalHost {
@@ -52,5 +53,33 @@ describe('playing demo1', () => {
     const standing = host.player!.maxs.z;
     for (let i = 0; i < 5; i++) host.frame(toUserCommand(input('KeyC')));
     expect(host.player!.maxs.z).toBeLessThan(standing);
+  });
+
+  it('places walkaround players at info_player_deathmatch when info_player_start is absent', () => {
+    const host = start();
+    const dmOnlyBsp = {
+      entities: {
+        raw: '',
+        entities: [
+          { classname: 'worldspawn', properties: {} },
+          { classname: 'info_player_deathmatch', properties: { origin: '128 256 64', angle: '90' } },
+        ],
+      },
+    } as unknown as BspMap;
+    expect(applyDmFallbackSpawn(host, dmOnlyBsp)).toBe(true);
+    expect(host.player!.origin.x).toBeCloseTo(128, 0);
+    expect(host.player!.origin.y).toBeCloseTo(256, 0);
+    expect(host.player!.angles.y).toBeCloseTo(90, 0);
+
+    const spBsp = {
+      entities: {
+        raw: '',
+        entities: [
+          { classname: 'info_player_start', properties: { origin: '0 0 0' } },
+          { classname: 'info_player_deathmatch', properties: { origin: '128 256 64', angle: '90' } },
+        ],
+      },
+    } as unknown as BspMap;
+    expect(applyDmFallbackSpawn(host, spBsp)).toBe(false);
   });
 });

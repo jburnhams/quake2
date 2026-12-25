@@ -8,6 +8,7 @@ import {
   type QuakeSkySuffix,
   type SkyboxFaceImage,
 } from '../../../src/render/skyboxLoader.js';
+import { computeSkyRotationQuake } from '../../../src/render/skybox.js';
 import type { FileSource } from '../../../src/render/prepareWorld.js';
 
 /** Matches id's ref_gl/gl_warp.c st_to_vec/skytexorder + Quake→GL G = (-y, z, -x). */
@@ -195,5 +196,17 @@ describe('skyboxLoader', () => {
       decodeImage: async () => ({ width: 2, height: 2, rgba: new Uint8Array(16).fill(200) }),
     });
     expect(missing).toBeUndefined();
+  });
+
+  it('computes normalized Quake-space sky rotation parameters and skips no-op rotations', () => {
+    expect(computeSkyRotationQuake(0, 15, [0, 0, 1])).toBeNull();
+    expect(computeSkyRotationQuake(2, 0, [0, 0, 1])).toBeNull();
+    expect(computeSkyRotationQuake(2, 15, [0, 0, 0])).toBeNull();
+    const rot = computeSkyRotationQuake(2, 45, [0, 3, 4]);
+    expect(rot).not.toBeNull();
+    expect(rot!.angleRad).toBeCloseTo(Math.PI / 2, 6);
+    expect(rot!.axis[0]).toBeCloseTo(0, 6);
+    expect(rot!.axis[1]).toBeCloseTo(0.6, 6);
+    expect(rot!.axis[2]).toBeCloseTo(0.8, 6);
   });
 });

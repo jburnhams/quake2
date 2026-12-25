@@ -212,4 +212,33 @@ describe('prepareWorld hi-res overrides and skybox loading', () => {
     expect(Math.max(...uList)).toBeCloseTo(1, 5);
     expect(Math.max(...vList)).toBeCloseTo(1, 5);
   });
+
+  it('uses textures/wal-sizes.json even when hiResTextures is false for non-WAL fallback textures', async () => {
+    const map = makeSingleFaceBsp('e1u1/grass1_7');
+    const manifest = new TextEncoder().encode(JSON.stringify({ 'e1u1/grass1_7': [64, 64] }));
+    const store = new Map<string, Uint8Array>([
+      ['textures/e1u1/grass1_7.webp', new Uint8Array([9, 9, 9])],
+      ['textures/wal-sizes.json', manifest],
+    ]);
+    const files: FileSource = {
+      hasFile: (p) => store.has(p.toLowerCase()),
+      readFile: async (p) => {
+        const b = store.get(p.toLowerCase());
+        if (!b) throw new Error(`missing: ${p}`);
+        return b;
+      },
+    };
+    const prepared = await prepareWorld(map, files, {
+      palette: new Uint8Array(768).fill(128),
+      hiResTextures: false,
+      decodeImage: async (_bytes, ext) =>
+        ext === 'webp' ? { width: 256, height: 256, rgba: new Uint8Array(256 * 256 * 4).fill(255) } : null,
+    });
+    expect(prepared.textures.get('e1u1/grass1_7')?.width).toBe(256);
+    const verts = prepared.geometry.surfaces[0]!.vertexData;
+    const uList = [verts[3]!, verts[11]!, verts[19]!, verts[27]!];
+    const vList = [verts[4]!, verts[12]!, verts[20]!, verts[28]!];
+    expect(Math.max(...uList)).toBeCloseTo(1, 5);
+    expect(Math.max(...vList)).toBeCloseTo(1, 5);
+  });
 });

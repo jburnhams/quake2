@@ -1,4 +1,3 @@
-import { f } from './math.js';
 import {
   AMP2,
   CYCLE,
@@ -9,6 +8,29 @@ import {
   type SoftSpan,
   type SoftState,
 } from './state.js';
+
+const f = Math.fround;
+const IS_LITTLE_ENDIAN = new Uint16Array(new Uint32Array([1]).buffer)[0] === 1;
+let cachedZbufRef: Int16Array | null = null;
+let cachedZbuf32: Int32Array | null = null;
+
+function getZbuf32(zbuf: Int16Array): Int32Array | null {
+  if (!IS_LITTLE_ENDIAN || (zbuf.byteOffset & 3) !== 0) {
+    return null;
+  }
+  if (zbuf !== cachedZbufRef) {
+    cachedZbufRef = zbuf;
+    cachedZbuf32 = new Int32Array(zbuf.buffer, zbuf.byteOffset, zbuf.length >> 1);
+  }
+  return cachedZbuf32;
+}
+
+function cFloatToInt32(v: number): number {
+  if (!(v >= -2147483648 && v < 2147483648)) {
+    return -2147483648;
+  }
+  return Math.trunc(v) | 0;
+}
 
 interface WarpCache {
   cachedWidth: number;
@@ -286,29 +308,26 @@ export function nonTurbulent8(state: SoftState, pspan: SoftSpan | null): void {
  * Port of ref_soft/r_scan.c:D_DrawSpans16.
  * Portable C version subdivides by 8 (matching ref_soft/r_scan.c:412-525).
  */
-export function dDrawSpans16(state: SoftState, pspan: SoftSpan | null): void {
-  const pbase = state.cacheblock;
-  if (!pspan || !pbase) {
-    return;
-  }
-
-  const viewBuf = state.d_viewbuffer;
-  const screenwidth = state.r_screenwidth;
-  const cachewidth = state.cachewidth;
-  const sadjust = state.sadjust;
-  const tadjust = state.tadjust;
-  const bbextents = state.bbextents;
-  const bbextentt = state.bbextentt;
-  const d_sdivzstepu = state.d_sdivzstepu;
-  const d_tdivzstepu = state.d_tdivzstepu;
-  const d_zistepu = state.d_zistepu;
-  const d_sdivzstepv = state.d_sdivzstepv;
-  const d_tdivzstepv = state.d_tdivzstepv;
-  const d_zistepv = state.d_zistepv;
-  const d_sdivzorigin = state.d_sdivzorigin;
-  const d_tdivzorigin = state.d_tdivzorigin;
-  const d_ziorigin = state.d_ziorigin;
-
+function drawSpans16Pow2(
+  viewBuf: Uint8Array,
+  pbase: Uint8Array,
+  screenwidth: number,
+  cwShift: number,
+  sadjust: number,
+  tadjust: number,
+  bbextents: number,
+  bbextentt: number,
+  d_sdivzstepu: number,
+  d_tdivzstepu: number,
+  d_zistepu: number,
+  d_sdivzstepv: number,
+  d_tdivzstepv: number,
+  d_zistepv: number,
+  d_sdivzorigin: number,
+  d_tdivzorigin: number,
+  d_ziorigin: number,
+  pspan: SoftSpan,
+): void {
   const sdivz8stepu = f(d_sdivzstepu * 8);
   const tdivz8stepu = f(d_tdivzstepu * 8);
   const zi8stepu = f(d_zistepu * 8);
@@ -318,102 +337,245 @@ export function dDrawSpans16(state: SoftState, pspan: SoftSpan | null): void {
   let cur: SoftSpan | null = pspan;
 
   while (cur) {
-    let pdest = (Math.imul(screenwidth, cur.v) + cur.u) | 0;
-    let count = cur.count;
+    let count = cur.count | 0;
     if (count <= 0) {
       cur = cur.pnext;
       continue;
     }
 
-    const du = f(cur.u);
-    const dv = f(cur.v);
+    const cu = cur.u | 0;
+    const cv = cur.v | 0;
+    let pdest = (Math.imul(screenwidth, cv) + cu) | 0;
+    const du = f(cu);
+    const dv = f(cv);
 
     let sdivz = f(f(d_sdivzorigin + f(dv * d_sdivzstepv)) + f(du * d_sdivzstepu));
     let tdivz = f(f(d_tdivzorigin + f(dv * d_tdivzstepv)) + f(du * d_tdivzstepu));
     let zi = f(f(d_ziorigin + f(dv * d_zistepv)) + f(du * d_zistepu));
-    let z = f(f(0x10000) / zi);
+    let z = f(65536.0 / zi);
 
     let s = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
-    if (s > bbextents) {
-      s = bbextents;
-    } else if (s < 0) {
-      s = 0;
-    }
+    if (s > bbextents) s = bbextents;
+    else if (s < 0) s = 0;
 
     let t = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
-    if (t > bbextentt) {
-      t = bbextentt;
-    } else if (t < 0) {
-      t = 0;
-    }
+    if (t > bbextentt) t = bbextentt;
+    else if (t < 0) t = 0;
 
-    do {
-      let spancount = count >= 8 ? 8 : count;
-      count -= spancount;
+    while (count > 8) {
+      count -= 8;
+      sdivz = f(sdivz + sdivz8stepu);
+      tdivz = f(tdivz + tdivz8stepu);
+      zi = f(zi + zi8stepu);
+      z = f(65536.0 / zi);
 
-      let snext: number;
-      let tnext: number;
+      let snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
+      if (snext > bbextents) snext = bbextents;
+      else if (snext < 8) snext = 8;
 
-      if (count !== 0) {
-        sdivz = f(sdivz + sdivz8stepu);
-        tdivz = f(tdivz + tdivz8stepu);
-        zi = f(zi + zi8stepu);
-        z = f(f(0x10000) / zi);
+      let tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
+      if (tnext > bbextentt) tnext = bbextentt;
+      else if (tnext < 8) tnext = 8;
 
-        snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
-        if (snext > bbextents) {
-          snext = bbextents;
-        } else if (snext < 8) {
-          snext = 8;
-        }
+      sstep = ((snext - s) | 0) >> 3;
+      tstep = ((tnext - t) | 0) >> 3;
 
-        tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
-        if (tnext > bbextentt) {
-          tnext = bbextentt;
-        } else if (tnext < 8) {
-          tnext = 8;
-        }
-
-        sstep = ((snext - s) | 0) >> 3;
-        tstep = ((tnext - t) | 0) >> 3;
-      } else {
-        const spancountminus1 = f(spancount - 1);
-        sdivz = f(sdivz + f(d_sdivzstepu * spancountminus1));
-        tdivz = f(tdivz + f(d_tdivzstepu * spancountminus1));
-        zi = f(zi + f(d_zistepu * spancountminus1));
-        z = f(f(0x10000) / zi);
-
-        snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
-        if (snext > bbextents) {
-          snext = bbextents;
-        } else if (snext < 8) {
-          snext = 8;
-        }
-
-        tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
-        if (tnext > bbextentt) {
-          tnext = bbextentt;
-        } else if (tnext < 8) {
-          tnext = 8;
-        }
-
-        if (spancount > 1) {
-          sstep = Math.trunc(((snext - s) | 0) / (spancount - 1)) | 0;
-          tstep = Math.trunc(((tnext - t) | 0) / (spancount - 1)) | 0;
-        }
-      }
-
-      do {
-        viewBuf[pdest++] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
-        s = (s + sstep) | 0;
-        t = (t + tstep) | 0;
-      } while (--spancount > 0);
+      viewBuf[pdest] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 1] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 2] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 3] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 4] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 5] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 6] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 7] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      pdest += 8;
 
       s = snext;
       t = tnext;
-    } while (count > 0);
+    }
+
+    const spancountminus1 = f(count - 1);
+    sdivz = f(sdivz + f(d_sdivzstepu * spancountminus1));
+    tdivz = f(tdivz + f(d_tdivzstepu * spancountminus1));
+    zi = f(zi + f(d_zistepu * spancountminus1));
+    z = f(65536.0 / zi);
+
+    let snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
+    if (snext > bbextents) snext = bbextents;
+    else if (snext < 8) snext = 8;
+
+    let tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
+    if (tnext > bbextentt) tnext = bbextentt;
+    else if (tnext < 8) tnext = 8;
+
+    if (count > 1) {
+      sstep = Math.trunc(((snext - s) | 0) / (count - 1)) | 0;
+      tstep = Math.trunc(((tnext - t) | 0) / (count - 1)) | 0;
+    }
+
+    do {
+      viewBuf[pdest++] = pbase[(s >> 16) + ((t >> 16) << cwShift)]!;
+      s = (s + sstep) | 0;
+      t = (t + tstep) | 0;
+    } while (--count > 0);
 
     cur = cur.pnext;
+  }
+}
+
+function drawSpans16Generic(
+  viewBuf: Uint8Array,
+  pbase: Uint8Array,
+  screenwidth: number,
+  cachewidth: number,
+  sadjust: number,
+  tadjust: number,
+  bbextents: number,
+  bbextentt: number,
+  d_sdivzstepu: number,
+  d_tdivzstepu: number,
+  d_zistepu: number,
+  d_sdivzstepv: number,
+  d_tdivzstepv: number,
+  d_zistepv: number,
+  d_sdivzorigin: number,
+  d_tdivzorigin: number,
+  d_ziorigin: number,
+  pspan: SoftSpan,
+): void {
+  const sdivz8stepu = f(d_sdivzstepu * 8);
+  const tdivz8stepu = f(d_tdivzstepu * 8);
+  const zi8stepu = f(d_zistepu * 8);
+
+  let sstep = 0;
+  let tstep = 0;
+  let cur: SoftSpan | null = pspan;
+
+  while (cur) {
+    let count = cur.count | 0;
+    if (count <= 0) {
+      cur = cur.pnext;
+      continue;
+    }
+
+    const cu = cur.u | 0;
+    const cv = cur.v | 0;
+    let pdest = (Math.imul(screenwidth, cv) + cu) | 0;
+    const du = f(cu);
+    const dv = f(cv);
+
+    let sdivz = f(f(d_sdivzorigin + f(dv * d_sdivzstepv)) + f(du * d_sdivzstepu));
+    let tdivz = f(f(d_tdivzorigin + f(dv * d_tdivzstepv)) + f(du * d_tdivzstepu));
+    let zi = f(f(d_ziorigin + f(dv * d_zistepv)) + f(du * d_zistepu));
+    let z = f(65536.0 / zi);
+
+    let s = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
+    if (s > bbextents) s = bbextents;
+    else if (s < 0) s = 0;
+
+    let t = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
+    if (t > bbextentt) t = bbextentt;
+    else if (t < 0) t = 0;
+
+    while (count > 8) {
+      count -= 8;
+      sdivz = f(sdivz + sdivz8stepu);
+      tdivz = f(tdivz + tdivz8stepu);
+      zi = f(zi + zi8stepu);
+      z = f(65536.0 / zi);
+
+      let snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
+      if (snext > bbextents) snext = bbextents;
+      else if (snext < 8) snext = 8;
+
+      let tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
+      if (tnext > bbextentt) tnext = bbextentt;
+      else if (tnext < 8) tnext = 8;
+
+      sstep = ((snext - s) | 0) >> 3;
+      tstep = ((tnext - t) | 0) >> 3;
+
+      viewBuf[pdest] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 1] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 2] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 3] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 4] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 5] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 6] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0; t = (t + tstep) | 0;
+      viewBuf[pdest + 7] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      pdest += 8;
+
+      s = snext;
+      t = tnext;
+    }
+
+    const spancountminus1 = f(count - 1);
+    sdivz = f(sdivz + f(d_sdivzstepu * spancountminus1));
+    tdivz = f(tdivz + f(d_tdivzstepu * spancountminus1));
+    zi = f(zi + f(d_zistepu * spancountminus1));
+    z = f(65536.0 / zi);
+
+    let snext = (Math.trunc(f(sdivz * z)) + sadjust) | 0;
+    if (snext > bbextents) snext = bbextents;
+    else if (snext < 8) snext = 8;
+
+    let tnext = (Math.trunc(f(tdivz * z)) + tadjust) | 0;
+    if (tnext > bbextentt) tnext = bbextentt;
+    else if (tnext < 8) tnext = 8;
+
+    if (count > 1) {
+      sstep = Math.trunc(((snext - s) | 0) / (count - 1)) | 0;
+      tstep = Math.trunc(((tnext - t) | 0) / (count - 1)) | 0;
+    }
+
+    do {
+      viewBuf[pdest++] = pbase[(s >> 16) + Math.imul(t >> 16, cachewidth)]!;
+      s = (s + sstep) | 0;
+      t = (t + tstep) | 0;
+    } while (--count > 0);
+
+    cur = cur.pnext;
+  }
+}
+
+export function dDrawSpans16(state: SoftState, pspan: SoftSpan | null): void {
+  const pbase = state.cacheblock;
+  if (!pspan || !pbase) {
+    return;
+  }
+  const cachewidth = state.cachewidth | 0;
+  if (cachewidth > 0 && (cachewidth & (cachewidth - 1)) === 0) {
+    drawSpans16Pow2(
+      state.d_viewbuffer, pbase, state.r_screenwidth | 0, 31 - Math.clz32(cachewidth),
+      state.sadjust | 0, state.tadjust | 0, state.bbextents | 0, state.bbextentt | 0,
+      state.d_sdivzstepu, state.d_tdivzstepu, state.d_zistepu,
+      state.d_sdivzstepv, state.d_tdivzstepv, state.d_zistepv,
+      state.d_sdivzorigin, state.d_tdivzorigin, state.d_ziorigin,
+      pspan,
+    );
+  } else {
+    drawSpans16Generic(
+      state.d_viewbuffer, pbase, state.r_screenwidth | 0, cachewidth,
+      state.sadjust | 0, state.tadjust | 0, state.bbextents | 0, state.bbextentt | 0,
+      state.d_sdivzstepu, state.d_tdivzstepu, state.d_zistepu,
+      state.d_sdivzstepv, state.d_tdivzstepv, state.d_zistepv,
+      state.d_sdivzorigin, state.d_tdivzorigin, state.d_ziorigin,
+      pspan,
+    );
   }
 }
 
@@ -426,13 +588,55 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
   }
 
   const zbuf = state.d_pzbuffer;
+  const zbuf32 = getZbuf32(zbuf);
   const zspantable = state.zspantable;
   const d_ziorigin = state.d_ziorigin;
   const d_zistepv = state.d_zistepv;
   const d_zistepu = state.d_zistepu;
 
-  const izistep = Math.trunc(f(f(d_zistepu * 0x8000) * 0x10000)) | 0;
+  const izistep = cFloatToInt32(f(f(d_zistepu * 0x8000) * 0x10000));
   let cur: SoftSpan | null = pspan;
+
+  if (zbuf32) {
+    while (cur) {
+      const cu = cur.u | 0;
+      const cv = cur.v | 0;
+      let pdest = (zspantable[cv]! + cu) | 0;
+      let count = cur.count | 0;
+
+      const du = f(cu);
+      const dv = f(cv);
+      const zi = f(f(d_ziorigin + f(dv * d_zistepv)) + f(du * d_zistepu));
+      let izi = cFloatToInt32(f(f(zi * 0x8000) * 0x10000));
+
+      if ((pdest & 1) !== 0) {
+        zbuf[pdest++] = izi >> 16;
+        izi = (izi + izistep) | 0;
+        count--;
+      }
+
+      let doublecount = count >> 1;
+      if (doublecount > 0) {
+        let idx32 = pdest >> 1;
+        do {
+          // Match ref_soft/r_scan.c:575 signed `int izi >> 16` (sign-extends on izi < 0 / overflow).
+          let ltemp = izi >> 16;
+          izi = (izi + izistep) | 0;
+          ltemp |= izi & ~0xffff;
+          izi = (izi + izistep) | 0;
+          zbuf32[idx32++] = ltemp;
+        } while (--doublecount > 0);
+        pdest = idx32 << 1;
+      }
+
+      if ((count & 1) !== 0) {
+        zbuf[pdest] = izi >> 16;
+      }
+
+      cur = cur.pnext;
+    }
+    return;
+  }
 
   while (cur) {
     let pdest = (zspantable[cur.v]! + cur.u) | 0;
@@ -441,7 +645,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
     const du = f(cur.u);
     const dv = f(cur.v);
     const zi = f(f(d_ziorigin + f(dv * d_zistepv)) + f(du * d_zistepu));
-    let izi = Math.trunc(f(f(zi * 0x8000) * 0x10000)) | 0;
+    let izi = cFloatToInt32(f(f(zi * 0x8000) * 0x10000));
 
     if ((pdest & 1) !== 0) {
       zbuf[pdest++] = izi >> 16;
@@ -452,6 +656,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
     let doublecount = count >> 1;
     if (doublecount > 0) {
       do {
+        // Match ref_soft/r_scan.c:575 signed `int izi >> 16` (sign-extends on izi < 0 / overflow).
         let ltemp = izi >> 16;
         izi = (izi + izistep) | 0;
         ltemp |= izi & ~0xffff;

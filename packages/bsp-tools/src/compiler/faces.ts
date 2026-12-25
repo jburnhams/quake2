@@ -19,6 +19,7 @@ import {
   windingOnPlaneSide,
   normalizeVec3
 } from '@quake2ts/shared';
+import type { BspTexInfo } from '../types/bsp.js';
 import type { CompileFace, CompilePlane, MapBrush } from '../types/compile.js';
 import { type TreeElement, type TreeNode, type TreeLeaf, isLeaf } from './tree.js';
 
@@ -389,16 +390,30 @@ export function fixTJunctions(
   faces: CompileFace[],
   epsilon: number = 0.1
 ): CompileFace[] {
+  const epsSq = epsilon * epsilon;
   let anyChanged = true;
 
   while (anyChanged) {
     anyChanged = false;
 
-    for (const face of faces) {
+    // Gather all winding vertices sorted by X for fast spatial range queries
+    const verts: { x: number; y: number; z: number; faceIdx: number }[] = [];
+    for (let fIdx = 0; fIdx < faces.length; fIdx++) {
+      const w = faces[fIdx].winding;
+      if (!w) continue;
+      for (let i = 0; i < w.numPoints; i++) {
+        const p = w.points[i];
+        verts.push({ x: p.x, y: p.y, z: p.z, faceIdx: fIdx });
+      }
+    }
+    verts.sort((a, b) => a.x - b.x);
+    const nVerts = verts.length;
+
+    for (let fIdx = 0; fIdx < faces.length; fIdx++) {
+      const face = faces[fIdx];
       if (!face.winding) continue;
 
-      let w = face.winding;
-
+      const w = face.winding;
       const newPoints: Vec3[] = [];
       let faceChanged = false;
 
@@ -406,61 +421,77 @@ export function fixTJunctions(
         const p1 = w.points[i];
         const p2 = w.points[(i + 1) % w.numPoints];
 
-        newPoints.push(copyVec3(p1));
+        newPoints.push({ x: p1.x, y: p1.y, z: p1.z });
 
-        // Candidate points to insert on edge p1->p2
-        const inserts: { t: number, p: Vec3 }[] = [];
-        const edgeVec = subtractVec3(p2, p1);
-        const edgeLen = distance(p1, p2);
+        const ex = p2.x - p1.x;
+        const ey = p2.y - p1.y;
+        const ez = p2.z - p1.z;
+        const edgeLen = Math.sqrt(ex * ex + ey * ey + ez * ez);
 
         if (edgeLen < epsilon) continue; // Degenerate edge
 
-        const edgeDir = normalizeVec3(edgeVec);
+        const invLen = 1 / edgeLen;
+        const dx = ex * invLen;
+        const dy = ey * invLen;
+        const dz = ez * invLen;
 
-        // Check all other faces
-        for (const otherFace of faces) {
-          if (otherFace === face || !otherFace.winding) continue;
+        const minX = (p1.x < p2.x ? p1.x : p2.x) - epsilon;
+        const maxX = (p1.x > p2.x ? p1.x : p2.x) + epsilon;
+        const minY = (p1.y < p2.y ? p1.y : p2.y) - epsilon;
+        const maxY = (p1.y > p2.y ? p1.y : p2.y) + epsilon;
+        const minZ = (p1.z < p2.z ? p1.z : p2.z) - epsilon;
+        const maxZ = (p1.z > p2.z ? p1.z : p2.z) + epsilon;
+        const maxT = edgeLen - epsilon;
 
-          for (const v of otherFace.winding.points) {
-            // Check if v is on segment p1-p2
-            // It must be collinear and between p1 and p2.
+        // Binary search lower bound for verts[k].x >= minX
+        let lo = 0;
+        let hi = nVerts;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (verts[mid].x < minX) {
+            lo = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
 
-            // 1. Collinear check: Distance to line
-            // Vector p1->v
-            const vVec = subtractVec3(v, p1);
-            // Project vVec onto edgeDir
-            const t = dotVec3(vVec, edgeDir); // distance along line
+        const inserts: { t: number; p: Vec3 }[] = [];
 
-            // Must be strictly between 0 and length (don't insert if it's already an endpoint)
-            if (t > epsilon && t < edgeLen - epsilon) {
-               // Check perpendicular distance
-               const projected = {
-                 x: p1.x + t * edgeDir.x,
-                 y: p1.y + t * edgeDir.y,
-                 z: p1.z + t * edgeDir.z
-               };
-               if (distance(v, projected) < epsilon) {
-                 // Verify uniqueness in inserts
-                 let known = false;
-                 for (const cand of inserts) {
-                   if (Math.abs(cand.t - t) < epsilon) {
-                     known = true;
-                     break;
-                   }
-                 }
-                 if (!known) {
-                   inserts.push({ t, p: v });
-                 }
-               }
+        for (let k = lo; k < nVerts; k++) {
+          const v = verts[k];
+          if (v.x > maxX) break;
+          if (v.faceIdx === fIdx) continue;
+          if (v.y < minY || v.y > maxY || v.z < minZ || v.z > maxZ) continue;
+
+          const vx = v.x - p1.x;
+          const vy = v.y - p1.y;
+          const vz = v.z - p1.z;
+          const t = vx * dx + vy * dy + vz * dz;
+
+          if (t > epsilon && t < maxT) {
+            const rx = vx - t * dx;
+            const ry = vy - t * dy;
+            const rz = vz - t * dz;
+            if (rx * rx + ry * ry + rz * rz < epsSq) {
+              let known = false;
+              for (let m = 0; m < inserts.length; m++) {
+                if (Math.abs(inserts[m].t - t) < epsilon) {
+                  known = true;
+                  break;
+                }
+              }
+              if (!known) {
+                inserts.push({ t, p: { x: v.x, y: v.y, z: v.z } });
+              }
             }
           }
         }
 
         if (inserts.length > 0) {
-          // Sort by t to insert in order
           inserts.sort((a, b) => a.t - b.t);
-          for (const ins of inserts) {
-            newPoints.push(copyVec3(ins.p));
+          for (let m = 0; m < inserts.length; m++) {
+            const ins = inserts[m].p;
+            newPoints.push({ x: ins.x, y: ins.y, z: ins.z });
           }
           faceChanged = true;
         }
@@ -475,4 +506,132 @@ export function fixTJunctions(
   }
 
   return faces;
+}
+
+const f32 = Math.fround;
+
+function calcAxisExtents(
+  w: Winding,
+  vec: Vec3,
+  offset: number
+): { min: number; max: number; extent: number } {
+  let min = Infinity;
+  let max = -Infinity;
+  const vx = f32(vec.x);
+  const vy = f32(vec.y);
+  const vz = f32(vec.z);
+  const vo = f32(offset);
+
+  for (let i = 0; i < w.numPoints; i++) {
+    const p = w.points[i];
+    const px = f32(p.x);
+    const py = f32(p.y);
+    const pz = f32(p.z);
+    const val = f32(f32(f32(f32(px * vx) + f32(py * vy)) + f32(pz * vz)) + vo);
+    if (val < min) min = val;
+    if (val > max) max = val;
+  }
+
+  if (min === Infinity) {
+    return { min: 0, max: 0, extent: 0 };
+  }
+
+  const bmin = Math.trunc(Math.floor(f32(min / 16)));
+  const bmax = Math.trunc(Math.ceil(f32(max / 16)));
+  return { min, max, extent: (bmax - bmin) * 16 };
+}
+
+/**
+ * Subdivides faces so their lightmap texture-space extents stay within id's
+ * Mod_LoadFaces / CalcSurfaceExtents 256-unit limit (matching qbsp3/faces.c:SubdivideFace).
+ */
+export function subdivideFaces(
+  faces: CompileFace[],
+  texInfos: readonly BspTexInfo[],
+  maxExtent: number = 240
+): CompileFace[] {
+  const result: CompileFace[] = [];
+  const stack: CompileFace[] = [];
+
+  for (let i = faces.length - 1; i >= 0; i--) {
+    stack.push(faces[i]);
+  }
+
+  while (stack.length > 0) {
+    const face = stack.pop()!;
+    const texInfo = texInfos[face.texInfo];
+    if (!texInfo || !face.winding || face.winding.numPoints < 3) {
+      result.push(face);
+      continue;
+    }
+
+    const sExt = calcAxisExtents(face.winding, texInfo.s, texInfo.sOffset);
+    const tExt = calcAxisExtents(face.winding, texInfo.t, texInfo.tOffset);
+    const sSpan = sExt.max - sExt.min;
+    const tSpan = tExt.max - tExt.min;
+    const sExceeds = sExt.extent > 256 || sSpan > maxExtent;
+    const tExceeds = tExt.extent > 256 || tSpan > maxExtent;
+
+    if (!sExceeds && !tExceeds) {
+      result.push(face);
+      continue;
+    }
+
+    const splitS = sExceeds && (!tExceeds || sSpan >= tSpan);
+    const vec = splitS ? texInfo.s : texInfo.t;
+    const offset = splitS ? texInfo.sOffset : texInfo.tOffset;
+    const ext = splitS ? sExt : tExt;
+    const origSpan = splitS ? sSpan : tSpan;
+    const hardLimitExceeded = ext.extent > 256;
+
+    const len = Math.hypot(vec.x, vec.y, vec.z);
+    if (len < 1e-8) {
+      result.push(face);
+      continue;
+    }
+
+    const normal: Vec3 = {
+      x: vec.x / len,
+      y: vec.y / len,
+      z: vec.z / len
+    };
+
+    const shrinkEps = Math.max(1e-5, 1e-5 * len);
+    const trySplit = (splitCoord: number): { front: Winding; back: Winding } | null => {
+      if (splitCoord <= ext.min + shrinkEps || splitCoord >= ext.max - shrinkEps) {
+        return null;
+      }
+      const dist = (splitCoord - offset) / len;
+      const split = splitWinding(face.winding, normal, dist);
+      if (!split.front || !split.back || split.front.numPoints < 3 || split.back.numPoints < 3) {
+        return null;
+      }
+      const fExt = calcAxisExtents(split.front, vec, offset);
+      const bExt = calcAxisExtents(split.back, vec, offset);
+      if (
+        fExt.max - fExt.min >= origSpan - shrinkEps ||
+        bExt.max - bExt.min >= origSpan - shrinkEps
+      ) {
+        return null;
+      }
+      return { front: split.front, back: split.back };
+    };
+
+    let splitCoord = Math.trunc(Math.floor(f32(ext.min / 16))) * 16 + maxExtent;
+    let piece = trySplit(splitCoord);
+    if (!piece && hardLimitExceeded) {
+      splitCoord = (ext.min + ext.max) * 0.5;
+      piece = trySplit(splitCoord);
+    }
+
+    if (!piece) {
+      result.push(face);
+      continue;
+    }
+
+    stack.push({ ...face, winding: piece.front, next: null });
+    stack.push({ ...face, winding: piece.back, next: null });
+  }
+
+  return result;
 }

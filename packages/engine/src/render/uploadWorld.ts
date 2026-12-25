@@ -64,7 +64,16 @@ export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorl
     textures.set(name, uploadWorldTexture(gl, prepared));
   }
   const skybox = world.skybox ? uploadWorldSkybox(gl, world.skybox) : undefined;
-  return skybox
-    ? { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles, skybox }
+  return skybox && world.skybox
+    ? {
+        map: world.map,
+        surfaces,
+        lightmaps,
+        textures,
+        lightStyles: world.lightStyles,
+        skybox,
+        skyboxRotate: world.skybox.rotate,
+        skyboxAxis: world.skybox.axis,
+      }
     : { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
 }

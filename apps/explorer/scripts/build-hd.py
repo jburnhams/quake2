@@ -166,9 +166,15 @@ def main() -> None:
     if missing:
         raise SystemExit(f"Unmatched demo1 textures: {missing}")
 
-    if wal_sizes:
-        entries["textures/wal-sizes.json"] = json.dumps(wal_sizes, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        print(f"Recorded {len(wal_sizes)} original WAL sizes in textures/wal-sizes.json")
+    unmatched_wal = [t for t in demo_tex if t not in wal_sizes]
+    if unmatched_wal:
+        raise SystemExit(
+            f"Missing .wal metadata for {len(unmatched_wal)} demo1 textures "
+            f"(pass full pak0.pak, not stub pak.pak): {unmatched_wal[:5]}"
+        )
+
+    entries["textures/wal-sizes.json"] = json.dumps(wal_sizes, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    print(f"Recorded {len(wal_sizes)} original WAL sizes in textures/wal-sizes.json")
 
     header = (
         "Berserker@Quake2 HD Pack for demo1 (hd.pk2)\n"

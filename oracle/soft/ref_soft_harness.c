@@ -192,6 +192,14 @@ static pak_t paks[MAX_PAKS];
 static int num_paks;
 static char loose_dir[1024];
 
+#define MAX_OVERRIDES 16
+typedef struct {
+	char vpath[MAX_OSPATH];
+	char hostpath[2048];
+} file_override_t;
+static file_override_t overrides[MAX_OVERRIDES];
+static int num_overrides;
+
 static void normalize_path(const char *in, char *out, size_t out_size) {
 	size_t i = 0;
 	while (*in == '/' || *in == '\\') in++;
@@ -295,6 +303,38 @@ static int ri_FS_LoadFile(char *name, void **buf) {
 	if (buf) *buf = NULL;
 	if (!name || !name[0]) return -1;
 	normalize_path(name, norm, sizeof(norm));
+
+	/* Check explicit map_file overrides newest first (used for procedural fuzzer BSPs). */
+	for (i = num_overrides - 1; i >= 0; i--) {
+		if (strcasecmp(overrides[i].vpath, norm) == 0) {
+			FILE *fp = fopen(overrides[i].hostpath, "rb");
+			if (fp) {
+				long len;
+				if (fseek(fp, 0, SEEK_END) == 0 && (len = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0) {
+					if (!buf) {
+						fclose(fp);
+						return (int)len;
+					}
+					byte *data = malloc((size_t)len + 1);
+					if (!data) {
+						fclose(fp);
+						Sys_Error("FS_LoadFile: out of memory (%ld)", len);
+					}
+					if (len > 0 && fread(data, 1, (size_t)len, fp) != (size_t)len) {
+						free(data);
+						fclose(fp);
+						return -1;
+					}
+					data[len] = '\0';
+					fclose(fp);
+					*buf = data;
+					return (int)len;
+				}
+				fclose(fp);
+			}
+			return -1;
+		}
+	}
 
 	/* Check loose files under baseq2/ first (matches Quake 2 search precedence). */
 	if (loose_dir[0]) {
@@ -1280,6 +1320,27 @@ static void handle_command(char *line) {
 		fprintf(stdout, "{\"ok\":true,\"width\":%d,\"height\":%d,", vid.width, vid.height);
 		emit_palette_field(stdout);
 		fputs("}\n", stdout);
+	} else if (strcmp(cmd, "map_file") == 0) {
+		char vnorm[MAX_OSPATH];
+		int found = -1, i;
+		if (nt < 3) { emit_error("usage: map_file <virtual_path> <host_path>"); return; }
+		normalize_path(tok[1], vnorm, sizeof(vnorm));
+		for (i = 0; i < num_overrides; i++) {
+			if (strcasecmp(overrides[i].vpath, vnorm) == 0) {
+				found = i;
+				break;
+			}
+		}
+		if (found < 0) {
+			if (num_overrides >= MAX_OVERRIDES) { emit_error("MAX_OVERRIDES exceeded"); return; }
+			found = num_overrides++;
+			snprintf(overrides[found].vpath, sizeof(overrides[found].vpath), "%s", vnorm);
+		}
+		snprintf(overrides[found].hostpath, sizeof(overrides[found].hostpath), "%s", tok[2]);
+		fputs("{\"ok\":true}\n", stdout);
+	} else if (strcmp(cmd, "clear_overrides") == 0) {
+		num_overrides = 0;
+		fputs("{\"ok\":true}\n", stdout);
 	} else if (strcmp(cmd, "begin_reg") == 0) {
 		if (!require_init()) return;
 		if (nt < 2) { emit_error("usage: begin_reg <map>"); return; }
@@ -1359,6 +1420,10 @@ static void handle_command(char *line) {
 		if (!require_init()) return;
 		if (nt < 2) { emit_error("usage: clear <byte>"); return; }
 		memset(vid.buffer, atoi(tok[1]) & 255, (size_t)vid.width * (size_t)vid.height);
+		fputs("{\"ok\":true}\n", stdout);
+	} else if (strcmp(cmd, "clear_z") == 0) {
+		if (!require_init()) return;
+		if (d_pzbuffer) memset(d_pzbuffer, 0, (size_t)vid.width * (size_t)vid.height * sizeof(short));
 		fputs("{\"ok\":true}\n", stdout);
 	} else if (strcmp(cmd, "blend") == 0) {
 		if (!require_init()) return;

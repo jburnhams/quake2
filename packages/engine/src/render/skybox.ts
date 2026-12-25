@@ -103,6 +103,9 @@ export interface SkyboxBindOptions {
   readonly scroll: readonly [number, number];
   readonly textureUnit?: number;
   readonly cubemap?: TextureCubeMap;
+  readonly rotate?: number;
+  readonly axis?: readonly [number, number, number];
+  readonly timeSeconds?: number;
 }
 
 export class SkyboxPipeline {
@@ -157,6 +160,16 @@ export class SkyboxPipeline {
 
     // Remove translation for skybox
     const viewNoTranslation = removeViewTranslation(matrices.view);
+    const skyRot = computeSkyRotationQuake(
+      options.timeSeconds ?? 0,
+      options.rotate ?? 0,
+      options.axis ?? [0, 0, 0],
+    );
+    if (skyRot) {
+      const rotMat = mat4.create();
+      mat4.fromRotation(rotMat, skyRot.angleRad, skyRot.axis);
+      mat4.multiply(viewNoTranslation, viewNoTranslation, rotMat);
+    }
     const skyViewProjection = mat4.create();
     mat4.multiply(skyViewProjection, matrices.projection, viewNoTranslation);
 
@@ -203,4 +216,22 @@ export function removeViewTranslation(viewMatrix: ReadonlyMat4 | Float32Array): 
 export function computeSkyScroll(timeSeconds: number, scrollSpeeds: readonly [number, number] = [0.01, 0.02]): [number, number] {
   const [sx, sy] = scrollSpeeds;
   return [sx * timeSeconds, sy * timeSeconds];
+}
+
+/**
+ * Computes the Quake-space sky rotation angle (radians) and unit axis for `skyrotate`/`skyaxis`.
+ * Returns `null` when rotation would be a no-op (zero speed, zero time, or degenerate axis).
+ */
+export function computeSkyRotationQuake(
+  timeSeconds: number,
+  rotateDegPerSec: number,
+  axis: readonly [number, number, number],
+): { angleRad: number; axis: [number, number, number] } | null {
+  if (!rotateDegPerSec || !timeSeconds) return null;
+  const len = Math.hypot(axis[0], axis[1], axis[2]);
+  if (!Number.isFinite(len) || len < 1e-6) return null;
+  return {
+    angleRad: (timeSeconds * rotateDegPerSec * Math.PI) / 180,
+    axis: [axis[0] / len, axis[1] / len, axis[2] / len],
+  };
 }

@@ -50,7 +50,7 @@ def pak_to_entries(pak_bytes: bytes) -> dict[str, bytes]:
     ident, dirofs, dirlen = struct.unpack("<4sii", pak_bytes[:12])
     if ident != b"PACK":
         raise ValueError(f"Invalid PAK header: {ident!r}")
-    if dirlen % 64 != 0 or dirofs < 0 or dirofs + dirlen > len(pak_bytes):
+    if dirlen < 0 or dirlen % 64 != 0 or dirofs < 0 or dirofs + dirlen > len(pak_bytes):
         raise ValueError("Invalid PAK directory bounds")
     entries: dict[str, bytes] = {}
     for i in range(dirlen // 64):
@@ -65,7 +65,15 @@ def pak_to_entries(pak_bytes: bytes) -> dict[str, bytes]:
 
 def write_pk2(out_path: Path, entries: dict[str, bytes], *, zopfli_iterations: int = 15) -> None:
     """Writes a deterministic Zopfli-compressed `.pk2` (ZIP 2.0) and verifies every member."""
-    items = sorted(entries.items(), key=lambda kv: kv[0])
+    normalized: dict[str, bytes] = {}
+    for raw_name, data in entries.items():
+        norm = raw_name.replace("\\", "/").lstrip("/")
+        if not norm:
+            raise ValueError(f"Invalid empty archive entry name: {raw_name!r}")
+        if norm in normalized:
+            raise ValueError(f"Duplicate normalized archive entry name: {norm!r}")
+        normalized[norm] = data
+    items = sorted(normalized.items(), key=lambda kv: kv[0])
     tasks = [(name, data, zopfli_iterations) for name, data in items]
 
     needs_compress = sum(

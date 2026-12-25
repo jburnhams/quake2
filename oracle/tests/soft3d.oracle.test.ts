@@ -523,10 +523,12 @@ describe.skipIf(!HAS_DEMO_PAK || !HAS_SOFT_BIN)('TS ref_soft 3D matches id C ref
     runShots(0, 320, 240, { r_drawentities: 1 }, shots);
   });
 
+  const demoEvery = process.env.SOFT_DEMO_ALL ? '1' : (process.env.SOFT_DEMO_EVERY ?? '100');
+  const demoTimeoutMs = demoEvery === '1' ? 600_000 : 180_000;
   it.skipIf(!HAS_DEMO_SOFT_BIN)('q2demo1.dm2 full 3D (-3d.raw) and 3D+2D (.raw + .pal) pixel lockstep', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'q2demo-soft-3d-'));
     try {
-      execFileSync(demoSoftBin(), [DEMO_PAK_DIR, tmp, '25', '100'], { stdio: 'pipe' });
+      execFileSync(demoSoftBin(), [DEMO_PAK_DIR, tmp, '25', demoEvery], { stdio: 'pipe' });
       const frames = readCDemo(join(tmp, 'demo.jsonl'));
       const cfg = readDefaultCfg(pak);
       const firstVid = frames.find((fr) => fr.frame?.vid)?.frame?.vid as [number, number] | undefined;
@@ -576,6 +578,8 @@ describe.skipIf(!HAS_DEMO_PAK || !HAS_SOFT_BIN)('TS ref_soft 3D matches id C ref
         const shotFullPath = join(tmp, 'shots', `f${tag}.raw`);
         const shotPalPath = join(tmp, 'shots', `f${tag}.pal`);
         if (!existsSync(shot3dPath) && !existsSync(shotFullPath)) continue;
+        // At demo end, q2demo can emit a post-demo 2D-only frame with no R_RenderFrame call.
+        if (!cf.ref && !existsSync(shot3dPath)) continue;
 
         expect(skySet, `frame ${cf.f}: map not registered`).toBe(true);
         expect(out.refdef, `frame ${cf.f}: no TS refdef`).toBeDefined();
@@ -659,10 +663,11 @@ describe.skipIf(!HAS_DEMO_PAK || !HAS_SOFT_BIN)('TS ref_soft 3D matches id C ref
         }
       }
 
+      console.log(`q2demo1.dm2 soft3d lockstep: checked3d=${checked3d}, checkedFull=${checkedFull} (0 differing bytes)`);
       expect(checked3d).toBeGreaterThanOrEqual(20);
       expect(checkedFull).toBeGreaterThanOrEqual(20);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  }, 180_000);
+  }, demoTimeoutMs);
 });

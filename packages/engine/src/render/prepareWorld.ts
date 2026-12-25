@@ -106,7 +106,7 @@ async function tryLoadHiResTexture(
   return null;
 }
 
-async function loadWalSizeManifest(files: FileSource): Promise<Map<string, { width: number; height: number }>> {
+export async function loadWalSizeManifest(files: FileSource): Promise<Map<string, { width: number; height: number }>> {
   const sizes = new Map<string, { width: number; height: number }>();
   const path = 'textures/wal-sizes.json';
   if (files.hasFile && !files.hasFile(path)) return sizes;
@@ -144,7 +144,7 @@ export async function prepareWorld(
   const textures = new Map<string, PreparedTexture>();
   const walSizes = new Map<string, { width: number; height: number }>();
   const missingTextures: string[] = [];
-  const walSizeManifest = useHiRes ? await loadWalSizeManifest(files) : new Map<string, { width: number; height: number }>();
+  const walSizeManifest = await loadWalSizeManifest(files);
 
   const texturePromise = Promise.all(
     mapTextureNames(map).map(async (name) => {
@@ -189,7 +189,9 @@ export async function prepareWorld(
         const fallback = await tryLoadHiResTexture(name, files, options.decodeImage);
         if (fallback) {
           textures.set(name, fallback);
-          if (!walSize) walSizes.set(name, { width: fallback.width, height: fallback.height });
+          if (!walSize) {
+            walSizes.set(name, walSizeManifest.get(name.toLowerCase()) ?? { width: fallback.width, height: fallback.height });
+          }
           return;
         }
       }
