@@ -96,9 +96,9 @@ export function buildMd3SurfaceGeometry(surface: Md3Surface): Md3SurfaceGeometry
     }
 
     vertices.push(
-      { vertexIndex: a, texCoord: [texA.s, 1 - texA.t] },
-      { vertexIndex: b, texCoord: [texB.s, 1 - texB.t] },
-      { vertexIndex: c, texCoord: [texC.s, 1 - texC.t] }
+      { vertexIndex: a, texCoord: [texA.s, texA.t] },
+      { vertexIndex: b, texCoord: [texB.s, texB.t] },
+      { vertexIndex: c, texCoord: [texC.s, texC.t] }
     );
 
     indices.push(base, base + 1, base + 2);
