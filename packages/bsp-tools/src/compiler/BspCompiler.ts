@@ -41,7 +41,7 @@ import type { CompileBrush, CompileFace, CompilePlane, CompileSide, MapBrush } f
 import { PlaneSet } from './planes.js';
 import { createBrushList, processCsg, addBoxBevels, updateBrushBounds } from './csg.js';
 import { buildTree, flattenTree } from './tree.js';
-import { extractFaces, assignFacesToNodes, mergeCoplanarFaces, fixTJunctions } from './faces.js';
+import { extractFaces, assignFacesToNodes, mergeCoplanarFaces, subdivideFaces, fixTJunctions } from './faces.js';
 import { buildEdges } from './edges.js';
 import { generateTrivialVis, computeVisibility } from './vis.js';
 import { generatePortals } from './portals.js';
@@ -222,6 +222,10 @@ export class BspCompiler {
     // 5. Merge Faces
     if (this.options.verbose) console.log('Merging Faces...');
     faces = mergeCoplanarFaces(faces);
+
+    // 5b. Subdivide Faces (id's qbsp3/faces.c:SubdivideFace / Mod_LoadFaces 256-unit extent limit)
+    if (this.options.verbose) console.log('Subdividing Faces...');
+    faces = subdivideFaces(faces, this.texInfoManager.getTexInfos());
 
     // 6. Fix T-Junctions
     if (this.options.verbose) console.log('Fixing T-Junctions...');
