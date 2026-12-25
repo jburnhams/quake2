@@ -2,9 +2,10 @@
 // (each a kind, a place, a facing and the spawn keys a mapper would give it), the player, and the
 // arena's own numbers. Everything here is plain data, so a setup can be read from and written to
 // the URL and handed to the run (run.ts) without React.
+import { BEASTS, beastClassname, type BeastSpec } from '@quake2ts/game';
 import type { Vec } from '../orbit';
 
-/** A kind of monster the demo's PAK has the model for, by its spawn classname. */
+/** A kind of monster there is a model for (the demo's PAK, or beasts.pak), by its spawn classname. */
 export interface MonsterKind {
   readonly id: string;
   readonly classname: string;
@@ -16,10 +17,14 @@ export interface MonsterKind {
    * frame against id's game DLL (the lockstep oracle); `older` when it is still the first port,
    * which has not been checked against id's code.
    */
-  readonly port: 'exact' | 'older';
+  /** `ours` is not id's at all: a beast made from a strata-threedee animal (beasts.pak). */
+  readonly port: 'exact' | 'older' | 'ours';
   /** What it fights with, in a few words. */
   readonly weapon: string;
 }
+
+const beastAttacks = (b: BeastSpec): string =>
+  ['two blows', b.charge && 'a charge', b.leap && 'a leap', b.stomp && 'a ground stomp'].filter(Boolean).join(', ');
 
 export const MONSTER_KINDS: readonly MonsterKind[] = [
   { id: 'light', classname: 'monster_soldier_light', label: 'Light guard', model: 'models/monsters/soldier/tris.md2', port: 'exact', weapon: 'blaster' },
@@ -31,6 +36,7 @@ export const MONSTER_KINDS: readonly MonsterKind[] = [
   { id: 'parasite', classname: 'monster_parasite', label: 'Parasite', model: 'models/monsters/parasite/tris.md2', port: 'older', weapon: 'a draining tongue' },
   { id: 'flyer', classname: 'monster_flyer', label: 'Flyer', model: 'models/monsters/flyer/tris.md2', port: 'older', weapon: 'blasters and blades' },
   { id: 'tank', classname: 'monster_tank', label: 'Tank', model: 'models/monsters/tank/tris.md2', port: 'older', weapon: 'rockets, blaster and machine gun' },
+  ...BEASTS.map((b): MonsterKind => ({ id: b.id, classname: beastClassname(b.id), label: b.label, model: `models/monsters/${b.id}/tris.md2`, port: 'ours', weapon: beastAttacks(b) })),
 ];
 
 export const kindById = (id: string): MonsterKind | undefined => MONSTER_KINDS.find((k) => k.id === id);

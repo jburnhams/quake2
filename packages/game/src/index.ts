@@ -18,6 +18,7 @@ import { RandomGenerator } from '@quake2ts/shared';
 import { Glibc321Random } from './random321.js';
 export * from './entities/index.js';
 export * from './entities/templates.js';
+export { BEASTS, BEAST_FRAMES, beastClassname, type BeastSpec, type BeastBlow } from './entities/monsters/beastSpecs.js';
 export * from './plugins/index.js';
 export { ItemFlag, spawnItem, findItemByClassname } from './entities/items/spawnItem.js';
 export { setMovedir } from './entities/utils.js';

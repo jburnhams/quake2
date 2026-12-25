@@ -45,6 +45,11 @@ type EntityState = FxEntity['current'];
 type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
 const PLAYER_MODEL = 'players/male/tris.md2';
+/** The animals in beasts.pak that have player models. */
+export const BEAST_BODIES: readonly string[] = ['wolf', 'raptor', 'deer', 'bull'];
+/** `?body=wolf,deer`: the models the other players are drawn as, unknown names left out. */
+export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b));
+const bodyModel = (body: string) => `players/${body}/tris.md2`;
 
 /** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
 export interface SceneParticle {
@@ -86,6 +91,7 @@ export interface SceneFrame {
 }
 
 export interface PlaySceneOptions {
+  readonly bodies?: readonly string[];
   /** Where the effects' sounds go (GameAudio.effects); left out, they make none. */
   readonly audio?: EffectAudio;
   /** Seeds the effects' random numbers (rand(), as id's client draws them). */
@@ -110,6 +116,8 @@ export function tempEntityMessage(effect: { type: number; pos: Vec; pos2?: Vec; 
 }
 const vec = (v: readonly number[]): Vec => ({ x: v[0]!, y: v[1]!, z: v[2]! });
 
+/** Past every configstring's model index: a player drawn as one of the chosen animals. */
+const BODY = 0x10000;
 const SVF_NOCLIENT = 1;
 const RF_TRANSLUCENT = 32;
 const RF_BEAM = 128;
@@ -142,12 +150,15 @@ export class PlayScene {
   private viewAxes?: { forward: V3; right: V3; up: V3; gunoffset: V3; gunlerp: V3 };
   private added: { models: RefEntity[]; lights: DLight[]; particles: SceneParticle[] } = { models: [], lights: [], particles: [] };
   private readonly audio?: EffectAudio;
+  /** The animals the other players are drawn as (BEAST_BODIES); none leaves them the marine. */
+  private readonly bodies: readonly string[];
 
   constructor(
     private readonly host: LocalHost,
     options: PlaySceneOptions = {},
   ) {
     this.audio = options.audio;
+    this.bodies = options.bodies ?? [];
     const scene = this;
     const fxHost: FxHost = {
       get time() { return scene.now; },
@@ -197,7 +208,10 @@ export class PlayScene {
       want(name);
     }
     for (const name of this.fxModels) want(name);
-    if (this.host.bots.length) want(PLAYER_MODEL);
+    if (this.host.bots.length) {
+      want(PLAYER_MODEL);
+      for (const body of this.bodies) want(bodyModel(body));
+    }
     for (const name of names) this.requested.add(name);
     return names;
   }
@@ -334,7 +348,7 @@ export class PlayScene {
     const beams: SceneBeam[] = [];
     host.map.game.entities.forEachEntity((entity) => {
       const source: SceneEntitySource = {
-        modelindex: entity.modelindex,
+        modelindex: entity.modelindex === 255 && this.bodies.length ? BODY + entity.index : entity.modelindex,
         origin: entity.origin,
         angles: entity.angles,
         svflags: entity.svflags,
@@ -361,7 +375,9 @@ export class PlayScene {
       }
     });
     // a player's model is not a configstring's: 255 stands for the client's own choice of one
-    const modelName = (i: number) => (i === 255 ? PLAYER_MODEL : host.modelName(i));
+    // past BODY, a player's entity number: which of the chosen bodies it is drawn as
+    const modelName = (i: number) =>
+      i === 255 ? PLAYER_MODEL : i > BODY ? bodyModel(this.bodies[(i - BODY) % this.bodies.length]!) : host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
     const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
 

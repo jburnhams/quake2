@@ -102,6 +102,16 @@ can be linked.
   the box got and the face it met (normal, slope, contents, surface flags). `trace.ts` is the sweep.
 - `src/routes.tsx`: the route tree, shared by `main.tsx` and the tests (`renderRoutes`).
 
+## Beasts
+
+Eight rigged CC0 animals from [strata-threedee](https://github.com/jburnhams/strata-threedee) as monsters of our
+own (`monster_beast_wolf` and so on: wolf, bull, horse, deer, velociraptor, tyrannosaurus, triceratops,
+stegosaurus). Each has a box sized from its model and two blows, plus a charge, a leap or a ground stomp
+(`packages/game/src/entities/monsters/beast.ts`, the table in `beastSpecs.ts`). Spawn them in the monsters lab or a
+monster deathmatch; a bot deathmatch can draw the bots as animals (`?body=wolf,raptor,deer,bull`; their box stays
+a player's). Their models are `public/beasts.pak`, mounted only where a beast can appear, and rebuilt by
+`scripts/build-beasts.py`.
+
 ## Still in the old explorer
 
 3D map and model views, demo playback, the game mode and the analysis tools move over as their
