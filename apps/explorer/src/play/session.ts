@@ -15,15 +15,11 @@
 import { loadNavigation } from './navigation';
 import {
   Camera,
-  createRenderer,
   loadPalette,
   parseBsp,
   prepareModels,
-  prepareWorld,
   type FileSource,
   type RenderableEntity,
-  type Renderer,
-  type WorldRenderState,
 } from '@quake2ts/engine';
 import {
   LocalHost,
@@ -37,11 +33,12 @@ import {
 } from '@quake2ts/server';
 import {
   AmmoType,
-  MAX_LIGHTSTYLES,
+  MASK_WATER,
   addReplayFrame,
   createReplaySession,
   decodeDm2Base64,
   hashBytesHex,
+  pointContents,
   type ReplayInitialState,
   type ReplayMovedBrush,
   type ReplaySession,
@@ -53,6 +50,7 @@ import { Spectator, type SpectatorMode } from './spectator';
 import { FreeForAll, type BotScore } from './freeForAll';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
 import { BODY_HULLS, chooseBodies, PlayScene } from './scene';
+import { createPlayRendererBackend, parseRendererKind, type PlayRendererBackend, type RendererKind } from './rendererBackend';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
 import { applyDemoTakeover, type DemoTakeoverState } from '../labs/demo/takeover';
@@ -174,6 +172,8 @@ export type LevelTransition =
 export type SessionOptions = {
   canvas: HTMLCanvasElement;
   files: FileSource;
+  /** Which renderer backend to draw with (`'webgl'` default, `'webgpu'`, or `'soft'`). */
+  renderer?: RendererKind;
   map?: string;
   gameId?: string;
   spawnpoint?: string;
@@ -240,11 +240,10 @@ export class GameSession {
   private lastCameraMs = 0;
   private lastDrawn: RenderableEntity[] = [];
   private impactsSinceInspect: FrameInspection['impacts'] = [];
-  /** The pattern last given the renderer for each style (undefined: never given). */
-  private readonly lightStyles: (string | null | undefined)[] = [];
   /** The game's sound, or null where the browser has no Web Audio. */
   private readonly audio: GameAudio | null;
   private readonly mapHash: string;
+  private disposed = false;
   private replay: ReplaySession | null = null;
   private replayActive = false;
   private replayIndex = 0;
@@ -260,12 +259,8 @@ export class GameSession {
 
   private constructor(
     private readonly options: SessionOptions,
-    private readonly gl: WebGL2RenderingContext,
-    private readonly renderer: Renderer,
-    private readonly world: WorldRenderState,
+    private readonly backend: PlayRendererBackend,
     private readonly host: LocalHost,
-    /** The game's palette (pics/colormap.pcx): the effects' particles are indices into it. */
-    private readonly palette: Uint8Array,
     mapHash: string,
     private readonly effectiveRuleset: 'rerelease' | 'v321',
     private readonly arena: Arena | null,
@@ -306,15 +301,19 @@ export class GameSession {
   /** Loads the map, prepares and uploads its world, and spawns the player. Throws an Error saying what failed. */
   static async start(options: SessionOptions): Promise<GameSession> {
     const map = options.replay?.metadata.map ?? options.map ?? 'demo1';
-    const gl = options.canvas.getContext('webgl2', { antialias: true });
-    if (!gl) throw new Error('This browser has no WebGL 2, which the game is drawn with.');
     const bspBytes = await options.files.readFile(`maps/${map}.bsp`);
     const mapHash = hashBytesHex(bspBytes);
     const bsp = parseBsp(toArrayBuffer(bspBytes));
-    const prepared = await prepareWorld(bsp, options.files);
     const palette = await loadPalette(options.files);
-    const renderer = createRenderer(gl);
-    const world = renderer.uploadWorld(prepared);
+    const rendererKind = parseRendererKind(options.renderer);
+    const backend = await createPlayRendererBackend(rendererKind, {
+      canvas: options.canvas,
+      files: options.files,
+      map,
+      bsp,
+      bspBytes,
+      palette,
+    });
     const effectiveRuleset: 'rerelease' | 'v321' = options.replay
       ? (options.replay.metadata.ruleset ?? 'rerelease')
       : (options.ruleset ?? 'rerelease');
@@ -395,7 +394,12 @@ export class GameSession {
       duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null, bodies[1 % bodies.length]);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
-    return new GameSession({ ...options, bodies }, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
+    return new GameSession({ ...options, bodies }, backend, host, mapHash, effectiveRuleset, arena, duel, melee);
+  }
+
+  /** Which backend is drawing this session. */
+  get rendererKind(): RendererKind {
+    return this.backend.kind;
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
@@ -429,8 +433,11 @@ export class GameSession {
     return this.audio?.state ?? 'none';
   }
 
-  /** Lets go of what the session holds outside the page (its AudioContext); `run`'s stop does this too. */
+  /** Lets go of what the session holds outside the page (its AudioContext and renderer); `run`'s stop does this too. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.backend.dispose();
     this.audio?.close();
   }
 
@@ -762,11 +769,12 @@ export class GameSession {
 
   resize(width: number, height: number): void {
     const canvas = this.options.canvas;
-    if (canvas.width === width && canvas.height === height) return;
-    canvas.width = width;
-    canvas.height = height;
-    this.camera.setAspectRatio(width / height);
-    if (this.melee) this.melee.director.aspect = width / height;
+    const prevW = canvas.width;
+    const prevH = canvas.height;
+    this.backend.resize(width, height);
+    if (canvas.width === prevW && canvas.height === prevH) return;
+    this.camera.setAspectRatio(canvas.width / canvas.height);
+    if (this.melee) this.melee.director.aspect = canvas.width / canvas.height;
   }
 
   private command() {
@@ -785,8 +793,10 @@ export class GameSession {
     const names = this.scene.newModels();
     if (names.length === 0) return;
     prepareModels(this.options.files, names).then(
-      (prepared) => {
-        this.renderer.uploadModels(this.world, prepared);
+      async (prepared) => {
+        if (this.disposed) return;
+        await this.backend.uploadModels(prepared, names);
+        if (this.disposed) return;
         for (const [name, model] of prepared.models) this.scene.models.set(name, model);
         for (const [name, sprite] of prepared.sprites) this.scene.sprites.set(name, sprite);
       },
@@ -795,8 +805,6 @@ export class GameSession {
   }
 
   private draw(): void {
-    const { canvas } = this.options;
-    this.gl.viewport(0, 0, canvas.width, canvas.height);
     this.loadNewModels();
     // Game time now, between game frames: the 25 ms frames run so far plus the time owed to the next.
     // Everything animates on it (light styles, spinning items), as id's client does on cl.time.
@@ -807,62 +815,13 @@ export class GameSession {
     const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw }, this.watchView(gameSeconds));
     this.camera.setPosition(frame.view.origin.x, frame.view.origin.y, frame.view.origin.z);
     this.camera.setRotation(frame.view.angles.x, frame.view.angles.y, frame.view.angles.z);
-    this.syncLightStyles(frame.lightStyles);
     this.impactsSinceInspect = [...this.impactsSinceInspect, ...frame.impacts].slice(-32);
     this.lastDrawn = frame.entities;
-    // the effects' particles, each where CL_AddParticles put it this frame, in the game's palette
-    const particles = this.renderer.particleSystem;
-    particles.killAll();
-    for (const p of frame.particles) {
-      const i = (p.color & 255) * 3;
-      const pal = this.palette;
-      particles.spawn({
-        position: { x: p.origin[0], y: p.origin[1], z: p.origin[2] },
-        color: [pal[i]! / 255, pal[i + 1]! / 255, pal[i + 2]! / 255, p.alpha],
-        size: 2,
-        lifetime: 1,
-        gravity: 0,
-        fade: false,
-      });
-    }
-    this.renderer.renderFrame(
-      {
-        camera: this.camera,
-        world: this.world,
-        clearColor: [0, 0, 0, 1],
-        timeSeconds: frame.timeSeconds,
-        deltaTime,
-        dlights: frame.dlights,
-        brushModels: frame.brushModels,
-        sprites: frame.sprites,
-        beams: frame.beams.map((b) => ({
-          start: { x: b.start[0], y: b.start[1], z: b.start[2] },
-          end: { x: b.end[0], y: b.end[1], z: b.end[2] },
-          diameter: b.diameter,
-          color: [this.palette[b.color * 3]! / 255, this.palette[b.color * 3 + 1]! / 255, this.palette[b.color * 3 + 2]! / 255] as const,
-          alpha: b.alpha,
-        })),
-        // V_RenderView's screen blend (R_PolyBlend): damage, drowning, powerups
-        ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
-      },
-      frame.entities,
-    );
+    const underwater = Boolean(pointContents(frame.view.origin, this.host.map.model) & MASK_WATER);
+    this.backend.render(frame, this.camera, deltaTime, underwater);
     const eye = this.camera.position;
     const look = this.camera.angles;
     this.audio?.frame([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]]);
-  }
-
-  /**
-   * CL_SetLightstyle: the game's CS_LIGHTS configstrings (the table SP_worldspawn sets, and a
-   * switchable light's on and off) are the patterns the renderer plays for each style.
-   */
-  private syncLightStyles(patterns: readonly (string | null)[]): void {
-    for (let i = 0; i < MAX_LIGHTSTYLES; i++) {
-      const pattern = patterns[i] ?? null;
-      if (pattern === this.lightStyles[i]) continue;
-      this.lightStyles[i] = pattern;
-      this.renderer.setLightStyle(i, pattern);
-    }
   }
 
   /** The watching camera for this frame. It moves on the viewer's clock, whatever the game's does. */

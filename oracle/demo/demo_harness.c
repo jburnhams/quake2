@@ -31,7 +31,9 @@
 #include "../../.id-source/full/client/client.h"
 #include "../../.id-source/full/client/snd_loc.h"
 #include "../../.id-source/full/game/game.h"
+#ifndef Q2DEMO_SOFT
 #include <GL/osmesa.h>
+#endif
 
 #define TAG_GAME 765  /* g_local.h: freed when the game unloads */
 /* gl_local.h's rserr_t, which GLimp_SetMode returns */
@@ -297,6 +299,9 @@ static void flush_pcm(void) {
 	}
 }
 
+static int shot_this_frame(void) { return shot_every > 0 && frame_no % shot_every == 0; }
+
+#ifndef Q2DEMO_SOFT
 /* ---------------------------------------------------------------------- GL on OSMesa */
 
 static OSMesaContext osmesa;
@@ -340,11 +345,18 @@ static void write_ppm(const char *suffix) {
 	fclose(f);
 }
 
-static int shot_this_frame(void) { return shot_every > 0 && frame_no % shot_every == 0; }
-
 void GLimp_EndFrame(void) {
 	if (shot_this_frame() && cls.state == ca_active) write_ppm("");
 }
+#else
+/* ---------------------------------------------------------------------- ref_soft hooks */
+
+extern void soft_write_shot(const char *out_dir, int frame_no, const char *suffix);
+
+void demo_soft_end_frame(void) {
+	if (shot_this_frame() && cls.state == ca_active) soft_write_shot(out_dir, frame_no, "");
+}
+#endif
 
 /* ---------------------------------------------------------------------- the refresh, watched */
 
@@ -424,7 +436,11 @@ static void watch_RenderFrame(refdef_t *fd) {
 
 	real_re.RenderFrame(fd);
 	drew_3d = 1;
+#ifdef Q2DEMO_SOFT
+	if (shot_this_frame()) soft_write_shot(out_dir, frame_no, "-3d");
+#else
 	if (shot_this_frame()) write_ppm("-3d");
+#endif
 }
 
 /* 2D calls, in order, for the frame's "draw" line */
@@ -442,7 +458,7 @@ static void draw_add(const char *fmt, ...) {
 
 static void watch_DrawPic(int x, int y, char *name) { draw_add("[\"pic\",%d,%d,\"%s\"]", x, y, name); real_re.DrawPic(x, y, name); }
 static void watch_DrawStretchPic(int x, int y, int w, int h, char *name) { draw_add("[\"stretch\",%d,%d,%d,%d,\"%s\"]", x, y, w, h, name); real_re.DrawStretchPic(x, y, w, h, name); }
-static void watch_DrawChar(int x, int y, int c) { draw_add("[\"char\",%d,%d,%d]", x, y, c); real_re.DrawChar(x, y, c); }
+static void watch_DrawChar(int x, int y, int c) { draw_add("[\"char\",%d,%d,%d]", x, y, c & 255); real_re.DrawChar(x, y, c); }
 static void watch_DrawTileClear(int x, int y, int w, int h, char *name) { draw_add("[\"tile\",%d,%d,%d,%d,\"%s\"]", x, y, w, h, name); real_re.DrawTileClear(x, y, w, h, name); }
 static void watch_DrawFill(int x, int y, int w, int h, int c) { draw_add("[\"fill\",%d,%d,%d,%d,%d]", x, y, w, h, c); real_re.DrawFill(x, y, w, h, c); }
 static void watch_DrawFadeScreen(void) { draw_add("[\"fade\"]"); real_re.DrawFadeScreen(); }
@@ -460,7 +476,11 @@ refexport_t __wrap_GetRefAPI(refimport_t rimp) {
 	re_out.DrawTileClear = watch_DrawTileClear;
 	re_out.DrawFill = watch_DrawFill;
 	re_out.DrawFadeScreen = watch_DrawFadeScreen;
+#ifdef Q2DEMO_SOFT
+	vidref_val = VIDREF_SOFT;
+#else
 	vidref_val = VIDREF_GL;
+#endif
 	return re_out;
 }
 
@@ -546,8 +566,8 @@ void __wrap_CL_Frame(int msec) {
 	if (cls.state == ca_active) {
 		fprintf(f, "{\"t\":\"frame\",\"f\":%d,\"msec\":%d,\"clock\":%d,\"time\":%d,\"lerp\":", frame_no, msec, vclock, cl.time);
 		jfloat(f, cl.lerpfrac);
-		fprintf(f, ",\"drew\":%d,\"valid\":%d,\"serverframe\":%d,\"servertime\":%d,\"deltaframe\":%d,\"painted\":%d",
-			drew_3d, cl.frame.valid, cl.frame.serverframe, cl.frame.servertime, cl.frame.deltaframe, paintedtime);
+		fprintf(f, ",\"drew\":%d,\"valid\":%d,\"serverframe\":%d,\"servertime\":%d,\"deltaframe\":%d,\"painted\":%d,\"vid\":[%d,%d]",
+			drew_3d, cl.frame.valid, cl.frame.serverframe, cl.frame.servertime, cl.frame.deltaframe, paintedtime, viddef.width, viddef.height);
 		/* what the network did, which the client's prediction reads: the sequence it has sent and
 		   the newest the server acknowledged, and the client's clocks */
 		fprintf(f, ",\"ack\":%d,\"seq\":%d,\"realtime\":%d,\"frametime\":", cls.netchan.incoming_acknowledged, cls.netchan.outgoing_sequence, cls.realtime);

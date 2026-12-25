@@ -28,7 +28,7 @@ export function IntroScreen() {
             quake2ts ports id Software's Quake 2 engine and game from C to TypeScript, one piece at a time, and
             checks each piece against the original. The parts come out as libraries you can use on their own: file
             formats, the map's collision, player movement, the game's entities and monsters, and a renderer with
-            WebGL and WebGPU back ends.
+            WebGL, WebGPU and software (ref_soft) back ends.
           </p>
           <p className="type-body">
             {fullGames.length > 0
@@ -74,7 +74,7 @@ export function IntroScreen() {
               that see, chase and fight you, and weapons. A browser test walks it from the start to the exit.
             </li>
             <li>Collision is ported line for line and checked against the original C code's own traces.</li>
-            <li>The renderer draws demo1 textured and lit in both WebGL and WebGPU, and the two agree to within a fraction of a percent.</li>
+            <li>The renderer draws demo1 textured and lit in WebGL, WebGPU and id's ported software renderer (ref_soft).</li>
             <li>Not there yet: the status bar, sky, and the levels after the first.</li>
           </ul>
         </section>

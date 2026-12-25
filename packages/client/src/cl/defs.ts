@@ -153,5 +153,32 @@ export const SND_OFFSET = 1 << 4;
 export const DEFAULT_SOUND_PACKET_VOLUME = 1.0;
 export const DEFAULT_SOUND_PACKET_ATTENUATION = 1.0;
 
-/** svc_print's chat level, which beeps (q_shared.h). */
+// player_state->stats[] indexes (game/q_shared.h)
+export const STAT_HEALTH_ICON = 0;
+export const STAT_HEALTH = 1;
+export const STAT_AMMO_ICON = 2;
+export const STAT_AMMO = 3;
+export const STAT_ARMOR_ICON = 4;
+export const STAT_ARMOR = 5;
+export const STAT_SELECTED_ICON = 6;
+export const STAT_PICKUP_ICON = 7;
+export const STAT_PICKUP_STRING = 8;
+export const STAT_TIMER_ICON = 9;
+export const STAT_TIMER = 10;
+export const STAT_HELPICON = 11;
+export const STAT_SELECTED_ITEM = 12;
+export const STAT_LAYOUTS = 13;
+export const STAT_FRAGS = 14;
+export const STAT_FLASHES = 15;
+export const STAT_CHASE = 16;
+export const STAT_SPECTATOR = 17;
+
+// console limits (client/console.h)
+export const CON_TEXTSIZE = 32768;
+export const NUM_CON_TIMES = 4;
+
+// game print flags (game/q_shared.h); PRINT_CHAT beeps
+export const PRINT_LOW = 0;
+export const PRINT_MEDIUM = 1;
+export const PRINT_HIGH = 2;
 export const PRINT_CHAT = 3;

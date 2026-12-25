@@ -137,7 +137,41 @@ scale table by `volume >> 11`, which is always row 0, so every 8-bit sound (ever
 `s_loadas8bit`'s default) mixes as silence; the game shipped with snd_mixa.s, which uses `volume >> 3`.
 `demo/build.sh` therefore compiles snd_mix.c as the i386 Linux build did, without its C
 `S_PaintChannelFrom8` and `S_WriteLinearBlastStereo16`, and `demo_harness.c` supplies the assembly's
-two routines in C; the TS mixer follows the assembly. The 2D draw list and pixels come next.
+two routines in C; the TS mixer follows the assembly.
+
+The 2D draw list is gated too, and exact across all 2,528 frames (27,595 `re.Draw*` calls):
+`packages/client/src/cl/scrn.ts` ports `cl_scrn.c`, `cl_inv.c`, `cl_view.c`'s `SCR_DrawCrosshair`,
+`console.c`'s notify ring buffer and `q_shared.c`'s `COM_Parse` (defaulting `crosshair` to C's 0;
+`lockstep.ts` reads `viewsize` and `crosshair` from `default.cfg` as `Qcommon_Init` does). Full 3D+2D
+software pixels are gated in `tests/soft3d.oracle.test.ts`.
+
+## Software renderer oracle (`soft/`, `tests/soft.oracle.test.ts`, `tests/soft3d.oracle.test.ts`)
+
+Compiles all 17 `.id-source/full/ref_soft/*.c` files with `-DC_ONLY -DREF_HARD_LINKED` and `-lm`
+only (no OpenGL, OSMesa or EGL required), applying two minimal build-time LP64 fixes on copies in
+`build/q2soft-objs/` (leaving `.id-source/` untouched): `r_poly.c:991` advances `pv` by
+`sizeof (vec5_t) / sizeof (*pv)` instead of `sizeof (pv)` (20/4 = 5 floats, not 20/8 = 2), and
+`r_surf.c:505` subtracts `(int)&((surfcache_t *)0)->data[0]` instead of
+`sizeof(*new) - sizeof(new->data)` (avoiding 4 bytes of LP64 tail padding):
+
+- `soft/build.sh` builds `build/q2ref-soft` (a line-oriented stdin/JSON-stdout harness around
+  `ref_soft`, supporting both a `basedir` and a direct `.pak` path) and `build/q2demo-soft`
+  (`demo/demo_harness.c` compiled with `-DQ2DEMO_SOFT` against `ref_soft` and `soft/soft_imp.c`,
+  so `demo.oracle.test.ts` runs locally without OSMesa and writes raw 8-bit `.raw`, 768-byte `.pal`
+  and `.ppm` shots).
+- `tests/soft.oracle.test.ts` holds Slice 1 of the pure-TS `ref_soft` port
+  (`packages/engine/src/render/soft/`) to `q2ref-soft` byte for byte (0 differing bytes):
+  `pics/colormap.pcx` (colormap, alphamap, base palette `d_8to24`), `Draw_BuildGammaTable`,
+  `R_CalcPalette` blends and `R_CinematicSetPalette`, every `.pcx` and `.wal` in the pak (plus
+  missing-WAL `r_notexture_mip`), all `r_draw.c` 2D primitives at `320x240` and `640x480`, and
+  sampled `q2demo1.dm2` HUD draw lists from `q2demo-soft`.
+- `tests/soft3d.oracle.test.ts` holds the full pure-TS 3D+2D `ref_soft` port
+  (`packages/engine/src/render/soft/`) to 0 differing bytes against `q2ref-soft` and `q2demo-soft`
+  across `R_LightPoint`, world BSP, skybox, water/warp, translucent alpha & stipple, dynamic lights,
+  lightstyles, fullbright, brush models, MD2 alias models, view weapons (right & left hand), powerup
+  shells, sprites, beams, particles (`320x240` and `640x480`), and sampled `q2demo1.dm2` full 3D
+  (`-3d.raw`) and 3D+2D (`.raw` + `.pal`) frames (with entities matched 1-to-1 to C's
+  `entitycmpfnc` pointer-sort order to break exact `>=` int16 z-ties).
 
 What it found on its first run (2026-11-27): the demo parsers read entity angles as unsigned bytes,
 where `MSG_ReadAngle` reads a signed char (180 where the C has -180); fixed in

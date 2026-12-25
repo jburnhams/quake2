@@ -32,7 +32,10 @@ import { BinaryStream } from '@quake2ts/shared';
 import * as d from './defs.js';
 import { ClientSound, type Sfx, type SoundDevice, type SoundHost, type SoundOptions } from './snd.js';
 import { ClientEffects, type FxHost } from './fx.js';
+import { ClientScreen, type DrawCmd, type ScreenState } from './scrn.js';
 import { anglemod, angleVectors, f, lerpAngle, Rand, short2angle, vectorMA, type Vec3 } from './qmath.js';
+
+export { ClientScreen, type DrawCmd };
 
 /** entity_state_t. */
 export interface EntityState {
@@ -252,6 +255,8 @@ export interface FrameOutput {
   ran: boolean;
   /** The refdef handed to the renderer, if the frame drew one. */
   refdef?: RefDef;
+  /** The 2D draw list emitted during SCR_UpdateScreen for this frame. */
+  draws: DrawCmd[];
 }
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'active';
@@ -267,6 +272,10 @@ export interface ClientOptions {
   noskins?: boolean;
   /** scr_vrect: the 3D view's rectangle (the whole screen at viewsize 100). */
   vrect?: { x: number; y: number; width: number; height: number };
+  /** viewsize (100), crosshair (0), con_notifytime (3). */
+  viewsize?: number;
+  crosshair?: number;
+  conNotifyTime?: number;
   /** The sound device (SNDDMA_*); without one, sound does not start, as when SNDDMA_Init fails. */
   soundDevice?: SoundDevice | null;
   /** s_volume, s_loadas8bit, s_mixahead. */
@@ -332,6 +341,12 @@ export class OriginalClient {
   /** Every S_StartSound since the last frame, in order. */
   sounds: SoundStart[] = [];
   readonly snd: ClientSound;
+  /** 2D HUD, inventory, centerprint, and console notify state (cl_scrn.c, cl_inv.c, console.c). */
+  readonly screen: ClientScreen;
+  /** Every 2D draw call emitted during the last frame, in order. */
+  draws: DrawCmd[] = [];
+  layout = '';
+  inventory: Int16Array = new Int16Array(d.MAX_ITEMS);
   /**
    * cls.disable_screen: the loading plaque's start time, 0 when it is down. CL_Init raises it, but
    * Qcommon_Init drops it again when the command line asked for something (a demo, a map), and the
@@ -351,6 +366,7 @@ export class OriginalClient {
   private readonly vwep: boolean;
   private readonly noskins: boolean;
   private readonly vrect: { x: number; y: number; width: number; height: number };
+  private readonly picSizeCache = new Map<string, { width: number; height: number } | null>();
   private parserProtocol = 0;
 
   constructor(options: ClientOptions) {
@@ -364,6 +380,50 @@ export class OriginalClient {
     this.footsteps = options.footsteps ?? true;
     this.fx = new ClientEffects(this.fxHost(), this.rand);
     this.snd = new ClientSound(this.soundHost(), options.soundDevice ?? null, options.sound);
+    this.screen = new ClientScreen(this.vrect.width, this.vrect.height, {
+      viewsize: options.viewsize,
+      crosshair: options.crosshair,
+      conNotifyTime: options.conNotifyTime,
+    });
+  }
+
+  private picSize(name: string): { width: number; height: number } | null {
+    if (this.picSizeCache.has(name)) return this.picSizeCache.get(name)!;
+    let size: { width: number; height: number } | null = null;
+    if (this.assets.loadFile) {
+      const path = name.startsWith('/') || name.startsWith('\\') ? name.slice(1) : `pics/${name}.pcx`;
+      const data = this.assets.loadFile(path);
+      if (data && data.length >= 12) {
+        const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        size = {
+          width: dv.getUint16(8, true) - dv.getUint16(4, true) + 1,
+          height: dv.getUint16(10, true) - dv.getUint16(6, true) + 1,
+        };
+      }
+    }
+    this.picSizeCache.set(name, size);
+    return size;
+  }
+
+  private screenState(seq: number, ack: number): ScreenState {
+    return {
+      active: this.state === 'active',
+      refreshPrepped: this.refreshPrepped,
+      frametime: this.frametime,
+      realtime: this.realtime,
+      serverframe: this.frame.serverframe,
+      playernum: this.playernum,
+      stats: this.frame.playerstate.stats,
+      configstrings: this.configstrings,
+      layout: this.layout,
+      inventory: this.inventory,
+      clientinfo: this.clientinfo,
+      baseclientinfo: this.baseclientinfo,
+      vrect: this.vrect,
+      seq,
+      ack,
+      picSize: (name) => this.picSize(name),
+    };
   }
 
   private soundHost(): SoundHost {
@@ -447,8 +507,8 @@ export class OriginalClient {
   /** CL_Frame: reads the messages, predicts, and builds the refdef. */
   runFrame(input: FrameInput): FrameOutput {
     this.extratime += input.msec;
-    if (this.state === 'connected' && this.extratime < 100) return { ran: false };
-    if (this.extratime < 1000 / this.maxfps) return { ran: false };
+    if (this.state === 'connected' && this.extratime < 100) return { ran: false, draws: [] };
+    if (this.extratime < 1000 / this.maxfps) return { ran: false, draws: [] };
 
     // cls.frametime = extratime/1000.0, a float; capped at a fifth of a second
     this.frametime = f(this.extratime / 1000.0);
@@ -457,6 +517,7 @@ export class OriginalClient {
     this.extratime = 0;
     if (this.frametime > 1.0 / 5) this.frametime = f(1.0 / 5);
     this.sounds = [];
+    this.draws = [];
 
     // CL_ReadPackets
     for (const message of input.messages) {
@@ -472,7 +533,15 @@ export class OriginalClient {
     // SCR_UpdateScreen draws the 3D view through V_RenderView, unless the loading plaque is up
     let refdef: RefDef | undefined;
     if (this.disableScreen && this.realtime - this.disableScreen > 120000) this.disableScreen = 0; // timed out
-    if (!this.disableScreen) refdef = this.renderView();
+    if (!this.disableScreen) {
+      if (this.state === 'active' && this.refreshPrepped) {
+        this.screen.tileClear(this.vrect, this.draws);
+      }
+      refdef = this.renderView();
+      if (this.state === 'active' && this.refreshPrepped) {
+        this.screen.drawOverlay(this.screenState(input.seq, input.ack), this.draws);
+      }
+    }
 
     // update audio
     this.snd.update(this.refdef.vieworg, this.v_forward, this.v_right, this.v_up);
@@ -480,7 +549,7 @@ export class OriginalClient {
     // advance local effects for next frame
     this.fx.runDlights();
     this.runLightStyles();
-    return { ran: true, refdef };
+    return { ran: true, refdef, draws: this.draws };
   }
 
   // ------------------------------------------------------------------ parsing (cl_parse.c, cl_ents.c)
@@ -500,10 +569,19 @@ export class OriginalClient {
       onSpawnBaseline: (entity) => this.parseBaseline(entity),
       onFrame: (frame) => this.parseFrame(frame),
       onStuffText: (text) => this.stuffText(text),
-      onCenterPrint: ignore, onLayout: ignore, onInventory: ignore,
-      onPrint: (level) => {
-        // svc_print: a chat line beeps
-        if (level === d.PRINT_CHAT) this.startLocalSound('misc/talk.wav');
+      onCenterPrint: (msg) => this.screen.centerPrint(msg, this.time),
+      onLayout: (layout) => { this.layout = layout; },
+      onInventory: (inv) => {
+        for (let i = 0; i < Math.min(inv.length, d.MAX_ITEMS); i++) this.inventory[i] = inv[i];
+      },
+      onPrint: (level, msg) => {
+        // svc_print: a chat line beeps and sets con.ormask = 128
+        if (level === d.PRINT_CHAT) {
+          this.startLocalSound('misc/talk.wav');
+          this.screen.conPrint(msg, this.realtime, 128);
+        } else {
+          this.screen.conPrint(msg, this.realtime);
+        }
       },
       onSound: (flags, soundNum, volume, attenuation, offset, ent, pos) => this.parseStartSoundPacket(flags, soundNum, volume, attenuation, offset, ent, pos),
       onTempEntity: (type, pos, pos2, dir, cnt, color, ent, srcEnt, destEnt) => {
@@ -578,6 +656,10 @@ export class OriginalClient {
     this.lightstyleValues = Array.from({ length: d.MAX_LIGHTSTYLES }, () => [0, 0, 0] as Vec3);
     this.lastofs = -1;
     this.fx.clear();
+    this.layout = '';
+    this.inventory.fill(0);
+    this.draws = [];
+    this.screen.clear();
   }
 
   private parseConfigString(index: number, str: string): void {
@@ -761,6 +843,7 @@ export class OriginalClient {
         this.predictedAngles = [...frame.playerstate.viewangles];
         // get rid of loading plaque (SCR_EndLoadingPlaque)
         if (this.disableServercount !== this.servercount && this.refreshPrepped) this.disableScreen = 0;
+        this.screen.clearNotify();
       }
       this.soundPrepped = true; // can start mixing ambient sounds
       this.fireEntityEvents(frame);
@@ -886,6 +969,7 @@ export class OriginalClient {
     }
     this.fx.registerModels((name) => this.registerModel(name));
     this.loadClientinfo(this.baseclientinfo, 'unnamed\\male/grunt');
+    this.screen.clearNotify();
     this.refreshPrepped = true;
     this.forceRefdef = true;
   }

@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderRoutes } from 'strata-react/testing';
+import { Camera, loadPalette, parseBsp, prepareModels, type FileSource } from '@quake2ts/engine';
+import { PakArchive } from '@quake2ts/formats';
+import { LocalHost } from '@quake2ts/server';
+import { routes } from '../src/routes';
+import { PlayScene } from '../src/play/scene';
+import {
+  SoftAssetCache,
+  createPlayRendererBackend,
+  parseRendererKind,
+  softResolution,
+} from '../src/play/rendererBackend';
+import { demoPak } from './setup';
+
+const render = (route: string) => renderRoutes(routes, { route, toasts: false });
+const wait = { timeout: 10_000 };
+
+function makePakFileSource(): FileSource {
+  const pak = PakArchive.fromArrayBuffer(
+    'pak.pak',
+    demoPak.buffer.slice(demoPak.byteOffset, demoPak.byteOffset + demoPak.byteLength) as ArrayBuffer,
+  );
+  return {
+    async readFile(path: string): Promise<Uint8Array> {
+      if (!pak.getEntry(path)) throw new Error(`Missing ${path}`);
+      return pak.readFile(path);
+    },
+  };
+}
+
+function makeMockCanvas(width = 640, height = 360, with2d = true) {
+  let lastImage: { width: number; height: number; data: Uint8ClampedArray } | null = null;
+  const ctx2d = with2d
+    ? {
+        createImageData(w: number, h: number) {
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData(img: { width: number; height: number; data: Uint8ClampedArray }) {
+          lastImage = img;
+        },
+      }
+    : null;
+  const canvas = {
+    width,
+    height,
+    getContext(id: string) {
+      if (id === '2d') return ctx2d;
+      return null;
+    },
+  } as unknown as HTMLCanvasElement;
+  return { canvas, getLastImage: () => lastImage };
+}
+
+describe('renderer backend helpers', () => {
+  it('parses renderer kind values and defaults unknown values to webgl', () => {
+    expect(parseRendererKind(null)).toBe('webgl');
+    expect(parseRendererKind(undefined)).toBe('webgl');
+    expect(parseRendererKind('webgl')).toBe('webgl');
+    expect(parseRendererKind('unknown')).toBe('webgl');
+    expect(parseRendererKind('webgpu')).toBe('webgpu');
+    expect(parseRendererKind('soft')).toBe('soft');
+  });
+
+  it('caps software resolution while preserving aspect ratio and avoiding upscaling', () => {
+    expect(softResolution(1280, 720)).toEqual({ width: 640, height: 360 });
+    expect(softResolution(1920, 1080)).toEqual({ width: 640, height: 360 });
+    expect(softResolution(640, 480)).toEqual({ width: 480, height: 360 });
+    expect(softResolution(320, 240)).toEqual({ width: 320, height: 240 });
+    expect(softResolution(0, -5)).toEqual({ width: 1, height: 1 });
+    expect(softResolution(2560, 400)).toEqual({ width: 1024, height: 160 });
+  });
+
+  it('caches SoftAssetCache lookups case-insensitively and returns null for missing files', async () => {
+    const cache = new SoftAssetCache();
+    const files: FileSource = {
+      async readFile(path) {
+        if (path === 'pics/colormap.pcx') return Uint8Array.from([1, 2, 3]);
+        throw new Error('not found');
+      },
+    };
+    await cache.preloadMany(files, ['pics/colormap.pcx', 'pics/missing.pcx']);
+    expect(cache.readFile('/PICS/Colormap.PCX')).toEqual(Uint8Array.from([1, 2, 3]));
+    expect(cache.readFile('pics/missing.pcx')).toBeNull();
+  });
+
+  it('throws a clear error when WebGPU is unavailable', async () => {
+    const files = makePakFileSource();
+    const bspBytes = await files.readFile('maps/demo1.bsp');
+    const bsp = parseBsp(bspBytes.buffer.slice(bspBytes.byteOffset, bspBytes.byteOffset + bspBytes.byteLength) as ArrayBuffer);
+    const palette = await loadPalette(files);
+    const { canvas } = makeMockCanvas(640, 360, false);
+
+    await expect(
+      createPlayRendererBackend('webgpu', { canvas, files, map: 'demo1', bsp, bspBytes, palette }),
+    ).rejects.toThrow(/WebGPU/i);
+  });
+
+  it('renders a live demo1 PlayScene frame through the ref_soft software backend', async () => {
+    const pak = PakArchive.fromArrayBuffer(
+      'pak.pak',
+      demoPak.buffer.slice(demoPak.byteOffset, demoPak.byteOffset + demoPak.byteLength) as ArrayBuffer,
+    );
+    const files = makePakFileSource();
+    const bspBytes = await files.readFile('maps/demo1.bsp');
+    const bsp = parseBsp(bspBytes.buffer.slice(bspBytes.byteOffset, bspBytes.byteOffset + bspBytes.byteLength) as ArrayBuffer);
+    const palette = await loadPalette(files);
+    const { canvas, getLastImage } = makeMockCanvas(320, 240, true);
+
+    const backend = await createPlayRendererBackend('soft', {
+      canvas,
+      files,
+      map: 'demo1',
+      bsp,
+      bspBytes,
+      palette,
+    });
+    expect(backend.kind).toBe('soft');
+
+    const host = new LocalHost({ readFile: (p) => (pak.getEntry(p) ? pak.readFile(p) : undefined) });
+    host.command('map demo1');
+    host.run(1);
+
+    const scene = new PlayScene(host);
+    const modelNames = scene.newModels();
+    const prepared = await prepareModels(files, modelNames);
+    await backend.uploadModels(prepared, modelNames);
+    for (const [name, model] of prepared.models) scene.models.set(name, model);
+    for (const [name, sprite] of prepared.sprites) scene.sprites.set(name, sprite);
+
+    const frame = scene.build(0.5, 0.025, 500, { pitch: 0, yaw: host.player?.angles.y ?? 0 });
+    const camera = new Camera(canvas.width, canvas.height);
+    backend.render(frame, camera, 0.025, false);
+
+    const img = getLastImage();
+    expect(img).not.toBeNull();
+    expect(img!.width).toBe(320);
+    expect(img!.height).toBe(240);
+
+    const distinctColors = new Set<number>();
+    let nonBlackPixels = 0;
+    for (let i = 0; i < img!.data.length; i += 4) {
+      const r = img!.data[i]!;
+      const g = img!.data[i + 1]!;
+      const b = img!.data[i + 2]!;
+      const a = img!.data[i + 3]!;
+      expect(a).toBe(255);
+      if (r || g || b) nonBlackPixels++;
+      distinctColors.add((r << 16) | (g << 8) | b);
+    }
+    expect(nonBlackPixels).toBeGreaterThan(10_000);
+    // The committed fixture pak.pak omits demo1's .wal textures, so walls draw r_notexture_mip's 2-color checkerboard (0 / 255).
+    expect(distinctColors.size).toBeGreaterThanOrEqual(2);
+
+    backend.resize(1280, 720);
+    expect(canvas.width).toBe(640);
+    expect(canvas.height).toBe(360);
+    backend.render(frame, camera, 0.025, false);
+    const resized = getLastImage();
+    expect(resized!.width).toBe(640);
+    expect(resized!.height).toBe(360);
+    backend.dispose();
+  }, 30_000);
+});
+
+describe('renderer selector UI', () => {
+  it('lets /play switch between webgl, webgpu, and soft and syncs the renderer query param', async () => {
+    const { router } = render('/play?map=none');
+    const select = await screen.findByRole('combobox', { name: 'Renderer' }, wait);
+    expect(select).toHaveValue('webgl');
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(['webgl', 'webgpu', 'soft']);
+
+    await userEvent.selectOptions(select, 'soft');
+    await waitFor(() => expect(router.state.location.search).toContain('renderer=soft'));
+    expect(select).toHaveValue('soft');
+
+    await userEvent.selectOptions(select, 'webgpu');
+    await waitFor(() => expect(router.state.location.search).toContain('renderer=webgpu'));
+    expect(select).toHaveValue('webgpu');
+
+    await userEvent.selectOptions(select, 'webgl');
+    await waitFor(() => expect(router.state.location.search).not.toContain('renderer='));
+    expect(select).toHaveValue('webgl');
+  });
+
+  it('includes the chosen renderer in the /deathmatch Play link', async () => {
+    render('/deathmatch');
+    const select = await screen.findByRole('combobox', { name: 'Renderer' }, wait);
+    expect(select).toHaveValue('webgl');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('renderer=');
+
+    await userEvent.selectOptions(select, 'soft');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).toContain('renderer=soft');
+
+    await userEvent.selectOptions(select, 'webgpu');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).toContain('renderer=webgpu');
+
+    await userEvent.selectOptions(select, 'webgl');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('renderer=');
+  });
+});
