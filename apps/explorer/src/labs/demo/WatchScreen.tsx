@@ -11,7 +11,10 @@
 // stood, once a press on the page has let it make sound; Mute is beside the camera. Not drawn yet:
 // muzzle flashes, explosions and other temporary effects, and the player's own model (the demo keeps
 // players/ outside its PAK), which is a box here.
+import { ShareButton } from '../../components/ShareButton';
 import * as React from 'react';
+import { Maximize, Minimize } from 'lucide-react';
+import { useFullscreen, useIdle } from '../../components/fullscreen';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   Button,
@@ -268,6 +271,7 @@ export function WatchScreen() {
           <p className="type-body-sm text-muted-foreground">{activeLabel}</p>
           <div className="ms-auto flex items-center gap-2">
             <TextLink to={activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore'}>Explorer</TextLink>
+            {uploaded ? null : <ShareButton />}
             <ColorSchemeChoice compact />
           </div>
         </header>
@@ -504,9 +508,14 @@ function Player({
         ? `Cinematic director — shot #${cinematicPose.shotId} (${cinematicPose.kind.replace('_', ' ')}).`
         : 'Amber: the player’s box.';
 
+  const player = React.useRef<HTMLDivElement>(null);
+  const full = useFullscreen(player);
+  const hidden = useIdle(full.on && clock.playing);
+
   return (
     // a browser lets the page make sound only after a press on it: the first one (play, most often) does
     <div className="grid gap-4 p-4" onPointerDownCapture={() => audio?.resume()} onKeyDownCapture={() => audio?.resume()}>
+      <div ref={player} className={`grid gap-2 full-player ${hidden ? 'idle' : ''}`}>
       <LabScene
         label="The recording in 3D"
         shows={shows}
@@ -523,7 +532,7 @@ function Player({
         lightStyles={lightStyles}
         timeSeconds={clock.time}
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-controls className="full-controls flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <LabPlayer clock={clock} label="The recording" frame={FRAME_SECONDS} precision="ms" />
         </div>
@@ -534,6 +543,13 @@ function Player({
         <ButtonLink to={startNewHereUrl} size="sm" variant="ghost" icon={RotateCcw}>
           Start new game here
         </ButtonLink>
+        {full.supported ? (
+          <Button size="sm" variant="ghost" onClick={full.toggle}>
+            {full.on ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+            {full.on ? 'Exit full screen' : 'Full screen'}
+          </Button>
+        ) : null}
+      </div>
       </div>
       <MetricStrip label="The player at the playhead">
         <Metric label="Health" value={format.integer.format(view.health)} />

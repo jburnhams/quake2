@@ -4,7 +4,7 @@
  */
 import { DeathmatchBot } from '@quake2ts/bot/dm';
 import type { Entity } from '@quake2ts/game';
-import { validateStartPosition, type LocalHost } from '@quake2ts/server';
+import { applyStartPose, validateStartPosition, type LocalHost, type StartPose } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully, type ArenaScore } from './arena';
 
@@ -45,6 +45,8 @@ export class Duel {
     /** Every weapon for both, or the blaster and what the level holds. */
     private readonly arsenal = false,
     private readonly rand: () => number = Math.random,
+    /** Where the player begins and comes back, when they chose it. */
+    private readonly chosen: StartPose | null = null,
   ) {
     const entity = host.bots[0]!;
     this.spots = connected(host, spots);
@@ -53,6 +55,8 @@ export class Duel {
     this.place(entity);
     if (host.player!.health <= 0) host.map.game.respawn(host.player!);
     this.place(host.player!);
+    // the bot goes again, now it is known where the player is
+    if (chosen) this.place(entity);
   }
 
   /** The bot's usercmd for a frame. */
@@ -81,6 +85,7 @@ export class Duel {
   /** Puts a player at one of the further spots from the other, armed. */
   private place(who: Entity): void {
     if (this.arsenal && who.client) armFully(who.client.inventory);
+    if (this.chosen && who === this.host.player) return applyStartPose(this.host, this.chosen);
     const other = who === this.bot.entity ? this.host.player! : this.bot.entity;
     const fits = this.spots.map((spot) => validateStartPosition(this.host.map.world, spot, who)).filter((spot) => spot !== null);
     fits.sort((a, b) => Math.hypot(b.x - other.origin.x, b.y - other.origin.y) - Math.hypot(a.x - other.origin.x, a.y - other.origin.y));

@@ -2,6 +2,7 @@
 // button that searches in a worker (a minute or several, so with progress and Cancel), then what
 // the run achieved, to watch in the game at /play or keep as a .q2rep. The weights and the map are
 // in the URL; the last run is kept while the page is open, so coming back from watching shows it.
+import { ShareButton } from '../components/ShareButton';
 import * as React from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -150,6 +151,7 @@ export function BotScreen() {
         </p>
         <div className="ms-auto flex items-center gap-2">
           <TextLink to="/play">Play</TextLink>
+          <ShareButton />
           <ColorSchemeChoice compact />
         </div>
       </header>
