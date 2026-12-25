@@ -14,7 +14,7 @@ const RESPAWN_SECONDS = 3;
  * The spots in the level's largest part that a player can go about and come back through, so
  * neither begins somewhere the other cannot get to. All of them, without a movement map.
  */
-function connected(host: LocalHost, spots: readonly Vec3[]): readonly Vec3[] {
+export function connected(host: LocalHost, spots: readonly Vec3[]): readonly Vec3[] {
   const graph = host.map.game.entities.navGraph;
   if (!graph) return spots;
   const nodes = spots.map((spot) => graph.nearest(spot));

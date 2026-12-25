@@ -89,6 +89,8 @@ export class DeathmatchBot {
     skills = 'regular',
   ) {
     this.skills = traitsFor(parseMonsterSkills(skills), entity.index);
+    // many bots plan on different frames
+    this.ticks = entity.index * 3;
     this.yaw = entity.angles.y;
   }
 
