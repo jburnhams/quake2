@@ -65,8 +65,8 @@ function message(type: number, w: unknown[]): TempEntityMessage {
   if ([3, 11, 23, 27, 34, 37, 41].includes(type)) m.pos2 = second; // RAILTRAIL, BUBBLETRAIL, BFG_LASER, BLUEHYPERBLASTER, DEBUGTRAIL, FORCEWALL, BUBBLETRAIL2
   else m.dir = second;
   if ([10, 15, 25, 29].includes(type)) { // SPLASH, LASER_SPARKS, WELDING_SPARKS, TUNNEL_SPARKS: cnt first, colour last
-    m.cnt = nums[0];
-    m.color = nums[nums.length - 1];
+    m.cnt = (nums[0] ?? 0) & 0xff;
+    m.color = (nums[nums.length - 1] ?? 0) & 0xff;
   }
   return m;
 }

@@ -645,11 +645,15 @@ function computeImageMetrics(a: Uint8Array, b: Uint8Array): { mae: number; rmse:
 }
 
 function defaultCfgValues(fs: GameAssetFs): { viewsize: number; crosshair: number } {
-  const bytes = fs.readFile('default.cfg');
-  const text = bytes ? new TextDecoder().decode(bytes) : '';
+  const defaultBytes = fs.readFile('default.cfg');
+  const configBytes = fs.readFile('config.cfg');
+  const text = [
+    defaultBytes ? new TextDecoder().decode(defaultBytes) : '',
+    configBytes ? new TextDecoder().decode(configBytes) : '',
+  ].join('\n');
   const num = (name: string, fallback: number) => {
-    const m = text.match(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?\\d+(?:\\.\\d+)?)"?`, 'm'));
-    return m ? Number(m[1]) : fallback;
+    const matches = [...text.matchAll(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?\\d+(?:\\.\\d+)?)"?`, 'gm'))];
+    return matches.length > 0 ? Number(matches[matches.length - 1]![1]) : fallback;
   };
   return { viewsize: num('viewsize', 100), crosshair: num('crosshair', 0) };
 }

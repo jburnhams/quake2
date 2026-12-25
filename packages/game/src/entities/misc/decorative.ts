@@ -55,7 +55,7 @@ function misc_blackhole_think(self: Entity, context: EntitySystem) {
         };
     }
 
-    self.nextthink = context.timeSeconds + 0.01; // FRAME_TIME_MS (approx 100fps in think?)
+    self.nextthink = context.timeSeconds + 0.025; // FRAME_TIME_MS (40 Hz)
     // Original uses FRAME_TIME_MS which is usually 0.1 or 0.05?
     // G_RunFrame calls RunEntity thinks.
     // If we want smooth rotation, we need small interval.
@@ -76,7 +76,7 @@ export function registerMiscBlackhole(registry: SpawnRegistry) {
 
         entity.use = registerMiscBlackhole_use(context.entities);
         entity.think = registerMiscBlackhole_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1; // 20_hz
+        entity.nextthink = context.entities.timeSeconds + 0.05; // 20_hz
 
         if (entity.spawnflags & SPAWNFLAG_BLACKHOLE_AUTO_NOISE) {
             // entity.s.sound = ... "world/blackhole.wav"
@@ -158,7 +158,7 @@ export function registerMiscEasterChick2(registry: SpawnRegistry) {
         entity.modelindex = context.entities.modelIndex("models/monsters/bitch/tris.md2");
         entity.frame = 248;
         entity.think = registerMiscEasterChick2_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1;
+        entity.nextthink = context.entities.timeSeconds + 0.05; // 20_hz
         context.entities.linkentity(entity);
     });
 }

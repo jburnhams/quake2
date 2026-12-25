@@ -26,23 +26,26 @@ function move_calc(ent: Entity, dest: Vec3, context: EntitySystem, done: (ent: E
   const dist = lengthVec3(vec);
   const dir = normalizeVec3(vec);
 
-  const speed = ent.speed || 100;
+  const moveinfo = (ent as { moveinfo?: Partial<MoveInfo> }).moveinfo;
+  const speed = ent.speed || moveinfo?.speed || 100;
 
   // Current speed from velocity (approximate)
   let currentSpeed = lengthVec3(ent.velocity);
 
   // Accel
-  if (ent.accel) {
-      currentSpeed += ent.accel * dt;
+  const accel = ent.accel || moveinfo?.accel || 0;
+  if (accel) {
+      currentSpeed += accel * dt;
   } else {
       currentSpeed = speed;
   }
 
   // Decel
-  if (ent.decel) {
-      const distToStop = (currentSpeed * currentSpeed) / (2 * ent.decel);
+  const decel = ent.decel || moveinfo?.decel || 0;
+  if (decel) {
+      const distToStop = (currentSpeed * currentSpeed) / (2 * decel);
       if (dist <= distToStop) {
-          currentSpeed -= ent.decel * dt;
+          currentSpeed -= decel * dt;
           if (currentSpeed < 10) currentSpeed = 10;
       }
   }
@@ -321,10 +324,10 @@ export const func_door_secret: SpawnFunction = (entity, context) => {
     if (!entity.dmg) entity.dmg = 2;
     if (!entity.wait) entity.wait = 5;
 
-    // Use speed, accel, decel from entity or defaults
-    if (!entity.speed) entity.speed = 50;
-    if (!entity.accel) entity.accel = 50;
-    if (!entity.decel) entity.decel = 50;
+    // Match rerelease g_func.cpp:2771 (sets moveinfo speeds, leaving ent.speed/accel/decel untouched)
+    moveinfo.speed = 50;
+    moveinfo.accel = 50;
+    moveinfo.decel = 50;
 
     // Calculate positions
     const start_origin = { ...entity.origin };
@@ -950,6 +953,7 @@ const func_conveyor: SpawnFunction = (entity, context) => {
 const func_killbox: SpawnFunction = (entity, context) => {
     entity.solid = Solid.Not;
     entity.movetype = MoveType.None;
+    entity.svflags = ServerFlags.NoClient;
 
     entity.use = func_killbox_use(context.entities);
 };

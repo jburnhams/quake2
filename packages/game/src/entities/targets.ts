@@ -579,7 +579,6 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
   registry.register('target_temp_entity', (entity, context) => {
     entity.style = context.keyValues.style ? parseInt(context.keyValues.style) : 0;
     entity.use = tempEntityUse(context.entities);
-    entity.svflags |= ServerFlags.NoClient;
   });
 
   // SP_target_speaker

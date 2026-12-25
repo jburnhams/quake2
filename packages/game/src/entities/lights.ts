@@ -4,7 +4,7 @@
 import { ConfigStringIndex, DEFAULT_LIGHT_STYLES, FIRST_SWITCHABLE_LIGHT_STYLE, ServerCommand, TempEntity, ZERO_VEC3 } from '@quake2ts/shared';
 import type { Entity } from './entity.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
-import { MoveType, Solid } from './entity.js';
+import { MoveType, ServerFlags, Solid } from './entity.js';
 import { EntityEffects } from './enums.js';
 import { MulticastType } from '../imports.js';
 import type { EntitySystem } from './system.js';
@@ -144,14 +144,20 @@ export function registerLightSpawns(registry: SpawnRegistry) {
   registry.register('light', SP_light);
   registry.register('rotating_light', SP_rotating_light);
 
-  registry.register('light_mine1', (entity) => {
-      entity.movetype = MoveType.None;
-      entity.solid = Solid.Not;
+  registry.register('light_mine1', (entity, context) => {
+    entity.movetype = MoveType.None;
+    entity.solid = Solid.Not;
+    entity.svflags = ServerFlags.DeadMonster;
+    entity.modelindex = context.entities.modelIndex('models/objects/minelite/light1/tris.md2');
+    context.entities.linkentity(entity);
   });
 
-  registry.register('light_mine2', (entity) => {
-      entity.movetype = MoveType.None;
-      entity.solid = Solid.Not;
+  registry.register('light_mine2', (entity, context) => {
+    entity.movetype = MoveType.None;
+    entity.solid = Solid.Not;
+    entity.svflags = ServerFlags.DeadMonster;
+    entity.modelindex = context.entities.modelIndex('models/objects/minelite/light2/tris.md2');
+    context.entities.linkentity(entity);
   });
 }
 
