@@ -29,14 +29,19 @@ describe('hd.pk2', () => {
     }
   });
 
-  it('includes an HD diffuse replacement for every demo1 texture', () => {
+  it('includes an HD diffuse replacement and original WAL size for every demo1 texture', async () => {
     const bspBytes = demoPak.readFile('maps/demo1.bsp');
     const bsp = parseBsp(bspBytes.buffer.slice(bspBytes.byteOffset, bspBytes.byteOffset + bspBytes.byteLength) as ArrayBuffer);
     const texNames = new Set(bsp.texInfo.map((t) => t.texture.toLowerCase()).filter(Boolean));
     expect(texNames.size).toBeGreaterThan(100);
+    expect(hdEntries.has('textures/wal-sizes.json')).toBe(true);
+    const rawSizes = await hd.readFile('textures/wal-sizes.json');
+    const walSizes = JSON.parse(new TextDecoder().decode(rawSizes)) as Record<string, [number, number]>;
     for (const tex of texNames) {
       const hasReplacement = ['webp', 'jpg', 'png', 'tga'].some((ext) => hdEntries.has(`textures/${tex}.${ext}`));
       expect(hasReplacement, `missing HD texture for ${tex}`).toBe(true);
+      const dims = walSizes[tex];
+      expect(Array.isArray(dims) && dims.length === 2 && dims[0]! > 0 && dims[1]! > 0, `invalid wal-sizes entry for ${tex}`).toBe(true);
     }
   });
 });

@@ -322,7 +322,7 @@ function parseWorldspawnTitle(text) {
   const firstBlockEnd = text.indexOf('}');
   const worldspawn = firstBlockEnd === -1 ? text : text.slice(0, firstBlockEnd);
   const match = worldspawn.match(/"message"\s+"([^"]+)"/i);
-  return match ? match[1].trim() : null;
+  return match ? match[1].replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim() : null;
 }
 
 /** Reads the worldspawn "message" title from a BSP's entities lump without reading the whole map. */

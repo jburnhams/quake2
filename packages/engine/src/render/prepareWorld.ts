@@ -106,6 +106,32 @@ async function tryLoadHiResTexture(
   return null;
 }
 
+async function loadWalSizeManifest(files: FileSource): Promise<Map<string, { width: number; height: number }>> {
+  const sizes = new Map<string, { width: number; height: number }>();
+  const path = 'textures/wal-sizes.json';
+  if (files.hasFile && !files.hasFile(path)) return sizes;
+  try {
+    const raw = await files.readFile(path);
+    const parsed = JSON.parse(new TextDecoder().decode(raw)) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return sizes;
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        Array.isArray(value) &&
+        value.length === 2 &&
+        typeof value[0] === 'number' &&
+        typeof value[1] === 'number' &&
+        value[0] > 0 &&
+        value[1] > 0
+      ) {
+        sizes.set(key.toLowerCase(), { width: value[0], height: value[1] });
+      }
+    }
+  } catch {
+    // Optional manifest absent or unreadable.
+  }
+  return sizes;
+}
+
 export async function prepareWorld(
   map: BspMap,
   files: FileSource,
@@ -118,6 +144,7 @@ export async function prepareWorld(
   const textures = new Map<string, PreparedTexture>();
   const walSizes = new Map<string, { width: number; height: number }>();
   const missingTextures: string[] = [];
+  const walSizeManifest = useHiRes ? await loadWalSizeManifest(files) : new Map<string, { width: number; height: number }>();
 
   const texturePromise = Promise.all(
     mapTextureNames(map).map(async (name) => {
@@ -139,7 +166,9 @@ export async function prepareWorld(
         if (hiRes) {
           textures.set(name, hiRes);
           // Preserve original WAL dimensions for BSP texel-space UV scaling when a hi-res override replaces it.
-          if (!walSize) walSizes.set(name, { width: hiRes.width, height: hiRes.height });
+          if (!walSize) {
+            walSizes.set(name, walSizeManifest.get(name.toLowerCase()) ?? { width: hiRes.width, height: hiRes.height });
+          }
           return;
         }
       }

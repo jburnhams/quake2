@@ -22,8 +22,8 @@ export interface Demo1Shot {
   readonly origin: readonly [number, number, number];
   readonly angles: readonly [number, number, number];
   /**
-   * Share of the frame that is sky. Sky faces are not drawn until the skybox is wired into
-   * prepareWorld, so they show the clear colour and count against coverage.
+   * Share of the frame that is sky. Used to adjust coverage expectations when a map has no
+   * `env/<sky>*` skybox faces available; when faces are loaded, the skybox fills those pixels.
    */
   readonly sky?: number;
   /** Brush models moved from where the map puts them (submodel number to offset), as an open door is. */
