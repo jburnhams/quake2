@@ -45,7 +45,7 @@ import { parseBsp, type BspMap } from '@quake2ts/formats/bsp';
 import { TempEntity } from '@quake2ts/shared';
 import aiCpp from '../../../../../.id-source/rerelease/g_ai.cpp?raw';
 import aiTs from '../../../../../packages/game/src/ai/g_ai.ts?raw';
-import { useDemoPak, useLibrary } from '../../library/context';
+import { useBeasts, useDemoPak, useLibrary } from '../../library/context';
 import { LabPlayer, useLabClock } from '../LabPlayer';
 import { AMBER, BLUE, GREY, LabScene, type LabEntities, type LabFollow, type LineColour, type Lines, type SceneLight, type SceneParticle } from '../LabScene';
 import { LabScreen } from '../LabScreen';
@@ -136,7 +136,7 @@ const MODELS = [...new Set([...MONSTER_KINDS.map((k) => k.model), ...EXTRA_MODEL
 type Arena = { bytes: Uint8Array; map: BspMap; world: LabWorld };
 
 function useArena(size: number, pillars: number): Load<Arena | null> {
-  const demo = useDemoPak();
+  const demo = useBeasts(useDemoPak());
   const { library, version } = useLibrary();
   return useLoad({
     queryKey: ['monsters-arena', version, size, pillars],
@@ -293,7 +293,7 @@ function Spawner({ roster, arenaSize, onAdd }: { roster: readonly RosterMonster[
   return (
     <Field
       label="Spawn a monster"
-      hint={`${chosen.label}: ${chosen.weapon}. ${chosen.port === 'exact' ? 'Ported line by line from id’s rerelease and checked tick for tick against it.' : 'Still the port’s first version, not yet checked against id’s code.'}`}
+      hint={`${chosen.label}: ${chosen.weapon}. ${chosen.port === 'ours' ? 'Not id’s: a strata-threedee animal with the port’s own AI.' : chosen.port === 'exact' ? 'Ported line by line from id’s rerelease and checked tick for tick against it.' : 'Still the port’s first version, not yet checked against id’s code.'}`}
     >
       <div className="flex gap-2">
         <NativeSelect value={kind} onChange={(e) => setKind(e.currentTarget.value)} className="min-w-0 flex-1">

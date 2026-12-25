@@ -143,3 +143,32 @@ export function resolveCatalogGame(catalog: Catalog | null, gameId?: string | nu
   }
   return catalog.games[0];
 }
+
+/** The animals of beasts.pak (scripts/build-beasts.py): their monster and player models. */
+export const BEASTS_PAK = 'beasts.pak';
+
+/**
+ * Mounts beasts.pak over the game once it is open, for the screens that can show a beast. A PAK
+ * that cannot be fetched leaves the game as it was: the beasts are then there but not drawn.
+ */
+export function useBeasts(game: Load<number>, enabled = true): Load<number> {
+  const { library, version } = useLibrary();
+  const ready = enabled && game.status === 'ready';
+  const beasts = useLoad({
+    queryKey: ['beasts-pak', version],
+    enabled: ready,
+    staleTime: Infinity,
+    queryFn: async () => {
+      if (library.mounted.some((p) => p.name === BEASTS_PAK)) return true;
+      try {
+        const response = await fetch(new URL(`${import.meta.env.BASE_URL}${BEASTS_PAK}`, document.baseURI).href);
+        if (response.ok) library.mount(BEASTS_PAK, await response.arrayBuffer());
+      } catch {
+        // offline or not published: the game goes on without them
+      }
+      return true;
+    },
+    describeError: () => 'The beasts could not be read.',
+  });
+  return ready && beasts.status === 'loading' ? { status: 'loading' } : game;
+}

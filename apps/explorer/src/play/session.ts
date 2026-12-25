@@ -196,6 +196,8 @@ export type SessionOptions = {
   /** A deathmatch against one bot with these skills (monsterSkills' form). */
   bot?: string;
   botArsenal?: boolean;
+  /** The animals the bots are drawn as (scene.ts BEAST_BODIES). */
+  bodies?: readonly string[];
   /** Watch this many bots (of skills `bot`) fight each other from a cinematic camera. */
   watch?: number;
   plugins?: readonly GameModPlugin[];
@@ -275,7 +277,7 @@ export class GameSession {
     this.camera = new Camera(options.canvas.width, options.canvas.height);
     this.camera.fov = 90;
     this.audio = GameAudio.create(options.files, host);
-    this.scene = new PlayScene(host, { audio: this.audio?.effects });
+    this.scene = new PlayScene(host, { audio: this.audio?.effects, bodies: options.bodies });
     const start = host.player?.angles;
     this.pitch = options.takeover?.angles.x ?? 0;
     this.yaw = start?.y ?? 0;

@@ -71,8 +71,9 @@ describe('MD2 geometry construction', () => {
     const geometry = buildMd2Geometry(baseMd2);
     expect(geometry.vertices).toHaveLength(7);
     expect(Array.from(geometry.indices)).toEqual([0, 1, 2, 2, 1, 3, 4, 5, 6]);
-    expect(geometry.vertices[0]).toEqual({ vertexIndex: 0, texCoord: [0, 1] });
-    expect(geometry.vertices[2].texCoord[1]).toBeCloseTo(0);
+    expect(geometry.vertices[0]).toEqual({ vertexIndex: 0, texCoord: [0, 0] });
+    // t is the row from the skin's top, as uploaded: not flipped
+    expect(geometry.vertices[2].texCoord[1]).toBeCloseTo(1);
   });
 
   it('falls back to triangle data when GL commands are absent', () => {
@@ -106,7 +107,7 @@ describe('MD2 geometry construction', () => {
 
     const geometry = buildMd2Geometry(parseMd2(buffer));
     expect(Array.from(geometry.indices)).toEqual([0, 1, 2]);
-    expect(geometry.vertices[0].texCoord).toEqual([0, 1]);
+    expect(geometry.vertices[0].texCoord).toEqual([0, 0]);
     expect(geometry.vertices[2].texCoord[0]).toBeCloseTo(1);
   });
 });
@@ -121,7 +122,7 @@ describe('MD2 frame interpolation', () => {
     const normalLength = Math.hypot(firstVertex[3], firstVertex[4], firstVertex[5]);
     expect(normalLength).toBeCloseTo(1);
     expect(firstVertex[6]).toBe(0);
-    expect(firstVertex[7]).toBe(1);
+    expect(firstVertex[7]).toBe(0);
   });
 });
 

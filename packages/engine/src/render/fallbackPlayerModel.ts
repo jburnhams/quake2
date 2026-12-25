@@ -279,19 +279,18 @@ function boxCorners(min: Vec3, max: Vec3): readonly Vec3[] {
 }
 
 function regionUvRect(region: MaterialRegion): { s0: number; s1: number; t0: number; t1: number } {
-  // Note: buildMd2Geometry maps V = 1 - t / skinHeight, so t in [half..SKIN_SIZE] samples y in [0..half]
-  // and t in [0..half] samples y in [half..SKIN_SIZE].
+  // buildMd2Geometry maps V = t / skinHeight, so t is the skin's row, counted from its top.
   const half = SKIN_SIZE / 2;
   const pad = 2;
   switch (region) {
     case 'armor':
-      return { s0: pad, s1: half - pad, t0: half + pad, t1: SKIN_SIZE - pad };
-    case 'undersuit':
-      return { s0: half + pad, s1: SKIN_SIZE - pad, t0: half + pad, t1: SKIN_SIZE - pad };
-    case 'visor':
       return { s0: pad, s1: half - pad, t0: pad, t1: half - pad };
-    case 'metal':
+    case 'undersuit':
       return { s0: half + pad, s1: SKIN_SIZE - pad, t0: pad, t1: half - pad };
+    case 'visor':
+      return { s0: pad, s1: half - pad, t0: half + pad, t1: SKIN_SIZE - pad };
+    case 'metal':
+      return { s0: half + pad, s1: SKIN_SIZE - pad, t0: half + pad, t1: SKIN_SIZE - pad };
   }
 }
 

@@ -35,7 +35,9 @@ import { useFullscreen, useIdle } from '../components/fullscreen';
 import { formatStartPose } from '@quake2ts/server';
 import { Circle, Film, Gamepad2, Maximize, Minimize, Pause, Play, RotateCcw, Shuffle, Square, Upload, VolumeX } from 'lucide-react';
 import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
-import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
+import { BEASTS } from '@quake2ts/game';
+import { parseBodies } from '../play/scene';
+import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
@@ -94,7 +96,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const catalogLoad = useCatalog();
   const catalog = catalogLoad.status === 'ready' ? catalogLoad.data : null;
   const activeGame = resolveCatalogGame(catalog, gameParam || undefined);
-  const demo = useDemoPak(undefined, activeGame?.id);
+  const bodyParam = searchParams.get('body') ?? '';
+  const beasts = BEASTS.some((b) => arena?.enemies[b.id]) || (parseBodies(bodyParam).length > 0 && (bot !== '' || watch > 0));
+  const demo = useBeasts(useDemoPak(undefined, activeGame?.id), beasts);
   const { library, version } = useLibrary();
   const pendingTransition = React.useRef<PendingTransition | null>(null);
   const [finished, setFinished] = React.useState<{ title: string; detail: string } | null>(null);
@@ -456,13 +460,14 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${runNonce}`}
+            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
             smartMonsters={smart}
             monsterSkills={skills}
             arena={arena}
             bot={bot}
             botArsenal={arsenal}
             watch={watch}
+            bodyParam={bodyParam}
             embed={embed}
             gameId={activeGame?.id}
             map={mapName}
@@ -511,6 +516,7 @@ function Game({
   bot,
   botArsenal,
   watch,
+  bodyParam,
   smartMonsters,
   monsterSkills,
   gameId,
@@ -536,6 +542,7 @@ function Game({
   bot: string;
   botArsenal: boolean;
   watch: number;
+  bodyParam: string;
   smartMonsters: boolean;
   monsterSkills: string;
   gameId?: string;
@@ -586,6 +593,7 @@ function Game({
       bot: bot || undefined,
       botArsenal: watch ? true : botArsenal,
       watch,
+      bodies: parseBodies(bodyParam),
       smartMonsters,
       monsterSkills,
       plugins: pluginsForGame(gameId),

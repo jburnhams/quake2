@@ -8,18 +8,19 @@ import { DIFFICULTY_CHOICES, SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { formatStartPose, type StartPose } from '@quake2ts/server';
-import { useDemoPak, useLibrary } from '../library/context';
+import { useBeasts, useDemoPak, useLibrary } from '../library/context';
 import { DemoProgress } from '../library/DemoProgress';
 import { MONSTER_KINDS } from '../labs/monsters/roster';
 import { MapStartPicker } from '../preview/MapStartPicker';
 import { MAX_ENEMIES, formatEnemies } from '../play/arena';
+import { BEAST_BODIES } from '../play/scene';
 
 export const DEATHMATCH_PATH = '/deathmatch';
 
 const SKILLS = ['Easy', 'Normal', 'Hard', 'Nightmare'];
 
 export function DeathmatchScreen() {
-  const demo = useDemoPak();
+  const demo = useBeasts(useDemoPak());
   const { library } = useLibrary();
   return (
     <main className="mx-auto grid max-w-2xl gap-4 p-4">
@@ -63,6 +64,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [skills, setSkills] = React.useState('');
   const [bot, setBot] = React.useState('');
   const [watch, setWatch] = React.useState(0);
+  const [animals, setAnimals] = React.useState(false);
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -88,7 +90,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}) });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
 
   const playHref = useHref(`/play?${query}`);
 
@@ -123,6 +125,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
+      {bot || watch ? <Switch label="Animal bots" detail="The bots are drawn as a cow, a wolf, a velociraptor, a deer and a bull. Their box and weapons are a player’s." on={animals} onChange={setAnimals} /> : null}
       <ChoiceGroup
         legend="Starting position"
         name="start"

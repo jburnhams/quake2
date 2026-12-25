@@ -85,10 +85,10 @@ const baseMd3 = parseMd3(
 const blend = { frame0: 0, frame1: 1, lerp: 0.5 } as const;
 
 describe('MD3 geometry', () => {
-  it('builds indexed geometry per-surface with flipped v coordinates', () => {
+  it('builds indexed geometry per-surface with v as the file has it', () => {
     const geometry = buildMd3SurfaceGeometry(baseMd3.surfaces[0]!);
     expect(geometry.vertices).toHaveLength(6);
-    expect(geometry.vertices[2]?.texCoord[1]).toBeCloseTo(0);
+    expect(geometry.vertices[2]?.texCoord[1]).toBeCloseTo(baseMd3.surfaces[0]!.texCoords[2]!.t);
     expect(Array.from(geometry.indices)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
@@ -107,7 +107,7 @@ describe('MD3 geometry', () => {
     expect(first[4]).toBeCloseTo(0);
     expect(first[5]).toBeCloseTo(1);
     expect(first[6]).toBe(0);
-    expect(first[7]).toBe(1);
+    expect(first[7]).toBe(0);
     expect(first[8]).toBeGreaterThan(0.5); // includes ambient + directional
     expect(first[11]).toBe(1);
   });

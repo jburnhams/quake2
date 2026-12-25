@@ -33,6 +33,7 @@ import { ConfigStringIndex, MAX_LIGHTSTYLES, Original } from '@quake2ts/shared';
 import { viewBlend } from '@quake2ts/game';
 import type { EffectAudio } from './audio';
 import { FramePvs } from './pvs';
+import { BodyOwners } from './bodies';
 
 type Vec = { x: number; y: number; z: number };
 type V3 = [number, number, number];
@@ -45,6 +46,11 @@ type EntityState = FxEntity['current'];
 type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 
 const PLAYER_MODEL = 'players/male/tris.md2';
+/** The animals in beasts.pak that have player models. */
+export const BEAST_BODIES: readonly string[] = ['cow', 'wolf', 'raptor', 'deer', 'bull'];
+/** `?body=cow,wolf`: the models the other players are drawn as, unknown names left out. */
+export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b));
+const bodyModel = (body: string) => `players/${body}/tris.md2`;
 
 /** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */
 export interface SceneParticle {
@@ -86,6 +92,7 @@ export interface SceneFrame {
 }
 
 export interface PlaySceneOptions {
+  readonly bodies?: readonly string[];
   /** Where the effects' sounds go (GameAudio.effects); left out, they make none. */
   readonly audio?: EffectAudio;
   /** Seeds the effects' random numbers (rand(), as id's client draws them). */
@@ -110,6 +117,8 @@ export function tempEntityMessage(effect: { type: number; pos: Vec; pos2?: Vec; 
 }
 const vec = (v: readonly number[]): Vec => ({ x: v[0]!, y: v[1]!, z: v[2]! });
 
+/** Past every configstring's model index: BODY + a client number is that player drawn as an animal. */
+const BODY = 0x10000;
 const SVF_NOCLIENT = 1;
 const RF_TRANSLUCENT = 32;
 const RF_BEAM = 128;
@@ -142,12 +151,18 @@ export class PlayScene {
   private viewAxes?: { forward: V3; right: V3; up: V3; gunoffset: V3; gunlerp: V3 };
   private added: { models: RefEntity[]; lights: DLight[]; particles: SceneParticle[] } = { models: [], lights: [], particles: [] };
   private readonly audio?: EffectAudio;
+  /** The animals the other players are drawn as (BEAST_BODIES); none leaves them the marine. */
+  private readonly bodies: readonly string[];
+
+  private readonly owners: BodyOwners;
 
   constructor(
     private readonly host: LocalHost,
     options: PlaySceneOptions = {},
   ) {
     this.audio = options.audio;
+    this.owners = new BodyOwners(() => host.map.game.entities.clientSlots);
+    this.bodies = options.bodies ?? [];
     const scene = this;
     const fxHost: FxHost = {
       get time() { return scene.now; },
@@ -180,6 +195,7 @@ export class PlayScene {
    */
   reset(): void {
     this.fx.clear();
+    this.owners.clear();
     this.centities.clear();
     this.host.takeEffects();
     this.host.takeEntityEvents();
@@ -197,7 +213,10 @@ export class PlayScene {
       want(name);
     }
     for (const name of this.fxModels) want(name);
-    if (this.host.bots.length) want(PLAYER_MODEL);
+    if (this.host.bots.length) {
+      want(PLAYER_MODEL);
+      for (const body of this.bodies) want(bodyModel(body));
+    }
     for (const name of names) this.requested.add(name);
     return names;
   }
@@ -313,8 +332,12 @@ export class PlayScene {
       return !e || e === player || pvs.touches(e);
     };
     for (const ev of host.takeEntityEvents()) {
+      // a corpse is laid with a teleport event, and whose it is must be noted even out of sight
+      if (ev.event === EV_OTHER_TELEPORT) this.owners.corpse(ev.entity, ev.origin);
       if (!inFrame(ev.entity)) continue;
-      if (ev.event === EV_OTHER_TELEPORT) this.centities.delete(ev.entity); // no trail across the jump
+      if (ev.event === EV_OTHER_TELEPORT) {
+        this.centities.delete(ev.entity); // no trail across the jump
+      }
       attempt(() => fx.entityEvent({ ...this.state(ev.entity), origin: v3(ev.origin), event: ev.event }));
     }
     const impacts: SceneFrame['impacts'] = [];
@@ -334,7 +357,7 @@ export class PlayScene {
     const beams: SceneBeam[] = [];
     host.map.game.entities.forEachEntity((entity) => {
       const source: SceneEntitySource = {
-        modelindex: entity.modelindex,
+        modelindex: entity.modelindex === 255 && this.bodies.length ? BODY + this.owners.of(entity.index, entity.origin) : entity.modelindex,
         origin: entity.origin,
         angles: entity.angles,
         svflags: entity.svflags,
@@ -361,7 +384,9 @@ export class PlayScene {
       }
     });
     // a player's model is not a configstring's: 255 stands for the client's own choice of one
-    const modelName = (i: number) => (i === 255 ? PLAYER_MODEL : host.modelName(i));
+    // past BODY, a client number: which of the chosen bodies it is drawn as
+    const modelName = (i: number) =>
+      i === 255 ? PLAYER_MODEL : i > BODY ? bodyModel(this.bodies[(i - BODY) % this.bodies.length]!) : host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
     const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
 

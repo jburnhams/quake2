@@ -34,6 +34,7 @@ import { registerCarrierSpawns } from './rogue/carrier.js';
 import { registerShamblerSpawns } from './shambler.js';
 import { registerWidowSpawns } from './rogue/widow.js';
 import { registerWidow2Spawns } from './rogue/widow2.js';
+import { registerBeastSpawns } from './beast.js';
 
 export function registerMonsterSpawns(registry: SpawnRegistry): void {
   registerSoldierSpawns(registry);
@@ -71,4 +72,5 @@ export function registerMonsterSpawns(registry: SpawnRegistry): void {
   registerShamblerSpawns(registry);
   registerWidowSpawns(registry);
   registerWidow2Spawns(registry);
+  registerBeastSpawns(registry);
 }

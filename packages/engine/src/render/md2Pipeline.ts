@@ -183,7 +183,8 @@ function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
 }
 
 function normalizeUv(s: number, t: number, header: Md2Model['header']): readonly [number, number] {
-  return [s / header.skinWidth, 1 - t / header.skinHeight];
+  // t runs down the skin from its top row, which is the first row uploaded (v = 0), as in id's ref_gl
+  return [s / header.skinWidth, t / header.skinHeight];
 }
 
 export function buildMd2Geometry(model: Md2Model): Md2Geometry {
@@ -215,7 +216,7 @@ export function buildMd2Geometry(model: Md2Model): Md2Geometry {
     vertices.push(
       ...command.vertices.map((vertex) => ({
         vertexIndex: vertex.vertexIndex,
-        texCoord: [vertex.s, 1 - vertex.t] as const,
+        texCoord: [vertex.s, vertex.t] as const,
       }))
     );
 
