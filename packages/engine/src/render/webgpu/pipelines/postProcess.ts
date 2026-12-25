@@ -1,10 +1,14 @@
 import postProcessShader from '../shaders/postProcess.wgsl?raw';
 
+/** PostProcessUniforms layout: time(0), strength(4), gamma(8), brightness(12), waterTint(16..31) = 32 bytes. */
+export const POST_PROCESS_UNIFORM_SIZE = 32;
+
 export interface PostProcessOptions {
     readonly time: number;
     readonly strength: number;
     readonly gamma: number;
     readonly brightness: number;
+    readonly waterTint?: readonly [number, number, number, number];
 }
 
 export class PostProcessPipeline {
@@ -80,9 +84,9 @@ export class PostProcessPipeline {
             }
         });
 
-        // 4 floats: time, strength, gamma, brightness
+        // 8 floats (32 bytes, 16-byte aligned): time, strength, gamma, brightness, waterTint (vec4)
         this.uniformBuffer = device.createBuffer({
-            size: 4 * 4,
+            size: POST_PROCESS_UNIFORM_SIZE,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             label: 'PostProcess Uniforms'
         });
@@ -95,11 +99,16 @@ export class PostProcessPipeline {
         options: PostProcessOptions
     ) {
         // Update uniforms
+        const waterTint = options.waterTint ?? [0, 0, 0, 0];
         const uniformData = new Float32Array([
             options.time,
             options.strength,
             options.gamma,
-            options.brightness
+            options.brightness,
+            waterTint[0],
+            waterTint[1],
+            waterTint[2],
+            waterTint[3],
         ]);
         this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData);
 
