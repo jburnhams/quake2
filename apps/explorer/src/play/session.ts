@@ -381,7 +381,9 @@ export class GameSession {
       host.botCommand = (who, msec) => fight.command(who, msec);
       melee = { fight, director: new Director(host, () => fight.bots) };
     } else if (bot) {
-      duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal);
+      const chosen = typeof options.start === 'string' ? parseStartPose(options.start) : (options.start ?? null);
+      const valid = chosen && validateStartPosition(host.map.world, chosen.origin, host.player ?? null);
+      duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
     return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
@@ -691,6 +693,18 @@ export class GameSession {
     if (key === this.lastReplayStatusKey) return;
     this.lastReplayStatusKey = key;
     this.options.onReplayStatus(status);
+  }
+
+  /** Where the player stands and faces, for a link to the spot. */
+  pose(): StartPose | null {
+    const player = this.host.player;
+    return player && !this.melee ? { origin: { ...player.origin }, yaw: this.yaw } : null;
+  }
+
+  /** The bot the viewer chose to follow, from 1, or null. */
+  following(): number | null {
+    const bot = this.melee?.director.following;
+    return bot ? this.melee!.fight.bots.indexOf(bot) + 1 : null;
   }
 
   /** Watching bots: stay with bot `n` (from 1), or cut to the action again (null). */

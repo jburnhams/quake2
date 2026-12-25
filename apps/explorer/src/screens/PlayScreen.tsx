@@ -30,7 +30,10 @@ import {
   Toggle,
   format,
 } from 'strata-react';
-import { Circle, Film, Gamepad2, Maximize, Pause, Play, RotateCcw, Shuffle, Square, Upload, VolumeX } from 'lucide-react';
+import { ShareButton } from '../components/ShareButton';
+import { useFullscreen, useIdle } from '../components/fullscreen';
+import { formatStartPose } from '@quake2ts/server';
+import { Circle, Film, Gamepad2, Maximize, Minimize, Pause, Play, RotateCcw, Shuffle, Square, Upload, VolumeX } from 'lucide-react';
 import { deserializeReplay, serializeReplay, type ReplaySession } from '@quake2ts/shared';
 import { resolveCatalogGame, useCatalog, useDemoPak, useLibrary } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
@@ -98,13 +101,15 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const [runNonce, setRunNonce] = React.useState(0);
   const [activeReplay, setActiveReplay] = React.useState<ReplaySession | null>(() => consumeStashedReplay());
   const [replayError, setReplayError] = React.useState<string | null>(null);
-  const [clientFps, setClientFps] = React.useState<number>(40);
+  const [clientFps, setClientFps] = React.useState<number>(() => Number(searchParams.get('hz')) || 40);
   const [ruleset, setRuleset] = React.useState<'rerelease' | 'v321'>(
-    () => activeReplay?.metadata.ruleset ?? 'rerelease',
+    () => activeReplay?.metadata.ruleset ?? (searchParams.get('rules') === 'v321' ? 'v321' : 'rerelease'),
   );
   const [replayPlaying, setReplayPlaying] = React.useState<boolean>(() => activeReplay !== null);
   const replayFileInput = React.useRef<HTMLInputElement>(null);
   const builtinReplays = useBuiltinReplays();
+  // which built-in replay is playing, so a link can name it
+  const [replayFile, setReplayFile] = React.useState('');
 
   React.useEffect(() => {
     if (activeReplay) {
@@ -204,6 +209,49 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     [library, setMapParam],
   );
 
+  const playBuiltin = React.useCallback(
+    async (file: string) => {
+      try {
+        const base = import.meta.env.BASE_URL ?? '/';
+        const res = await fetch(`${base}replays/${encodeURIComponent(file)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        activateReplay(deserializeReplay(await res.text()));
+        setReplayFile(file);
+      } catch (err) {
+        setReplayError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activateReplay],
+  );
+  // a shared link to a replay
+  const linkedReplay = React.useRef(searchParams.get('replay'));
+  React.useEffect(() => {
+    const file = linkedReplay.current;
+    if (!file || demo.status !== 'ready') return;
+    linkedReplay.current = null;
+    void playBuiltin(file);
+  }, [demo.status, playBuiltin]);
+
+  /** A link to this setup, starting where the player now stands. */
+  const shareLink = (session: GameSession | null) => {
+    const url = new URL(window.location.href);
+    url.pathname = url.pathname.replace(/\/embed\/play$/, '/play');
+    const q = new URLSearchParams(searchParams);
+    const set = (name: string, value: string) => (value ? q.set(name, value) : q.delete(name));
+    set('map', mapName);
+    set('rules', ruleset === 'v321' ? 'v321' : '');
+    set('hz', clientFps === 40 ? '' : String(clientFps));
+    set('replay', activeReplay ? replayFile : '');
+    const pose = activeReplay ? null : session?.pose();
+    if (pose) set('start', formatStartPose(pose));
+    // a replay has its own start; one left in the address is not where this one is
+    else if (activeReplay) q.delete('start');
+    const following = session?.following();
+    set('follow', following ? String(following) : '');
+    url.search = q.toString();
+    return url.toString();
+  };
+
   const explorerLink = activeGame ? `/explore?game=${encodeURIComponent(activeGame.id)}` : '/explore';
 
   return (
@@ -281,6 +329,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             if (!file) return;
             try {
               activateReplay(deserializeReplay(await file.text()));
+              // a file of the person's own cannot be linked to
+              setReplayFile('');
             } catch (err) {
               setReplayError(err instanceof Error ? err.message : String(err));
             }
@@ -290,17 +340,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <NativeSelect
             aria-label="Built-in replay"
             value=""
-            onChange={async (e) => {
+            onChange={(e) => {
               const file = e.currentTarget.value;
-              if (!file) return;
-              try {
-                const base = import.meta.env.BASE_URL ?? '/';
-                const res = await fetch(`${base}replays/${encodeURIComponent(file)}`);
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                activateReplay(deserializeReplay(await res.text()));
-              } catch (err) {
-                setReplayError(err instanceof Error ? err.message : String(err));
-              }
+              if (file) void playBuiltin(file);
             }}
           >
             <option value="">Replays…</option>
@@ -427,6 +469,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             start={startParam || undefined}
             takeover={activeTakeover}
             replay={activeReplay ?? undefined}
+            shareLink={shareLink}
+            follow={Number(searchParams.get('follow')) || null}
             clientFps={clientFps}
             ruleset={ruleset}
             onReplayActiveChange={setReplayPlaying}
@@ -482,7 +526,11 @@ function Game({
   onRestartFresh,
   onWatchDm2,
   onChangeLevel,
+  shareLink,
+  follow,
 }: {
+  shareLink: (session: GameSession | null) => string;
+  follow: number | null;
   embed: boolean;
   arena?: ArenaOptions;
   bot: string;
@@ -553,6 +601,7 @@ function Game({
           session.dispose();
           return;
         }
+        if (follow) session.followBot(follow);
         stop = session.run();
         // The dev server (and the end-to-end test that runs it) can drive and inspect the game.
         if (import.meta.env.DEV) (window as unknown as { q2play?: GameSession }).q2play = session;
@@ -637,8 +686,24 @@ function Game({
 
   React.useEffect(() => session?.setMuted(muted), [session, muted]);
 
+  const root = React.useRef<HTMLDivElement>(null);
+  const full = useFullscreen(root);
+  // watching, in full screen, the controls get out of the way until the mouse moves
+  const hidden = useIdle(full.on && (!!watch || (!!replayStatus?.active && !replayStatus.paused)));
+  const fading = `transition-opacity ${hidden ? 'pointer-events-none opacity-0' : ''}`;
+  React.useEffect(() => {
+    const onF = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
+      e.preventDefault();
+      full.toggle();
+    };
+    document.addEventListener('keydown', onF);
+    return () => document.removeEventListener('keydown', onF);
+  }, [full.toggle]);
+
   return (
-    <div className="absolute inset-0">
+    <div ref={root} className={`absolute inset-0 bg-black ${hidden ? 'cursor-none [&_canvas]:cursor-none' : ''}`}>
       <canvas
         ref={canvas}
         className="block h-full w-full bg-black"
@@ -646,7 +711,7 @@ function Game({
         role="img"
         onClick={capture}
       />
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3">
+      <div className={`pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-3 ${fading} ${hidden ? '[&_*]:pointer-events-none' : ''}`}>
         <div className="flex flex-col items-start gap-2">
           {status?.watch ? (
             <div className="grid gap-1 rounded-surface border border-border bg-popover/80 p-3 text-popover-foreground">
@@ -677,10 +742,7 @@ function Game({
                 ))}
               </ol>
               {/* the toolbar is out of the way, so the ways out are here */}
-              <div className="pointer-events-auto flex gap-2">
-                <Button size="sm" variant="ghost" onPress={() => void document.documentElement.requestFullscreen()}>
-                  Full screen
-                </Button>
+              <div data-controls className="pointer-events-auto flex gap-2">
                 <ButtonLink to="/deathmatch" size="sm" variant="ghost">
                   Back
                 </ButtonLink>
@@ -698,7 +760,7 @@ function Game({
             <Meter key={i} className="w-64" label={status.boss!.name} value={share} max={1} valueText={format.share(share)} />
           ))}
         </div>
-        {session && !embed ? <StatsReadout session={session} canvas={canvas} /> : null}
+        {session && !embed && !full.on ? <StatsReadout session={session} canvas={canvas} /> : null}
         {session && !embed && !arena && !bot && !watch && !replayStatus?.active ? (
           <Button
             className="pointer-events-auto"
@@ -735,11 +797,20 @@ function Game({
           </Button>
         ) : null}
         {session ? (
-          <Toggle className="pointer-events-auto ms-auto" size="sm" label="Mute" icon={VolumeX} iconOnly pressed={muted} onChange={setMuted} />
+          <div data-controls className="pointer-events-auto ms-auto flex items-center gap-2 rounded-surface bg-popover/80 text-popover-foreground">
+            <ShareButton link={() => shareLink(session)} />
+            {full.supported ? (
+              <Button size="sm" variant="ghost" onPress={full.toggle}>
+                {full.on ? <Minimize aria-hidden className="size-3.5" /> : <Maximize aria-hidden className="size-3.5" />}
+                {full.on ? 'Exit full screen' : 'Full screen'}
+              </Button>
+            ) : null}
+            <Toggle size="sm" label="Mute" icon={VolumeX} iconOnly pressed={muted} onChange={setMuted} />
+          </div>
         ) : null}
       </div>
       {session && replayStatus?.active ? (
-        <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center gap-3 border-t border-border bg-background/90 px-4 py-2 backdrop-blur-sm">
+        <div data-controls className={`pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center gap-3 border-t border-border bg-background/90 px-4 py-2 backdrop-blur-sm ${fading}`}>
           <Button
             size="sm"
             variant="ghost"

@@ -2,6 +2,7 @@
 // its sliders (and any other controls) in a collapsible pane on the left (with Reset, a link to the
 // lab's bare route, once anything differs from the defaults), and the stage on the right. The stage waits for the lab
 // map (useLabMap) and says how to open one when no PAK has it.
+import { ShareButton } from '../components/ShareButton';
 import * as React from 'react';
 import {
   ButtonLink,
@@ -73,6 +74,7 @@ export function LabScreen<K extends string>(props: LabScreenProps<K>) {
           </p>
           <div className="ms-auto flex items-center gap-2">
             <TextLink to="/explore">Explorer</TextLink>
+            <ShareButton />
             <ColorSchemeChoice compact />
           </div>
         </header>

@@ -5,3 +5,37 @@
 @import "@quake2ts/theme/quake.css";
 
 @source "./";
+
+/* The recording's player full screen: the view fills it, and the controls lie over its foot. */
+.full-player:fullscreen {
+  display: block;
+  position: relative;
+  background: var(--color-background);
+}
+.full-player:fullscreen section :has(canvas),
+.full-player:fullscreen canvas {
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-height: none !important;
+}
+.full-player:fullscreen section > :not(:has(canvas)) {
+  display: none;
+}
+.full-player:fullscreen .full-controls {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 0.5rem 1rem;
+  background: color-mix(in srgb, var(--color-background) 85%, transparent);
+  transition: opacity 0.2s;
+}
+.full-player:fullscreen.idle {
+  cursor: none;
+}
+.full-player:fullscreen.idle canvas {
+  cursor: none;
+}
+.full-player:fullscreen.idle .full-controls {
+  opacity: 0;
+  pointer-events: none;
+}

@@ -2,6 +2,7 @@
 // screen is a workspace (a tool the person sizes to the job) with the tree on the left, the chosen
 // file in the middle and its facts on the right. The chosen file is in the URL (`?file=`), so a
 // file can be linked and survives a reload; the open folders are too (`?open=`).
+import { ShareButton } from '../components/ShareButton';
 import * as React from 'react';
 import { useSearchParams } from 'react-router';
 import {
@@ -106,6 +107,7 @@ export function ExplorerScreen() {
             <FileButton accept={['.pak']} multiple onFiles={openPaks} icon={FolderOpen} size="sm" variant="default">
               Open PAK files
             </FileButton>
+            <ShareButton />
             <ColorSchemeChoice compact />
           </div>
         </header>

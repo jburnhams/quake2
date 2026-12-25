@@ -1,6 +1,8 @@
 // Sets up a monster deathmatch and hands it to /play in the address: the map, where to start, which
 // monsters and how many, how hard, and what to carry.
 import * as React from 'react';
+import { useHref } from 'react-router';
+import { ShareButton } from '../components/ShareButton';
 import { Alert, ButtonLink, ChoiceGroup, DataView, EmptyState, Field, NativeSelect, Skeleton, Switch } from 'strata-react';
 import { DIFFICULTY_CHOICES, SkillPicker } from '../play/SkillPicker';
 import { Gamepad2 } from 'lucide-react';
@@ -88,6 +90,8 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
   const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}) });
 
+  const playHref = useHref(`/play?${query}`);
+
   return (
     <div className="grid gap-4">
       <Field label="Map">
@@ -99,7 +103,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
           ))}
         </NativeSelect>
       </Field>
-      <Field label="Bot opponent" hint="A player like you, under deathmatch rules. Monsters and the starting position are left out.">
+      <Field label="Bot opponent" hint="A player like you, under deathmatch rules. Monsters are left out.">
         <NativeSelect value={bot} onChange={(e) => setBot(e.currentTarget.value)}>
           <option value="">None, fight monsters</option>
           {DIFFICULTY_CHOICES.map((d) => (
@@ -192,9 +196,12 @@ function Setup({ maps }: { maps: readonly string[] }) {
         ]}
       />
       {ready ? (
-        <ButtonLink to={`/play?${query}`} variant="default" icon={Gamepad2}>
-          Play
-        </ButtonLink>
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonLink to={`/play?${query}`} variant="default" icon={Gamepad2}>
+            Play
+          </ButtonLink>
+          <ShareButton label="Share this match" link={() => new URL(playHref, window.location.origin).toString()} />
+        </div>
       ) : (
         <p className="type-body-sm text-muted-foreground">{total === 0 ? 'Add at least one enemy.' : 'Click the map to choose where to start.'}</p>
       )}
