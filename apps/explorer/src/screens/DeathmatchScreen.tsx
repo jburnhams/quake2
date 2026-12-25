@@ -14,6 +14,7 @@ import { MONSTER_KINDS } from '../labs/monsters/roster';
 import { MapStartPicker } from '../preview/MapStartPicker';
 import { MAX_ENEMIES, formatEnemies } from '../play/arena';
 import { BEAST_BODIES } from '../play/scene';
+import { RENDERER_CHOICES, parseRendererKind, type RendererKind } from '../play/rendererBackend';
 
 export const DEATHMATCH_PATH = '/deathmatch';
 
@@ -65,6 +66,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
   const [bot, setBot] = React.useState('');
   const [watch, setWatch] = React.useState(0);
   const [animals, setAnimals] = React.useState(false);
+  const [renderer, setRenderer] = React.useState<RendererKind>('webgl');
   const [bsp, setBsp] = React.useState<ReturnType<typeof parseBsp> | null>(null);
 
   const [mapError, setMapError] = React.useState<string | null>(null);
@@ -90,7 +92,7 @@ function Setup({ maps }: { maps: readonly string[] }) {
 
   const total = Object.values(enemies).reduce((a, b) => a + b, 0);
   const ready = watch > 0 || ((total > 0 || bot !== '') && (where === 'random' || pose !== null));
-  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
+  const query = new URLSearchParams({ map, start: where === 'chosen' && pose ? formatStartPose(pose) : 'random', enemies: formatEnemies(enemies), skill: String(skill), weapons, ...(renderer !== 'webgl' ? { renderer } : {}), ...(smart ? { smart: '1' } : {}), ...(skills ? { skills } : {}), ...(bot ? { bot } : {}), ...(watch ? { watch: String(watch) } : {}), ...(animals && (bot || watch) ? { body: BEAST_BODIES.join(',') } : {}) });
 
   const playHref = useHref(`/play?${query}`);
 
@@ -101,6 +103,15 @@ function Setup({ maps }: { maps: readonly string[] }) {
           {maps.map((m) => (
             <option key={m} value={m}>
               {m}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field label="Renderer" hint="WebGL, WebGPU, or id's original software renderer (ref_soft).">
+        <NativeSelect value={renderer} onChange={(e) => setRenderer(parseRendererKind(e.currentTarget.value))}>
+          {RENDERER_CHOICES.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
             </option>
           ))}
         </NativeSelect>

@@ -41,6 +41,7 @@ import { resolveCatalogGame, useCatalog, useBeasts, useDemoPak, useLibrary, useP
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
+import { RENDERER_CHOICES, parseRendererKind, rendererLabel, type RendererKind } from '../play/rendererBackend';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
 import { parseEnemies, type ArenaOptions } from '../play/arena';
 import { useBuiltinReplays } from '../play/replays';
@@ -78,6 +79,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
   const smart = searchParams.get('smart') === '1';
   const skills = searchParams.get('skills') ?? '';
   const bot = searchParams.get('bot') ?? '';
+  const renderer: RendererKind = parseRendererKind(searchParams.get('renderer'));
   const watch = Math.max(0, Math.min(10, Number(searchParams.get('watch') ?? 0) || 0));
   const enemiesParam = bot || watch ? '' : (searchParams.get('enemies') ?? '');
   const skillParam = searchParams.get('skill');
@@ -184,6 +186,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     [searchParams, setSearchParams],
   );
 
+  const setRendererParam = React.useCallback(
+    (nextRenderer: RendererKind) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextRenderer === 'webgl') next.delete('renderer');
+      else next.set('renderer', nextRenderer);
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
   const handleTransition = React.useCallback(
     (transition: LevelTransition): boolean => {
       if (transition.kind === 'endgame') {
@@ -244,6 +256,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     const q = new URLSearchParams(searchParams);
     const set = (name: string, value: string) => (value ? q.set(name, value) : q.delete(name));
     set('map', mapName);
+    set('renderer', renderer === 'webgl' ? '' : renderer);
     set('rules', ruleset === 'v321' ? 'v321' : '');
     set('hz', clientFps === 40 ? '' : String(clientFps));
     set('replay', activeReplay ? replayFile : '');
@@ -359,6 +372,17 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           </NativeSelect>
         ) : null}
         <NativeSelect
+          aria-label="Renderer"
+          value={renderer}
+          onChange={(e) => setRendererParam(parseRendererKind(e.currentTarget.value))}
+        >
+          {RENDERER_CHOICES.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </NativeSelect>
+        <NativeSelect
           aria-label="Client physics rate (cl_maxfps)"
           value={String(clientFps)}
           onChange={(e) => setClientFps(Number(e.currentTarget.value) || 40)}
@@ -461,7 +485,9 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
       >
         {() => (
           <Game
-            key={`${version}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
+            key={`${version}:${renderer}:${mapName}:${startParam}:${enemiesParam}:${skillParam}:${arsenal}:${smart}:${skills}:${bot}:${watch}:${bodyParam}:${runNonce}`}
+            renderer={renderer}
+            onRendererChange={setRendererParam}
             smartMonsters={smart}
             monsterSkills={skills}
             arena={arena}
@@ -513,6 +539,8 @@ type GameState = { phase: 'loading' } | { phase: 'failed'; message: string } | {
 
 function Game({
   embed,
+  renderer,
+  onRendererChange,
   arena,
   bot,
   botArsenal,
@@ -539,6 +567,8 @@ function Game({
   shareLink: (session: GameSession | null) => string;
   follow: number | null;
   embed: boolean;
+  renderer: RendererKind;
+  onRendererChange: (next: RendererKind) => void;
   arena?: ArenaOptions;
   bot: string;
   botArsenal: boolean;
@@ -572,7 +602,9 @@ function Game({
     const el = canvas.current!;
     let stop = () => {};
     let cancelled = false;
-    fit(el);
+    const initSize = desiredCanvasSize(el);
+    el.width = initSize.width;
+    el.height = initSize.height;
     const pending = pendingTransition.current?.map === map ? pendingTransition.current : null;
     if (pending) {
       pendingTransition.current = null;
@@ -581,6 +613,7 @@ function Game({
     GameSession.start({
       canvas: el,
       files: library.vfs,
+      renderer,
       map,
       gameId,
       spawnpoint: pending?.spawnpoint,
@@ -621,7 +654,7 @@ function Game({
       cancelled = true;
       stop();
     };
-  }, [library, gameId, map, pendingTransition, onChangeLevel]);
+  }, [library, gameId, map, renderer, pendingTransition, onChangeLevel]);
 
   const session = state.phase === 'running' ? state.session : null;
   React.useEffect(() => {
@@ -632,7 +665,7 @@ function Game({
     const el = canvas.current;
     if (!session || !el) return;
     const observer = new ResizeObserver(() => {
-      const { width, height } = fit(el);
+      const { width, height } = desiredCanvasSize(el);
       session.resize(width, height);
     });
     observer.observe(el);
@@ -734,7 +767,7 @@ function Game({
     <div ref={root} className={`absolute inset-0 bg-black ${hidden ? 'cursor-none [&_canvas]:cursor-none' : ''}`}>
       <canvas
         ref={canvas}
-        className="block h-full w-full bg-black"
+        className={`block h-full w-full bg-black ${renderer === 'soft' ? '[image-rendering:pixelated]' : ''}`}
         aria-label={`${map}, drawn from the player's view`}
         role="img"
         onClick={capture}
@@ -774,10 +807,21 @@ function Game({
                 ))}
               </ol>
               {/* the toolbar is out of the way, so the ways out are here */}
-              <div data-controls className="pointer-events-auto flex gap-2">
+              <div data-controls className="pointer-events-auto flex items-center gap-2">
                 <ButtonLink to="/deathmatch" size="sm" variant="ghost">
                   Back
                 </ButtonLink>
+                <NativeSelect
+                  aria-label="Renderer"
+                  value={renderer}
+                  onChange={(e) => onRendererChange(parseRendererKind(e.currentTarget.value))}
+                >
+                  {RENDERER_CHOICES.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </NativeSelect>
               </div>
             </div>
           ) : status ? (
@@ -1006,6 +1050,8 @@ function StatsReadout({ session, canvas }: { session: GameSession; canvas: React
   const capped = devicePixelRatio > MAX_PIXEL_RATIO;
   return (
     <dl className="type-caption ms-auto grid grid-cols-[auto_auto] gap-x-3 rounded-control bg-popover/80 px-2 py-1 font-mono tabular-nums text-popover-foreground">
+      <dt>Renderer</dt>
+      <dd className="text-end">{rendererLabel(session.rendererKind)}</dd>
       <dt>FPS</dt>
       <dd className="text-end">{timings ? n(timings.fps) : format.missing}</dd>
       <dt>Worst frame</dt>
@@ -1028,12 +1074,10 @@ function StatsReadout({ session, canvas }: { session: GameSession; canvas: React
 /** The most device pixels per CSS pixel the game draws at; above it the browser scales the picture up. */
 const MAX_PIXEL_RATIO = 2;
 
-/** Sizes the canvas's drawing buffer to its box at the screen's pixel ratio, up to MAX_PIXEL_RATIO. */
-function fit(el: HTMLCanvasElement): { width: number; height: number } {
+/** Computes the canvas's target drawing buffer size at the screen's pixel ratio, up to MAX_PIXEL_RATIO. */
+function desiredCanvasSize(el: HTMLCanvasElement): { width: number; height: number } {
   const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
   const width = Math.max(1, Math.round(el.clientWidth * ratio));
   const height = Math.max(1, Math.round(el.clientHeight * ratio));
-  if (el.width !== width) el.width = width;
-  if (el.height !== height) el.height = height;
   return { width, height };
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAXHEIGHT,
+  MAXWIDTH,
   MAX_RIMAGES,
   SoftImageManager,
   SoftRenderer,
@@ -9,6 +11,7 @@ import {
   blitIndexedToRgba,
   buildGammaTable,
   calcPalette,
+  calcSoftFovY,
   createNoTextureMip,
   drawChar,
   drawFadeScreen,
@@ -593,5 +596,32 @@ describe('SoftRenderer', () => {
     renderer.setGamma(0.5);
     expect(renderer.gammaTable[128]).toBe(buildGammaTable(0.5)[128]);
     expect(() => renderer.setMode(99)).toThrow();
+  });
+
+  it('supports arbitrary widescreen setSize, clamping, and calcSoftFovY', () => {
+    const pal = makeTestPalette();
+    const files = makeFileSource({
+      'pics/colormap.pcx': makeColormapPcx(pal),
+    });
+    const renderer = new SoftRenderer(files, { mode: 0, gamma: 1.0 });
+
+    renderer.setSize(640, 360);
+    expect(renderer.width).toBe(640);
+    expect(renderer.height).toBe(360);
+    expect(renderer.buffer.length).toBe(640 * 360);
+    expect(renderer.zbuffer.length).toBe(640 * 360);
+    expect(renderer.blitRgba().length).toBe(640 * 360 * 4);
+
+    renderer.setSize(0, -10);
+    expect(renderer.width).toBe(1);
+    expect(renderer.height).toBe(1);
+
+    renderer.setSize(MAXWIDTH + 500, MAXHEIGHT + 500);
+    expect(renderer.width).toBe(MAXWIDTH);
+    expect(renderer.height).toBe(MAXHEIGHT);
+
+    expect(calcSoftFovY(90, 320, 240)).toBeCloseTo(73.739795, 5);
+    expect(calcSoftFovY(90, 640, 360)).toBeCloseTo(58.715507, 4);
+    expect(calcSoftFovY(0, 320, 240)).toBeCloseTo(73.739795, 5);
   });
 });

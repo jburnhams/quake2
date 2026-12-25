@@ -50,6 +50,7 @@ export interface WebGPURenderer extends IWebGPURenderer {
   /** Uploads a prepared world (prepareWorld) and returns the state renderFrame draws. */
   uploadWorld(world: PreparedWorld): WorldRenderState;
   uploadModels(world: WorldRenderState, models: PreparedModels): void;
+  resize(width: number, height: number): void;
 }
 
 export class WebGPURendererImpl implements WebGPURenderer {

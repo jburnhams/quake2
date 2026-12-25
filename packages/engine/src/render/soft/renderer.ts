@@ -28,6 +28,8 @@ import { rDrawAlphaSurfaces, setPolyCacheSurface } from './poly.js';
 import { dWarpScreen } from './scan.js';
 import { rDrawSprite } from './sprite.js';
 import {
+  MAXHEIGHT,
+  MAXWIDTH,
   MAX_LIGHTSTYLES,
   RDF_NOWORLDMODEL,
   RF_BEAM,
@@ -90,6 +92,17 @@ export interface SoftFrameInput {
 
 // Wire D_CacheSurface into poly.ts once at module load for non-warp alpha surfaces.
 setPolyCacheSurface((state, surface, miplevel) => dCacheSurface(state, surface, miplevel));
+
+/**
+ * Port of client/cl_view.c:CalcFov for converting horizontal FOV to vertical FOV.
+ */
+export function calcSoftFovY(fovX: number, width: number, height: number): number {
+  if (fovX < 1 || fovX > 179 || width <= 0 || height <= 0) {
+    return 73.739795;
+  }
+  const x = width / Math.tan((fovX / 360) * Math.PI);
+  return (Math.atan(height / x) * 360) / Math.PI;
+}
 
 export class SoftRenderer {
   readonly state: SoftState;
@@ -170,6 +183,18 @@ export class SoftRenderer {
     this.state.cvars.sw_mode = mode;
     this.prevMode = mode;
     this.state.sw_modeModified = false;
+  }
+
+  /**
+   * Resizes the software framebuffer to an arbitrary dimension clamped to [1..MAXWIDTH] x [1..MAXHEIGHT].
+   */
+  setSize(width: number, height: number): void {
+    const w = Math.max(1, Math.min(MAXWIDTH, Math.trunc(width)));
+    const h = Math.max(1, Math.min(MAXHEIGHT, Math.trunc(height)));
+    if (w === this.vid.width && h === this.vid.height) {
+      return;
+    }
+    this.state.initGraphics(w, h);
   }
 
   setGamma(gamma: number): void {

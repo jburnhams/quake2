@@ -12,7 +12,9 @@
 // models, the particles and the dynamic lights.
 import {
   FrameLerpTracker,
+  RF,
   aliasModelTransform,
+  animatedFrame,
   brushModelsFromEntities,
   frameBlend,
   modelEntitiesFromEntities,
@@ -25,6 +27,7 @@ import {
   type RenderableEntity,
   type SceneEntitySource,
   type SceneSprite,
+  type SoftEntityInput,
   type SpriteModel,
 } from '@quake2ts/engine';
 import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
@@ -94,6 +97,8 @@ export interface SceneFrame {
   readonly view: { origin: Vec; angles: Vec; fov: number; blend: readonly [number, number, number, number] };
   /** MD2 models: the entities', then the effects' (explosions, smoke; no `id`), the view weapon last (isViewModel). */
   readonly entities: RenderableEntity[];
+  /** Unified entity list for the ref_soft software renderer (brush models, MD2s, sprites, beams, view weapon). */
+  readonly softEntities: SoftEntityInput[];
   readonly brushModels: BrushModelInstance[];
   readonly dlights: DLight[];
   /** The effects' particles (palette indices: pics/colormap.pcx turns them into colours). */
@@ -141,6 +146,11 @@ const BODY = 0x10000;
 const SVF_NOCLIENT = 1;
 const RF_TRANSLUCENT = 32;
 const RF_BEAM = 128;
+const EF_ROTATE = 1;
+const EF_BFG = 0x80;
+const EF_PLASMA = 0x01000000;
+const EF_SPHERETRANS = 0x10000000;
+const EF_TRACKERTRAIL = 0x80000000;
 const EV_OTHER_TELEPORT = 7;
 const MAX_PARTICLES = 4096;
 const BLUEHYPERBLASTER = 27;
@@ -408,6 +418,56 @@ export class PlayScene {
       i === 255 ? PLAYER_MODEL : i > BODY ? bodyModel(this.bodies[(i - BODY) % this.bodies.length]!) : host.modelName(i);
     const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
     const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
+    const softEntities: SoftEntityInput[] = [];
+    for (const entity of entities) {
+      if (entity.inUse === false || !entity.modelindex) continue;
+      if ((entity.svflags ?? 0) & SVF_NOCLIENT) continue;
+      const name = modelName(entity.modelindex);
+      if (!name) continue;
+      if (name.startsWith('*')) {
+        softEntities.push({
+          model: name,
+          origin: v3(entity.origin),
+          angles: v3(entity.angles),
+          frame: animatedFrame(entity.effects ?? 0, entity.frame ?? 0, timeSeconds),
+        });
+      } else if (entity !== viewer && (name.endsWith('.md2') || name.endsWith('.sp2'))) {
+        const effects = entity.effects ?? 0;
+        const renderfx = entity.renderfx ?? 0;
+        const angles: V3 = effects & EF_ROTATE ? [0, (timeSeconds * 100) % 360, 0] : v3(entity.angles);
+        const frame = animatedFrame(effects, entity.frame ?? 0, timeSeconds);
+        const sameFrame = frame === (entity.frame ?? 0);
+        const oldframe = sameFrame && entity.oldFrame !== undefined ? entity.oldFrame : frame;
+        const backlerp = sameFrame && entity.frameLerp !== undefined ? Math.max(0, Math.min(1, 1 - entity.frameLerp)) : 0;
+        let flags = renderfx;
+        let alpha = 0;
+        if (renderfx === RF.TRANSLUCENT) alpha = 0.7;
+        if (effects & EF_BFG) {
+          flags |= RF.TRANSLUCENT;
+          alpha = 0.3;
+        }
+        if (effects & EF_PLASMA) {
+          flags |= RF.TRANSLUCENT;
+          alpha = 0.6;
+        }
+        if (effects & EF_SPHERETRANS) {
+          flags |= RF.TRANSLUCENT;
+          alpha = effects & EF_TRACKERTRAIL ? 0.6 : 0.3;
+        }
+        softEntities.push({
+          model: name,
+          origin: v3(entity.origin),
+          oldorigin: v3(entity.origin),
+          angles,
+          frame,
+          oldframe,
+          backlerp,
+          skinnum: entity.skin ?? 0,
+          flags,
+          alpha,
+        });
+      }
+    }
 
     // CL_AddPacketEntities: the trails and lights of a blaster bolt, a rocket, a grenade, a gib
     for (const n of withEffects) {
@@ -431,19 +491,62 @@ export class PlayScene {
     attempt(() => fx.addDlights());
     for (const e of this.added.models) {
       // CL_AddLasers, the parasite's and medic's cables: R_DrawBeam from origin to oldorigin
-      if (e.flags & RF_BEAM) beams.push({ start: [...e.origin], end: [...e.oldorigin], diameter: e.frame, color: e.skinnum & 0xff, alpha: e.alpha });
+      if (e.flags & RF_BEAM) {
+        beams.push({ start: [...e.origin], end: [...e.oldorigin], diameter: e.frame, color: e.skinnum & 0xff, alpha: e.alpha });
+      } else if (e.model) {
+        softEntities.push({
+          model: e.model,
+          origin: [...e.origin],
+          oldorigin: [...e.oldorigin],
+          angles: [...e.angles],
+          frame: e.frame,
+          oldframe: e.oldframe,
+          backlerp: e.backlerp,
+          skinnum: e.skinnum,
+          flags: e.flags,
+          alpha: e.alpha,
+        });
+      }
       const sprite = this.effectSprite(e);
       if (sprite) sprites.push(sprite);
       const m = this.effectModel(e);
       if (m) drawn.push(m);
     }
 
+    for (const b of beams) {
+      softEntities.push({
+        model: null,
+        origin: [...b.start],
+        oldorigin: [...b.end],
+        frame: b.diameter,
+        skinnum: b.color & 0xff,
+        flags: RF.BEAM | RF.TRANSLUCENT,
+        alpha: b.alpha,
+      });
+    }
+
     const gunindex = player?.client?.gunindex ?? 0;
     const gunFrame = player?.client?.gun_frame ?? 0;
     const gunBlend = gunindex ? this.frameLerp.sample(-1, gunindex, gunFrame, nowMs) : undefined;
     this.frameLerp.endFrame();
+    const gunModel = player && gunindex ? host.modelName(gunindex) : undefined;
+    if (player && gunindex && gunModel) {
+      const gunOrg = add(origin, ps?.gunoffset);
+      const gunAng = add(angles, ps?.gunangles);
+      softEntities.push({
+        model: gunModel,
+        origin: v3(gunOrg),
+        oldorigin: v3(gunOrg),
+        angles: v3(gunAng),
+        frame: gunFrame,
+        oldframe: gunBlend?.oldFrame ?? gunFrame,
+        backlerp: gunBlend?.frameLerp !== undefined ? Math.max(0, Math.min(1, 1 - gunBlend.frameLerp)) : 0,
+        skinnum: 0,
+        flags: RF.MINLIGHT | RF.DEPTHHACK | RF.WEAPONMODEL,
+      });
+    }
     const weapon = player && gunindex
-      ? viewWeaponEntity({ ...gunBlend, origin: add(origin, ps?.gunoffset), angles: add(angles, ps?.gunangles), model: host.modelName(gunindex), frame: gunFrame, models: this.models })
+      ? viewWeaponEntity({ ...gunBlend, origin: add(origin, ps?.gunoffset), angles: add(angles, ps?.gunangles), model: gunModel, frame: gunFrame, models: this.models })
       : undefined;
     if (weapon) drawn.push(weapon);
 
@@ -453,6 +556,7 @@ export class PlayScene {
     const frame: SceneFrame = {
       view: { origin, angles, fov: 90, blend },
       entities: drawn,
+      softEntities,
       brushModels: brushModelsFromEntities(entities, modelName, timeSeconds),
       dlights: this.added.lights,
       particles: this.added.particles,

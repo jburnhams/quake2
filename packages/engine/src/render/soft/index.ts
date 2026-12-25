@@ -43,11 +43,14 @@ export {
 } from './draw.js';
 export {
   SoftRenderer,
+  calcSoftFovY,
   type SoftEntityInput,
   type SoftFrameInput,
   type SoftRendererOptions,
 } from './renderer.js';
 export {
+  MAXHEIGHT,
+  MAXWIDTH,
   RDF_NOWORLDMODEL,
   RDF_UNDERWATER,
   RF_BEAM,

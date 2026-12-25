@@ -553,7 +553,7 @@ export class SoftState {
 
   // turbulence tables (r_rast.c / r_main.c)
   readonly sintable: Int32Array = new Int32Array(1280);
-  readonly intsintable: Int32Array = new Int32Array(1280);
+  readonly intsintable: Int32Array = new Int32Array(MAXWIDTH + CYCLE);
   readonly blanktable: Int32Array = new Int32Array(1280);
 
   // warp buffer
@@ -817,8 +817,10 @@ export class SoftState {
   initTurb(): void {
     for (let i = 0; i < 1280; i++) {
       this.sintable[i] = Math.trunc(AMP + Math.sin((i * 3.14159 * 2) / CYCLE) * AMP) | 0;
-      this.intsintable[i] = Math.trunc(AMP2 + Math.sin((i * 3.14159 * 2) / CYCLE) * AMP2) | 0;
       this.blanktable[i] = 0;
+    }
+    for (let i = 0; i < this.intsintable.length; i++) {
+      this.intsintable[i] = Math.trunc(AMP2 + Math.sin((i * 3.14159 * 2) / CYCLE) * AMP2) | 0;
     }
   }
 
