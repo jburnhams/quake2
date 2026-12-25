@@ -20,6 +20,7 @@ import {
 import { Gamepad2, Shuffle } from 'lucide-react';
 import { MapStartPicker } from './MapStartPicker';
 import { parsePcx, type BspEntity } from '@quake2ts/formats';
+import { sanitizeWorldspawnTitle } from '../../server/titleSanitize.mjs';
 import { useLibrary } from '../library/context';
 import { PALETTE_PATH, decode, hexRows, type Decoded } from './decode';
 import { Picture } from './Picture';
@@ -251,7 +252,9 @@ function MapView({ path, decoded }: { path: string; decoded: Extract<Decoded, { 
   const { library } = useLibrary();
   const { map, textures } = decoded;
   const rows = React.useMemo(() => map.entities.entities.map(entityRow), [map]);
-  const title = map.entities.worldspawn?.properties.message?.replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
+  const title = map.entities.worldspawn?.properties.message
+    ? sanitizeWorldspawnTitle(map.entities.worldspawn.properties.message)
+    : undefined;
   const mapName = path.replace(/^maps\//i, '').replace(/\.bsp$/i, '');
   const playParams = new URLSearchParams({ map: mapName });
   if (library.activeGame) playParams.set('game', library.activeGame);

@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
+import { parseBsp } from '@quake2ts/formats/bsp';
+import { sanitizeWorldspawnTitle } from '../server/titleSanitize.mjs';
 import { server as mswServer } from './setup';
 // @ts-expect-error ESM server script has no .d.ts
-import { buildCatalog, createLocalServer } from '../server/local.mjs';
+import { buildCatalog, createLocalServer, parseWorldspawnTitle } from '../server/local.mjs';
 
 /** Builds a minimal valid ZIP (.pk2/.pkz) buffer in memory with optional deflate compression. */
 function makeZip(entries: Record<string, { data: Buffer | string; deflate?: boolean }>): Buffer {
@@ -242,5 +244,36 @@ describe('local full-game server (server/local.mjs)', () => {
       });
     });
     expect(badHost).toBe(403);
+  });
+
+  it('recognizes pball/roarke metadata, skips backup/cache dirs, and sanitizes Paintball 2 titles', () => {
+    const modRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'q2-mod-catalog-'));
+    try {
+      const pballDir = path.join(modRoot, 'pball');
+      fs.mkdirSync(path.join(pballDir, 'maps'), { recursive: true });
+      fs.mkdirSync(path.join(pballDir, 'backup'), { recursive: true });
+      fs.mkdirSync(path.join(pballDir, 'cache'), { recursive: true });
+      fs.writeFileSync(path.join(pballDir, 'maps/fort.bsp'), makeMinimalBsp('\x88\xafHarvest\xa0Christian\xa0Academy\xa0FORTRESS'));
+      fs.writeFileSync(path.join(pballDir, 'backup/old.txt'), 'ignore-me');
+      fs.writeFileSync(path.join(pballDir, 'cache/tmp.txt'), 'ignore-me');
+
+      const roarkeDir = path.join(modRoot, 'roarke');
+      fs.mkdirSync(path.join(roarkeDir, 'maps'), { recursive: true });
+      fs.writeFileSync(path.join(roarkeDir, 'maps/dod1_1.bsp'), makeMinimalBsp('Dawn\nChapter 1'));
+
+      const cat = buildCatalog({ gamedir: modRoot, demoPak: path.join(modRoot, 'none.pak') });
+      const pball = cat.games.get('pball');
+      expect(pball?.name).toBe('Digital Paint: Paintball 2');
+      expect(pball?.maps[0]?.title).toBe('Harvest Christian Academy FORTRESS');
+      expect(pball?.files.has('backup/old.txt')).toBe(false);
+      expect(pball?.files.has('cache/tmp.txt')).toBe(false);
+      expect(cat.games.get('roarke')?.name).toBe('Dawn of Darkness');
+      expect(parseWorldspawnTitle('{"classname" "worldspawn" "message" "\x88\xafHello\xa0World\\nTwo"}')).toBe('Hello World Two');
+      const pb2Bsp = makeMinimalBsp('\x88\xafHarvest\xa0Christian\xa0Academy\xa0FORTRESS');
+      const parsed = parseBsp(pb2Bsp.buffer.slice(pb2Bsp.byteOffset, pb2Bsp.byteOffset + pb2Bsp.byteLength) as ArrayBuffer);
+      expect(sanitizeWorldspawnTitle(parsed.entities.worldspawn?.properties.message ?? '')).toBe('Harvest Christian Academy FORTRESS');
+    } finally {
+      fs.rmSync(modRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -450,8 +450,18 @@ function intersectRayAabb(origin: Vec3, direction: Vec3, mins: Vec3, maxs: Vec3)
   return tmin;
 }
 
+function decodeLatin1(bytes: Uint8Array): string {
+  // Note: WHATWG TextDecoder('latin1') aliases Windows-1252 and remaps 0x80..0x9F (e.g. Paintball 2 escapes).
+  let out = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    out += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return out;
+}
+
 function parseEntities(buffer: ArrayBuffer, info: BspLumpInfo): BspEntities {
-  const raw = new TextDecoder().decode(new Uint8Array(buffer, info.offset, info.length));
+  const raw = decodeLatin1(new Uint8Array(buffer, info.offset, info.length));
   const entities = parseEntityString(raw);
   const worldspawn = entities.find((ent) => ent.classname === 'worldspawn');
   return {

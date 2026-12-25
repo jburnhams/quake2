@@ -26,6 +26,14 @@ describe('player start', () => {
     expect(playerStart(dmOnly).id).toBe(10);
     expect(allPlayerStarts(dmOnly)).toEqual([[100, 200, 32], [300, 400, 32]]);
     expect(() => playerStart([])).toThrow('map has no player start');
+
+    const teamOnly = [
+      entity(20, 'info_player_intermission', {}, [999, 999, 999]),
+      entity(21, 'info_player_team1', {}, [10, 20, 30]),
+      entity(22, 'info_player_allies', {}, [40, 50, 60]),
+    ];
+    expect(playerStart(teamOnly).id).toBe(21);
+    expect(allPlayerStarts(teamOnly)).toEqual([[10, 20, 30], [40, 50, 60]]);
   });
 });
 

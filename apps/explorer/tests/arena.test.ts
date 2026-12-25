@@ -45,6 +45,18 @@ describe('the enemies parameter', () => {
     expect(parseEnemies(formatEnemies({ soldier: 2, gunner: 1 }))).toEqual({ soldier: 2, gunner: 1 });
     expect(parseEnemies('dragon:3,soldier:x,light:100')).toEqual({ light: 24 });
   });
+
+  it('excludes info_player_intermission and includes info_reinforcements_start in arenaSpots', () => {
+    const raw = [
+      '{ "classname" "info_player_intermission" "origin" "999 999 999" }',
+      '{ "classname" "info_player_team1" "origin" "10 20 30" }',
+      '{ "classname" "info_reinforcements_start" "origin" "40 50 60" }',
+    ].join('\n');
+    expect(arenaSpots(raw)).toEqual([
+      { x: 10, y: 20, z: 30 },
+      { x: 40, y: 50, z: 60 },
+    ]);
+  });
 });
 
 describe.each(maps)('monster deathmatch on %s', (map) => {

@@ -14,6 +14,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
+import { sanitizeWorldspawnTitle } from './titleSanitize.mjs';
+export { sanitizeWorldspawnTitle };
 
 const inflateRaw = promisify(zlib.inflateRaw);
 
@@ -63,6 +65,10 @@ const KNOWN_GAMES = {
   action: { name: 'Action Quake 2', description: 'Realistic urban & outdoor action maps and assets', order: 8 },
   berserker: { name: 'Berserker@Quake2', description: 'HD retextures, skyboxes, feature samples and classic arena remakes', order: 9 },
   quake4: { name: 'Quake 4 Demake', description: '37-map Quake 4 campaign recreated in Quake II', order: 10 },
+  pball: { name: 'Digital Paint: Paintball 2', description: 'Standalone bright outdoor paintball arenas and castles', order: 11 },
+  roarke: { name: 'Dawn of Darkness', description: 'Medieval fantasy total conversion for Quake II', order: 12 },
+  dday: { name: 'D-Day: Normandy', description: 'WWII Normandy beach and countryside battles', order: 13 },
+  '007': { name: '007: Quake II', description: 'James Bond / GoldenEye-inspired total conversion', order: 14 },
   demo: { name: 'Quake II Demo', description: 'Shareware demo (demo1)', order: 99 },
 };
 
@@ -71,7 +77,7 @@ const ALLOWED_LOOSE_EXTS = new Set([
   '.wav', '.ogg', '.dm2', '.q2rep', '.json', '.cin', '.lst', '.txt', '.ent', '.shader', '.def',
   '.lit', '.fx', '.mtr',
 ]);
-const SKIPPED_LOOSE_DIRS = new Set(['save', 'scrnshot', 'screenshots', 'logs']);
+const SKIPPED_LOOSE_DIRS = new Set(['save', 'scrnshot', 'screenshots', 'logs', 'backup', 'cache']);
 const ASSET_SUBDIRS = new Set(['maps', 'models', 'textures', 'sound', 'pics', 'sprites', 'demos', 'replays', 'music', 'players', 'video', 'env', 'scripts']);
 
 const MIME_TYPES = {
@@ -349,11 +355,13 @@ async function readEntryBytes(entry, maxBytes = null) {
   }
 }
 
-function parseWorldspawnTitle(text) {
+export function parseWorldspawnTitle(text) {
   const firstBlockEnd = text.indexOf('}');
   const worldspawn = firstBlockEnd === -1 ? text : text.slice(0, firstBlockEnd);
   const match = worldspawn.match(/"message"\s+"([^"]+)"/i);
-  return match ? match[1].replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim() : null;
+  if (!match) return null;
+  const cleaned = sanitizeWorldspawnTitle(match[1]);
+  return cleaned || null;
 }
 
 /** Reads the worldspawn "message" title from a BSP's entities lump without reading the whole map. */

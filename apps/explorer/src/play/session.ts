@@ -12,6 +12,7 @@
 // as id's client effects (cl_fx.c, cl_tent.c) turn them into particles, trails, explosion models and
 // dynamic lights (play/scene.ts), and the sound the game and the effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
 // that appears mid-game (a gib) shows a frame or two later.
+import { isPlayableSpawn } from '@quake2ts/bot/map';
 import { loadNavigation } from './navigation';
 import {
   Camera,
@@ -218,10 +219,14 @@ export type SessionOptions = {
   onChangeLevel?: (transition: LevelTransition) => boolean | void;
 };
 
-/** Places walkaround players at the first `info_player_deathmatch` when a map has no `info_player_start`. */
+/** Places walkaround players at a DM, coop, or team spawn when a map has no `info_player_start`. */
 export function applyDmFallbackSpawn(host: LocalHost, bsp: BspMap): boolean {
   if (bsp.entities.entities.some((e) => e.classname === 'info_player_start')) return false;
-  const dmSpot = bsp.entities.entities.find((e) => e.classname === 'info_player_deathmatch');
+  const entities = bsp.entities.entities;
+  const dmSpot =
+    entities.find((e) => e.classname === 'info_player_deathmatch') ??
+    entities.find((e) => e.classname === 'info_player_coop') ??
+    entities.find((e) => isPlayableSpawn(e.classname));
   if (!dmSpot?.properties.origin) return false;
   const parts = dmSpot.properties.origin.trim().split(/\s+/).map(Number);
   if (parts.length < 3 || !parts.every((n) => Number.isFinite(n))) return false;

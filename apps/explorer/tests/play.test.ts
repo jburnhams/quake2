@@ -81,5 +81,19 @@ describe('playing demo1', () => {
       },
     } as unknown as BspMap;
     expect(applyDmFallbackSpawn(host, spBsp)).toBe(false);
+
+    const teamOnlyBsp = {
+      entities: {
+        raw: '',
+        entities: [
+          { classname: 'info_player_intermission', properties: { origin: '999 999 999', angle: '180' } },
+          { classname: 'info_player_team1', properties: { origin: '-64 128 32', angle: '45' } },
+        ],
+      },
+    } as unknown as BspMap;
+    expect(applyDmFallbackSpawn(host, teamOnlyBsp)).toBe(true);
+    expect(host.player!.origin.x).toBeCloseTo(-64, 0);
+    expect(host.player!.origin.y).toBeCloseTo(128, 0);
+    expect(host.player!.angles.y).toBeCloseTo(45, 0);
   });
 });

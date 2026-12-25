@@ -58,10 +58,11 @@ export function withoutMonsters(raw: string): string {
   );
 }
 
-/** Where the level puts monsters and pickups: places a player can get to. */
+/** Where the level puts monsters, pickups, and playable spawns (excludes intermission cameras). */
 export function arenaSpots(raw: string): Vec3[] {
   return (raw.match(/\{[^{}]*\}/g) ?? []).flatMap((block) => {
-    if (!/"classname"\s+"(monster_|item_|weapon_|ammo_|info_player_)/.test(block)) return [];
+    if (/"classname"\s+"info_player_intermission"/.test(block)) return [];
+    if (!/"classname"\s+"(monster_|item_|weapon_|ammo_|info_player_|info_reinforcements_start)/.test(block)) return [];
     const [x, y, z] = /"origin"\s+"([^"]+)"/.exec(block)?.[1]?.trim().split(/\s+/).map(Number) ?? [];
     return [x, y, z].every(Number.isFinite) ? [{ x: x!, y: y!, z: z! }] : [];
   });
