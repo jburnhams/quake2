@@ -100,10 +100,13 @@ export class Spectator {
     const focus = this.director.focus;
     const from = lookAt(view.origin, focus);
     const distance = Math.hypot(focus.x - view.origin.x, focus.y - view.origin.y, focus.z - view.origin.z);
-    const angles = { x: clampPitch(from.x + pitch), y: from.y + yaw, z: 0 };
-    const { forward } = angleVectors(angles);
+    const swung = { x: clampPitch(from.x + pitch), y: from.y + yaw, z: 0 };
+    const { forward } = angleVectors(swung);
     const want: Vec3 = { x: focus.x - forward.x * distance, y: focus.y - forward.y * distance, z: focus.z - forward.z * distance };
     const origin = clipMove(this.host, focus, want, this.director.subject);
+    // turned by as much as the orbit is, from where the director was looking: it lags the focus while
+    // turning, and jumping to the focus at the first touch of the mouse would jolt
+    const angles = { x: clampPitch(view.angles.x + swung.x - from.x), y: view.angles.y + yaw, z: 0 };
     return { origin, angles };
   }
 

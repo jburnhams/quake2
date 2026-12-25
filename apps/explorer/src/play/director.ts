@@ -37,7 +37,8 @@ const TRAIL_BACK = 130;
 const TRAIL_STEP = 16;
 /** Half the picture, as tangents, with a margin: the renderer's 90 degrees is top to bottom. */
 const TAN_UP = 0.75;
-const TAN_SIDE = 1.2;
+/** Sideways both follow the picture's shape; this much of its width is used to choose viewpoints. */
+const SIDE_USED = 0.675;
 const NEAREST = 140;
 const FARTHEST = 750;
 const YAWS = 16;
@@ -88,6 +89,8 @@ export class Director {
   subject: Entity | null = null;
   /** The one the viewer chose to stay with; null cuts to whoever has the most action. */
   following: Entity | null = null;
+  /** The picture's width over its height. */
+  aspect = 16 / 9;
   /** While true the camera keeps its subject (the viewer is looking around it). */
   hold = false;
   /** Counts changes of subject, so a viewer's own turn can be dropped with the old one. */
@@ -227,7 +230,10 @@ export class Director {
     const last = trail.at(-1);
     const moved = last ? length(sub(head, last)) : Infinity;
     // a jump of that size is a teleport or a respawn: the old path leads nowhere
-    if (moved > 200) trail.length = 0;
+    if (last && moved > 200) {
+      trail.length = 0;
+      if (bot === this.subject) this.cutNext = true;
+    }
     if (bot.health > 0 && moved >= TRAIL_STEP) trail.push(head);
     if (trail.length > 2 * Math.ceil(TRAIL_BACK / TRAIL_STEP)) trail.shift();
   }
@@ -264,7 +270,7 @@ export class Director {
     const rel = sub(point, view.origin);
     const depth = dot(rel, forward);
     // a little wider than the margin the viewpoints are chosen with
-    return depth > 0 && Math.abs(dot(rel, right)) < depth * 1.5 && Math.abs(dot(rel, up)) < depth * 0.95 && this.sees(view.origin, point, pass);
+    return depth > 0 && Math.abs(dot(rel, right)) < depth * this.aspect * 0.85 && Math.abs(dot(rel, up)) < depth * 0.95 && this.sees(view.origin, point, pass);
   }
 
   /** As far from `from` towards `to` as a camera fits. */
@@ -362,7 +368,7 @@ export class Director {
       for (const p of points) {
         const rel = sub(p, aim);
         const depth = dot(rel, forward);
-        back = Math.max(back, Math.abs(dot(rel, right)) / TAN_SIDE - depth, Math.abs(dot(rel, up)) / TAN_UP - depth);
+        back = Math.max(back, Math.abs(dot(rel, right)) / (this.aspect * SIDE_USED) - depth, Math.abs(dot(rel, up)) / TAN_UP - depth);
       }
       return this.clip(aim, add(aim, forward, -Math.min(back + 40, FARTHEST)), s);
     };

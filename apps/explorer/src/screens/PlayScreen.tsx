@@ -666,8 +666,9 @@ function Game({
   React.useEffect(() => {
     if (!session || !watch) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
       const down = e.type === 'keydown';
+      // a release is heard even from a field, so no key sticks
+      if (down && e.target instanceof Element && e.target.closest('input, select, textarea')) return;
       if (MOVE_KEYS.has(e.code) || e.code.startsWith('Shift')) {
         // a chord is the browser's; a release is always heard, so no key sticks
         if (down && (e.ctrlKey || e.metaKey || e.altKey)) return;

@@ -382,6 +382,7 @@ export class GameSession {
       const fight = new FreeForAll(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal ?? true);
       host.botCommand = (who, msec) => fight.command(who, msec);
       const director = new Director(host, () => fight.bots);
+      director.aspect = options.canvas.width / options.canvas.height;
       melee = { fight, director, camera: new Spectator(host, director) };
     } else if (bot) {
       const chosen = typeof options.start === 'string' ? parseStartPose(options.start) : (options.start ?? null);
@@ -760,6 +761,7 @@ export class GameSession {
     canvas.width = width;
     canvas.height = height;
     this.camera.setAspectRatio(width / height);
+    if (this.melee) this.melee.director.aspect = width / height;
   }
 
   private command() {
