@@ -48,6 +48,14 @@ type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 const PLAYER_MODEL = 'players/male/tris.md2';
 /** The animals in beasts.pak that have player models. */
 export const BEAST_BODIES: readonly string[] = ['cow', 'wolf', 'raptor', 'deer', 'bull'];
+/** KayKit's adventurers in people.pak: what the other players look like where the game has no marine. */
+export const PEOPLE_BODIES: readonly string[] = ['knight', 'barbarian', 'mage', 'rogue', 'hooded'];
+/** The bodies to draw: those asked for, else the people if the files hold them and no player model. */
+export async function chooseBodies(asked: readonly string[] | undefined, files: { readFile(path: string): Promise<unknown> }): Promise<readonly string[]> {
+  if (asked?.length) return asked;
+  const has = (path: string) => files.readFile(path).then(() => true, () => false);
+  return !(await has(PLAYER_MODEL)) && (await has(bodyModel(PEOPLE_BODIES[0]!))) ? PEOPLE_BODIES : [];
+}
 /**
  * Each animal's box as a player: the marine's is 16 half-wide and 56 tall. Wider than 24 would not
  * get through the levels' narrower ways.
@@ -59,8 +67,8 @@ export const BODY_HULLS: Readonly<Record<string, PlayerHull>> = {
   deer: { half: 16, height: 56 },
   bull: { half: 24, height: 56 },
 };
-/** `?body=cow,wolf`: the models the other players are drawn as, unknown names left out. */
-export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b));
+/** `?body=cow,knight`: the models the other players are drawn as, unknown names left out. */
+export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b) || PEOPLE_BODIES.includes(b));
 const bodyModel = (body: string) => `players/${body}/tris.md2`;
 
 /** One particle as CL_AddParticles hands it to the renderer: where, its palette index and alpha. */

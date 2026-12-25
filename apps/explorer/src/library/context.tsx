@@ -147,28 +147,36 @@ export function resolveCatalogGame(catalog: Catalog | null, gameId?: string | nu
 /** The animals of beasts.pak (scripts/build-beasts.py): their monster and player models. */
 export const BEASTS_PAK = 'beasts.pak';
 
+/** KayKit's people of people.pak (scripts/build-people.py): player models. */
+export const PEOPLE_PAK = 'people.pak';
+
 /**
- * Mounts beasts.pak over the game once it is open, for the screens that can show a beast. A PAK
- * that cannot be fetched leaves the game as it was: the beasts are then there but not drawn.
+ * Mounts one of the app's own PAKs over the game once it is open. A PAK that cannot be fetched
+ * leaves the game as it was, without those models.
  */
-export function useBeasts(game: Load<number>, enabled = true): Load<number> {
+function useOwnPak(name: string, game: Load<number>, enabled: boolean): Load<number> {
   const { library, version } = useLibrary();
   const ready = enabled && game.status === 'ready';
-  const beasts = useLoad({
-    queryKey: ['beasts-pak', version],
+  const pak = useLoad({
+    queryKey: ['own-pak', name, version],
     enabled: ready,
     staleTime: Infinity,
     queryFn: async () => {
-      if (library.mounted.some((p) => p.name === BEASTS_PAK)) return true;
+      if (library.mounted.some((p) => p.name === name)) return true;
       try {
-        const response = await fetch(new URL(`${import.meta.env.BASE_URL}${BEASTS_PAK}`, document.baseURI).href);
-        if (response.ok) library.mount(BEASTS_PAK, await response.arrayBuffer());
+        const response = await fetch(new URL(`${import.meta.env.BASE_URL}${name}`, document.baseURI).href);
+        if (response.ok) library.mount(name, await response.arrayBuffer());
       } catch {
         // offline or not published: the game goes on without them
       }
       return true;
     },
-    describeError: () => 'The beasts could not be read.',
+    describeError: () => `${name} could not be read.`,
   });
-  return ready && beasts.status === 'loading' ? { status: 'loading' } : game;
+  return ready && pak.status === 'loading' ? { status: 'loading' } : game;
 }
+
+/** The animals, for the screens that can show a beast. */
+export const useBeasts = (game: Load<number>, enabled = true): Load<number> => useOwnPak(BEASTS_PAK, game, enabled);
+/** The people, for the screens with other players in them. */
+export const usePeople = (game: Load<number>, enabled = true): Load<number> => useOwnPak(PEOPLE_PAK, game, enabled);

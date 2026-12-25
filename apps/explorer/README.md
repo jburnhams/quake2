@@ -112,6 +112,13 @@ monster deathmatch; a bot deathmatch can draw the bots as animals (`?body=cow,wo
 has its own box as a player, `BODY_HULLS` in `play/scene.ts`). Their models are `public/beasts.pak`, mounted only where a beast can appear, and rebuilt by
 `scripts/build-beasts.py`.
 
+## People
+
+Where the game data has no player model (the demo), the other players are drawn as KayKit's five
+adventurers (CC0, by Kay Lousberg): knight, barbarian, mage, rogue and hooded rogue, by client
+number. With the full game they stay the marine; `?body=knight,mage` picks people there too.
+`public/people.pak` is built by `scripts/build-people.py`.
+
 ## Still in the old explorer
 
 3D map and model views, demo playback, the game mode and the analysis tools move over as their

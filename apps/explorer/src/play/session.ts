@@ -51,7 +51,7 @@ import { Duel } from './duel';
 import { Director } from './director';
 import { FreeForAll, type BotScore } from './freeForAll';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
-import { BODY_HULLS, PlayScene } from './scene';
+import { BODY_HULLS, chooseBodies, PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
 import { applyDemoTakeover, type DemoTakeoverState } from '../labs/demo/takeover';
@@ -196,7 +196,7 @@ export type SessionOptions = {
   /** A deathmatch against one bot with these skills (monsterSkills' form). */
   bot?: string;
   botArsenal?: boolean;
-  /** The animals the bots are drawn as (scene.ts BEAST_BODIES). */
+  /** The bodies the bots are drawn as (scene.ts BEAST_BODIES, PEOPLE_BODIES); left out, chooseBodies picks. */
   bodies?: readonly string[];
   /** Watch this many bots (of skills `bot`) fight each other from a cinematic camera. */
   watch?: number;
@@ -321,6 +321,8 @@ export class GameSession {
     const watch = options.replay ? 0 : Math.min(10, options.watch ?? 0);
     const bot = options.replay ? undefined : (options.bot ?? (watch ? 'regular' : undefined));
     const navigation = bot || source.smartMonsters || source.monsterSkills ? await loadNavigation(mapHash) : undefined;
+    // whom the bots look like, and so what box each has
+    const bodies = watch || bot ? await chooseBodies(options.bodies, options.files) : [];
     const host = new LocalHost({
       readFile: (path) => (path === `maps/${map}.bsp` ? bspBytes : undefined),
       plugins: options.plugins,
@@ -329,7 +331,7 @@ export class GameSession {
       entityString: options.arena || bot ? withoutMonsters : undefined,
       deathmatch: bot ? true : options.replay?.metadata.deathmatch,
       bots: watch || (bot ? 1 : 0),
-      playerHull: options.bodies?.length ? (client) => BODY_HULLS[options.bodies![client % options.bodies!.length]!] : undefined,
+      playerHull: bodies.length ? (client) => BODY_HULLS[bodies[client % bodies.length]!] : undefined,
       ruleset: effectiveRuleset,
       smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
       monsterSkills: options.replay ? options.replay.metadata.monsterSkills : options.monsterSkills,
@@ -389,7 +391,7 @@ export class GameSession {
       duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
-    return new GameSession(options, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
+    return new GameSession({ ...options, bodies }, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
   }
 
   /** Frame rate and CPU time over the last second, or null before two frames are drawn. */
