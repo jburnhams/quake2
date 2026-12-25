@@ -9,7 +9,7 @@ import { validateStartPosition, type LocalHost } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully } from './arena';
 import { connected } from './duel';
-import { Clock, cry, MELEE, strike, styleOf } from './melee';
+import { Ambience, Clock, cry, MELEE, strike, styleOf } from './melee';
 
 const RESPAWN_SECONDS = 3;
 
@@ -20,6 +20,7 @@ export class FreeForAll {
   private readonly died = new Map<Entity, number>();
   private readonly spots: readonly Vec3[];
   private readonly clock = new Clock();
+  private readonly ambience = new Ambience();
   private readonly health = new Map<Entity, number>();
 
   constructor(
@@ -63,6 +64,7 @@ export class FreeForAll {
     for (const bot of this.host.bots) {
       this.blow(bot);
       this.voice(bot);
+      this.ambience.hear(this.host, bot, this.body(bot));
       const since = this.died.get(bot);
       if (bot.health <= 0 && since === undefined) this.died.set(bot, now);
       else if (since !== undefined && (bot.health > 0 || now - since >= RESPAWN_SECONDS)) {

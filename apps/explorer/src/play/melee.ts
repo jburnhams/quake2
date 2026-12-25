@@ -30,13 +30,35 @@ export const MELEE: Readonly<Record<string, Melee>> = {
 const LUNGE_REACH = 200;
 const LUNGE_REST = 2.5;
 
-export type Cry = 'attack' | 'pain' | 'death';
+export type Cry = 'attack' | 'pain' | 'death' | 'idle' | 'walk' | 'run' | 'jump';
 const VOICED = new Set(['cow', 'bull', 'wolf', 'raptor', 'deer']);
 /** Plays a body's sound where it stands, if it has one of that kind. */
 export function cry(host: LocalHost, who: Entity, body: string | undefined, kind: Cry): void {
   if (!body || !(VOICED.has(body) || (kind === 'attack' && MELEE[body]))) return;
-  // CHAN_WEAPON or CHAN_VOICE, at ATTN_NORM
-  host.map.game.entities.sound(who, kind === 'attack' ? 1 : 2, `bodies/${body}/${kind}.wav`, 1, 1, 0);
+  // CHAN_WEAPON, CHAN_BODY for footfalls, else CHAN_VOICE, at ATTN_NORM
+  const step = kind === 'walk' || kind === 'run';
+  host.map.game.entities.sound(who, kind === 'attack' ? 1 : step ? 4 : 2, `bodies/${body}/${kind}.wav`, step ? 0.6 : 1, 1, 0);
+}
+
+/** What an animal is heard doing from one frame to the next: footfalls, a leap, or a grunt while it stands. */
+export class Ambience {
+  private readonly next = new Map<Entity, number>();
+  private readonly grounded = new Map<Entity, boolean>();
+
+  hear(host: LocalHost, who: Entity, body: string | undefined): void {
+    if (!body || !VOICED.has(body) || who.health <= 0) return;
+    const now = host.timeSeconds;
+    const ground = who.groundentity !== null;
+    const left = this.grounded.get(who) === true && !ground;
+    this.grounded.set(who, ground);
+    if (left && who.velocity.z > 100) return cry(host, who, body, 'jump');
+    if (!ground || now < (this.next.get(who) ?? 0)) return;
+    const speed = Math.hypot(who.velocity.x, who.velocity.y);
+    const kind = speed > 200 ? 'run' : speed > 20 ? 'walk' : 'idle';
+    // as long as the sound, and a rest between grunts
+    this.next.set(who, now + (kind === 'run' ? 1 : kind === 'walk' ? 1.2 : 5 + (who.index % 4)));
+    cry(host, who, body, kind);
+  }
 }
 
 export const styleOf = (body: string | undefined): BotStyle =>

@@ -26,7 +26,7 @@ describe('fighting without guns', () => {
     const pak = PakArchive.fromArrayBuffer('sounds', new Uint8Array(file).buffer);
     for (const body of Object.keys(MELEE)) expect(pak.getEntry(`sound/bodies/${body}/attack.wav`), body).toBeDefined();
     for (const beast of BEASTS) {
-      for (const kind of ['sight', 'attack', 'pain', 'death']) expect(pak.getEntry(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBeDefined();
+      for (const kind of ['sight', 'attack', 'pain', 'death', 'idle', 'walk', 'run', 'jump']) expect(pak.getEntry(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBeDefined();
     }
   });
 
