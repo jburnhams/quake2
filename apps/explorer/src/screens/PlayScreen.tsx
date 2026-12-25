@@ -651,7 +651,9 @@ function Game({
           {status?.watch ? (
             <div className="grid gap-1 rounded-surface border border-border bg-popover/80 p-3 text-popover-foreground">
               <p className="type-body-sm">
-                {status.watch.pinned ? 'Following' : 'Auto: watching'} Bot {status.watch.watching}
+                {status.watch.pinned ? 'Following' : 'Auto: watching'}
+                {/* 0 until the camera's first frame has chosen someone */}
+                {status.watch.watching ? ` Bot ${status.watch.watching}` : ''}
               </p>
               <p className="type-body-sm text-muted-foreground">Pick a bot, or keys 1 to 0. A is auto, Space the next.</p>
               <div className="pointer-events-auto">
