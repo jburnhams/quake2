@@ -9,7 +9,7 @@
  */
 import type { NavData } from '@quake2ts/game';
 import { collisionModelFromBsp, parseBsp, type BspMap } from '@quake2ts/engine';
-import type { CollisionModel, GameRuleset, UserCommand, Vec3 } from '@quake2ts/shared';
+import type { CollisionModel, GameRuleset, PlayerHull, UserCommand, Vec3 } from '@quake2ts/shared';
 import { areasConnectedPoints, ConfigStringIndex, inPHS, inPVS, ServerCommand, setAreaPortalState, type TempEntity } from '@quake2ts/shared';
 import {
   createGame,
@@ -45,6 +45,8 @@ export interface LocalHostOptions {
   readonly smartMonsters?: boolean;
   /** Monster skills and difficulty (GameCreateOptions.monsterSkills). */
   readonly monsterSkills?: string;
+  /** The box of client `n` (from 0; bots come after the local player) when it is not the marine's. */
+  readonly playerHull?: (client: number) => PlayerHull | undefined;
   /** Players besides the local one, for a deathmatch against bots. */
   readonly bots?: number;
   /** A level's movement map by map name, where there is one (GameCreateOptions.navigation). */
@@ -343,7 +345,11 @@ export class LocalHost {
     // Deathmatch: the local client connects and begins as a deathmatch player.
     if (this.options.deathmatch) game.clientBegin(createLocalPlayerClient());
     this.bots.length = 0;
-    for (let i = 0; i < (this.options.bots ?? 0); i++) this.bots.push(game.clientBegin(createLocalPlayerClient()));
+    for (let i = 0; i < (this.options.bots ?? 0); i++) {
+      const bot = game.clientBegin(createLocalPlayerClient());
+      if (bot.client) bot.client.hull = this.options.playerHull?.(bot.index - 1);
+      this.bots.push(bot);
+    }
     return this.current;
   }
 

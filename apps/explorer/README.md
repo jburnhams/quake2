@@ -108,8 +108,8 @@ Nine rigged CC0 animals from [strata-threedee](https://github.com/jburnhams/stra
 own (`monster_beast_cow` and so on: cow, wolf, bull, horse, deer, velociraptor, tyrannosaurus, triceratops,
 stegosaurus). Each has a box sized from its model and two blows, plus a charge, a leap or a ground stomp
 (`packages/game/src/entities/monsters/beast.ts`, the table in `beastSpecs.ts`). Spawn them in the monsters lab or a
-monster deathmatch; a bot deathmatch can draw the bots as animals (`?body=cow,wolf,raptor,deer,bull`; their box stays
-a player's). Their models are `public/beasts.pak`, mounted only where a beast can appear, and rebuilt by
+monster deathmatch; a bot deathmatch can draw the bots as animals (`?body=cow,wolf,raptor,deer,bull`; each animal
+has its own box as a player, `BODY_HULLS` in `play/scene.ts`). Their models are `public/beasts.pak`, mounted only where a beast can appear, and rebuilt by
 `scripts/build-beasts.py`.
 
 ## Still in the old explorer

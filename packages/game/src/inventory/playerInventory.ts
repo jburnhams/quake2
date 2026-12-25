@@ -1,3 +1,4 @@
+import type { PlayerHull } from '@quake2ts/shared';
 import {
   type AmmoInventory,
   createAmmoInventory,
@@ -113,6 +114,8 @@ export interface PlayerPersistentState {
 import type { PlayerViewState, WeaponKick } from '../player/view.js';
 
 export interface PlayerClient {
+  /** A box other than the marine's (a player drawn as something else); left out, id's. */
+  hull?: PlayerHull;
     inventory: PlayerInventory;
     weaponStates: PlayerWeaponStates;
     pers: PlayerPersistentState; // [Paril-KEX] Persistent state including fog

@@ -51,7 +51,7 @@ import { Duel } from './duel';
 import { Director } from './director';
 import { FreeForAll, type BotScore } from './freeForAll';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
-import { PlayScene } from './scene';
+import { BODY_HULLS, PlayScene } from './scene';
 import { FrameStats, type FrameTimings } from './stats';
 import { GameAudio } from './audio';
 import { applyDemoTakeover, type DemoTakeoverState } from '../labs/demo/takeover';
@@ -329,6 +329,7 @@ export class GameSession {
       entityString: options.arena || bot ? withoutMonsters : undefined,
       deathmatch: bot ? true : options.replay?.metadata.deathmatch,
       bots: watch || (bot ? 1 : 0),
+      playerHull: options.bodies?.length ? (client) => BODY_HULLS[options.bodies![client % options.bodies!.length]!] : undefined,
       ruleset: effectiveRuleset,
       smartMonsters: options.replay ? options.replay.metadata.smartMonsters : options.smartMonsters,
       monsterSkills: options.replay ? options.replay.metadata.monsterSkills : options.monsterSkills,

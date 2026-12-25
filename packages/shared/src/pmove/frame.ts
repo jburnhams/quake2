@@ -878,11 +878,15 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
   };
 
   /** PM_SetDimensions (p_move.cpp:1314-1341). */
+  const half = state.hull?.half ?? 16;
+  /** The standing box's top, the ducked one's, and the two eye heights. */
+  const top = state.hull ? state.hull.height - 24 : 32;
+  const lowTop = Math.min(4, top);
   const setDimensions = () => {
-    mins[0] = -16;
-    mins[1] = -16;
-    maxs[0] = 16;
-    maxs[1] = 16;
+    mins[0] = -half;
+    mins[1] = -half;
+    maxs[0] = half;
+    maxs[1] = half;
     if (pmType === PmType.Gib) {
       mins[2] = 0;
       maxs[2] = 16;
@@ -891,11 +895,11 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
     }
     mins[2] = -24;
     if (pmFlags & PmFlag.Ducked || pmType === PmType.Dead) {
-      maxs[2] = 4;
-      viewheight = -2;
+      maxs[2] = lowTop;
+      viewheight = Math.min(-2, lowTop - 6);
     } else {
-      maxs[2] = 32;
-      viewheight = 22;
+      maxs[2] = top;
+      viewheight = top - 10;
     }
   };
 
@@ -928,7 +932,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
           pmFlags |= PmFlag.Ducked;
           changed = true;
         } else {
-          const tr = pmTrace(origin, mins, [maxs[0], maxs[1], 4], origin);
+          const tr = pmTrace(origin, mins, [maxs[0], maxs[1], lowTop], origin);
           if (!tr.allsolid) {
             pmFlags |= PmFlag.Ducked;
             changed = true;
@@ -936,7 +940,7 @@ export function pmoveFrame(state: PmoveState, imports: PmoveImports, tune: Pmove
         }
       }
     } else if (pmFlags & PmFlag.Ducked) {
-      const tr = pmTrace(origin, mins, [maxs[0], maxs[1], 32], origin);
+      const tr = pmTrace(origin, mins, [maxs[0], maxs[1], top], origin);
       if (!tr.allsolid) {
         pmFlags &= ~PmFlag.Ducked;
         changed = true;

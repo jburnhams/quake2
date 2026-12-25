@@ -29,7 +29,7 @@ import {
 } from '@quake2ts/engine';
 import { ClientEffects, Rand, originalTables, type FxEntity, type FxHost, type RefEntity, type TempEntityMessage } from '@quake2ts/client';
 import type { LocalHost } from '@quake2ts/server';
-import { ConfigStringIndex, MAX_LIGHTSTYLES, Original } from '@quake2ts/shared';
+import { ConfigStringIndex, MAX_LIGHTSTYLES, Original, type PlayerHull } from '@quake2ts/shared';
 import { viewBlend } from '@quake2ts/game';
 import type { EffectAudio } from './audio';
 import { FramePvs } from './pvs';
@@ -48,6 +48,17 @@ type RenderableMd2 = Extract<RenderableEntity, { type: 'md2' }>;
 const PLAYER_MODEL = 'players/male/tris.md2';
 /** The animals in beasts.pak that have player models. */
 export const BEAST_BODIES: readonly string[] = ['cow', 'wolf', 'raptor', 'deer', 'bull'];
+/**
+ * Each animal's box as a player: the marine's is 16 half-wide and 56 tall. Wider than 24 would not
+ * get through the levels' narrower ways.
+ */
+export const BODY_HULLS: Readonly<Record<string, PlayerHull>> = {
+  cow: { half: 24, height: 56 },
+  wolf: { half: 16, height: 40 },
+  raptor: { half: 20, height: 52 },
+  deer: { half: 16, height: 56 },
+  bull: { half: 24, height: 56 },
+};
 /** `?body=cow,wolf`: the models the other players are drawn as, unknown names left out. */
 export const parseBodies = (text: string): string[] => text.split(',').filter((b) => BEAST_BODIES.includes(b));
 const bodyModel = (body: string) => `players/${body}/tris.md2`;

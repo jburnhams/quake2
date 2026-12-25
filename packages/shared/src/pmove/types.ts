@@ -69,7 +69,15 @@ export type PmoveTraceFn = (start: Vec3, end: Vec3, mins?: Vec3, maxs?: Vec3, co
 export type PmovePointContentsFn = (point: Vec3) => ContentsFlag;
 
 // Missing exports added for runPmove
+/** A player's box when it is not the marine's (16 each way, 56 tall): half its width, and its height from z = -24. */
+export interface PlayerHull {
+  readonly half: number;
+  readonly height: number;
+}
+
 export interface PmoveState {
+  /** Left out, the marine's box, which is id's. */
+  readonly hull?: PlayerHull;
   pmType: PmType;
   pmFlags: PmFlags;
   origin: Vec3;

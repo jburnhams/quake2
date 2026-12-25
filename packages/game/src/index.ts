@@ -123,7 +123,7 @@ import { fireFromUsercmd, latchButtons, weaponBeginServerFrame } from './combat/
 import { finishChangeWeapon } from './combat/weapons/switching.js';
 import { populatePlayerStats } from './entities/playerStats.js';
 
-import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState, type PmoveImports } from '@quake2ts/shared';
+import { UserCommand, runPmove, PmType, PmFlag, PlayerButton, MASK_PLAYERSOLID, type PmoveState, type PlayerHull, type PmoveImports } from '@quake2ts/shared';
 import { itemOfWeapon, STAT_HIT_MARKER } from './player/hud.js';
 import { classicPmove } from './player/pmove321.js';
 import { ClientUserinfoChanged, DEFAULT_USERINFO, userinfoFov } from './player/userinfo.js';
@@ -542,6 +542,16 @@ export function createGame(
       return;
     }
 
+    // A box bigger than the marine's is only taken where it fits: a player who starts or is put
+    // somewhere too tight for theirs moves with the marine's until there is room.
+    const fittingHull = (e: Entity): PlayerHull | undefined => {
+      const hull = e.client?.hull;
+      if (!hull || (hull.half <= 16 && hull.height <= 56)) return hull;
+      const min = { x: -hull.half, y: -hull.half, z: -24 };
+      const max = { x: hull.half, y: hull.half, z: hull.height - 24 };
+      return trace(e.origin, min, max, e.origin, e, MASK_PLAYERSOLID).startsolid ? undefined : hull;
+    };
+
     // set up for pmove
     if (player.movetype === MoveType.Noclip) client.pm_type = PmType.NoClip;
     else if (player.modelindex !== MODELINDEX_PLAYER) client.pm_type = PmType.Gib;
@@ -575,6 +585,7 @@ export function createGame(
       gravity: pmGravity,
       mins: player.mins,
       maxs: player.maxs,
+      hull: fittingHull(player),
       // the state was changed since the last move (a spawn, a push, a teleport)
       snapInitial: client.old_pmove !== pmoveKey,
     };
