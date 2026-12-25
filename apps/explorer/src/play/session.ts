@@ -49,6 +49,7 @@ import {
 import type { GameModPlugin, KeyId, RegularArmorState } from '@quake2ts/game';
 import { Duel } from './duel';
 import { Director } from './director';
+import { Spectator, type SpectatorMode } from './spectator';
 import { FreeForAll, type BotScore } from './freeForAll';
 import { Arena, arenaSpots, withoutMonsters, type ArenaOptions, type ArenaScore } from './arena';
 import { PlayScene } from './scene';
@@ -135,7 +136,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; watching: number; pinned: boolean } };
+export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; watching: number; mode: SpectatorMode } };
 
 export type ReplayStatus = {
   active: boolean;
@@ -234,6 +235,7 @@ export class GameSession {
   /** What each frame hands the renderer (scene.ts), built without the GPU so the fuzzer can check it. */
   private readonly scene: PlayScene;
   private lastDrawGameSeconds = 0;
+  private lastCameraMs = 0;
   private lastDrawn: RenderableEntity[] = [];
   private impactsSinceInspect: FrameInspection['impacts'] = [];
   /** The pattern last given the renderer for each style (undefined: never given). */
@@ -266,7 +268,7 @@ export class GameSession {
     private readonly effectiveRuleset: 'rerelease' | 'v321',
     private readonly arena: Arena | null,
     private readonly duel: Duel | null = null,
-    private readonly melee: { fight: FreeForAll; director: Director } | null = null,
+    private readonly melee: { fight: FreeForAll; director: Director; camera: Spectator } | null = null,
   ) {
     this.mapHash = mapHash;
     if (options.clientFps && options.clientFps > 0) {
@@ -375,11 +377,12 @@ export class GameSession {
       arena = new Arena(host, options.arena, arenaSpots(bsp.entities.raw), valid ? { origin: valid, yaw: start.yaw } : null);
     }
     let duel: Duel | null = null;
-    let melee: { fight: FreeForAll; director: Director } | null = null;
+    let melee: { fight: FreeForAll; director: Director; camera: Spectator } | null = null;
     if (bot && watch) {
       const fight = new FreeForAll(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal ?? true);
       host.botCommand = (who, msec) => fight.command(who, msec);
-      melee = { fight, director: new Director(host, () => fight.bots) };
+      const director = new Director(host, () => fight.bots);
+      melee = { fight, director, camera: new Spectator(host, director) };
     } else if (bot) {
       const chosen = typeof options.start === 'string' ? parseStartPose(options.start) : (options.start ?? null);
       const valid = chosen && validateStartPosition(host.map.world, chosen.origin, host.player ?? null);
@@ -711,18 +714,19 @@ export class GameSession {
   followBot(n: number | null): void {
     if (!this.melee) return;
     const bot = n === null ? null : this.melee.fight.bots[n - 1];
-    if (bot !== undefined) this.melee.director.follow(bot);
+    if (bot !== undefined) this.melee.camera.follow(bot);
   }
 
   /** Watching bots: cut to the next one. */
   nextBot(): void {
-    this.melee?.director.next();
+    this.melee?.camera.next();
   }
 
   key(code: string, down: boolean): void {
     if (down) {
       const bound = KEY_COMMANDS[code];
-      if (!this.replayActive && bound && !this.keys.has(code) && this.host.player) {
+      // watching, the keys steer the camera alone
+      if (!this.replayActive && !this.melee && bound && !this.keys.has(code) && this.host.player) {
         this.host.command(bound);
         if (this.recordingSession) this.pendingCommands.push(bound);
       }
@@ -737,6 +741,7 @@ export class GameSession {
   }
 
   look(dx: number, dy: number): void {
+    if (this.melee) return this.melee.camera.look(-dx * MOUSE_DEGREES_PER_PIXEL, dy * MOUSE_DEGREES_PER_PIXEL);
     this.yaw -= dx * MOUSE_DEGREES_PER_PIXEL;
     this.pitch = Math.max(-89, Math.min(89, this.pitch + dy * MOUSE_DEGREES_PER_PIXEL));
   }
@@ -758,6 +763,8 @@ export class GameSession {
   }
 
   private command() {
+    // the watcher is out of the game: nothing they press reaches it
+    if (this.melee) return toUserCommand({ keys: new Set(), attack: false, pitch: 0, yaw: 0 });
     const attack = this.attack || this.attackPressed;
     this.attackPressed = false;
     const keys = this.pressed.size ? new Set([...this.keys, ...this.pressed]) : this.keys;
@@ -790,7 +797,7 @@ export class GameSession {
     const gameSeconds = nowMs / 1000;
     const deltaTime = this.lastDrawGameSeconds ? Math.max(0, Math.min(gameSeconds - this.lastDrawGameSeconds, 0.1)) : 0;
     this.lastDrawGameSeconds = gameSeconds;
-    const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw }, this.melee?.director.update(gameSeconds));
+    const frame = this.scene.build(gameSeconds, deltaTime, nowMs, { pitch: this.pitch, yaw: this.yaw }, this.watchView(gameSeconds));
     this.camera.setPosition(frame.view.origin.x, frame.view.origin.y, frame.view.origin.z);
     this.camera.setRotation(frame.view.angles.x, frame.view.angles.y, frame.view.angles.z);
     this.syncLightStyles(frame.lightStyles);
@@ -851,6 +858,18 @@ export class GameSession {
     }
   }
 
+  /** The watching camera for this frame. It moves on the viewer's clock, whatever the game's does. */
+  private watchView(gameSeconds: number) {
+    if (!this.melee) return undefined;
+    const now = performance.now();
+    const seconds = this.lastCameraMs ? Math.min((now - this.lastCameraMs) / 1000, 0.1) : 0;
+    this.lastCameraMs = now;
+    // a key tapped between two frames still counts
+    const keys = new Set([...this.keys, ...this.pressed]);
+    this.pressed.clear();
+    return this.melee.camera.update(gameSeconds, seconds, keys);
+  }
+
   private report(): void {
     const player = this.host.player;
     if (!player || !this.options.onStatus) return;
@@ -863,7 +882,7 @@ export class GameSession {
       dead: player.health <= 0,
       map: this.host.map.name,
       ...(this.melee
-        ? { watch: { scores: this.melee.fight.scores(), watching: this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1, pinned: this.melee.director.following !== null } }
+        ? { watch: { scores: this.melee.fight.scores(), watching: this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1, mode: this.melee.camera.mode } }
         : {}),
       ...(this.arena ? { arena: { ...this.arena.score } } : this.duel ? { arena: { ...this.duel.score }, duel: true } : {}),
     };

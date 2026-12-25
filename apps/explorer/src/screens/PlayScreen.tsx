@@ -44,6 +44,7 @@ import { parseEnemies, type ArenaOptions } from '../play/arena';
 import { useBuiltinReplays } from '../play/replays';
 import type { DemoTakeoverState } from '../labs/demo/takeover';
 import { pluginsForGame } from '../play/plugins';
+import { MOVE_KEYS } from '../play/spectator';
 import { DIFFICULTY_CHOICES } from '../play/SkillPicker';
 import { readResolution, type FrameTimings, type Resolution } from '../play/stats';
 
@@ -661,27 +662,45 @@ function Game({
     };
   }, [session]);
 
-  // watching, there is nothing to steer: a click or Space moves to another bot
+  // watching: keys pick a bot or fly the camera, with or without the mouse captured
   React.useEffect(() => {
     if (!session || !watch) return;
-    const onSpace = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      // 1 to 9 and 0 stay with that bot; A goes back to the action
-      const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
-      if (digit !== undefined) session.followBot(Number(digit) || 10);
-      else if (e.code === 'KeyA') session.followBot(null);
-      else if (e.code === 'Space') session.nextBot();
-      else return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
+      const down = e.type === 'keydown';
+      if (MOVE_KEYS.has(e.code) || e.code.startsWith('Shift')) {
+        // a chord is the browser's; a release is always heard, so no key sticks
+        if (down && (e.ctrlKey || e.metaKey || e.altKey)) return;
+        session.key(e.code, down);
+      } else {
+        if (!down || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        // 1 to 9 and 0 stay with that bot; R goes back to the action
+        const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
+        if (digit !== undefined) session.followBot(Number(digit) || 10);
+        else if (e.code === 'KeyR') session.followBot(null);
+        else if (e.code === 'KeyN') session.nextBot();
+        else return;
+      }
       e.preventDefault();
     };
-    document.addEventListener('keydown', onSpace);
-    return () => document.removeEventListener('keydown', onSpace);
+    const onBlur = () => session.releaseAll();
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('keyup', onKey);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [session, watch]);
 
   const capture = () => {
     session?.enableSound();
-    if (watch) return session?.nextBot();
-    if (session && document.pointerLockElement !== canvas.current) void canvas.current?.requestPointerLock();
+    const el = canvas.current;
+    if (!session || !el) return;
+    if (document.pointerLockElement !== el) void el.requestPointerLock?.();
+    // watching, a click with the mouse captured moves on to another bot
+    else if (watch && status?.watch?.mode !== 'free') session.nextBot();
   };
 
   React.useEffect(() => session?.setMuted(muted), [session, muted]);
@@ -716,13 +735,17 @@ function Game({
           {status?.watch ? (
             <div className="grid gap-1 rounded-surface border border-border bg-popover/80 p-3 text-popover-foreground">
               <p className="type-body-sm">
-                {status.watch.pinned ? 'Following' : 'Auto: watching'}
+                {status.watch.mode === 'free' ? 'Free camera' : status.watch.mode === 'follow' ? 'Following' : 'Auto: watching'}
                 {/* 0 until the camera's first frame has chosen someone */}
-                {status.watch.watching ? ` Bot ${status.watch.watching}` : ''}
+                {status.watch.mode !== 'free' && status.watch.watching ? ` Bot ${status.watch.watching}` : ''}
               </p>
-              <p className="type-body-sm text-muted-foreground">Pick a bot, or keys 1 to 0. A is auto, Space the next.</p>
+              <p className="type-body-sm max-w-xs text-muted-foreground">
+                {status.watch.mode === 'free'
+                  ? 'W A S D fly where you look, Space up, C down, Shift faster. R is auto, 1 to 0 pick a bot.'
+                  : 'Click, then the mouse looks around. W A S D take the camera. 1 to 0 pick a bot, N the next, R auto.'}
+              </p>
               <div className="pointer-events-auto">
-                <Button size="sm" variant={status.watch.pinned ? 'ghost' : 'default'} onPress={() => session?.followBot(null)}>
+                <Button size="sm" variant={status.watch.mode === 'auto' ? 'default' : 'ghost'} onPress={() => session?.followBot(null)}>
                   Auto: most action
                 </Button>
               </div>
@@ -731,9 +754,9 @@ function Game({
                   <li key={s.id}>
                     <button
                       type="button"
-                      aria-pressed={status.watch!.pinned && status.watch!.watching === s.id}
+                      aria-pressed={status.watch!.mode === 'follow' && status.watch!.watching === s.id}
                       onClick={() => session?.followBot(s.id)}
-                      className={`pointer-events-auto flex w-full justify-between gap-6 rounded-sm px-1 hover:bg-accent ${status.watch!.watching === s.id ? 'bg-accent text-accent-foreground' : s.alive ? '' : 'text-muted-foreground'}`}
+                      className={`pointer-events-auto flex w-full justify-between gap-6 rounded-sm px-1 hover:bg-accent ${status.watch!.mode !== 'free' && status.watch!.watching === s.id ? 'bg-accent text-accent-foreground' : s.alive ? '' : 'text-muted-foreground'}`}
                     >
                       <span>{s.name}</span>
                       <span>{s.frags}</span>
