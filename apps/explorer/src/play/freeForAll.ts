@@ -78,14 +78,14 @@ export class FreeForAll {
     return this.bodies[(bot.index - 1) % this.bodies.length];
   }
 
-  /** A melee fighter facing its enemy hits whoever is nearest within reach. */
+  /** A melee fighter facing its enemy hits the nearest it can get at. */
   private blow(bot: Entity): void {
     const body = this.body(bot);
     if (!body || !MELEE[body] || !this.brains.get(bot)!.wantsStrike) return;
     const near = this.host.bots
       .filter((other) => other !== bot && other.health > 0)
       .sort((a, b) => Math.hypot(a.origin.x - bot.origin.x, a.origin.y - bot.origin.y) - Math.hypot(b.origin.x - bot.origin.x, b.origin.y - bot.origin.y));
-    if (near[0]) strike(this.host, bot, near[0], body, this.clock);
+    near.some((other) => strike(this.host, bot, other, body, this.clock));
   }
 
   /** Cries out when hurt, and as it dies. */
