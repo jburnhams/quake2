@@ -7,6 +7,8 @@ import { throwGibs } from './gibs.js';
 import { DamageMod, damageModName } from '../combat/damageMods.js';
 import { EntitySystem } from './system.js';
 import { ClientObituary } from '../combat/obituary.js';
+import { TossClientWeapon } from '../player/commands.js';
+import { toggleScoreboard } from '../player/scoreboard.js';
 import {
     FRAME_death101, FRAME_death106,
     FRAME_death201, FRAME_death206,
@@ -81,7 +83,7 @@ const DEG_PER_RADIAN = Math.fround(180 / Math.fround(Math.PI));
 const deathAnimCounter321 = saveableMap('deathAnimCounter321', new WeakMap<EntitySystem, number>());
 
 /** ThrowClientHead: the player (or a body in the queue) becomes its head. */
-function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {
+export function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void {
     let gibname: string;
     if (sys.ruleset === 'v321' ? (sys.rng.irandomUint32() & 1) !== 0 : sys.rng.irandom(2) === 0) {
         gibname = 'models/objects/gibs/head2/tris.md2';
@@ -127,7 +129,7 @@ function ThrowClientHead(self: Entity, damage: number, sys: EntitySystem): void 
 const DEATH_SOUNDS = ['*death1.wav', '*death2.wav', '*death3.wav', '*death4.wav'];
 
 /**
- * player_die, from the rerelease p_client.cpp. Not ported: the deathmatch weapon toss and scores,
+ * player_die, from the rerelease p_client.cpp. Not ported: deathmatch scores,
  * coop's inventory and lives, and the Rogue spheres and trackers' pain daemons.
  */
 export function player_die(self: Entity, inflictor: Entity | null, attacker: Entity | null, damage: number, _point: any, mod: DamageMod, sys?: EntitySystem) {
@@ -155,6 +157,11 @@ export function player_die(self: Entity, inflictor: Entity | null, attacker: Ent
         client.pm_type = PmType.Dead;
         ClientObituary(self, inflictor, attacker, mod, sys);
         // ZOID
+        if (sys.ruleset !== 'v321') {
+            TossClientWeapon(self, sys);
+            // show the scores (Cmd_Help_f)
+            if (sys.deathmatch && !(client as { showscores?: boolean }).showscores) toggleScoreboard(self, sys);
+        }
         checkPlayerFlagDrop(self, sys);
         if (sys.ruleset === 'v321') {
             // 3.21 p_client.c:533-540: clear inventory on death (preserving keys in coop)

@@ -808,6 +808,41 @@ static std::string moved_start(const std::string &in, const std::string &start) 
 	return out;
 }
 
+/** A route file's usercmds, and each tick's commands (after " | " on its line). */
+static bool read_route(const char *path, std::vector<usercmd_t> &route, std::vector<std::vector<std::string>> &route_cmds) {
+	FILE *rf = fopen(path, "r");
+	if (!rf) { perror(path); return false; }
+	char line[4096];
+	while (fgets(line, sizeof line, rf)) {
+		if (line[0] == '#' || line[0] == '\n') continue; // the fuzzer's header and comments
+		int msec, buttons;
+		float pitch, yaw, roll, fwd, side, up;
+		if (sscanf(line, "%d %d %f %f %f %f %f %f", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) break;
+		usercmd_t c = {};
+		c.msec = msec;
+		c.buttons = (button_t) buttons;
+		c.angles[PITCH] = pitch;
+		c.angles[YAW] = yaw;
+		c.angles[ROLL] = roll;
+		c.forwardmove = fwd;
+		c.sidemove = side;
+		// (the rerelease's usercmd_t has no upmove: jump and crouch are buttons)
+		route.push_back(c);
+		std::vector<std::string> cmds;
+		for (char *bar = strchr(line, '|'); bar; ) {
+			char *next = strchr(bar + 1, '|');
+			std::string cmd(bar + 1, next ? next : bar + 1 + strlen(bar + 1));
+			while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == ' ')) cmd.pop_back();
+			while (!cmd.empty() && cmd.front() == ' ') cmd.erase(0, 1);
+			if (!cmd.empty()) cmds.push_back(cmd);
+			bar = next;
+		}
+		route_cmds.push_back(cmds);
+	}
+	fclose(rf);
+	return true;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 4) {
 		fprintf(stderr, "usage: q2rgame <map.bsp> <mapname> <out.jsonl> [ticks=1200] [cvar=value...]\n");
@@ -836,42 +871,25 @@ int main(int argc, char **argv) {
 	bool hunt = false;
 	std::vector<usercmd_t> route; // route=<file>: the usercmds to replay (oracle/tests/route.ts)
 	std::vector<std::vector<std::string>> route_cmds; // each tick's commands, after " | " on its line
+	struct Other {
+		std::vector<usercmd_t> route;
+		std::vector<std::vector<std::string>> cmds;
+	};
+	std::vector<Other> others; // edicts 2 on
 	bool god = false;
 	std::string start; // start=x,y,z,yaw: the player starts here (oracle/tests/fuzz.ts)
 	for (int i = 5; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
 		if (!eq) continue;
 		if (!strncmp(argv[i], "route=", 6)) {
-			FILE *rf = fopen(eq + 1, "r");
-			if (!rf) { perror(eq + 1); return 1; }
-			char line[4096];
-			while (fgets(line, sizeof line, rf)) {
-				if (line[0] == '#' || line[0] == '\n') continue; // the fuzzer's header and comments
-				int msec, buttons;
-				float pitch, yaw, roll, fwd, side, up;
-				if (sscanf(line, "%d %d %f %f %f %f %f %f", &msec, &buttons, &pitch, &yaw, &roll, &fwd, &side, &up) != 8) break;
-				usercmd_t c = {};
-				c.msec = msec;
-				c.buttons = (button_t) buttons;
-				c.angles[PITCH] = pitch;
-				c.angles[YAW] = yaw;
-				c.angles[ROLL] = roll;
-				c.forwardmove = fwd;
-				c.sidemove = side;
-				// (the rerelease's usercmd_t has no upmove: jump and crouch are buttons)
-				route.push_back(c);
-				std::vector<std::string> cmds;
-				for (char *bar = strchr(line, '|'); bar; ) {
-					char *next = strchr(bar + 1, '|');
-					std::string cmd(bar + 1, next ? next : bar + 1 + strlen(bar + 1));
-					while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == ' ')) cmd.pop_back();
-					while (!cmd.empty() && cmd.front() == ' ') cmd.erase(0, 1);
-					if (!cmd.empty()) cmds.push_back(cmd);
-					bar = next;
-				}
-				route_cmds.push_back(cmds);
-			}
-			fclose(rf);
+			if (!read_route(eq + 1, route, route_cmds)) return 1;
+			continue;
+		}
+		// player=<file>, once for each: another player, replaying its own usercmds beside the first's
+		if (!strncmp(argv[i], "player=", 7)) {
+			others.emplace_back();
+			if (!read_route(eq + 1, others.back().route, others.back().cmds)) return 1;
+			PF_cvar_set("maxclients", std::to_string(others.size() + 1).c_str());
 			continue;
 		}
 		if (!strncmp(argv[i], "god=", 4)) {
@@ -994,7 +1012,7 @@ int main(int argc, char **argv) {
 	ge->RunFrame(false);
 	server_frame++;
 
-	// the player connects and begins (edict 1, maxclients 1)
+	// the player connects and begins (edict 1)
 	edict_t *player = EDICT(1);
 	char userinfo[MAX_INFO_STRING] = "\\name\\player\\skin\\male/grunt\\hand\\0\\fov\\90";
 	if (!ge->ClientConnect(player, userinfo, "", false)) {
@@ -1002,6 +1020,14 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	ge->ClientBegin(player);
+	for (size_t i = 0; i < others.size(); i++) { // the others, as the first
+		char theirs[MAX_INFO_STRING] = "\\name\\player\\skin\\male/grunt\\hand\\0\\fov\\90";
+		if (!ge->ClientConnect(EDICT(i + 2), theirs, "", false)) {
+			fprintf(stderr, "ClientConnect refused\n");
+			return 2;
+		}
+		ge->ClientBegin(EDICT(i + 2));
+	}
 	if (hunt || god) rg_god(player);
 	dump_configstrings();
 
@@ -1028,6 +1054,16 @@ int main(int argc, char **argv) {
 			ge->ClientCommand(player);
 		}
 		ge->ClientThink(player, &cmd);
+		for (size_t i = 0; i < others.size(); i++) {
+			if (tick >= (int) others[i].route.size()) continue;
+			usercmd_t theirs = others[i].route[tick];
+			theirs.server_frame = server_frame;
+			for (const std::string &c : others[i].cmds[tick]) {
+				tokenize(c.c_str());
+				ge->ClientCommand(EDICT(i + 2));
+			}
+			ge->ClientThink(EDICT(i + 2), &theirs);
+		}
 		if (damage)
 			for (const scripted_damage &d : damage_script)
 				if (d.tick == tick) rg_damage(player, d.dir, d.off, d.damage, d.knockback, d.dflags);

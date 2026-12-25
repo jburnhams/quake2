@@ -1,6 +1,6 @@
 import { ItemId } from '../items/itemlist.js';
 import { PlayerTrail_Init321 } from '../player/trail.js';
-import { MASK_SOLID, RenderFx, type Vec3 } from '@quake2ts/shared';
+import { CONTENTS_MONSTER, CONTENTS_PLAYER, MASK_SOLID, RenderFx, type Vec3 } from '@quake2ts/shared';
 import { G_FixStuckObject } from '../ai/monsterStart.js';
 import {
   ENTITY_FIELD_METADATA,
@@ -481,13 +481,63 @@ export function findTeams(entities: EntitySystem): void {
   }
 }
 
-export function SelectDeathmatchSpawnPoint(entities: EntitySystem): Entity | undefined {
-  const spots = entities.findByClassname('info_player_deathmatch');
-  if (spots.length === 0) {
-    return undefined;
+/** std::sort as libstdc++ orders it: spots equally far keep the order the C leaves them in. */
+function stdSort<T>(items: T[], less: (a: T, b: T) => boolean): void {
+  const swap = (i: number, j: number) => ([items[i], items[j]] = [items[j]!, items[i]!]);
+  // __introsort_loop (its heap sort fallback left out: these lists are a level's spawn spots)
+  const loop = (first: number, last: number): void => {
+    while (last - first > 16) {
+      const [a, b, c] = [first + 1, first + ((last - first) >> 1), last - 1];
+      const lt = (i: number, j: number) => less(items[i]!, items[j]!);
+      swap(first, lt(a, b) ? (lt(b, c) ? b : lt(a, c) ? c : a) : lt(a, c) ? a : lt(b, c) ? c : b);
+      let lo = first + 1;
+      let hi = last;
+      for (;;) {
+        while (lt(lo, first)) lo++;
+        hi--;
+        while (lt(first, hi)) hi--;
+        if (lo >= hi) break;
+        swap(lo, hi);
+        lo++;
+      }
+      loop(lo, last);
+      last = lo;
+    }
+  };
+  loop(0, items.length);
+  // __final_insertion_sort
+  for (let i = 1; i < items.length; i++) {
+    for (let j = i; j > 0 && less(items[j]!, items[j - 1]!); j--) swap(j, j - 1);
   }
-  const index = Math.floor(entities.rng.frandom() * spots.length);
-  return spots[index];
+}
+
+/** PlayersRangeFromSpot: how far the nearest living player is. */
+function playersRangeFromSpot(entities: EntitySystem, spot: Entity): number {
+  const f = Math.fround;
+  let best = 9999999;
+  for (let n = 1; n <= entities.clientSlots; n++) {
+    const player = entities.getByIndex(n);
+    if (!player?.inUse || player.health <= 0) continue;
+    const [x, y, z] = [f(spot.origin.x - player.origin.x), f(spot.origin.y - player.origin.y), f(spot.origin.z - player.origin.z)];
+    best = Math.min(best, f(Math.sqrt(f(f(f(x * x) + f(y * y)) + f(z * z)))));
+  }
+  return best;
+}
+
+/**
+ * SelectDeathmatchSpawnPoint with g_dm_spawn_farthest at its default, 1: the spot farthest from
+ * the living players that no one stands in. Where every one is taken the C holds the player back
+ * until one is free; here the farthest is taken, and its occupant telefragged.
+ */
+export function SelectDeathmatchSpawnPoint(entities: EntitySystem): Entity | undefined {
+  const spots = entities.findByClassname('info_player_deathmatch').map((spot) => ({ spot, dist: playersRangeFromSpot(entities, spot) }));
+  stdSort(spots, (a, b) => a.dist < b.dist);
+  for (let i = spots.length - 1; i >= 0; i--) {
+    const spot = spots[i]!.spot;
+    const at = { x: spot.origin.x, y: spot.origin.y, z: spot.origin.z + 9 };
+    if (!entities.trace(at, PLAYER_MINS, PLAYER_MAXS, at, spot, CONTENTS_PLAYER | CONTENTS_MONSTER).startsolid) return spot;
+  }
+  return spots[spots.length - 1]?.spot;
 }
 
 /**

@@ -26,6 +26,7 @@ import {
 import type { EntitySystem } from '../entities/system.js';
 import { ITEMLIST, ItemId, type ItemDef } from '../items/itemlist.js';
 import { itemCount, itemOfWeapon, setItemCount, weaponOfItem } from './hud.js';
+import { toggleScoreboard } from './scoreboard.js';
 import { angleVectorsF } from './view.js';
 import { saveables, bound } from '../save/saveable.js';
 
@@ -320,6 +321,41 @@ export function Drop_Item(ent: Entity, item: ItemDef, sys: EntitySystem): Entity
   return dropped;
 }
 
+/**
+ * TossClientWeapon: in deathmatch the dead drop the weapon they held, if it has ammunition left and
+ * can be dropped (not the blaster), and a quad with time to run.
+ */
+export function TossClientWeapon(ent: Entity, sys: EntitySystem): void {
+  const client = ent.client;
+  if (!sys.deathmatch || !client) return;
+  const held = itemOfWeapon(client.inventory.currentWeapon);
+  let item = ITEMLIST.find((i) => i?.id === held);
+  if (item && (!itemCount(ent, item.ammo) || !item.drop)) item = undefined;
+  const quad = (client.quad_time ?? 0) > sys.timeSeconds + 1;
+  const quadfire = (client.quadfire_time ?? 0) > sys.timeSeconds + 1;
+  const spread = item && quad ? 22.5 : item && quadfire ? 12.5 : 0;
+  // each is thrown a little to one side of the view
+  const throwAt = (what: ItemDef, turn: number): Entity => {
+    const view = client.v_angle ?? ent.angles;
+    client.v_angle = { ...view, y: view.y + turn };
+    const dropped = Drop_Item(ent, what, sys);
+    client.v_angle = view;
+    dropped.spawnflags = (dropped.spawnflags | SPAWNFLAG_ITEM_DROPPED_PLAYER) & ~SPAWNFLAG_ITEM_DROPPED;
+    dropped.svflags &= ~ServerFlags.Instanced;
+    return dropped;
+  };
+  if (item) throwAt(item, -spread);
+  for (const [active, id, until] of [[quad, ItemId.IT_ITEM_QUAD, client.quad_time], [quadfire, ItemId.IT_ITEM_QUADFIRE, client.quadfire_time]] as const) {
+    const what = ITEMLIST.find((i) => i?.id === id);
+    if (!active || !what) continue;
+    const dropped = throwAt(what, spread);
+    dropped.touch = touchItem(sys);
+    dropped.think = freeThink(sys);
+    dropped.nextthink = until!;
+    sys.scheduleThink(dropped, dropped.nextthink);
+  }
+}
+
 /** Drop_General */
 function Drop_General(ent: Entity, item: ItemDef, sys: EntitySystem): void {
   const dropped = Drop_Item(ent, item, sys);
@@ -372,7 +408,7 @@ const setNoWeaponChains = (ent: Entity, value: boolean) => {
 };
 
 /** it->use(ent, it), for the uses that are ported. */
-function useItem(ent: Entity, it: ItemDef, sys: EntitySystem): void {
+export function useItem(ent: Entity, it: ItemDef, sys: EntitySystem): void {
   USES[it.use!]?.(ent, it, sys);
 }
 
@@ -634,6 +670,8 @@ export function ClientCommand(ent: Entity, words: readonly string[], sys: Entity
     case 'weapnext': return Cmd_WeapStep_f(ent, 1, sys);
     case 'weaplast': case 'lastweap': return Cmd_WeapLast_f(ent, sys);
     case 'kill': return Cmd_Kill_f(ent, sys);
+    case 'score':
+    case 'help': return toggleScoreboard(ent, sys);
     case 'putaway': return Cmd_PutAway_f(ent);
     default:
       // say, score, help, inven and the rest: nothing the game here keeps

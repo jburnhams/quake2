@@ -1,6 +1,7 @@
 import { G_TouchProjectiles } from './physics/toss.js';
 import { parseMonsterSkills } from './ai/traits.js';
 import { NavGraph } from './ai/navGraph.js';
+import { copyToBodyQue, postRespawn } from './player/bodyque.js';
 import { dropScent } from './ai/smart.js';
 import type {
   GameFrameResult,
@@ -680,7 +681,12 @@ export function createGame(
   entities.beginClientFrame = (ent) => weaponBeginServerFrame(ent, entities);
   // respawn: in single player, restart the entire server (the engine loads the last save)
   entities.respawnClient = (ent) => {
-    if (deathmatch || entities.coop) gameExports.respawn(ent);
+    if (deathmatch || entities.coop) {
+      // respawn: the body stays behind, and the player arrives with a teleport's flash and pause
+      if (entities.ruleset !== 'v321') copyToBodyQue(ent, entities);
+      gameExports.respawn(ent);
+      if (entities.ruleset !== 'v321') postRespawn(ent, entities);
+    }
     else serverCommand('menu_loadgame\n');
   };
 
@@ -787,6 +793,7 @@ export function createGame(
        const client = ent.client;
        client.ps = createPlayerViewState();
        client.kick = undefined;
+       Object.assign(client, { showscores: false, menutime: 0, gunrate: 0 });
        client.bobtime = 0;
        client.fall_time = 0;
        client.fall_value = 0;
@@ -821,6 +828,8 @@ export function createGame(
        ent.max_health = client.pers?.max_health || 100;
        ent.waterlevel = 0;
        ent.watertype = 0;
+       // a corpse's knockback rules end with it
+       ent.flags &= ~(EntityFlags.NoKnockback | EntityFlags.AliveKnockbackOnly | EntityFlags.NoDamageEffects);
        ent.svflags = (ent.svflags & ~ServerFlags.DeadMonster) | ServerFlags.Player;
        ent.mins = { x: -16, y: -16, z: -24 };
        ent.maxs = { x: 16, y: 16, z: 32 };
@@ -870,7 +879,8 @@ export function createGame(
                weapons: [WeaponId.Blaster],
                currentWeapon: WeaponId.Blaster
            });
-           // Preserve score
+           // InitClientPersistant: the blaster selected. Preserve score
+           if (ent.client.pers) ent.client.pers.selected_item = itemOfWeapon(WeaponId.Blaster);
        } else {
            // In SP, we might want to keep inventory if this was a level transition?
            // But if it's a respawn after death in SP (which is basically level restart usually),
