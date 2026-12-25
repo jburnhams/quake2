@@ -619,6 +619,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
       if (doublecount > 0) {
         let idx32 = pdest >> 1;
         do {
+          // Match ref_soft/r_scan.c:575 signed `int izi >> 16` (sign-extends on izi < 0 / overflow).
           let ltemp = izi >> 16;
           izi = (izi + izistep) | 0;
           ltemp |= izi & ~0xffff;
@@ -655,6 +656,7 @@ export function dDrawZSpans(state: SoftState, pspan: SoftSpan | null): void {
     let doublecount = count >> 1;
     if (doublecount > 0) {
       do {
+        // Match ref_soft/r_scan.c:575 signed `int izi >> 16` (sign-extends on izi < 0 / overflow).
         let ltemp = izi >> 16;
         izi = (izi + izistep) | 0;
         ltemp |= izi & ~0xffff;
