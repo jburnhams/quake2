@@ -119,6 +119,10 @@ adventurers (CC0, by Kay Lousberg): knight, barbarian, mage, rogue and hooded ro
 number. With the full game they stay the marine; `?body=knight,mage` picks people there too.
 `public/people.pak` is built by `scripts/build-people.py`.
 
+Bots drawn as them fight as they look: the knight (sword), barbarian (axe) and rogue (knives)
+close in and strike, the mage throws rockets as spells and the hooded rogue shoots its crossbow
+(`src/play/melee.ts`).
+
 ## Still in the old explorer
 
 3D map and model views, demo playback, the game mode and the analysis tools move over as their

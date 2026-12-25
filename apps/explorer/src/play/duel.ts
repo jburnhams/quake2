@@ -7,6 +7,7 @@ import type { Entity } from '@quake2ts/game';
 import { applyStartPose, validateStartPosition, type LocalHost, type StartPose } from '@quake2ts/server';
 import type { Vec3 } from '@quake2ts/shared';
 import { armFully, type ArenaScore } from './arena';
+import { MELEE, strike, styleOf } from './melee';
 
 const RESPAWN_SECONDS = 3;
 
@@ -37,6 +38,7 @@ export class Duel {
   private readonly bot: DeathmatchBot;
   private readonly died = new Map<Entity, number>();
   private readonly spots: readonly Vec3[];
+  private readonly ready = new Map<Entity, number>();
 
   constructor(
     private readonly host: LocalHost,
@@ -47,10 +49,12 @@ export class Duel {
     private readonly rand: () => number = Math.random,
     /** Where the player begins and comes back, when they chose it. */
     private readonly chosen: StartPose | null = null,
+    /** What the bot is drawn as: some bodies fight without guns. */
+    private readonly body = '',
   ) {
     const entity = host.bots[0]!;
     this.spots = connected(host, spots);
-    this.bot = new DeathmatchBot(host, entity, skills);
+    this.bot = new DeathmatchBot(host, entity, skills, styleOf(body));
     // both begin at the map's start, where the second kills the first
     this.place(entity);
     if (host.player!.health <= 0) host.map.game.respawn(host.player!);
@@ -67,6 +71,8 @@ export class Duel {
   /** After each game frame. */
   tick(): void {
     const now = this.host.timeSeconds;
+    const melee = MELEE[this.body];
+    if (melee && this.bot.wantsStrike) strike(this.host, this.bot.entity, this.host.player!, melee, this.ready);
     for (const who of [this.host.player!, this.bot.entity]) {
       const since = this.died.get(who);
       if (who.health <= 0 && since === undefined) {

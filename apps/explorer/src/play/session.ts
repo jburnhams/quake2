@@ -382,13 +382,13 @@ export class GameSession {
     let duel: Duel | null = null;
     let melee: { fight: FreeForAll; director: Director } | null = null;
     if (bot && watch) {
-      const fight = new FreeForAll(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal ?? true);
+      const fight = new FreeForAll(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal ?? true, undefined, bodies);
       host.botCommand = (who, msec) => fight.command(who, msec);
       melee = { fight, director: new Director(host, () => fight.bots) };
     } else if (bot) {
       const chosen = typeof options.start === 'string' ? parseStartPose(options.start) : (options.start ?? null);
       const valid = chosen && validateStartPosition(host.map.world, chosen.origin, host.player ?? null);
-      duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null);
+      duel = new Duel(host, bot, arenaSpots(bsp.entities.raw), options.botArsenal, undefined, valid ? { origin: valid, yaw: chosen.yaw } : null, bodies[1 % bodies.length]);
       host.botCommand = (_, msec) => duel!.command(msec);
     }
     return new GameSession({ ...options, bodies }, gl, renderer, world, host, palette, mapHash, effectiveRuleset, arena, duel, melee);
