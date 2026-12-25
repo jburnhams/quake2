@@ -244,6 +244,8 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     set('replay', activeReplay ? replayFile : '');
     const pose = activeReplay ? null : session?.pose();
     if (pose) set('start', formatStartPose(pose));
+    // a replay has its own start; one left in the address is not where this one is
+    else if (activeReplay) q.delete('start');
     const following = session?.following();
     set('follow', following ? String(following) : '');
     url.search = q.toString();
