@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
+import { hasSoftRenderOracle } from './render-check';
 import { caseText, FUZZ_DIR, FUZZ_MAPS, generateCase, readCase, runCase, shrinkCase, type FuzzCase } from './fuzz';
 import type { Difference } from './compare';
 
@@ -47,16 +48,23 @@ const everything = { game: true, events: true, display: true, scene: true, rende
 describe.skipIf(!existsSync(bin))('the game fuzzer', () => {
   const repros = existsSync(CASES_DIR) ? readdirSync(CASES_DIR).filter((f) => f.endsWith('.txt') && (!process.env.FUZZ_ONLY || process.env.FUZZ_ONLY.split(',').includes(f.replace(/\.txt$/, '')))).sort() : [];
   for (const file of repros) {
-    it(`no longer shows the difference repro ${file} was saved for`, () => {
+    it(`no longer shows the difference repro ${file} was saved for`, (ctx) => {
       const path = join(CASES_DIR, file);
       const lines = readFileSync(path, 'utf8').split('\n');
       const key = lines.find((l) => l.startsWith('# key '))?.slice('# key '.length);
       expect(key, `${file} has no "# key" line`).toBeTruthy();
+      const isRender = key!.startsWith('render.');
+      if (isRender && !hasSoftRenderOracle()) {
+        if (process.env.CI) {
+          expect(hasSoftRenderOracle(), 'render repro requires q2ref-soft and full demo pak').toBe(true);
+        }
+        ctx.skip();
+      }
       // `# key *` (a monster's arena case): no difference at all, but those `# allow` names
       const allow = lines.find((l) => l.startsWith('# allow '))?.slice('# allow '.length).split(' ') ?? [];
       const fc = readCase(path);
-      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, { ...everything, render: key.startsWith('render.') }).differences.filter((d) =>
-        key === '*' ? !allow.includes(d.key) : d.key === key,
+      const shown = runCase(fc, `repro-${file.replace(/\.txt$/, '')}`, { ...everything, render: isRender }).differences.filter((d) =>
+        key === '*' ? !allow.includes(d.key) : d.key === key || (isRender && d.key === 'render.soft.threw'),
       );
       expect(shown.map((d) => d.row)).toEqual([]);
     }, 300_000);

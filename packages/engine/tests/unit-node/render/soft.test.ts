@@ -671,6 +671,17 @@ describe('SoftRenderer', () => {
     state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity }];
     rAddDynamicLights(state);
     expect(blocklights[0]).toBe(68193);
+
+    // Negative light branch: float32 subtraction rounding and < minlight clamp.
+    blocklights[0] = 68193;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity: -intensity }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(60000);
+
+    blocklights[0] = 8833;
+    state.r_newrefdef.dlights = [{ origin: [0, 0, 0], color: [1, 1, 1], intensity: -34.5 }];
+    rAddDynamicLights(state);
+    expect(blocklights[0]).toBe(2);
   });
 
   it('matches x86 cvttss2si overflow semantics in cFloatToInt32', () => {

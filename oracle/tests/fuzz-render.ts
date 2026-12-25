@@ -441,7 +441,7 @@ export function generateRenderCase(
         rng.pick(assets.pics),
       ]);
     } else if (kind === 'char') {
-      drawCmds.push(['char', rng.int(-4, vidW), rng.int(-12, vidH + 4), rng.int(0, 255)]);
+      drawCmds.push(['char', rng.int(0, Math.max(0, vidW - 8)), rng.int(-12, vidH + 4), rng.int(0, 255)]);
     } else if (kind === 'tile' && assets.tilePics.length > 0) {
       drawCmds.push([
         'tile',
@@ -514,6 +514,12 @@ function normalizeDrawCmdForOracle(rc: RenderFuzzCase, cmd: SoftDrawCmd): SoftDr
     const cw = Math.max(4, Math.min(modeInfo.width - cx, Math.trunc(w)) & ~3);
     const ch = Math.max(1, Math.min(modeInfo.height - cy, Math.trunc(h)));
     return ['stretch', cx, cy, cw, ch, name];
+  }
+  // Draw_Char has no horizontal bounds guard without PARANOID and writes before vid.buffer for x < 0.
+  if (cmd[0] === 'char') {
+    const [, x, y, ch] = cmd;
+    const cx = Math.max(0, Math.min(Math.max(0, modeInfo.width - 8), Math.trunc(x)));
+    return ['char', cx, y, ch];
   }
   return cmd;
 }

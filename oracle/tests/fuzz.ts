@@ -281,7 +281,7 @@ export function runCase(fc: FuzzCase, tag = `s${fc.seed}`, compare: CompareOptio
   }
   const differences = compareRuns(c, ts, { ...compare, limit: compare.limit ?? 40 });
   if (compare.display) differences.push(...displayDifferences(c));
-  if (scene) differences.push(...scene.differences());
+  if (scene) differences.push(...scene.differences().filter((d) => (compare.scene ? true : d.key.startsWith('render.'))));
   return { c, ts, differences: differences.sort((a, b) => a.tick - b.tick) };
 }
 

@@ -22,7 +22,7 @@ import {
   type SoftFrameInput,
 } from '@quake2ts/engine';
 import type { RefDef } from '../../packages/client/src/cl/client';
-import { arenaBsp, arenaFile, isArena } from './arena';
+import { arenaBsp, isArena } from './arena';
 import type { Difference } from './compare';
 import { BUILD_DIR, FULL_PAK_PATH } from './oracle';
 
@@ -168,7 +168,8 @@ export function diffBytes(c: Uint8Array, ts: Uint8Array, width: number, label: s
 }
 
 export function diffZBuffer(cBytes: Uint8Array, tsZ: Int16Array, width: number, label: string): string | null {
-  const cZ = new Int16Array(cBytes.buffer, cBytes.byteOffset, cBytes.byteLength >> 1);
+  const aligned = (cBytes.byteOffset & 1) === 0 ? cBytes : cBytes.slice();
+  const cZ = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength >> 1);
   if (cZ.length !== tsZ.length) return `${label}: length C=${cZ.length} vs TS=${tsZ.length}`;
   let count = 0;
   let first = -1;
@@ -330,10 +331,7 @@ export class SoftRenderCheck {
     const h = modeInfo.height;
     const firstSky = this.frames[0]!.sky;
 
-    const cmds: string[] = [`init ${this.mode} 1.0`];
-    if (isArena(this.map)) {
-      cmds.push(`map_file maps/${this.map}.bsp ${arenaFile(this.map)}`);
-    }
+    const cmds: string[] = [`init ${this.mode} 1.0`, 'clear_z'];
     cmds.push(`begin_reg ${this.map}`);
     cmds.push(`set_sky ${firstSky.name} ${firstSky.rotate} ${firstSky.axis[0]} ${firstSky.axis[1]} ${firstSky.axis[2]}`);
     cmds.push('end_reg');
