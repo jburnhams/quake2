@@ -254,10 +254,17 @@ export function rDrawSurface(state: SoftState): void {
   }
 
   const surfmip = r_drawsurf.surfmip;
-  const r_source = mt.pixels[surfmip];
-  if (!r_source) {
+  const mip = mt.pixels[surfmip];
+  if (!mip) {
     return;
   }
+  // C R_LoadWal allocates all 4 mips in a single contiguous buffer (`image->pixels[0..3]`),
+  // so non-16-aligned textures (e.g. 125x125 in jug17, 73x72 in jug14) read into mip N+1
+  // across block boundaries before `psource >= r_sourcemax` wraps.
+  const r_source =
+    mip.byteOffset + mip.byteLength < mip.buffer.byteLength
+      ? new Uint8Array(mip.buffer, mip.byteOffset)
+      : mip;
 
   const texwidth = mt.width >> surfmip;
   const blocksize = 16 >> surfmip;

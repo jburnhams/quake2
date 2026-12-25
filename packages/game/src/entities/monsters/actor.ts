@@ -1,5 +1,5 @@
 import type { EntitySystem } from '../system.js';
-import { Entity, MonsterFrame, MonsterMove, MoveType, Solid, DeadFlag, EntityFlags } from '../entity.js';
+import { Entity, MonsterFrame, MonsterMove, MoveType, ServerFlags, Solid, DeadFlag, EntityFlags } from '../entity.js';
 import { monsterThinkFor, ai_stand, ai_walk, ai_run, ai_move, ai_turn, ai_charge, AIFlags } from '../../ai/index.js';
 import { throwGibs } from '../gibs.js';
 import { SpawnContext, SpawnRegistry } from '../spawn.js';
@@ -571,7 +571,7 @@ export function SP_target_actor(self: Entity, context: SpawnContext) {
     self.touch = target_actor_touch_bound(context.entities);
     self.mins = { x: -8, y: -8, z: -8 };
     self.maxs = { x: 8, y: 8, z: 8 };
-    self.svflags = 1 << 6; // SVF_NOCLIENT
+    self.svflags = ServerFlags.NoClient;
 
     if (self.spawnflags & SPAWNFLAG_TARGET_ACTOR_JUMP) {
         if (!self.speed)

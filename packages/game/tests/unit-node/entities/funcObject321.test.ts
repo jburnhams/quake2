@@ -34,7 +34,7 @@ describe('SP_func_object v3.21', () => {
     expect(entity.clipmask).toBe(MASK_MONSTERSOLID_321);
   });
 
-  it('keeps 0.1s release and rerelease MASK_MONSTERSOLID outside v3.21', () => {
+  it('uses 0.05s (20_hz) release and rerelease MASK_MONSTERSOLID outside v3.21', () => {
     const context = createTestContext();
     context.entities.ruleset = 'rerelease';
     context.entities.timeSeconds = 1.5;
@@ -48,7 +48,7 @@ describe('SP_func_object v3.21', () => {
 
     SP_func_object(entity, context);
 
-    expect(context.entities.scheduleThink).toHaveBeenCalledWith(entity, 1.6);
+    expect(context.entities.scheduleThink).toHaveBeenCalledWith(entity, 1.55);
     expect(entity.clipmask).toBe(MASK_MONSTERSOLID);
   });
 

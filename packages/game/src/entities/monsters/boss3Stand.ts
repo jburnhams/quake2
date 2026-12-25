@@ -4,7 +4,7 @@
  */
 import { ATTN_NORM, RenderFx, ServerCommand, SoundChannel, TempEntity } from '@quake2ts/shared';
 import { MulticastType } from '../../imports.js';
-import { Entity, EntityFlags, MoveType, Solid } from '../entity.js';
+import { Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../entity.js';
 import type { SpawnContext, SpawnRegistry } from '../spawn.js';
 import type { EntitySystem } from '../system.js';
 import { saveables, bound, saveable } from '../../save/saveable.js';
@@ -31,7 +31,13 @@ export function Use_Boss3(
     TempEntity.BOSSTPORT,
     ent.origin,
   );
-  sys.free(ent);
+  if (sys.ruleset === 'v321') {
+    sys.free(ent);
+  } else {
+    // rerelease m_boss3.cpp:22-23: just hide, don't kill ent so we can trigger it again
+    ent.svflags |= ServerFlags.NoClient;
+    ent.solid = Solid.Not;
+  }
 }
 
 export function Think_Boss3Stand(ent: Entity, sys: EntitySystem): void {
@@ -63,7 +69,7 @@ export function SP_monster_boss3_stand(self: Entity, context: SpawnContext): voi
 
   self.use = SP_monster_boss3_stand_use(sys);
   self.think = SP_monster_boss3_stand_think(sys);
-  self.nextthink = roundTime(sys.timeSeconds + FRAMETIME);
+  self.nextthink = roundTime(sys.timeSeconds + (sys.ruleset === 'v321' ? FRAMETIME : 0.025));
   sys.linkentity(self);
 }
 

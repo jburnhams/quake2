@@ -113,7 +113,9 @@ function diffFloats(prefix: string, c: number[], ts: readonly number[]): string 
 /** A refdef entity as one comparable string (the C sorts its list by model and skin pointers). */
 export function entityKey(e: { model: string | null; frame: number; oldframe: number; backlerp: number; origin: number[]; oldorigin: number[]; angles: number[]; skinnum: number; skin: string | null; flags: number; lightstyle: number; alpha: number }): string {
   const n = (v: number) => F(v).toString();
-  return [e.model, e.frame, e.oldframe, n(e.backlerp), e.origin.map(n).join(' '), e.oldorigin.map(n).join(' '), e.angles.map(n).join(' '), e.skinnum, e.skin, e.flags, e.lightstyle, n(e.alpha)].join('|');
+  // demo_harness.c:410 emits null model for RF_BEAM (128), e.g. TE_WELDING_SPARKS flash.
+  const model = (e.flags & 128) !== 0 ? null : e.model;
+  return [model, e.frame, e.oldframe, n(e.backlerp), e.origin.map(n).join(' '), e.oldorigin.map(n).join(' '), e.angles.map(n).join(' '), e.skinnum, e.skin, e.flags, e.lightstyle, n(e.alpha)].join('|');
 }
 
 class Layer {
