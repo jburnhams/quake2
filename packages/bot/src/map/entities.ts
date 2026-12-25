@@ -54,8 +54,8 @@ export function readEntities(bsp: BspMap, skill: Skill = 1): MapEntity[] {
   return out;
 }
 
-function isPlayableSpawn(classname: string): boolean {
-  if (classname === 'info_player_intermission') return false;
+export function isPlayableSpawn(classname: string | undefined): boolean {
+  if (!classname || classname === 'info_player_intermission') return false;
   return classname.startsWith('info_player_') || classname === 'info_reinforcements_start';
 }
 
