@@ -185,7 +185,7 @@ export function trainNext(self: Entity, sys: EntitySystem): void {
 }
 
 /** train_resume */
-function trainResume(self: Entity, sys: EntitySystem): void {
+export function trainResume(self: Entity, sys: EntitySystem): void {
   const mi = moveinfo(self);
   const dest = cornerDest(self, self.target_ent!);
   self.sound = mi.sound_middle ?? 0;

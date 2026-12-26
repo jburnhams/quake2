@@ -414,7 +414,7 @@ export class PlayScene {
       if (entity.inUse && entity.effects && !((entity.svflags ?? 0) & SVF_NOCLIENT) && (entity === player || pvs.touches(entity))) withEffects.push(entity.index);
       // CL_AddPacketEntities: a laser's four colours are the four bytes of its skinnum, one picked
       // by rand() each frame; it is drawn from its origin to its old origin, its frame wide
-      if (entity.inUse && (entity.renderfx ?? 0) & RF_BEAM && !((entity.svflags ?? 0) & SVF_NOCLIENT) && pvs.touches(entity)) {
+      if (entity.inUse && (entity.renderfx ?? 0) & RF_BEAM && !((entity.svflags ?? 0) & SVF_NOCLIENT) && pvs.touchesPhs(entity)) {
         beams.push({
           start: v3(entity.origin),
           end: v3(entity.old_origin ?? entity.origin),

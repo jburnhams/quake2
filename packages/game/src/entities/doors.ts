@@ -25,7 +25,7 @@ import { fadd, fscale } from '../fvec.js';
 import { becomeExplosion1 } from './train.js';
 import type { SpawnFunction, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
-import { setMovedir } from './utils.js';
+import { roundMs, setMovedir } from './utils.js';
 import { saveables, bound, saveable } from '../save/saveable.js';
 import type { MoveInfo } from './entity.js';
 
@@ -947,12 +947,242 @@ export const SP_func_plat: SpawnFunction = (ent, context) => {
   setMoveinfoSounds(ent, sys, keys, 'plats/pt1_strt.wav', 'plats/pt1_mid.wav', 'plats/pt1_end.wav');
 };
 
+// ============================================================================
+// func_plat2 (rerelease rogue/g_rogue_func.cpp)
+// ============================================================================
+
+export const SPAWNFLAG_PLAT2_TOGGLE = 2;
+export const SPAWNFLAG_PLAT2_TOP = 4;
+export const SPAWNFLAG_PLAT2_START_ACTIVE = 8;
+export const SPAWNFLAG_PLAT2_BOX_LIFT = 32;
+
+const PLAT2_NONE = 0;
+const PLAT2_CALLED = 1;
+const PLAT2_WAITING = 2;
+const PLAT2_MOVING = 4;
+
+function plat2HitTop(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).end, sys);
+  ent.sound = 0;
+  moveinfo(ent).state = STATE_TOP;
+
+  if (ent.plat2flags & PLAT2_CALLED) {
+    ent.plat2flags = PLAT2_WAITING;
+    if (!(ent.spawnflags & SPAWNFLAG_PLAT2_TOGGLE)) {
+      ent.think = plat2HitTop_think(sys);
+      ent.nextthink = roundMs(sys.timeSeconds + 5);
+    }
+    ent.last_move_time = roundMs(sys.timeSeconds - (sys.deathmatch ? 1 : 2));
+  } else if (!(ent.spawnflags & SPAWNFLAG_PLAT2_TOP) && !(ent.spawnflags & SPAWNFLAG_PLAT2_TOGGLE)) {
+    ent.plat2flags = PLAT2_NONE;
+    ent.think = plat2HitTop_think(sys);
+    ent.nextthink = roundMs(sys.timeSeconds + 2);
+    ent.last_move_time = sys.timeSeconds;
+  } else {
+    ent.plat2flags = PLAT2_NONE;
+    ent.last_move_time = sys.timeSeconds;
+  }
+
+  sys.useTargets(ent, ent);
+}
+
+function plat2HitBottom(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).end, sys);
+  ent.sound = 0;
+  moveinfo(ent).state = STATE_BOTTOM;
+
+  if (ent.plat2flags & PLAT2_CALLED) {
+    ent.plat2flags = PLAT2_WAITING;
+    if (!(ent.spawnflags & SPAWNFLAG_PLAT2_TOGGLE)) {
+      ent.think = plat2HitBottom_think(sys);
+      ent.nextthink = roundMs(sys.timeSeconds + 5);
+    }
+    ent.last_move_time = roundMs(sys.timeSeconds - (sys.deathmatch ? 1 : 2));
+  } else if ((ent.spawnflags & SPAWNFLAG_PLAT2_TOP) && !(ent.spawnflags & SPAWNFLAG_PLAT2_TOGGLE)) {
+    ent.plat2flags = PLAT2_NONE;
+    ent.think = plat2HitBottom_think(sys);
+    ent.nextthink = roundMs(sys.timeSeconds + 2);
+    ent.last_move_time = sys.timeSeconds;
+  } else {
+    ent.plat2flags = PLAT2_NONE;
+    ent.last_move_time = sys.timeSeconds;
+  }
+
+  plat2KillDangerArea(ent, sys);
+  sys.useTargets(ent, ent);
+}
+
+function plat2GoDown(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).start, sys);
+  ent.sound = middleSound(ent, sys);
+  const mi = moveinfo(ent);
+  mi.state = STATE_DOWN;
+  ent.plat2flags |= PLAT2_MOVING;
+  moveCalc(ent, mi.end_origin!, plat2HitBottomDone(sys), sys);
+}
+
+function plat2GoUp(ent: Entity, sys: EntitySystem): void {
+  platPlay(ent, sounds(ent).start, sys);
+  ent.sound = middleSound(ent, sys);
+  const mi = moveinfo(ent);
+  mi.state = STATE_UP;
+  ent.plat2flags |= PLAT2_MOVING;
+  plat2SpawnDangerArea(ent, sys);
+  moveCalc(ent, mi.start_origin!, plat2HitTopDone(sys), sys);
+}
+
+function plat2Operate(trigger: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other) return;
+  const plat = trigger.enemy;
+  if (!plat) return;
+
+  if (plat.plat2flags & PLAT2_MOVING) return;
+  if (roundMs(plat.last_move_time + 2) > sys.timeSeconds) return;
+
+  const platCenter = f(f(trigger.absmin.z + trigger.absmax.z) * 0.5);
+  const state = moveinfo(plat).state;
+  let otherState: number;
+
+  if (state === STATE_TOP) {
+    otherState = STATE_TOP;
+    if (plat.spawnflags & SPAWNFLAG_PLAT2_BOX_LIFT) {
+      if (platCenter > other.origin.z) otherState = STATE_BOTTOM;
+    } else if (trigger.absmax.z > other.origin.z) {
+      otherState = STATE_BOTTOM;
+    }
+  } else {
+    otherState = STATE_BOTTOM;
+    if (other.origin.z > platCenter) otherState = STATE_TOP;
+  }
+
+  plat.plat2flags = PLAT2_MOVING;
+
+  let pauseTime = sys.deathmatch ? 0.3 : 0.5;
+  if (state !== otherState) {
+    plat.plat2flags |= PLAT2_CALLED;
+    pauseTime = 0.1;
+  }
+
+  plat.last_move_time = sys.timeSeconds;
+
+  if (state === STATE_BOTTOM) {
+    plat.think = plat2HitBottom_think(sys);
+  } else {
+    plat.think = plat2HitTop_think(sys);
+  }
+  plat.nextthink = roundMs(sys.timeSeconds + pauseTime);
+}
+
+function touchPlatCenter2(trigger: Entity, other: Entity | null, sys: EntitySystem): void {
+  if (!other || other.health <= 0) return;
+  if (!(other.svflags & ServerFlags.Monster) && !other.client) return;
+  plat2Operate(trigger, other, sys);
+}
+
+function plat2Blocked(self: Entity, other: Entity, sys: EntitySystem): void {
+  if (!(other.svflags & ServerFlags.Monster) && !other.client) {
+    crush(other, self, 100000, sys);
+    if (other.inUse && other.solid) becomeExplosion1(other, sys);
+    return;
+  }
+  if (other.health < 1) crush(other, self, 100, sys);
+  crush(other, self, self.dmg, sys);
+  if (!other.inUse || !other.solid) return;
+  const mi = moveinfo(self);
+  if (mi.state === STATE_UP) plat2GoDown(self, sys);
+  else if (mi.state === STATE_DOWN) plat2GoUp(self, sys);
+}
+
+function usePlat2(ent: Entity, activator: Entity | null, sys: EntitySystem): void {
+  const state = moveinfo(ent).state ?? STATE_TOP;
+  if (state > STATE_BOTTOM) return;
+  const trigger = sys.find((e) => e.inUse && e.solid === Solid.Trigger && e.enemy === ent);
+  if (trigger) plat2Operate(trigger, activator, sys);
+}
+
+function expandPlat2Trigger(trigger: Entity, sys: EntitySystem): void {
+  trigger.maxs = { x: trigger.maxs.x + 10, y: trigger.maxs.y + 10, z: trigger.maxs.z };
+  trigger.mins = { x: trigger.mins.x - 10, y: trigger.mins.y - 10, z: trigger.mins.z };
+  sys.linkentity(trigger);
+  trigger.touch = plat2_touch(sys);
+}
+
+function plat2Activate(ent: Entity, sys: EntitySystem): void {
+  ent.use = SP_func_plat2_use(sys);
+  const trigger = platSpawnInsideTrigger(ent, 0, sys);
+  expandPlat2Trigger(trigger, sys);
+  plat2GoDown(ent, sys);
+}
+
+export const SP_func_plat2: SpawnFunction = (ent, context) => {
+  const sys = context.entities;
+  const keys = context.keyValues ?? {};
+
+  ent.angles = { ...ZERO };
+  ent.solid = Solid.Bsp;
+  ent.movetype = MoveType.Push;
+  if (ent.model) sys.setModel(ent, ent.model);
+
+  const mi = moveinfo(ent);
+  mi.blocked = SP_func_plat2_blocked(sys);
+
+  ent.speed = ent.speed ? f(ent.speed * f(0.1)) : 20;
+  ent.accel = ent.accel ? f(ent.accel * f(0.1)) : 5;
+  ent.decel = ent.decel ? f(ent.decel * f(0.1)) : 5;
+  if (sys.deathmatch) {
+    ent.speed = f(ent.speed * 2);
+    ent.accel = f(ent.accel * 2);
+    ent.decel = f(ent.decel * 2);
+  }
+  if (!ent.dmg) ent.dmg = 2;
+
+  const lip = keyNumber(keys, 'lip') || ent.lip || 0;
+  const height = keyNumber(keys, 'height') || ent.height || 0;
+
+  ent.pos1 = { ...ent.origin };
+  ent.pos2 = {
+    ...ent.origin,
+    z: height
+      ? f(ent.origin.z - f(height - lip))
+      : f(ent.origin.z - f(f(ent.maxs.z - ent.mins.z) - lip)),
+  };
+
+  mi.state = STATE_TOP;
+
+  if (ent.targetname && !(ent.spawnflags & SPAWNFLAG_PLAT2_START_ACTIVE)) {
+    ent.use = SP_func_plat2_activate(sys);
+  } else {
+    ent.use = SP_func_plat2_use(sys);
+    const trigger = platSpawnInsideTrigger(ent, lip, sys);
+    expandPlat2Trigger(trigger, sys);
+
+    if (!(ent.spawnflags & SPAWNFLAG_PLAT2_TOP)) {
+      ent.origin = { ...ent.pos2 };
+      mi.state = STATE_BOTTOM;
+    }
+  }
+
+  sys.linkentity(ent);
+
+  mi.speed = ent.speed;
+  mi.accel = ent.accel;
+  mi.decel = ent.decel;
+  mi.wait = ent.wait;
+  mi.start_origin = { ...ent.pos1 };
+  mi.start_angles = { ...ent.angles };
+  mi.end_origin = { ...ent.pos2 };
+  mi.end_angles = { ...ent.angles };
+
+  setMoveinfoSounds(ent, sys, keys, 'plats/pt1_strt.wav', 'plats/pt1_mid.wav', 'plats/pt1_end.wav');
+};
+
 export function registerDoorSpawns(registry: SpawnRegistry): void {
   registry.register('func_door', SP_func_door);
   registry.register('func_button', SP_func_button);
   registry.register('func_door_rotating', SP_func_door_rotating);
   registry.register('func_water', SP_func_water);
   registry.register('func_plat', SP_func_plat);
+  registry.register('func_plat2', SP_func_plat2);
 }
 
 // Callbacks entities hold, named so a save can restore them.
@@ -1000,8 +1230,14 @@ const platHitTop_think = bound('entities/doors:platHitTop_think', (sys: EntitySy
 const platSpawnInsideTrigger_touch = bound('entities/doors:platSpawnInsideTrigger_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => touchPlatCenter(self, other, sys));
 const SP_func_plat_blocked = bound('entities/doors:SP_func_plat_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => platBlocked(self, other, sys));
 const SP_func_plat_use = bound('entities/doors:SP_func_plat_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, other) => usePlat(self, other ?? null, sys));
+const plat2HitTop_think = bound('entities/doors:plat2HitTop_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => plat2GoDown(e, sys));
+const plat2HitBottom_think = bound('entities/doors:plat2HitBottom_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => plat2GoUp(e, sys));
+const plat2_touch = bound('entities/doors:plat2_touch', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other) => touchPlatCenter2(self, other, sys));
+const SP_func_plat2_blocked = bound('entities/doors:SP_func_plat2_blocked', (sys: EntitySystem): NonNullable<MoveInfo['blocked']> => (self, other) => plat2Blocked(self, other, sys));
+const SP_func_plat2_use = bound('entities/doors:SP_func_plat2_use', (sys: EntitySystem): NonNullable<Entity['use']> => (self, _other, activator) => usePlat2(self, activator ?? null, sys));
+const SP_func_plat2_activate = bound('entities/doors:SP_func_plat2_activate', (sys: EntitySystem): NonNullable<Entity['use']> => (self) => plat2Activate(self, sys));
 
-saveables('entities/doors', { SP_func_door, buttonDone, SP_func_button, SP_func_door_rotating, SP_func_water, SP_func_plat });
+saveables('entities/doors', { SP_func_door, buttonDone, SP_func_button, SP_func_door_rotating, SP_func_water, SP_func_plat, SP_func_plat2 });
 
 // Thinks, named so a save can restore them.
 const doorHitBottomDone = bound('entities/doors:doorHitBottomDone', (sys: EntitySystem) => (e: Entity) => doorHitBottom(e, sys));
@@ -1009,3 +1245,5 @@ const doorHitTopDone = bound('entities/doors:doorHitTopDone', (sys: EntitySystem
 const buttonWaitDone = bound('entities/doors:buttonWaitDone', (sys: EntitySystem) => (e: Entity) => buttonWait(e, sys));
 const platHitBottomDone = bound('entities/doors:platHitBottomDone', (sys: EntitySystem) => (e: Entity) => platHitBottom(e, sys));
 const platHitTopDone = bound('entities/doors:platHitTopDone', (sys: EntitySystem) => (e: Entity) => platHitTop(e, sys));
+const plat2HitBottomDone = bound('entities/doors:plat2HitBottomDone', (sys: EntitySystem) => (e: Entity) => plat2HitBottom(e, sys));
+const plat2HitTopDone = bound('entities/doors:plat2HitTopDone', (sys: EntitySystem) => (e: Entity) => plat2HitTop(e, sys));

@@ -196,4 +196,13 @@ describe('Target Entities', () => {
     expect(ent.sound).toBe(0);
     expect(ent.sounds).toBe(4);
   });
+
+  it('target_blaster precaches weapons/laser2.wav and stores noise_index', () => {
+    const localEngine = { soundIndex: vi.fn().mockReturnValue(42), modelIndex: vi.fn().mockReturnValue(1), sound: vi.fn() };
+    const sys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    const ent = spawnEntityFromDictionary({ classname: 'target_blaster' }, { registry, entities: sys });
+    expect(ent).not.toBeNull();
+    expect(localEngine.soundIndex).toHaveBeenCalledWith('weapons/laser2.wav');
+    expect(ent!.noise_index).toBe(42);
+  });
 });

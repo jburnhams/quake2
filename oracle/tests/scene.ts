@@ -461,12 +461,12 @@ export class SceneCheck {
     // which a frame of the whole map would overflow
     w.writeByte(ServerCommand.packetentities);
     this.sent.clear();
-    const eye = { x: player.origin.x, y: player.origin.y, z: player.origin.z + (player.viewheight ?? 0) };
+    const eye = { x: player.origin.x + vo.x, y: player.origin.y + vo.y, z: player.origin.z + vo.z + (player.viewheight ?? 0) };
     const visible = new FramePvs(host.map.model, eye);
     host.map.game.entities.forEachEntity((ent) => {
       if (!ent.inUse || ent.index === 0 || (ent.svflags ?? 0) & 1) return;
       if (!ent.modelindex && !ent.effects && !ent.sound && !this.events.has(ent.index)) return;
-      if (ent !== player && !visible.touches(ent)) return;
+      if (ent !== player && !((ent.renderfx ?? 0) & d.RF_BEAM ? visible.touchesPhs(ent) : visible.touches(ent))) return;
       this.sent.add(ent.index);
       const state: EntityState = {
         number: ent.index,

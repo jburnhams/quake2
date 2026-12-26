@@ -4,6 +4,8 @@ import { parseBsp, type BspMap } from '@quake2ts/formats';
 import { Library } from '../src/library/library';
 import { worldFromMap, type LabWorld } from '../src/labs/world';
 import { floorHeight, mapFloors, mapPortals, viewFrom, type Floor } from '../src/labs/pvs/pvs';
+import { FramePvs } from '../src/play/pvs';
+import type { CollisionModel } from '@quake2ts/shared';
 import { demoPak } from './setup';
 
 let map: BspMap;
@@ -60,4 +62,30 @@ describe('PVS lab view', () => {
     expect(opened.facesDrawn).toBe(seesDoor.facesDrawn + seesDoor.facesBehindDoors);
     expect([...seesDoor.fate.values()]).toContain('door');
   }, 30_000); // walks every floor of an area through the PVS: about 4 s here, over 5 s on a CI runner
+
+  it('FramePvs.touchesPhs includes a cluster in PHS but outside PVS', () => {
+    const model = {
+      planes: [{ normal: { x: 1, y: 0, z: 0 }, dist: 0, type: 0, signbits: 0 }],
+      nodes: [{ plane: { normal: { x: 1, y: 0, z: 0 }, dist: 0, type: 0, signbits: 0 }, children: [-1, -2] }],
+      leaves: [
+        { contents: 0, cluster: 0, area: 0, firstLeafBrush: 0, numLeafBrushes: 0 },
+        { contents: 0, cluster: 1, area: 0, firstLeafBrush: 0, numLeafBrushes: 0 },
+      ],
+      brushes: [],
+      leafBrushes: [],
+      bmodels: [{ mins: { x: -100, y: -100, z: -100 }, maxs: { x: 100, y: 100, z: 100 }, origin: { x: 0, y: 0, z: 0 }, headnode: 0 }],
+      visibility: {
+        numClusters: 2,
+        clusters: [
+          { pvs: Uint8Array.from([0b01]), phs: Uint8Array.from([0b11]) },
+          { pvs: Uint8Array.from([0b10]), phs: Uint8Array.from([0b11]) },
+        ],
+      },
+    } as unknown as CollisionModel;
+
+    const pvs = new FramePvs(model, { x: 20, y: 0, z: 0 });
+    const inOtherCluster = { absmin: { x: -30, y: -5, z: -5 }, absmax: { x: -20, y: 5, z: 5 } };
+    expect(pvs.touches(inOtherCluster)).toBe(false);
+    expect(pvs.touchesPhs(inOtherCluster)).toBe(true);
+  });
 });
