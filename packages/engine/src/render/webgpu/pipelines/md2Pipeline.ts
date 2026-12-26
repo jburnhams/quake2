@@ -135,6 +135,7 @@ export class Md2Pipeline {
   private frameBindGroupLayout: import('../resources.js').BindGroupLayout;
 
   private defaultSampler: Sampler;
+  private defaultBlackTexture: Texture2D;
   private matrixBuilder = new WebGPUMatrixBuilder();
   private meshCache = new WeakMap<Md2Model, Md2MeshBuffers[]>();
   /** How many meshes of each model this frame has used; reset by beginFrame. */
@@ -184,6 +185,7 @@ export class Md2Pipeline {
       bindGroupBuilder.addUniformBuffer(1, GPUShaderStage.VERTEX); // Frame
       bindGroupBuilder.addTexture(2, GPUShaderStage.FRAGMENT);
       bindGroupBuilder.addSampler(3, GPUShaderStage.FRAGMENT);
+      bindGroupBuilder.addTexture(4, GPUShaderStage.FRAGMENT);
 
       const bindGroupLayout = bindGroupBuilder.build(device);
 
@@ -257,6 +259,13 @@ export class Md2Pipeline {
       });
 
       this.defaultSampler = createLinearSampler(device);
+      this.defaultBlackTexture = new Texture2D(device, {
+          width: 1,
+          height: 1,
+          format: 'rgba8unorm',
+          label: 'md2-default-black',
+      });
+      this.defaultBlackTexture.upload(new Uint8Array([0, 0, 0, 255]));
 
       this.frameBindGroupLayout = bindGroupLayout;
   }
@@ -296,7 +305,13 @@ export class Md2Pipeline {
     return { global: this.globalPool[i], frame: this.framePool[i] };
   }
 
-  bind(passEncoder: GPURenderPassEncoder, options: Md2BindOptions, texture: Texture2D, blend: number): void {
+  bind(
+    passEncoder: GPURenderPassEncoder,
+    options: Md2BindOptions,
+    texture: Texture2D,
+    blend: number,
+    emissiveTexture?: Texture2D,
+  ): void {
       const {
         cameraState,
         modelViewProjection,
@@ -304,6 +319,7 @@ export class Md2Pipeline {
         lightDirection = [0, 0, 1],
         ambientLight = 0.2,
         tint = [1, 1, 1, 1],
+        enhancedLighting = false,
         dlights = [],
         renderMode,
         brightness = 1.0,
@@ -367,7 +383,7 @@ export class Md2Pipeline {
       f32View[offset/4 + 3] = tint[3];
       offset += 16;
 
-      // RenderMode (u32) + 3 pads
+      // RenderMode (u32), enhancedDetail (f32), hasEmissive (u32), pad4 (f32)
       let modeInt = 0;
       let color = [1, 1, 1, 1];
       if (renderMode) {
@@ -376,7 +392,10 @@ export class Md2Pipeline {
 
           if (renderMode.color) color = [...renderMode.color];
       }
-      u32View[offset/4] = modeInt;
+      u32View[offset/4 + 0] = modeInt;
+      f32View[offset/4 + 1] = enhancedLighting ? 1.0 : 0.0;
+      u32View[offset/4 + 2] = emissiveTexture ? 1 : 0;
+      f32View[offset/4 + 3] = 0;
       offset += 16;
 
       // SolidColor (vec4)
@@ -405,6 +424,14 @@ export class Md2Pipeline {
       f32View[offset/4 + 0] = resolvedShellColor ? resolvedShellColor[0] : 0;
       f32View[offset/4 + 1] = resolvedShellColor ? resolvedShellColor[1] : 0;
       f32View[offset/4 + 2] = resolvedShellColor ? resolvedShellColor[2] : 0;
+      f32View[offset/4 + 3] = 1;
+      offset += 16;
+
+      // cameraPosition (vec4)
+      const camPos = cameraState?.position ?? [0, 0, 0];
+      f32View[offset/4 + 0] = camPos[0] ?? 0;
+      f32View[offset/4 + 1] = camPos[1] ?? 0;
+      f32View[offset/4 + 2] = camPos[2] ?? 0;
       f32View[offset/4 + 3] = 1;
       offset += 16;
 
@@ -437,7 +464,8 @@ export class Md2Pipeline {
           { binding: 0, resource: uniforms.global },
           { binding: 1, resource: uniforms.frame },
           { binding: 2, resource: texture.createView() },
-          { binding: 3, resource: this.defaultSampler }
+          { binding: 3, resource: this.defaultSampler },
+          { binding: 4, resource: (emissiveTexture ?? this.defaultBlackTexture).createView() },
       ], 'md2-bind-group');
 
       passEncoder.setPipeline(resolvedShellColor ? this.shellPipeline.pipeline : this.pipeline.pipeline);
@@ -460,5 +488,6 @@ export class Md2Pipeline {
     this.globalPool = [];
     this.framePool = [];
     this.meshUses.clear();
+    this.defaultBlackTexture.destroy();
   }
 }

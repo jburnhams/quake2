@@ -38,6 +38,8 @@ export interface BspSurfaceBindOptions {
   readonly diffuseSampler?: GPUSampler;
   readonly lightmapTexture?: GPUTextureView;
   readonly lightmapSampler?: GPUSampler;
+  readonly emissiveTexture?: GPUTextureView;
+  readonly enhancedLighting?: boolean;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -74,7 +76,7 @@ export class BspSurfacePipeline {
   private surfaceBindGroup!: GPUBindGroup;
   private surfaceSlotCapacity = 1024;
   private surfaceSlot = 0;
-  private textureBindGroups = new WeakMap<GPUTextureView, WeakMap<GPUTextureView, WeakMap<GPUSampler, GPUBindGroup>>>();
+  private textureBindGroups = new WeakMap<GPUTextureView, WeakMap<GPUTextureView, WeakMap<GPUTextureView, WeakMap<GPUSampler, GPUBindGroup>>>>();
   private frameBindGroup!: GPUBindGroup;
   private frameBindGroupLayout: GPUBindGroupLayout;
   private surfaceBindGroupLayout: GPUBindGroupLayout;
@@ -83,9 +85,11 @@ export class BspSurfacePipeline {
 
   // Default resources
   private defaultWhiteTexture: Texture2D;
+  private defaultBlackTexture: Texture2D;
   private defaultSampler: Sampler;
   private defaultBindGroup: GPUBindGroup;
   private defaultWhiteView!: GPUTextureView;
+  private defaultBlackView!: GPUTextureView;
 
   // Cache for texture bind groups
 
@@ -128,6 +132,7 @@ export class BspSurfacePipeline {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
       ],
     });
 
@@ -142,14 +147,24 @@ export class BspSurfacePipeline {
     this.defaultWhiteTexture.upload(new Uint8Array([255, 255, 255, 255]));
     this.defaultWhiteView = this.defaultWhiteTexture.createView();
 
+    this.defaultBlackTexture = new Texture2D(device, {
+        width: 1,
+        height: 1,
+        format: 'rgba8unorm',
+        label: 'bsp-default-black'
+    });
+    this.defaultBlackTexture.upload(new Uint8Array([0, 0, 0, 255]));
+    this.defaultBlackView = this.defaultBlackTexture.createView();
+
     // Create default bind group
     this.defaultBindGroup = device.createBindGroup({
         layout: this.textureBindGroupLayout,
         entries: [
-            { binding: 0, resource: this.defaultWhiteTexture.createView() },
+            { binding: 0, resource: this.defaultWhiteView },
             { binding: 1, resource: this.defaultSampler.sampler },
-            { binding: 2, resource: this.defaultWhiteTexture.createView() }, // Use white texture as lightmap fallback
+            { binding: 2, resource: this.defaultWhiteView }, // Use white texture as lightmap fallback
             { binding: 3, resource: this.defaultSampler.sampler },
+            { binding: 4, resource: this.defaultBlackView },
         ]
     });
 
@@ -190,11 +205,19 @@ export class BspSurfacePipeline {
     return this.surfaceSlot++;
   }
 
-  private textureBindGroup(diffuse: GPUTextureView, diffuseSampler: GPUSampler, lightmap: GPUTextureView, lightmapSampler: GPUSampler): GPUBindGroup {
+  private textureBindGroup(
+    diffuse: GPUTextureView,
+    diffuseSampler: GPUSampler,
+    lightmap: GPUTextureView,
+    lightmapSampler: GPUSampler,
+    emissive: GPUTextureView,
+  ): GPUBindGroup {
     let byLightmap = this.textureBindGroups.get(diffuse);
     if (!byLightmap) this.textureBindGroups.set(diffuse, (byLightmap = new WeakMap()));
-    let bySampler = byLightmap.get(lightmap);
-    if (!bySampler) byLightmap.set(lightmap, (bySampler = new WeakMap()));
+    let byEmissive = byLightmap.get(lightmap);
+    if (!byEmissive) byLightmap.set(lightmap, (byEmissive = new WeakMap()));
+    let bySampler = byEmissive.get(emissive);
+    if (!bySampler) byEmissive.set(emissive, (bySampler = new WeakMap()));
     let group = bySampler.get(diffuseSampler);
     if (!group) {
       group = this.device.createBindGroup({
@@ -204,6 +227,7 @@ export class BspSurfacePipeline {
           { binding: 1, resource: diffuseSampler },
           { binding: 2, resource: lightmap },
           { binding: 3, resource: lightmapSampler },
+          { binding: 4, resource: emissive },
         ],
       });
       bySampler.set(diffuseSampler, group);
@@ -310,6 +334,8 @@ export class BspSurfacePipeline {
       diffuseSampler,
       lightmapTexture,
       lightmapSampler,
+      emissiveTexture,
+      enhancedLighting = false,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -366,7 +392,8 @@ export class BspSurfacePipeline {
     const fullbrightView = new Uint32Array(frameData.buffer, 25 * 4, 1);
     fullbrightView[0] = fullbright ? 1 : 0;
 
-    // Padding at 26, 27
+    frameData[26] = enhancedLighting ? 1.0 : 0.0;
+    frameData[27] = 0;
 
     // Lights start at offset 32 (128 bytes) in the struct
     // Each light is 32 bytes (8 floats)
@@ -426,7 +453,8 @@ export class BspSurfacePipeline {
     surfaceUint[18] = finalWarp ? 1 : 0;
     surfaceUint[19] = lightmapOnly ? 1 : 0;
     surfaceUint[20] = modeInt;
-    // WGSL layout: renderMode at byte 80, pad0 (vec3) at 96, model (mat4x4, 16-aligned) at 112.
+    surfaceUint[21] = emissiveTexture ? 1 : 0;
+    // WGSL layout: renderMode at byte 80, hasEmissive at 84, pad0 (vec4) at 96, model (mat4x4, 16-aligned) at 112.
     surfaceData.set(modelMatrix as ArrayLike<number>, 28);
 
     const slot = this.takeSurfaceSlot();
@@ -434,12 +462,13 @@ export class BspSurfacePipeline {
 
     // Texture bind group: a missing diffuse or lightmap falls back to white, so a lightmapped
     // surface whose texture failed to load still shows its light, and the reverse.
-    if (diffuseTexture || lightmapTexture) {
+    if (diffuseTexture || lightmapTexture || emissiveTexture) {
         passEncoder.setBindGroup(2, this.textureBindGroup(
             diffuseTexture ?? this.defaultWhiteView,
             diffuseSampler ?? this.defaultSampler.sampler,
             lightmapTexture ?? this.defaultWhiteView,
             lightmapSampler ?? this.defaultSampler.sampler,
+            emissiveTexture ?? this.defaultBlackView,
         ));
     } else {
         passEncoder.setBindGroup(2, this.defaultBindGroup);
@@ -485,6 +514,7 @@ export class BspSurfacePipeline {
     this.frameUniformBuffer.destroy();
     this.surfaceUniformBuffer.destroy();
     this.defaultWhiteTexture.destroy();
+    this.defaultBlackTexture.destroy();
     // Pipelines, layouts, and bind groups are generally collected by the device,
     // but we can release references or if needed explicit destroy (if API supported, typically destroy() is on device/buffer/texture/querySet)
     // Pipeline layouts don't have destroy.

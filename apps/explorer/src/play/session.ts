@@ -832,7 +832,10 @@ export class GameSession {
   private loadNewModels(): void {
     const names = this.scene.newModels();
     if (names.length === 0) return;
-    prepareModels(this.options.files, names).then(
+    prepareModels(this.options.files, names, {
+      hiResTextures: this.options.hiResTextures,
+      loadEmissive: parseRenderQualityPreset(this.options.renderPreset) === 'enhanced',
+    }).then(
       async (prepared) => {
         if (this.disposed) return;
         await this.backend.uploadModels(prepared, names);

@@ -63,17 +63,22 @@ export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorl
   for (const [name, prepared] of world.textures) {
     textures.set(name, uploadWorldTexture(gl, prepared));
   }
+  const emissiveTextures = new Map<string, Texture2D>();
+  if (world.emissiveTextures) {
+    for (const [name, prepared] of world.emissiveTextures) {
+      emissiveTextures.set(name, uploadWorldTexture(gl, prepared));
+    }
+  }
   const skybox = world.skybox ? uploadWorldSkybox(gl, world.skybox) : undefined;
-  return skybox && world.skybox
-    ? {
-        map: world.map,
-        surfaces,
-        lightmaps,
-        textures,
-        lightStyles: world.lightStyles,
-        skybox,
-        skyboxRotate: world.skybox.rotate,
-        skyboxAxis: world.skybox.axis,
-      }
-    : { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
+  return {
+    map: world.map,
+    surfaces,
+    lightmaps,
+    textures,
+    ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
+    lightStyles: world.lightStyles,
+    ...(skybox && world.skybox
+      ? { skybox, skyboxRotate: world.skybox.rotate, skyboxAxis: world.skybox.axis }
+      : {}),
+  };
 }

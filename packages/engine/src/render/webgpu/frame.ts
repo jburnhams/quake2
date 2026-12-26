@@ -64,6 +64,7 @@ export interface FrameRenderOptions {
   readonly waterTint?: readonly [number, number, number, number]; // Screen blend / R_PolyBlend
   readonly bloom?: boolean; // Enable bloom
   readonly bloomIntensity?: number; // Bloom intensity (default 0.5)
+  readonly enhancedLighting?: boolean; // Enable procedural relief, specular, and emissive glow
   // Callback for drawing 2D elements during the HUD pass
   readonly onDraw2D?: () => void;
   readonly dlights?: readonly DLight[];
@@ -327,13 +328,18 @@ export class FrameRenderer {
         lightStyleOverrides,
         portalState,
         underwaterWarp,
-        waterTint
+        waterTint,
+        bloom,
+        bloomIntensity,
+        enhancedLighting
     } = options;
 
     // Determine if post processing is needed
     const activeWaterTint = waterTint && waterTint[3] > 0 ? waterTint : undefined;
+    const activeBloomIntensity = bloom ? (bloomIntensity ?? 0.5) : 0;
     const usePostProcess =
       underwaterWarp ||
+      activeBloomIntensity > 0 ||
       (gamma !== undefined && gamma !== 1.0) ||
       (brightness !== undefined && brightness !== 1.0) ||
       Boolean(activeWaterTint);
@@ -416,6 +422,7 @@ export class FrameRenderer {
                 const diffuse = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
                     ?? world.textures?.get(draw.texture);
                 const lightmap = draw.lightmapAtlas !== undefined ? world.lightmaps?.[draw.lightmapAtlas]?.texture : undefined;
+                const emissive = enhancedLighting ? world.emissiveTextures?.get(draw.texture) : undefined;
                 this.pipelines.bsp.bind(pass, {
                     cameraState,
                     styleIndices: draw.styleIndices,
@@ -429,6 +436,8 @@ export class FrameRenderer {
                     diffuseSampler: this.repeatSampler,
                     lightmapTexture: lightmap ? this.viewOf(lightmap) : undefined,
                     lightmapSampler: this.clampSampler,
+                    emissiveTexture: emissive ? this.viewOf(emissive) : undefined,
+                    enhancedLighting,
                     dlights,
                     renderMode: draw.renderMode,
                     lightmapOnly,
@@ -479,16 +488,23 @@ export class FrameRenderer {
                 // We need to resolve this to a Texture2D from the world texture cache.
                 // Wait, options.world.textures is ReadonlyMap<string, Texture2D>.
                 let texture: Texture2D | undefined;
+                let resolvedSkin: string | undefined;
                 if (entity.skin && options.world?.textures) {
                     texture = options.world.textures.get(entity.skin);
+                    if (texture) resolvedSkin = entity.skin;
                 }
 
                 // Fallback to model skin if available?
                 if (!texture && model.skins.length > 0 && options.world?.textures) {
                     texture = options.world.textures.get(model.skins[0].name);
+                    if (texture) resolvedSkin = model.skins[0].name;
                 }
 
                 if (!texture) continue;
+
+                const emissiveTexture = enhancedLighting && resolvedSkin
+                    ? options.world?.emissiveTextures?.get(resolvedSkin)
+                    : undefined;
 
                 const mesh = this.pipelines.md2.getMesh(model);
                 mesh.update(model, blend);
@@ -515,10 +531,11 @@ export class FrameRenderer {
                     // RF_FULLBRIGHT takes no light from the world or dlights; RF_TRANSLUCENT draws at its alpha
                     fullbright: options.fullbright || !!((entity.flags ?? 0) & RF.FULLBRIGHT),
                     ambient: options.ambient,
+                    enhancedLighting,
                     tint: (entity.alpha ?? 1) < 1
                         ? [...(entity.tint ?? [1, 1, 1, 1]).slice(0, 3), (entity.tint?.[3] ?? 1) * entity.alpha!] as [number, number, number, number]
                         : entity.tint
-                }, texture, blend.lerp);
+                }, texture, blend.lerp, emissiveTexture);
 
                 this.pipelines.md2.draw(opaquePass, mesh);
                 stats.drawCalls++;
@@ -539,6 +556,7 @@ export class FrameRenderer {
                         gamma: 1.0,
                         fullbright: true,
                         ambient: 0.0,
+                        enhancedLighting: false,
                         shellFlags: entityFlags,
                     }, texture, blend.lerp);
                     this.pipelines.md2.draw(opaquePass, mesh);
@@ -630,7 +648,10 @@ export class FrameRenderer {
                 strength: underwaterWarp ? 1.0 : 0.0,
                 gamma: gamma ?? 1.0,
                 brightness: brightness ?? 1.0,
-                waterTint: activeWaterTint ?? [0, 0, 0, 0]
+                waterTint: activeWaterTint ?? [0, 0, 0, 0],
+                bloomIntensity: activeBloomIntensity,
+                bloomThreshold: 0.7,
+                texelSize: [1 / Math.max(1, frameCtx.width), 1 / Math.max(1, frameCtx.height)],
             }
         );
         ppPass.end();

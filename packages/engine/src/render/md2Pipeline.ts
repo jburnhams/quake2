@@ -91,6 +91,8 @@ export interface Md2BindOptions {
   readonly ambientLight?: number;
   readonly tint?: readonly [number, number, number, number];
   readonly diffuseSampler?: number;
+  readonly emissiveSampler?: number;
+  readonly enhancedLighting?: boolean;
   readonly dlights?: readonly DLight[];
   readonly modelMatrix?: Float32List; // Needed for dlight world position calculation
   readonly renderMode?: RenderModeConfig;
@@ -134,6 +136,7 @@ uniform DLight u_dlights[MAX_DLIGHTS];
 out vec2 v_texCoord;
 out vec3 v_lightColor;
 out vec3 v_position; // For faceted shading
+out vec3 v_normal;
 
 void main() {
   vec3 normal = normalize(a_normal);
@@ -160,6 +163,7 @@ void main() {
   v_lightColor = lightAcc;
   v_texCoord = a_texCoord;
   v_position = worldPos.xyz;
+  v_normal = normalize(mat3(u_modelMatrix) * normal);
   gl_Position = u_modelViewProjection * vec4(displacedPos, 1.0);
 }`;
 
@@ -169,8 +173,14 @@ precision highp float;
 in vec2 v_texCoord;
 in vec3 v_lightColor;
 in vec3 v_position;
+in vec3 v_normal;
 
 uniform sampler2D u_diffuseMap;
+uniform sampler2D u_emissiveMap;
+uniform bool u_hasEmissive;
+uniform vec3 u_cameraPosition;
+uniform vec3 u_lightDir;
+uniform float u_enhancedDetail;
 uniform vec4 u_tint;
 
 uniform int u_renderMode; // 0: Textured, 1: Solid, 2: Solid Faceted
@@ -209,6 +219,55 @@ void main() {
       light *= u_brightness;
 
       vec3 rgb = albedo.rgb * light;
+
+      if (u_enhancedDetail > 0.0) {
+          vec3 N = normalize(v_normal);
+          vec3 viewDir = normalize(u_cameraPosition - v_position);
+          if (dot(N, viewDir) < 0.0) N = -N;
+
+          vec2 uvFw = fwidth(v_texCoord);
+          float mipFade = clamp(1.0 - max(uvFw.x, uvFw.y) * 16.0, 0.0, 1.0);
+          vec3 microN = N;
+
+          vec3 dp1 = dFdx(v_position);
+          vec3 dp2 = dFdy(v_position);
+          vec2 duv1 = dFdx(v_texCoord);
+          vec2 duv2 = dFdy(v_texCoord);
+          if (mipFade > 0.01) {
+              vec2 texel = 1.0 / max(vec2(textureSize(u_diffuseMap, 0)), vec2(1.0));
+              const vec3 lumaW = vec3(0.299, 0.587, 0.114);
+              float lR = dot(texture(u_diffuseMap, v_texCoord + vec2(texel.x, 0.0)).rgb, lumaW);
+              float lL = dot(texture(u_diffuseMap, v_texCoord - vec2(texel.x, 0.0)).rgb, lumaW);
+              float lU = dot(texture(u_diffuseMap, v_texCoord + vec2(0.0, texel.y)).rgb, lumaW);
+              float lD = dot(texture(u_diffuseMap, v_texCoord - vec2(0.0, texel.y)).rgb, lumaW);
+              float dU = (lR - lL) * (2.2 * mipFade * u_enhancedDetail);
+              float dV = (lU - lD) * (2.2 * mipFade * u_enhancedDetail);
+              vec3 tbnN = dot(cross(dp1, dp2), N) < 0.0 ? -N : N;
+              vec3 dp2perp = cross(dp2, tbnN);
+              vec3 dp1perp = cross(tbnN, dp1);
+              vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+              vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+              float invMax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-12);
+              microN = normalize(N - (T * dU + B * dV) * invMax);
+          }
+
+          float maxC = max(albedo.r, max(albedo.g, albedo.b));
+          float minC = min(albedo.r, min(albedo.g, albedo.b));
+          float sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0.0;
+          float baseLuma = dot(albedo.rgb, vec3(0.299, 0.587, 0.114));
+          float gloss = clamp((1.0 - sat * 0.6) * smoothstep(0.10, 0.72, baseLuma), 0.10, 0.85);
+
+          vec3 lDir = normalize(u_lightDir);
+          vec3 halfVec = normalize(lDir + viewDir);
+          float spec = pow(max(dot(microN, halfVec), 0.0), 20.0 + gloss * 40.0) * (0.45 * gloss * mipFade * u_enhancedDetail);
+          float rim = pow(1.0 - max(dot(microN, viewDir), 0.0), 3.0) * (0.18 * u_enhancedDetail);
+          float microDiff = clamp(0.88 + 0.24 * dot(microN, lDir), 0.78, 1.18);
+          rgb = rgb * microDiff + light * (spec + rim);
+
+          if (u_hasEmissive) {
+              rgb += texture(u_emissiveMap, v_texCoord).rgb * (1.25 * u_enhancedDetail);
+          }
+      }
 
       if (u_gamma != 1.0) {
           rgb = pow(rgb, vec3(1.0 / u_gamma));
@@ -411,6 +470,10 @@ export class Md2Pipeline {
   private readonly uniformAmbient: WebGLUniformLocation | null;
   private readonly uniformTint: WebGLUniformLocation | null;
   private readonly uniformDiffuse: WebGLUniformLocation | null;
+  private readonly uniformEmissive: WebGLUniformLocation | null;
+  private readonly uniformHasEmissive: WebGLUniformLocation | null;
+  private readonly uniformCameraPosition: WebGLUniformLocation | null;
+  private readonly uniformEnhancedDetail: WebGLUniformLocation | null;
 
   private readonly uniformRenderMode: WebGLUniformLocation | null;
   private readonly uniformSolidColor: WebGLUniformLocation | null;
@@ -441,6 +504,10 @@ export class Md2Pipeline {
     this.uniformAmbient = this.program.getUniformLocation('u_ambient');
     this.uniformTint = this.program.getUniformLocation('u_tint');
     this.uniformDiffuse = this.program.getUniformLocation('u_diffuseMap');
+    this.uniformEmissive = this.program.getUniformLocation('u_emissiveMap');
+    this.uniformHasEmissive = this.program.getUniformLocation('u_hasEmissive');
+    this.uniformCameraPosition = this.program.getUniformLocation('u_cameraPosition');
+    this.uniformEnhancedDetail = this.program.getUniformLocation('u_enhancedDetail');
 
     this.uniformRenderMode = this.program.getUniformLocation('u_renderMode');
     this.uniformSolidColor = this.program.getUniformLocation('u_solidColor');
@@ -476,6 +543,8 @@ export class Md2Pipeline {
         ambientLight = 0.2,
         tint = [1, 1, 1, 1],
         diffuseSampler = 0,
+        emissiveSampler,
+        enhancedLighting = false,
         dlights = [],
         renderMode,
         brightness = 1.0,
@@ -519,6 +588,11 @@ export class Md2Pipeline {
     this.gl.uniform1f(this.uniformAmbient, ambientLight);
     this.gl.uniform4fv(this.uniformTint, tintVec);
     this.gl.uniform1i(this.uniformDiffuse, diffuseSampler);
+    const camPos = cameraState?.position;
+    this.gl.uniform3f(this.uniformCameraPosition, camPos?.[0] ?? 0, camPos?.[1] ?? 0, camPos?.[2] ?? 0);
+    this.gl.uniform1f(this.uniformEnhancedDetail, enhancedLighting ? 1.0 : 0.0);
+    this.gl.uniform1i(this.uniformEmissive, emissiveSampler ?? 0);
+    this.gl.uniform1i(this.uniformHasEmissive, emissiveSampler !== undefined ? 1 : 0);
 
     // Render Mode
     let modeInt = 0;

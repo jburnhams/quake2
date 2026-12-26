@@ -243,4 +243,19 @@ describe('renderer selector UI', () => {
     await userEvent.selectOptions(quality, 'classic');
     expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('preset=');
   });
+
+  it('lets /play toggle HD textures and syncs the hd=0 query param', async () => {
+    const { router } = render('/play?map=none');
+    const toggle = await screen.findByRole('button', { name: 'HD' }, wait);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(router.state.location.search).not.toContain('hd=0');
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(router.state.location.search).toContain('hd=0'));
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(router.state.location.search).not.toContain('hd=0'));
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
 });

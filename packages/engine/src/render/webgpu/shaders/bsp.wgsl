@@ -15,7 +15,8 @@ struct FrameUniforms {
     ambient: f32,                   // 92-96
     numDlights: u32,                // 96-100
     fullbright: u32,                // 100-104
-    pad1: vec2<f32>,                // 104-112 (Aligns next field to 112)
+    enhancedDetail: f32,            // 104-108
+    pad1: f32,                      // 108-112 (Aligns next field to 112)
     pad2: vec4<f32>,                // 112-128 (Aligns next field to 128)
     dlights: array<DLight, 32>,     // Starts at 128
 }
@@ -31,7 +32,10 @@ struct SurfaceUniforms {
     warp: u32,
     lightmapOnly: u32,
     renderMode: u32, // 0: Texture, 1: Solid, 2: Faceted, 3: WorldPos Debug, 4: Distance Debug
-    pad0: vec3<f32>,
+    hasEmissive: u32,
+    padA: u32,
+    padB: u32,
+    pad0: vec4<f32>,
     // Places a brush model (a door at its entity's position); identity for the world.
     model: mat4x4<f32>,
 }
@@ -42,6 +46,7 @@ struct SurfaceUniforms {
 @group(2) @binding(1) var diffuseSampler: sampler;
 @group(2) @binding(2) var lightmapAtlas: texture_2d<f32>;
 @group(2) @binding(3) var lightmapSampler: sampler;
+@group(2) @binding(4) var emissiveMap: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -101,6 +106,54 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
         // A surface without a lightmap (translucent glass, water) shows its texture at full
         // light, as both original renderers draw it and as the WebGL backend does.
         var totalLight = vec3<f32>(1.0, 1.0, 1.0);
+        var specLight = vec3<f32>(0.0, 0.0, 0.0);
+
+        var microN = vec3<f32>(0.0, 0.0, 1.0);
+        var faceN = vec3<f32>(0.0, 0.0, 1.0);
+        var gloss: f32 = 0.0;
+        var mipFade: f32 = 0.0;
+        var hasMicroN: bool = false;
+        var viewDir = vec3<f32>(0.0, 0.0, 1.0);
+
+        if (frame.enhancedDetail > 0.0 && surface.lightmapOnly == 0u && frame.fullbright == 0u) {
+            // Keep all derivatives and textureSample calls in uniform control flow for WGSL validation.
+            viewDir = normalize(frame.cameraPosition - input.worldPos);
+            let uvFw = fwidth(input.texCoord);
+            mipFade = clamp(1.0 - max(uvFw.x, uvFw.y) * 14.0, 0.0, 1.0);
+
+            let maxC = max(base.r, max(base.g, base.b));
+            let minC = min(base.r, min(base.g, base.b));
+            let sat = select(0.0, (maxC - minC) / maxC, maxC > 1e-4);
+            let lumaW = vec3<f32>(0.299, 0.587, 0.114);
+            let baseLuma = dot(base.rgb, lumaW);
+            gloss = clamp((1.0 - sat * 0.65) * smoothstep(0.12, 0.75, baseLuma), 0.08, 0.85);
+
+            let dp1 = dpdx(input.worldPos);
+            let dp2 = dpdy(input.worldPos);
+            let duv1 = dpdx(input.texCoord);
+            let duv2 = dpdy(input.texCoord);
+            let texel = vec2<f32>(1.0, 1.0) / max(vec2<f32>(textureDimensions(diffuseMap, 0)), vec2<f32>(1.0, 1.0));
+            let lR = dot(textureSample(diffuseMap, diffuseSampler, input.texCoord + vec2<f32>(texel.x, 0.0)).rgb, lumaW);
+            let lL = dot(textureSample(diffuseMap, diffuseSampler, input.texCoord - vec2<f32>(texel.x, 0.0)).rgb, lumaW);
+            let lU = dot(textureSample(diffuseMap, diffuseSampler, input.texCoord + vec2<f32>(0.0, texel.y)).rgb, lumaW);
+            let lD = dot(textureSample(diffuseMap, diffuseSampler, input.texCoord - vec2<f32>(0.0, texel.y)).rgb, lumaW);
+
+            let faceCross = cross(dp1, dp2);
+            let nLen = length(faceCross);
+            if (nLen > 1e-6 && mipFade > 0.01) {
+                let rawN = faceCross / nLen;
+                faceN = select(rawN, -rawN, dot(rawN, viewDir) < 0.0);
+                let dU = (lR - lL) * (2.6 * mipFade * frame.enhancedDetail);
+                let dV = (lU - lD) * (2.6 * mipFade * frame.enhancedDetail);
+                let dp2perp = cross(dp2, rawN);
+                let dp1perp = cross(rawN, dp1);
+                let T = dp2perp * duv1.x + dp1perp * duv2.x;
+                let B = dp2perp * duv1.y + dp1perp * duv2.y;
+                let invMax = inverseSqrt(max(dot(T, T), dot(B, B)) + 1e-12);
+                microN = normalize(faceN - (T * dU + B * dV) * invMax);
+                hasMicroN = true;
+            }
+        }
 
         if (frame.fullbright != 0u) {
             totalLight = vec3<f32>(1.0, 1.0, 1.0);
@@ -129,6 +182,17 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
                     totalLight = vec3<f32>(1.0, 1.0, 1.0);
                 }
 
+                if (hasMicroN) {
+                    let staticLightDir = normalize(faceN * 0.65 + vec3<f32>(0.18, 0.12, 0.70));
+                    let reliefNdotL = max(dot(microN, staticLightDir), 0.15);
+                    let baseNdotL = max(dot(faceN, staticLightDir), 0.15);
+                    let relief = clamp(reliefNdotL / baseNdotL, 0.78, 1.24);
+                    totalLight *= relief;
+                    let staticH = normalize(staticLightDir + viewDir);
+                    let staticSpec = pow(max(dot(microN, staticH), 0.0), 20.0 + gloss * 36.0) * (0.22 * gloss * mipFade * frame.enhancedDetail);
+                    specLight += totalLight * staticSpec;
+                }
+
                 // Dynamic lights add to the lightmap, as R_AddDynamicLights does, so a surface
                 // without one (glass, water) is not lit by them, as in the WebGL backend.
                 for (var i = 0u; i < 32u; i++) {
@@ -140,7 +204,16 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
                     if (dist < dlight.intensity) {
                         let contribution = (dlight.intensity - dist) * (1.0 / 255.0);
-                        totalLight += dlight.color * contribution;
+                        if (hasMicroN) {
+                            let dDir = normalize(dlight.position - input.worldPos);
+                            let ndotl = clamp(0.45 + 0.75 * max(dot(microN, dDir), 0.0), 0.45, 1.2);
+                            totalLight += dlight.color * (contribution * ndotl);
+                            let dHalf = normalize(dDir + viewDir);
+                            let dSpec = pow(max(dot(microN, dHalf), 0.0), 24.0 + gloss * 40.0) * (gloss * 0.75 * mipFade * frame.enhancedDetail);
+                            specLight += dlight.color * (contribution * dSpec);
+                        } else {
+                            totalLight += dlight.color * contribution;
+                        }
                     }
                 }
             }
@@ -148,7 +221,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
         totalLight = max(totalLight, vec3<f32>(frame.ambient));
         totalLight *= frame.brightness;
-        base = vec4<f32>(base.rgb * totalLight, base.a);
+        var litRgb = base.rgb * totalLight + specLight * frame.brightness;
+
+        if (frame.enhancedDetail > 0.0 && surface.hasEmissive != 0u) {
+            litRgb += textureSample(emissiveMap, diffuseSampler, input.texCoord).rgb * (1.25 * frame.enhancedDetail);
+        }
+
+        base = vec4<f32>(litRgb, base.a);
 
         // Gamma correction
         if (frame.gamma != 1.0) {

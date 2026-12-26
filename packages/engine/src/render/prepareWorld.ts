@@ -27,6 +27,8 @@ export interface PreparedWorld {
   readonly geometry: PackedBspGeometry;
   /** RGBA textures by the name the BSP uses (`e1u1/floor1_3`), mip levels included. */
   readonly textures: ReadonlyMap<string, PreparedTexture>;
+  /** Optional emissive/glow textures (`*_light.*`) by BSP texture name, for Enhanced lighting. */
+  readonly emissiveTextures?: ReadonlyMap<string, PreparedTexture>;
   /** Texture names the map uses that the file source could not provide or decode. */
   readonly missingTextures: readonly string[];
   /** Light style values (0..n) at time 0: style 0 is normal light. */
@@ -42,11 +44,14 @@ export interface PrepareWorldOptions extends BspBuildOptions {
   readonly decodeImage?: ImageDecoder;
   /** Probe hi-res texture replacements (.png/.tga/.jpg/.webp) and Berserker `overrides/` fallbacks. Default: true. */
   readonly hiResTextures?: boolean;
+  /** Probe optional emissive glow maps (`*_light.*`). Defaults to `hiResTextures !== false`. */
+  readonly loadEmissive?: boolean;
   /** Load the 6-face skybox named by `worldspawn.sky`. Default: true. */
   readonly loadSkybox?: boolean;
 }
 
 const HIRES_EXTENSIONS = ['png', 'tga', 'jpg', 'jpeg', 'webp'] as const;
+const EMISSIVE_EXTENSIONS = ['webp', 'png', 'tga', 'jpg', 'jpeg'] as const;
 const BERSERKER_OVERRIDE_EXTENSIONS = ['png', 'tga', 'jpg', 'jpeg'] as const;
 
 const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
@@ -106,6 +111,35 @@ async function tryLoadHiResTexture(
   return null;
 }
 
+async function tryLoadEmissiveTexture(
+  name: string,
+  files: FileSource,
+  decodeImage?: ImageDecoder,
+): Promise<PreparedTexture | null> {
+  const candidates: { path: string; ext: string }[] = [];
+  for (const ext of EMISSIVE_EXTENSIONS) {
+    candidates.push({ path: `textures/${name}_light.${ext}`, ext });
+  }
+  const slash = name.lastIndexOf('/');
+  if (slash !== -1) {
+    const basename = name.slice(slash + 1);
+    for (const ext of EMISSIVE_EXTENSIONS) {
+      candidates.push({ path: `overrides/${basename}_light.${ext}`, ext });
+    }
+  }
+  for (const candidate of candidates) {
+    if (files.hasFile && !files.hasFile(candidate.path)) continue;
+    try {
+      const bytes = await files.readFile(candidate.path);
+      const decoded = await decodeTextureBytes(bytes, candidate.ext, { decodeImage });
+      if (decoded) return decoded;
+    } catch {
+      // Try next emissive candidate.
+    }
+  }
+  return null;
+}
+
 export async function loadWalSizeManifest(files: FileSource): Promise<Map<string, { width: number; height: number }>> {
   const sizes = new Map<string, { width: number; height: number }>();
   const path = 'textures/wal-sizes.json';
@@ -139,15 +173,23 @@ export async function prepareWorld(
 ): Promise<PreparedWorld> {
   const palette = options.palette ?? (await loadPalette(files));
   const useHiRes = options.hiResTextures !== false;
+  const shouldLoadEmissive = options.loadEmissive ?? useHiRes;
   const shouldLoadSkybox = options.loadSkybox !== false;
 
   const textures = new Map<string, PreparedTexture>();
+  const emissiveTextures = new Map<string, PreparedTexture>();
   const walSizes = new Map<string, { width: number; height: number }>();
   const missingTextures: string[] = [];
   const walSizeManifest = await loadWalSizeManifest(files);
 
   const texturePromise = Promise.all(
     mapTextureNames(map).map(async (name) => {
+      const emissivePromise = shouldLoadEmissive
+        ? tryLoadEmissiveTexture(name, files, options.decodeImage).then((em) => {
+            if (em) emissiveTextures.set(name, em);
+          })
+        : Promise.resolve();
+
       let walBytes: Uint8Array | null = null;
       let walSize: { width: number; height: number } | null = null;
       const walPath = `textures/${name}.wal`;
@@ -169,6 +211,7 @@ export async function prepareWorld(
           if (!walSize) {
             walSizes.set(name, walSizeManifest.get(name.toLowerCase()) ?? { width: hiRes.width, height: hiRes.height });
           }
+          await emissivePromise;
           return;
         }
       }
@@ -178,6 +221,7 @@ export async function prepareWorld(
           const decoded = walToRgba(parseWal(toArrayBuffer(walBytes)), palette);
           textures.set(name, decoded);
           walSizes.set(name, { width: decoded.width, height: decoded.height });
+          await emissivePromise;
           return;
         } catch {
           // Fall through to non-WAL fallback or missing.
@@ -192,11 +236,13 @@ export async function prepareWorld(
           if (!walSize) {
             walSizes.set(name, walSizeManifest.get(name.toLowerCase()) ?? { width: fallback.width, height: fallback.height });
           }
+          await emissivePromise;
           return;
         }
       }
 
       missingTextures.push(name);
+      await emissivePromise;
     }),
   );
 
@@ -212,7 +258,13 @@ export async function prepareWorld(
 
   // Style 0 is "m" (normal) in every map; the rest animate and are set by the game.
   const lightStyles = new Array(256).fill(1);
-  return skybox
-    ? { map, geometry, textures, missingTextures, lightStyles, skybox }
-    : { map, geometry, textures, missingTextures, lightStyles };
+  return {
+    map,
+    geometry,
+    textures,
+    ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
+    missingTextures,
+    lightStyles,
+    ...(skybox ? { skybox } : {}),
+  };
 }

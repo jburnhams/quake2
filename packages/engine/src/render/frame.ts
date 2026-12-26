@@ -58,6 +58,7 @@ export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDr
   readonly surfaces: readonly TSurface[];
   readonly lightmaps?: readonly (Omit<LightmapAtlas, 'texture'> & { readonly texture: TTexture })[];
   readonly textures?: ReadonlyMap<string, TTexture>;
+  readonly emissiveTextures?: ReadonlyMap<string, TTexture>;
   readonly materials?: MaterialManager;
   readonly lightStyles?: ReadonlyArray<number>;
   readonly skybox?: TSkybox;
@@ -104,6 +105,7 @@ interface FrameRenderOptions {
   readonly underwaterWarp?: boolean; // Enable underwater distortion
   readonly bloom?: boolean; // Enable bloom
   readonly bloomIntensity?: number; // Bloom intensity (default 0.5)
+  readonly enhancedLighting?: boolean; // Enable procedural relief, specular, and emissive glow
   readonly portalState?: ReadonlyArray<boolean>; // Portal visibility state
   /** Lasers and other RF_BEAM entities (R_DrawBeam), drawn with the translucent entities. */
   readonly beams?: readonly Beam[];
@@ -165,12 +167,14 @@ interface TextureBindingCache {
   diffuse?: Texture2D;
   lightmap?: Texture2D;
   refraction?: Texture2D;
+  emissive?: Texture2D;
 }
 
 interface ResolvedSurfaceTextures {
   diffuse?: Texture2D;
   lightmap?: Texture2D;
   refraction?: Texture2D;
+  emissive?: Texture2D;
 }
 
 function bindSurfaceTextures(
@@ -178,7 +182,7 @@ function bindSurfaceTextures(
   world: WorldRenderState | undefined,
   cache: TextureBindingCache,
   resolved: ResolvedSurfaceTextures
-): { diffuse?: number; lightmap?: number; refraction?: number } {
+): { diffuse?: number; lightmap?: number; refraction?: number; emissive?: number } {
   const diffuse = resolved.diffuse;
 
   if (diffuse && cache.diffuse !== diffuse) {
@@ -207,11 +211,24 @@ function bindSurfaceTextures(
       cache.refraction = undefined;
   }
 
-  return { diffuse: 0, lightmap: lightmap ? 1 : undefined, refraction: refractionSampler };
+  const emissive = resolved.emissive;
+  let emissiveSampler: number | undefined;
+  if (emissive) {
+      if (cache.emissive !== emissive) {
+          emissive.bind(3);
+          cache.emissive = emissive;
+      }
+      emissiveSampler = 3;
+  } else {
+      cache.emissive = undefined;
+  }
+
+  return { diffuse: 0, lightmap: lightmap ? 1 : undefined, refraction: refractionSampler, emissive: emissiveSampler };
 }
 
 export interface FrameRenderer {
   renderFrame(options: FrameRenderOptions): FrameRenderStats;
+  applyBloom?(intensity: number): void;
 }
 
 function renderViewModel(
@@ -299,6 +316,16 @@ export const createFrameRenderer = (
       return copyTexture;
   };
 
+  const applyBloom = (intensity: number): void => {
+    const width = gl.canvas.width;
+    const height = gl.canvas.height;
+    bloomPipeline.resize(width, height);
+    const rt = ensureCopyTexture(width, height);
+    rt.bind(0);
+    gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, width, height, 0);
+    bloomPipeline.render(rt, intensity);
+  };
+
   const renderFrame = (options: FrameRenderOptions): FrameRenderStats => {
     const now = performance.now();
     const fps = lastFrameTime > 0 ? 1000 / (now - lastFrameTime) : 0;
@@ -334,6 +361,7 @@ export const createFrameRenderer = (
         underwaterWarp,
         bloom,
         bloomIntensity,
+        enhancedLighting,
         portalState,
         _viewMatrix,
         _projectionMatrix,
@@ -397,10 +425,12 @@ export const createFrameRenderer = (
             diffuse: (world.materials?.getMaterial(geometry.texture)?.texture as Texture2D | null | undefined) ?? world.textures?.get(draw.texture),
             lightmap: draw.lightmapAtlas !== undefined ? world.lightmaps?.[draw.lightmapAtlas]?.texture : undefined,
             refraction,
+            emissive: enhancedLighting ? world.emissiveTextures?.get(draw.texture) : undefined,
           };
           cache.diffuse = undefined;
           cache.lightmap = undefined;
           cache.refraction = undefined;
+          cache.emissive = undefined;
           const units = bindSurfaceTextures(geometry, world, cache, textures);
           const state = bspPipeline.bind({
             cameraState,
@@ -414,6 +444,8 @@ export const createFrameRenderer = (
             diffuseSampler: units.diffuse ?? 0,
             lightmapSampler: units.lightmap,
             refractionSampler: units.refraction,
+            emissiveSampler: units.emissive,
+            enhancedLighting,
             texScroll: draw.texScroll,
             warp: draw.warp,
             dlights,
@@ -479,21 +511,7 @@ export const createFrameRenderer = (
 
     // 5. Bloom Post-Process
     if (bloom) {
-        const width = gl.canvas.width;
-        const height = gl.canvas.height;
-        bloomPipeline.resize(width, height);
-
-        const rt = ensureCopyTexture(width, height);
-
-        // Copy current framebuffer to texture (if underwaterWarp ran, we copy the warped result)
-        // Note: ensureCopyTexture returns the same texture object, and copyTexImage2D overwrites it.
-        // This is fine as long as pipelines don't hold onto it across calls in a way that matters here.
-
-        rt.bind(0);
-        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, width, height, 0);
-
-        // Render bloom
-        bloomPipeline.render(rt, bloomIntensity ?? 0.5);
+        applyBloom(bloomIntensity ?? 0.5);
     }
 
     return stats;
@@ -501,5 +519,6 @@ export const createFrameRenderer = (
 
   return {
     renderFrame,
+    applyBloom,
   };
 };

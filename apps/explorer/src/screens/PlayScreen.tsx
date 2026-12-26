@@ -222,6 +222,16 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
     [searchParams, setSearchParams],
   );
 
+  const setHdParam = React.useCallback(
+    (on: boolean) => {
+      const next = new URLSearchParams(searchParams);
+      if (on) next.delete('hd');
+      else next.set('hd', '0');
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
   const handleTransition = React.useCallback(
     (transition: LevelTransition): boolean => {
       if (transition.kind === 'endgame') {
@@ -429,6 +439,14 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
             </option>
           ))}
         </NativeSelect>
+        {!activeGame ? (
+          <Toggle
+            size="sm"
+            label="HD"
+            pressed={hdEnabled}
+            onChange={setHdParam}
+          />
+        ) : null}
         <NativeSelect
           size="sm"
           className="w-auto"

@@ -30,8 +30,9 @@ async function renderShotInPage(
   brushModels: BrushModelInstance[],
   scene: { names: string[]; entities: SceneEntitySource[] },
   particles: ParticleSpawnOptions[],
+  extra?: { enhancedLighting?: boolean; bloom?: boolean; bloomIntensity?: number },
 ): Promise<PageResult> {
-  return page.evaluate(async ({ shot, width, height, clearColor, brushModels, scene, particles }) => {
+  return page.evaluate(async ({ shot, width, height, clearColor, brushModels, scene, particles, extra }) => {
     const w = window as any;
     const E = w.Quake2Engine;
     const canvas: HTMLCanvasElement = w.testCanvas;
@@ -70,7 +71,7 @@ async function renderShotInPage(
     if (weapon) entities.push(weapon);
     w.testRenderer.particleSystem.killAll();
     for (const particle of particles) w.testRenderer.particleSystem.spawn(particle);
-    w.testRenderer.renderFrame({ camera, world: w.demo1World, clearColor, timeSeconds: 0, brushModels }, entities);
+    w.testRenderer.renderFrame({ camera, world: w.demo1World, clearColor, timeSeconds: 0, brushModels, ...extra }, entities);
 
     const glErrors: number[] = [];
     for (let e = gl.getError(); e !== gl.NO_ERROR; e = gl.getError()) glErrors.push(e);
@@ -85,7 +86,7 @@ async function renderShotInPage(
     for (let i = 0; i < flipped.length; i += 0x8000) binary += String.fromCharCode(...flipped.subarray(i, i + 0x8000));
     const report = w.testRenderer.getPerformanceReport();
     return { pixels: btoa(binary), glErrors, missingTextures: w.demo1Missing, drawCalls: report.drawCalls, batches: report.textureBinds };
-  }, { shot, width: SHOT_WIDTH, height: SHOT_HEIGHT, clearColor: CLEAR_COLOR, brushModels, scene, particles });
+  }, { shot, width: SHOT_WIDTH, height: SHOT_HEIGHT, clearColor: CLEAR_COLOR, brushModels, scene, particles, extra });
 }
 
 describe.skipIf(!demoPakAvailable())('demo1 (WebGL)', () => {
@@ -122,4 +123,37 @@ describe.skipIf(!demoPakAvailable())('demo1 (WebGL)', () => {
       expect(stats.detail).toBeGreaterThanOrEqual(SHOT_EXPECTATIONS.minDetail);
     }, 60_000);
   }
+
+  it('renders enhanced lighting and bloom cleanly without GL errors and differs from classic', async () => {
+    const shot = DEMO1_SHOTS.find((s) => s.name === 'view-blaster') ?? DEMO1_SHOTS[0]!;
+    const classicRes = await renderShotInPage(
+      page,
+      shot,
+      shotBrushModels(map, shot),
+      shotModelEntities(map, shot),
+      shotParticles(shot),
+      { enhancedLighting: false, bloom: false },
+    );
+    const enhancedRes = await renderShotInPage(
+      page,
+      shot,
+      shotBrushModels(map, shot),
+      shotModelEntities(map, shot),
+      shotParticles(shot),
+      { enhancedLighting: true, bloom: true, bloomIntensity: 0.45 },
+    );
+    expect(classicRes.glErrors).toEqual([]);
+    expect(enhancedRes.glErrors).toEqual([]);
+
+    const c = Buffer.from(classicRes.pixels, 'base64');
+    const e = Buffer.from(enhancedRes.pixels, 'base64');
+    let changed = 0;
+    for (let i = 0; i < c.length; i += 4) {
+      if (Math.abs(c[i]! - e[i]!) + Math.abs(c[i + 1]! - e[i + 1]!) + Math.abs(c[i + 2]! - e[i + 2]!) > 2) {
+        changed++;
+      }
+    }
+    console.log(`webgl enhanced vs classic changed pixels: ${changed}`);
+    expect(changed).toBeGreaterThan(100);
+  }, 60_000);
 });
