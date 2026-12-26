@@ -2,6 +2,7 @@ import { Entity } from './entity.js';
 import { PlayerStat, G_SetAmmoStat, G_SetPowerupStat, AmmoType, AMMO_TYPE_COUNT, AMMO_MAX, WEAPON_WHEEL_ORDER } from '@quake2ts/shared';
 import { WeaponId, PowerupId } from '../inventory/playerInventory.js';
 import { WEAPON_ITEMS } from '../inventory/items.js';
+import { STAT_KEY_A } from '../player/hud.js';
 
 // Powerup wheel mapping (based on original game)
 // Used for finding the active timer
@@ -99,8 +100,12 @@ export function populatePlayerStats(player: Entity, timeSeconds: number): number
         // statArray[PlayerStat.STAT_TIMER_ICON] = ...
     }
 
-    // Boss health bars, as G_SetStats packed them
-    statArray[PlayerStat.STAT_HEALTH_BARS] = (player.client.ps as { stats?: number[] } | undefined)?.stats?.[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+    // Boss health bars and key slots, as G_SetStats packed them
+    const psStats = (player.client.ps as { stats?: number[] } | undefined)?.stats;
+    statArray[PlayerStat.STAT_HEALTH_BARS] = psStats?.[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+    statArray[STAT_KEY_A] = psStats?.[STAT_KEY_A] ?? 0;
+    statArray[STAT_KEY_A + 1] = psStats?.[STAT_KEY_A + 1] ?? 0;
+    statArray[STAT_KEY_A + 2] = psStats?.[STAT_KEY_A + 2] ?? 0;
 
     // Frags/Score
     if (player.client.score !== undefined) {

@@ -426,6 +426,9 @@ export class DedicatedServer implements GameEngine {
         });
 
         this.game.init(0);
+        if (this.sv.name) {
+            this.game.entities.level.mapname = path.basename(this.sv.name, '.bsp');
+        }
         // SV_SpawnServer: client edicts come first (1..maxclients), then ge->SpawnEntities
         // puts the map's entities in the world. Until 2026-11-25 the dedicated server spawned
         // none, so there were no spawn points, doors or triggers and players began at the origin.

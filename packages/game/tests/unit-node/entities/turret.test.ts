@@ -28,6 +28,7 @@ import {
   turret_brain_link,
   turret_brain_think,
   turret_breach_finish_init,
+  turret_breach_fire,
   turret_breach_think,
   turret_driver_die,
   turret_driver_link,
@@ -619,5 +620,66 @@ describe('turret brush entities', () => {
     turret_brain_deactivate(brain);
     expect(brain.think).toBeUndefined();
     expect(brain.nextthink).toBe(0);
+  });
+
+  it('turret_brain_think stops when linked breach is freed', () => {
+    const sys = context.entities;
+    const breach = sys.spawn();
+    breach.inUse = false;
+    breach.spawnflags = 0;
+
+    const enemy = sys.spawn();
+    enemy.inUse = true;
+
+    const brain = sys.spawn();
+    brain.enemy = enemy;
+    brain.target_ent = breach;
+    brain.think = () => {};
+    brain.nextthink = 5;
+
+    turret_brain_think(brain, sys);
+    expect(brain.target_ent).toBeNull();
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
+    expect(breach.spawnflags).toBe(0);
+  });
+
+  it('turret_breach_fire attributes rockets to brain activator when present', () => {
+    const sys = context.entities;
+    const breach = sys.spawn();
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.move_origin = { x: 0, y: 0, z: 0 };
+    breach.teammaster = breach;
+
+    const brain = sys.spawn();
+    const player = sys.spawn();
+    brain.activator = player;
+    breach.owner = brain;
+
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      player,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
+
+    brain.activator = null;
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      brain,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
   });
 });

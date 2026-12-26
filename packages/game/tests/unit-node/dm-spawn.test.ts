@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SelectSpawnPoint, SelectDeathmatchSpawnPoint } from '../../src/entities/spawn.js';
 import { KeyId } from '../../src/inventory/playerInventory.js';
+import { STAT_KEY_A } from '../../src/player/hud.js';
+import { createPlayerInventory } from '../../src/inventory/index.js';
 import { createPlayerEntityFactory, createEntityFactory, spawnEntity, createTestContext, createTestGame } from '@quake2ts/test-utils';
 
 describe('Deathmatch Spawn', () => {
@@ -89,5 +91,23 @@ describe('GameExports Respawn', () => {
             game.respawn(player);
             expect(player.client?.inventory.keys.has(KeyId.Nuke)).toBe(c.expectKey);
         }
+    });
+
+    it('snapshot preserves STAT_KEY_A slots populated for rboss nuke key', () => {
+        const { game, engine } = createTestGame({ config: { deathmatch: false, ruleset: 'rerelease' } });
+        engine.imageIndex = vi.fn((name: string) => (name === 'i_nuke' ? 59 : 1));
+        game.entities.level.mapname = 'rboss';
+        game.entities.reserveClientSlots(1);
+        spawnEntity(game.entities, createEntityFactory({
+            classname: 'info_player_start',
+            origin: { x: 0, y: 0, z: 0 },
+        }));
+
+        const player = game.clientBegin({ inventory: createPlayerInventory(), stats: [] } as any);
+        expect(player.client?.inventory.keys.has(KeyId.Nuke)).toBe(true);
+        expect(player.client?.ps.stats?.[STAT_KEY_A]).toBe(59);
+
+        const snap = game.frame({ frame: 1, deltaMs: 25, nowMs: 25 });
+        expect(snap.state.stats[STAT_KEY_A]).toBe(59);
     });
 });
