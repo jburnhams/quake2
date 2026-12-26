@@ -200,4 +200,16 @@ describe('DedicatedServer', () => {
     vi.advanceTimersByTime(1);
     expect(frameMock4).toHaveBeenCalledTimes(1);
   });
+
+  it('sets game.entities.level.mapname from the loaded map basename', async () => {
+    server.stopServer();
+    const level = { mapname: '' };
+    (mockGame.entities as { level?: { mapname?: string } }).level = level;
+
+    transport = createMockTransport();
+    server = new DedicatedServer({ transport });
+    await server.startServer('maps/rboss.bsp');
+
+    expect(level.mapname).toBe('rboss');
+  });
 });

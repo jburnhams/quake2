@@ -234,4 +234,30 @@ describe('misc_blackhole and CTF banners', () => {
         banner.think?.(banner, sys);
         expect(banner.frame).toBe((prevFrame + 1) % 16);
     });
+
+    it('misc_amb4 registers world/amb4.wav and loops every 2.7s', () => {
+        const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+        const sys = game.entities;
+        const soundSpy = vi.spyOn(sys, 'sound');
+        const soundIndexSpy = vi.spyOn(sys, 'soundIndex');
+        sys.beginFrame(0.5);
+        const amb = sys.spawn();
+        amb.classname = 'misc_amb4';
+        sys.getSpawnFunction('misc_amb4')?.(amb, {
+            entities: sys,
+            keyValues: { classname: 'misc_amb4' },
+            health_multiplier: 1,
+            warn: vi.fn(),
+            free: (e) => sys.free(e),
+        });
+
+        expect(soundIndexSpy).toHaveBeenCalledWith('world/amb4.wav');
+        expect(amb.nextthink).toBe(1.5);
+        expect(amb.think).toBeDefined();
+
+        sys.beginFrame(1.5);
+        amb.think?.(amb, sys);
+        expect(amb.nextthink).toBe(4.2);
+        expect(soundSpy).toHaveBeenCalledWith(amb, 2, 'world/amb4.wav', 1, 0, 0);
+    });
 });

@@ -5,7 +5,7 @@ import {
   RenderFx,
   SoundChannel,
 } from '@quake2ts/shared';
-import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
+import { createTestContext, createTestGame, createEntityFactory } from '@quake2ts/test-utils';
 import { AIFlags } from '../../../src/ai/constants.js';
 import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
 import { monsterThinkFor } from '../../../src/ai/monster.js';
@@ -18,17 +18,24 @@ import {
   SP_turret_base,
   SP_turret_breach,
   SP_turret_driver,
+  SP_turret_invisible_brain,
   SnapToEights,
   getMoveAngles,
   registerTurretBrushSpawns,
   turret_blocked,
+  turret_brain_activate,
+  turret_brain_deactivate,
+  turret_brain_link,
+  turret_brain_think,
   turret_breach_finish_init,
+  turret_breach_fire,
   turret_breach_think,
   turret_driver_die,
   turret_driver_link,
   turret_driver_think,
 } from '../../../src/entities/turret.js';
 import { fire_rocket } from '../../../src/entities/projectiles.js';
+import { parseSaveFile } from '../../../src/save/save.js';
 
 vi.mock('../../../src/combat/damage.js', () => ({
   T_Damage: vi.fn(),
@@ -79,6 +86,7 @@ describe('turret brush entities', () => {
     expect(registry.get('turret_breach')).toBe(SP_turret_breach);
     expect(registry.get('turret_base')).toBe(SP_turret_base);
     expect(registry.get('turret_driver')).toBe(SP_turret_driver);
+    expect(registry.get('turret_invisible_brain')).toBe(SP_turret_invisible_brain);
   });
 
   it('SP_turret_breach applies default speed, dmg, and pitch/yaw bounds', () => {
@@ -520,5 +528,270 @@ describe('turret brush entities', () => {
     turret_driver_die(driver1, null, null, 100, { x: 0, y: 0, z: 0 }, DamageMod.UNKNOWN, sys);
     expect(breach.owner).toBeNull();
     expect(breach.teamchain).toBe(trailing);
+  });
+
+  it('SP_turret_invisible_brain frees itself when missing killtarget or target', () => {
+    const sys = context.entities;
+    const warn = vi.fn();
+
+    const noKill = sys.spawn();
+    noKill.target = 'b';
+    SP_turret_invisible_brain(noKill, { ...context, keyValues: {}, warn });
+    expect(sys.free).toHaveBeenCalledWith(noKill);
+    expect(warn).toHaveBeenCalledWith('turret_invisible_brain with no killtarget!');
+
+    vi.mocked(sys.free).mockClear();
+    warn.mockClear();
+
+    const noTarget = sys.spawn();
+    noTarget.killtarget = 'k';
+    SP_turret_invisible_brain(noTarget, { ...context, keyValues: {}, warn });
+    expect(sys.free).toHaveBeenCalledWith(noTarget);
+    expect(warn).toHaveBeenCalledWith('turret_invisible_brain with no target!');
+  });
+
+  it('turret_invisible_brain links, propagates activator, aims at bbox center, and fires', () => {
+    const sys = context.entities;
+    sys.timeSeconds = 1.0;
+    sys.skill = 2;
+
+    const base = sys.spawn();
+    base.classname = 'turret_base';
+    base.teammaster = base;
+
+    const breach = sys.spawn();
+    breach.classname = 'turret_breach';
+    breach.targetname = 't_brain_breach';
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.teammaster = base;
+    base.teamchain = breach;
+    sys.registerTarget?.(breach);
+
+    const enemy = sys.spawn();
+    enemy.classname = 'func_train';
+    enemy.targetname = 't_barrier';
+    enemy.inUse = true;
+    enemy.absmin = { x: 100, y: -10, z: 10 };
+    enemy.absmax = { x: 120, y: 10, z: 30 };
+    sys.registerTarget?.(enemy);
+
+    const player = sys.spawn();
+    player.classname = 'player';
+
+    const brain = sys.spawn();
+    brain.classname = 'turret_invisible_brain';
+    brain.targetname = 't_brain';
+    brain.target = 't_brain_breach';
+    brain.killtarget = 't_barrier';
+    brain.origin = { x: -32, y: 0, z: 16 };
+    brain.wait = 2;
+    brain.delay = 0.5;
+
+    SP_turret_invisible_brain(brain, { ...context, keyValues: {} });
+    expect(brain.movetype).toBe(MoveType.Push);
+    expect(brain.use).toBeDefined();
+    expect(brain.think).toBeUndefined();
+
+    // Activate switches use to deactivate and schedules link.
+    turret_brain_activate(brain, player, sys);
+    expect(brain.enemy).toBe(player);
+    expect(brain.activator).toBe(player);
+    expect(brain.monsterinfo.attack_finished).toBe(3);
+
+    turret_brain_link(brain, sys);
+    expect(brain.enemy).toBe(enemy);
+    expect(brain.target_ent).toBe(breach);
+    expect(breach.owner).toBe(brain);
+    expect(base.owner).toBe(brain);
+    expect(base.activator).toBe(player);
+    expect(breach.teamchain).toBe(brain);
+    expect(brain.teammaster).toBe(base);
+    expect(brain.flags & EntityFlags.TeamSlave).toBeTruthy();
+
+    vi.mocked(sys.trace).mockReturnValue({ fraction: 1, ent: null, endpos: { x: 110, y: 0, z: 20 } } as any);
+    sys.timeSeconds = 3.5;
+    brain.monsterinfo.trail_time = 2.0;
+    turret_brain_think(brain, sys);
+    expect(breach.spawnflags & 65536).toBeTruthy();
+    expect(getMoveAngles(breach).y).toBeCloseTo(0, 4);
+    expect(getMoveAngles(breach).x).toBeLessThan(0);
+
+    // Deactivate clears think and nextthink.
+    turret_brain_deactivate(brain);
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
+  });
+
+  it('turret_brain_think stops when linked breach is freed', () => {
+    const sys = context.entities;
+    const breach = sys.spawn();
+    breach.inUse = false;
+    breach.spawnflags = 0;
+
+    const brain = sys.spawn();
+    brain.enemy = null;
+    brain.target_ent = breach;
+    brain.think = () => {};
+    brain.nextthink = 5;
+
+    turret_brain_think(brain, sys);
+    expect(brain.target_ent).toBeNull();
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
+    expect(breach.spawnflags).toBe(0);
+  });
+
+  it('turret_brain_think stops before target acquisition when breach slot is reused', () => {
+    const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const sys = game.entities;
+    sys.beginFrame(0.5);
+
+    const breach = sys.spawn();
+    breach.targetname = 't_reuse_breach';
+    breach.teammaster = breach;
+
+    const brain = sys.spawn();
+    brain.target = 't_reuse_breach';
+    brain.killtarget = 't_reuse_enemy';
+    brain.think = () => {};
+    brain.nextthink = 5;
+
+    turret_brain_link(brain, sys);
+    expect(brain.target_ent).toBe(breach);
+
+    sys.free(breach);
+    const replacement = sys.spawn();
+    expect(replacement).toBe(breach);
+    expect(replacement.inUse).toBe(true);
+    expect(replacement.spawn_count).toBeGreaterThan(0);
+
+    brain.enemy = null;
+    turret_brain_think(brain, sys);
+    expect(brain.target_ent).toBeNull();
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
+    expect(replacement.spawnflags).toBe(0);
+  });
+
+  it('turret_brain_think stops when breach slot is reused after save/load', () => {
+    const { game: game1 } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const sys1 = game1.entities;
+    sys1.beginFrame(0.5);
+
+    const breach = sys1.spawn();
+    breach.targetname = 't_save_breach';
+    breach.teammaster = breach;
+
+    const brain = sys1.spawn();
+    brain.target = 't_save_breach';
+    brain.killtarget = 't_save_enemy';
+
+    turret_brain_link(brain, sys1);
+    expect(brain.target_ent).toBe(breach);
+
+    const text = JSON.stringify(game1.createSave('rhangar1', 1, 0));
+    expect(sys1.unsaveable.size).toBe(0);
+
+    const { game: game2 } = createTestGame({ config: { ruleset: 'rerelease' } });
+    game2.loadSave(parseSaveFile(text));
+
+    const loadedBrain = game2.entities.getByIndex(brain.index)!;
+    const loadedBreach = game2.entities.getByIndex(breach.index)!;
+    expect(loadedBrain).not.toBe(brain);
+    expect(loadedBreach).not.toBe(breach);
+    expect(loadedBrain.target_ent).toBe(loadedBreach);
+    expect(loadedBrain.think).toBeDefined();
+
+    game2.entities.free(loadedBreach);
+    const replacement = game2.entities.spawn();
+    expect(replacement).toBe(loadedBreach);
+    expect(replacement.inUse).toBe(true);
+    expect(replacement.spawn_count).toBeGreaterThan(0);
+
+    loadedBrain.enemy = null;
+    loadedBrain.think!(loadedBrain, game2.entities);
+    expect(loadedBrain.target_ent).toBeNull();
+    expect(loadedBrain.think).toBeUndefined();
+    expect(loadedBrain.nextthink).toBe(0);
+    expect(replacement.spawnflags).toBe(0);
+  });
+
+  it('turret_breach_fire attributes rockets to brain activator when present', () => {
+    const sys = context.entities;
+    const breach = sys.spawn();
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.move_origin = { x: 0, y: 0, z: 0 };
+    breach.teammaster = breach;
+
+    const brain = sys.spawn();
+    const player = sys.spawn();
+    brain.activator = player;
+    breach.owner = brain;
+
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      player,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
+
+    brain.activator = null;
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      brain,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
+
+    const driver = sys.spawn();
+    driver.activator = null;
+    breach.owner = driver;
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      driver,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
+
+    const v321Context = createTestContext();
+    const v321Sys = v321Context.entities;
+    (v321Sys as { ruleset: string }).ruleset = 'v321';
+    const v321Breach = v321Sys.spawn();
+    v321Breach.angles = { x: 0, y: 0, z: 0 };
+    v321Breach.origin = { x: 0, y: 0, z: 0 };
+    v321Breach.move_origin = { x: 0, y: 0, z: 0 };
+    v321Breach.teammaster = v321Breach;
+    const v321Driver = v321Sys.spawn();
+    const v321Player = v321Sys.spawn();
+    v321Driver.activator = v321Player;
+    v321Breach.owner = v321Driver;
+    turret_breach_fire(v321Breach, v321Sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      v321Driver,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      v321Sys,
+    );
   });
 });

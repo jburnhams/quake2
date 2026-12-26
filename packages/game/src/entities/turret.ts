@@ -5,6 +5,7 @@
 import {
   ATTN_NORM,
   MASK_MONSTERSOLID,
+  MASK_SHOT,
   RenderFx,
   SoundChannel,
   type Vec3,
@@ -24,11 +25,40 @@ import { fire_rocket } from './projectiles.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
-import { saveables, bound } from '../save/saveable.js';
+import { saveables, bound, saveableState } from '../save/saveable.js';
 import type { MonsterInfo } from './entity.js';
 
 const TURRET_FIRE_FLAG = 65536;
+const SPAWNFLAG_TURRET_BRAIN_IGNORE_SIGHT = 1;
 const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
+const brainTargetSpawnCounts = new WeakMap<EntitySystem, Map<Entity, number>>();
+
+saveableState({
+  name: 'entities/turret:brainTargetSpawnCounts',
+  get: (sys) => {
+    const map = brainTargetSpawnCounts.get(sys);
+    if (!map || map.size === 0) return undefined;
+    const live = new Map<Entity, number>();
+    for (const [brain, count] of map) {
+      if (brain.inUse && brain.target_ent) live.set(brain, count);
+    }
+    return live.size > 0 ? live : undefined;
+  },
+  set: (sys, value) => {
+    if (!(value instanceof Map)) {
+      brainTargetSpawnCounts.delete(sys);
+      return;
+    }
+    const restored = new Map<Entity, number>();
+    for (const [brain, count] of value) {
+      if (brain instanceof Entity && typeof count === 'number') {
+        restored.set(brain, count);
+      }
+    }
+    if (restored.size > 0) brainTargetSpawnCounts.set(sys, restored);
+    else brainTargetSpawnCounts.delete(sys);
+  },
+});
 
 type MutableVec3 = { x: number; y: number; z: number };
 
@@ -111,7 +141,8 @@ export function turret_breach_fire(self: Entity, sys: EntitySystem): void {
 
   const damage = Math.trunc(100 + sys.rng.frandom() * 50);
   const speed = Math.trunc(550 + 50 * sys.skill);
-  const owner = (self.teammaster ?? self).owner ?? self;
+  const turretOwner = (self.teammaster ?? self).owner;
+  const owner = (sys.ruleset !== 'v321' ? turretOwner?.activator : null) ?? turretOwner ?? self;
   fire_rocket(owner, start, f, damage, speed, 150, damage, sys);
   sys.positionedSound(start, self, SoundChannel.Weapon, 'weapons/rocklf1a.wav', 1, ATTN_NORM, 0);
 }
@@ -459,10 +490,180 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
   sys.linkentity(self);
 }
 
+// ============================================================================
+// TURRET INVISIBLE BRAIN (rerelease g_turret.cpp:469-661)
+// ============================================================================
+
+export function turret_brain_think(self: Entity, sys: EntitySystem): void {
+  const targetEnt = self.target_ent;
+  const spawnCounts = brainTargetSpawnCounts.get(sys);
+  const expectedSpawnCount = spawnCounts?.get(self);
+  if (
+    !targetEnt ||
+    !targetEnt.inUse ||
+    (expectedSpawnCount !== undefined && targetEnt.spawn_count !== expectedSpawnCount)
+  ) {
+    self.target_ent = null;
+    if (spawnCounts) {
+      spawnCounts.delete(self);
+      if (spawnCounts.size === 0) brainTargetSpawnCounts.delete(sys);
+    }
+    self.think = undefined;
+    self.nextthink = 0;
+    return;
+  }
+
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+
+  if (self.enemy) {
+    if (!self.enemy.inUse) {
+      self.enemy = null;
+    } else if (self.enemy.takedamage && self.enemy.health <= 0) {
+      self.enemy = null;
+    }
+  }
+
+  if (!self.enemy) {
+    if (!FindTarget(self, sys)) return;
+    self.monsterinfo.trail_time = sys.timeSeconds;
+    self.monsterinfo.aiflags &= ~AIFlags.LostSight;
+  }
+
+  if (!self.enemy) return;
+
+  const endpos: Vec3 = {
+    x: Math.fround(Math.fround(self.enemy.absmax.x + self.enemy.absmin.x) * 0.5),
+    y: Math.fround(Math.fround(self.enemy.absmax.y + self.enemy.absmin.y) * 0.5),
+    z: Math.fround(Math.fround(self.enemy.absmax.z + self.enemy.absmin.z) * 0.5),
+  };
+
+  if (!(self.spawnflags & SPAWNFLAG_TURRET_BRAIN_IGNORE_SIGHT)) {
+    const tr = sys.trace(targetEnt.origin, null, null, endpos, targetEnt, MASK_SHOT);
+    if (tr.fraction === 1 || tr.ent === self.enemy) {
+      if (self.monsterinfo.aiflags & AIFlags.LostSight) {
+        self.monsterinfo.trail_time = sys.timeSeconds;
+        self.monsterinfo.aiflags &= ~AIFlags.LostSight;
+      }
+    } else {
+      self.monsterinfo.aiflags |= AIFlags.LostSight;
+      return;
+    }
+  }
+
+  const dir = fsub(endpos, targetEnt.origin);
+  const angles = toAngles(dir, sys);
+  const moveAngles = getMoveAngles(targetEnt);
+  moveAngles.x = angles.x;
+  moveAngles.y = angles.y;
+  moveAngles.z = angles.z;
+
+  if (sys.timeSeconds < (self.monsterinfo.attack_finished ?? 0)) return;
+
+  const reactionTime = self.delay ? self.delay : 3 - sys.skill;
+  if (sys.timeSeconds - self.monsterinfo.trail_time < reactionTime) return;
+
+  self.monsterinfo.attack_finished = roundTime(sys.timeSeconds + reactionTime + 1.0);
+  targetEnt.spawnflags |= TURRET_FIRE_FLAG;
+}
+
+export function turret_brain_link(self: Entity, sys: EntitySystem): void {
+  if (self.killtarget) {
+    self.enemy = G_PickTarget(self.killtarget, sys);
+  }
+
+  self.think = turret_brain_link_think(sys);
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+
+  const targetEnt = G_PickTarget(self.target, sys);
+  self.target_ent = targetEnt;
+  let spawnCounts = brainTargetSpawnCounts.get(sys);
+  if (!targetEnt) {
+    if (spawnCounts) {
+      spawnCounts.delete(self);
+      if (spawnCounts.size === 0) brainTargetSpawnCounts.delete(sys);
+    }
+    return;
+  }
+  if (!spawnCounts) {
+    spawnCounts = new Map<Entity, number>();
+    brainTargetSpawnCounts.set(sys, spawnCounts);
+  }
+  spawnCounts.set(self, targetEnt.spawn_count);
+
+  const master = targetEnt.teammaster ?? targetEnt;
+  targetEnt.owner = self;
+  master.owner = self;
+  self.angles = { ...targetEnt.angles };
+
+  const dx = Math.fround(targetEnt.origin.x - self.origin.x);
+  const dy = Math.fround(targetEnt.origin.y - self.origin.y);
+  const distXY = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
+
+  const rel = fsub(self.origin, targetEnt.origin);
+  const relAngles: MutableVec3 = { ...toAngles(rel, sys) };
+  AnglesNormalize(relAngles);
+
+  self.move_origin = {
+    x: distXY,
+    y: relAngles.y,
+    z: Math.fround(self.origin.z - targetEnt.origin.z),
+  };
+
+  let ent = master;
+  while (ent.teamchain) {
+    ent.activator = self.activator;
+    ent = ent.teamchain;
+  }
+  ent.teamchain = self;
+  self.teammaster = master;
+  self.flags |= EntityFlags.TeamSlave;
+}
+
+export function turret_brain_deactivate(self: Entity): void {
+  self.think = undefined;
+  self.nextthink = 0;
+}
+
+export function turret_brain_activate(self: Entity, activator: Entity | null, sys: EntitySystem): void {
+  if (!self.enemy) self.enemy = activator;
+
+  self.monsterinfo.attack_finished = roundTime(sys.timeSeconds + (self.wait ? self.wait : 3));
+  self.use = turret_brain_deactivate_use(sys);
+  self.activator = activator;
+
+  self.think = turret_brain_activate_think(sys);
+  self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+}
+
+export function SP_turret_invisible_brain(self: Entity, context: SpawnContext): void {
+  const sys = context.entities;
+  if (!self.killtarget) {
+    context.warn?.('turret_invisible_brain with no killtarget!');
+    sys.free(self);
+    return;
+  }
+  if (!self.target) {
+    context.warn?.('turret_invisible_brain with no target!');
+    sys.free(self);
+    return;
+  }
+
+  if (self.targetname) {
+    self.use = SP_turret_invisible_brain_use(sys);
+  } else {
+    self.think = turret_brain_activate_think(sys);
+    self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+  }
+
+  self.movetype = MoveType.Push;
+  sys.linkentity(self);
+}
+
 export function registerTurretBrushSpawns(registry: SpawnRegistry): void {
   registry.register('turret_breach', SP_turret_breach);
   registry.register('turret_base', SP_turret_base);
   registry.register('turret_driver', SP_turret_driver);
+  registry.register('turret_invisible_brain', SP_turret_invisible_brain);
 }
 
 // Callbacks entities hold, named so a save can restore them.
@@ -476,5 +677,9 @@ const SP_turret_driver_die = bound('entities/turret:SP_turret_driver_die', (sys:
 const SP_turret_driver_stand = bound('entities/turret:SP_turret_driver_stand', (sys: EntitySystem): NonNullable<MonsterInfo['stand']> => (s, sSys) => infantry_stand(s, sSys ?? sys));
 const SP_turret_driver_use = bound('entities/turret:SP_turret_driver_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, other, activator) => monster_use(s, other, activator ?? null, sys));
 const SP_turret_driver_think = bound('entities/turret:SP_turret_driver_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_driver_link(e, s ?? sys));
+const turret_brain_link_think = bound('entities/turret:turret_brain_link_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_brain_think(e, s ?? sys));
+const turret_brain_activate_think = bound('entities/turret:turret_brain_activate_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e, s) => turret_brain_link(e, s ?? sys));
+const turret_brain_deactivate_use = bound('entities/turret:turret_brain_deactivate_use', (): NonNullable<Entity['use']> => (s) => turret_brain_deactivate(s));
+const SP_turret_invisible_brain_use = bound('entities/turret:SP_turret_invisible_brain_use', (sys: EntitySystem): NonNullable<Entity['use']> => (s, _other, activator) => turret_brain_activate(s, activator ?? null, sys));
 
-saveables('entities/turret', { SP_turret_breach, SP_turret_base, SP_turret_driver });
+saveables('entities/turret', { SP_turret_breach, SP_turret_base, SP_turret_driver, SP_turret_invisible_brain });

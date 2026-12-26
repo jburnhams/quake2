@@ -211,6 +211,7 @@ export * from './demo/serializer.js';
 export * from './combat/index.js';
 export * from './inventory/index.js';
 import { createPlayerInventory, PlayerClient, PowerupId, WeaponId } from './inventory/index.js';
+import { KeyId } from './inventory/playerInventory.js';
 import { createPlayerWeaponStates } from './combat/index.js';
 
 // Export these for use in dedicated server
@@ -932,6 +933,11 @@ export function createGame(
 
        // PutClientInServer's KillBox: whoever stands where the player spawns is telefragged
        entities.killBox(ent, true, DamageMod.TELEFRAG_SPAWN);
+
+       // PutClientInServer (rerelease/p_client.cpp:2288-2293): ensure the player has the nuke key on rboss in SP/coop.
+       if (!deathmatch && entities.ruleset !== 'v321' && entities.level.mapname?.toLowerCase() === 'rboss') {
+           client.inventory.keys.add(KeyId.Nuke);
+       }
 
        // Update global state for SP compatibility
        origin = { ...ent.origin };

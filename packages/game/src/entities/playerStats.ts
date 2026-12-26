@@ -99,8 +99,12 @@ export function populatePlayerStats(player: Entity, timeSeconds: number): number
         // statArray[PlayerStat.STAT_TIMER_ICON] = ...
     }
 
-    // Boss health bars, as G_SetStats packed them
-    statArray[PlayerStat.STAT_HEALTH_BARS] = (player.client.ps as { stats?: number[] } | undefined)?.stats?.[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+    // Boss health bars and key slots, as G_SetStats packed them
+    const psStats = (player.client.ps as { stats?: number[] } | undefined)?.stats;
+    statArray[PlayerStat.STAT_HEALTH_BARS] = psStats?.[PlayerStat.STAT_HEALTH_BARS] ?? 0;
+    statArray[PlayerStat.STAT_KEY_A] = psStats?.[PlayerStat.STAT_KEY_A] ?? 0;
+    statArray[PlayerStat.STAT_KEY_B] = psStats?.[PlayerStat.STAT_KEY_B] ?? 0;
+    statArray[PlayerStat.STAT_KEY_C] = psStats?.[PlayerStat.STAT_KEY_C] ?? 0;
 
     // Frags/Score
     if (player.client.score !== undefined) {

@@ -1,7 +1,7 @@
 import { Entity, MoveType, Solid, ServerFlags, EntityEffects } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
-import { ATTN_NORM, RenderFx } from '@quake2ts/shared';
+import { ATTN_NONE, ATTN_NORM, RenderFx, SoundChannel } from '@quake2ts/shared';
 import { bound } from '../../save/saveable.js';
 import { roundMs } from '../utils.js';
 
@@ -202,5 +202,26 @@ export function registerMiscCtfBanners(registry: SpawnRegistry) {
     });
     registry.register('misc_ctf_small_banner', (entity: Entity, context: SpawnContext) => {
         spawnCtfBanner(entity, context, 'models/ctf/banner/small.md2');
+    });
+}
+
+// ============================================================================
+// MISC AMB4 (rerelease xatrix/g_xatrix_misc.cpp:120-134)
+// ============================================================================
+
+function amb4_think(self: Entity, context: EntitySystem) {
+    self.nextthink = roundMs(context.timeSeconds + 2.7);
+    context.sound(self, SoundChannel.Voice, 'world/amb4.wav', 1, ATTN_NONE, 0);
+}
+
+const amb4_think_bound = bound('entities/misc/decorative:amb4_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => amb4_think(self, sys));
+
+export function registerMiscAmb4(registry: SpawnRegistry) {
+    registry.register('misc_amb4', (entity: Entity, context: SpawnContext) => {
+        const sys = context.entities;
+        entity.think = amb4_think_bound(sys);
+        entity.nextthink = roundMs(sys.timeSeconds + 1.0);
+        sys.soundIndex('world/amb4.wav');
+        sys.linkentity(entity);
     });
 }

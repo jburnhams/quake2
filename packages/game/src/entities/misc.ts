@@ -14,7 +14,7 @@ import { M_walkmove, vectoyaw } from '../ai/m_move.js';
 import { MASK_MONSTERSOLID_321 } from '../ai/m_move321.js';
 import { registerMiscViper, registerMiscViperBomb, registerMiscStroggShip, registerMiscBigViper } from './misc/flyers.js';
 import { registerMiscViperMissile } from './misc/viperMissile.js';
-import { registerMiscSatelliteDish, registerMiscBlackhole, registerMiscEasterTank, registerMiscEasterChick, registerMiscEasterChick2, registerMiscCtfBanners } from './misc/decorative.js';
+import { registerMiscSatelliteDish, registerMiscBlackhole, registerMiscEasterTank, registerMiscEasterChick, registerMiscEasterChick2, registerMiscCtfBanners, registerMiscAmb4 } from './misc/decorative.js';
 import { registerFuncClock, registerTargetString, registerTargetCharacter, registerMiscFlare, registerMiscHologram, registerMiscFireball, registerInfoLandmark, registerInfoWorldText, registerMiscPlayerMannequin, registerMiscModel } from './misc/more_misc.js';
 import { saveables, bound } from '../save/saveable.js';
 
@@ -320,6 +320,7 @@ export function registerMiscSpawns(registry: SpawnRegistry) {
   registerMiscEasterChick(registry);
   registerMiscEasterChick2(registry);
   registerMiscCtfBanners(registry);
+  registerMiscAmb4(registry);
   registerFuncClock(registry);
   registerTargetString(registry);
   registerTargetCharacter(registry);
