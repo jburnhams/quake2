@@ -124,8 +124,9 @@ close in and strike, the mage throws rockets as spells and the hooded rogue shoo
 (`src/play/melee.ts`). The animals do too: the cow and bull charge, the wolf, raptor and deer
 lunge to bite, claw and butt.
 
-Their voices and the weapons' swings are CC0 sounds (rubberduck, qubodup and Kenney, from
-opengameart.org) in `public/sounds.pk2`, built by `scripts/build-sounds.py`.
+Their sounds (standing, steps, attack, leap, pain, death) are the ones strata-threedee keeps with
+each model, and the weapons' swings are Kenney's CC0 ones; `scripts/build-sounds.py` puts both in
+`public/sounds.pk2`.
 
 ## Outdoor maps and HD pack
 

@@ -35,10 +35,12 @@ const specOf = (self: Entity): BeastSpec => BY_CLASSNAME.get(self.classname)!;
 
 const CHAN_WEAPON = 1;
 const CHAN_VOICE = 2;
+const CHAN_BODY = 4;
 const ATTN_NORM = 1;
 
 /** Each beast's own voice (the app's sounds.pak), and the blows it shares with id's monsters. */
-const voice = (id: string, kind: 'sight' | 'attack' | 'pain' | 'death') => `bodies/${id}/${kind}.wav`;
+const VOICES = ['sight', 'attack', 'pain', 'death', 'idle', 'walk', 'run', 'jump'] as const;
+const voice = (id: string, kind: (typeof VOICES)[number]) => `bodies/${id}/${kind}.wav`;
 const sound = {
   hit: 'infantry/melee2.wav',
   thud: 'world/explod2.wav',
@@ -64,9 +66,22 @@ function beast_ai_charge(self: Entity, dist: number, sys: EntitySystem): void {
 
 const runEnd: Think = (s, sys) => beast_run(s, sys);
 
-const beast_move_stand = move('stand', ai_stand, 0, {}, null);
-const beast_move_walk = move('walk', ai_walk, 8, {}, null);
-const beast_move_run = move('run', beast_ai_run, 1, {}, null);
+/** A grunt now and then while standing: one loop of the stand run in four, not all beasts at once. */
+function beast_idle_sound(self: Entity, sys: EntitySystem): void {
+  const loop = Math.round(sys.timeSeconds / 1.6);
+  if ((loop + self.index) % 4 === 0) sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'idle'), 1, ATTN_NORM, 0);
+}
+/** The footfalls of one loop of a walk or run, started with it. */
+function beast_step_walk(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, voice(specOf(self).id, 'walk'), 0.6, ATTN_NORM, 0);
+}
+function beast_step_run(self: Entity, sys: EntitySystem): void {
+  sys.sound(self, CHAN_BODY, voice(specOf(self).id, 'run'), 0.6, ATTN_NORM, 0);
+}
+
+const beast_move_stand = move('stand', ai_stand, 0, { 0: beast_idle_sound }, null);
+const beast_move_walk = move('walk', ai_walk, 8, { 0: beast_step_walk }, null);
+const beast_move_run = move('run', beast_ai_run, 1, { 0: beast_step_run }, null);
 
 function beast_stand(self: Entity, sys: EntitySystem): void {
   M_SetAnimation(self, beast_move_stand, sys);
@@ -154,7 +169,7 @@ function beast_takeoff(self: Entity, sys: EntitySystem): void {
   self.groundentity = null;
   self.style = 1;
   self.touch = beast_leap_touching(sys);
-  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'sight'), 1, ATTN_NORM, 0);
+  sys.sound(self, CHAN_VOICE, voice(specOf(self).id, 'jump'), 1, ATTN_NORM, 0);
 }
 
 /** Hold the airborne frame until it lands, for at most three seconds. */
@@ -278,7 +293,7 @@ function SP_monster_beast(self: Entity, context: SpawnContext): void {
     return;
   }
   for (const name of Object.values(sound)) sys.soundIndex(name);
-  for (const kind of ['sight', 'attack', 'pain', 'death'] as const) sys.soundIndex(voice(specOf(self).id, kind));
+  for (const kind of VOICES) sys.soundIndex(voice(specOf(self).id, kind));
 
   self.movetype = MoveType.Step;
   self.solid = Solid.BoundingBox;
@@ -320,4 +335,5 @@ const beast_pain_for = bound('entities/monsters/beast:beast_pain_for', (sys: Ent
 const beast_die_for = bound('entities/monsters/beast:beast_die_for', (sys: EntitySystem): NonNullable<Entity['die']> => (s, _inflictor, _attacker, damage, _point, mod) => beast_die(s, damage, mod, sys));
 const beast_sight_for = bound('entities/monsters/beast:beast_sight_for', (sys: EntitySystem): NonNullable<MonsterInfo['sight']> => (s) => beast_sight(s, sys));
 
-saveables('entities/monsters/beast', { runEnd, beast_ai_run, beast_ai_charge, beast_stand, beast_walk, beast_run, beast_bite, beast_kick, beast_melee, beast_check_ram, beast_charge_end, beast_takeoff, beast_wait_land, beast_stomp, beast_attack, beast_checkattack, beast_setskin, beast_dead, SP_monster_beast, beast_move_stand, beast_move_walk, beast_move_run, beast_move_bite, beast_move_kick, beast_move_charge, beast_move_leap, beast_move_stomp, beast_move_pain, beast_move_death });
+saveables('entities/monsters/beast', {
+  beast_idle_sound, beast_step_walk, beast_step_run, runEnd, beast_ai_run, beast_ai_charge, beast_stand, beast_walk, beast_run, beast_bite, beast_kick, beast_melee, beast_check_ram, beast_charge_end, beast_takeoff, beast_wait_land, beast_stomp, beast_attack, beast_checkattack, beast_setskin, beast_dead, SP_monster_beast, beast_move_stand, beast_move_walk, beast_move_run, beast_move_bite, beast_move_kick, beast_move_charge, beast_move_leap, beast_move_stomp, beast_move_pain, beast_move_death });

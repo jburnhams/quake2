@@ -31,7 +31,7 @@ describe('fighting without guns', () => {
     const entries = new Set(archive.listEntries().map((e) => e.name));
     for (const body of Object.keys(MELEE)) expect(entries.has(`sound/bodies/${body}/attack.wav`), body).toBe(true);
     for (const beast of BEASTS) {
-      for (const kind of ['sight', 'attack', 'pain', 'death']) expect(entries.has(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBe(true);
+      for (const kind of ['sight', 'attack', 'pain', 'death', 'idle', 'walk', 'run', 'jump']) expect(entries.has(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBe(true);
     }
   });
 
