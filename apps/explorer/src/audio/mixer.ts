@@ -11,8 +11,73 @@
 // context starts suspended and `resume` is called from a press. Nothing is started before then, so
 // no burst of queued sound comes out at the first click.
 import { ClientSound, webAudioDevice, type SoundHost, type WebAudioDevice } from '@quake2ts/client';
-import type { FileSource } from '@quake2ts/engine';
+import { decodeOgg, type FileSource } from '@quake2ts/engine';
 import { Original } from '@quake2ts/shared';
+
+/** Encodes decoded multi-channel float PCM into a standard mono 16-bit little-endian RIFF WAV. */
+export function encodeMonoWav16(channelData: readonly Float32Array[], sampleRate: number): Uint8Array {
+  const channels = channelData.length;
+  const numSamples = channels > 0 ? channelData[0]!.length : 0;
+  const dataSize = numSamples * 2;
+  const out = new Uint8Array(44 + dataSize);
+  const dv = new DataView(out.buffer);
+  const writeTag = (off: number, tag: string) => {
+    for (let i = 0; i < 4; i++) out[off + i] = tag.charCodeAt(i);
+  };
+  const rate = Math.max(1, Math.round(sampleRate));
+  writeTag(0, 'RIFF');
+  dv.setUint32(4, 36 + dataSize, true);
+  writeTag(8, 'WAVE');
+  writeTag(12, 'fmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); // PCM
+  dv.setUint16(22, 1, true); // mono
+  dv.setUint32(24, rate, true);
+  dv.setUint32(28, rate * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  writeTag(36, 'data');
+  dv.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    let sum = 0;
+    for (let c = 0; c < channels; c++) {
+      sum += channelData[c]![i] ?? 0;
+    }
+    const clamped = Math.max(-1, Math.min(1, sum / channels));
+    dv.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+  return out;
+}
+
+/**
+ * Reads a sound file preferring the exact requested path (`.wav` wins for original paks/mods),
+ * falling back to `.ogg` decoded via WASM Ogg Vorbis and re-wrapped as 16-bit mono PCM WAV.
+ */
+export async function readSoundWithOggFallback(source: FileSource, path: string): Promise<Uint8Array | null> {
+  if (!source.hasFile || source.hasFile(path)) {
+    try {
+      return await source.readFile(path);
+    } catch {
+      // fall through to Ogg Vorbis fallback
+    }
+  }
+  if (!path.toLowerCase().endsWith('.wav')) {
+    return null;
+  }
+  const oggPath = path.slice(0, -4) + '.ogg';
+  if (source.hasFile && !source.hasFile(oggPath)) {
+    return null;
+  }
+  try {
+    const oggBytes = await source.readFile(oggPath);
+    const exactBuffer = oggBytes.buffer.slice(oggBytes.byteOffset, oggBytes.byteOffset + oggBytes.byteLength) as ArrayBuffer;
+    const decoded = await decodeOgg(exactBuffer);
+    return encodeMonoWav16(decoded.channelData, decoded.sampleRate);
+  } catch {
+    return null;
+  }
+}
 
 export type V3 = [number, number, number];
 export const v3 = (v: { x: number; y: number; z: number }): V3 => [v.x, v.y, v.z];
@@ -159,8 +224,10 @@ export class PageMixer {
     if (bytes) return bytes;
     if (!this.reading.has(path)) {
       this.reading.add(path);
-      this.source.readFile(path).then(
-        (data) => this.files.set(path, data),
+      readSoundWithOggFallback(this.source, path).then(
+        (data) => {
+          if (data) this.files.set(path, data);
+        },
         () => undefined, // a missing sound stays silent
       );
     }

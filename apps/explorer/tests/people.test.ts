@@ -2,6 +2,7 @@
 // people.pk2 holds a whole player model for each of the people, and they stand in for a missing marine.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { buildMd2Geometry } from '@quake2ts/engine';
 import { parseMd2 } from '@quake2ts/formats';
 import { ZipArchive } from 'strata-vfs';
 import { chooseBodies, parseBodies, PEOPLE_BODIES } from '../src/play/scene';
@@ -24,6 +25,7 @@ describe('people.pk2', () => {
     const bytes = await archive.readFile(`players/${name}/tris.md2`);
     const md2 = parseMd2(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     expect(md2.frames).toHaveLength(198);
+    expect(buildMd2Geometry(md2).indices.length).toBeGreaterThan(0);
     expect(entries.has(`players/${name}/skin.pcx`)).toBe(true);
   });
 

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parseBerserkerLitFile } from '@quake2ts/engine';
 import { PakArchive } from '@quake2ts/formats';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { ZipArchive } from 'strata-vfs';
@@ -40,6 +41,15 @@ describe('hd.pk2', () => {
     for (const suf of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) {
       expect(hdEntries.has(`env/unit1_${suf}.webp`), `missing env/unit1_${suf}.webp`).toBe(true);
     }
+  });
+
+  it('includes a synthesized maps/demo1.lit with sun, ambient, and accent lights', async () => {
+    expect(hdEntries.has('maps/demo1.lit')).toBe(true);
+    const rawLit = await hd.readFile('maps/demo1.lit');
+    const lit = parseBerserkerLitFile(new TextDecoder().decode(rawLit));
+    expect(lit.sun).toBeDefined();
+    expect(lit.ambient).toHaveLength(3);
+    expect(lit.lights.length).toBeGreaterThanOrEqual(10);
   });
 
   it('includes an HD diffuse replacement and original WAL size for every demo1 texture', async () => {
