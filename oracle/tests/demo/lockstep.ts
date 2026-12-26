@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PakArchive } from '@quake2ts/engine';
+import { RenderFx } from '@quake2ts/shared';
 import { OriginalClient, type RefDef, type RefEntity } from '../../../packages/client/src/cl/client';
 import { virtualDevice } from '../../../packages/client/src/cl/snd';
 
@@ -113,8 +114,8 @@ function diffFloats(prefix: string, c: number[], ts: readonly number[]): string 
 /** A refdef entity as one comparable string (the C sorts its list by model and skin pointers). */
 export function entityKey(e: { model: string | null; frame: number; oldframe: number; backlerp: number; origin: number[]; oldorigin: number[]; angles: number[]; skinnum: number; skin: string | null; flags: number; lightstyle: number; alpha: number }): string {
   const n = (v: number) => F(v).toString();
-  // demo_harness.c:410 emits null model for RF_BEAM (128), e.g. TE_WELDING_SPARKS flash.
-  const model = (e.flags & 128) !== 0 ? null : e.model;
+  // demo_harness.c:410 emits null model for RF_BEAM (RenderFx.Beam), e.g. TE_WELDING_SPARKS flash.
+  const model = (e.flags & RenderFx.Beam) !== 0 ? null : e.model;
   return [model, e.frame, e.oldframe, n(e.backlerp), e.origin.map(n).join(' '), e.oldorigin.map(n).join(' '), e.angles.map(n).join(' '), e.skinnum, e.skin, e.flags, e.lightstyle, n(e.alpha)].join('|');
 }
 

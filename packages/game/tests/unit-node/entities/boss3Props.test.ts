@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ATTN_NORM, RenderFx, ServerCommand, SoundChannel, TempEntity } from '@quake2ts/shared';
-import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
+import { createTestContext, createTestGame, createEntityFactory } from '@quake2ts/test-utils';
 import { EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
 import { MulticastType } from '../../../src/imports.js';
@@ -125,6 +125,22 @@ describe('boss3 prop entities', () => {
       { x: 10, y: 20, z: 30 },
     );
     expect(sys.free).toHaveBeenCalledWith(boss);
+  });
+
+  it('snapshot excludes monster_boss3_stand after Use_Boss3 sets NoClient in rerelease', () => {
+    const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const boss = game.entities.spawn();
+    boss.classname = 'monster_boss3_stand';
+    SP_monster_boss3_stand(boss, { entities: game.entities, keyValues: {} } as any);
+
+    const before = game.frame({ frame: 1, deltaMs: 25, nowMs: 25 });
+    expect(before.state.packetEntities.some((e) => e.number === boss.index)).toBe(true);
+
+    Use_Boss3(boss, null, null, game.entities);
+    expect(boss.svflags & ServerFlags.NoClient).toBeTruthy();
+
+    const after = game.frame({ frame: 2, deltaMs: 25, nowMs: 50 });
+    expect(after.state.packetEntities.some((e) => e.number === boss.index)).toBe(false);
   });
 
   it('SP_monster_commander_body initializes model, flags, sounds, and drop think', () => {
