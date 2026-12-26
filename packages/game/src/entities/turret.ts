@@ -31,6 +31,7 @@ import type { MonsterInfo } from './entity.js';
 const TURRET_FIRE_FLAG = 65536;
 const SPAWNFLAG_TURRET_BRAIN_IGNORE_SIGHT = 1;
 const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
+const brainTargetSpawnCount = new WeakMap<Entity, number>();
 
 type MutableVec3 = { x: number; y: number; z: number };
 
@@ -467,6 +468,20 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
 // ============================================================================
 
 export function turret_brain_think(self: Entity, sys: EntitySystem): void {
+  const targetEnt = self.target_ent;
+  const expectedSpawnCount = brainTargetSpawnCount.get(self);
+  if (
+    !targetEnt ||
+    !targetEnt.inUse ||
+    (expectedSpawnCount !== undefined && targetEnt.spawn_count !== expectedSpawnCount)
+  ) {
+    self.target_ent = null;
+    brainTargetSpawnCount.delete(self);
+    self.think = undefined;
+    self.nextthink = 0;
+    return;
+  }
+
   self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
 
   if (self.enemy) {
@@ -483,13 +498,6 @@ export function turret_brain_think(self: Entity, sys: EntitySystem): void {
     self.monsterinfo.aiflags &= ~AIFlags.LostSight;
   }
 
-  const targetEnt = self.target_ent;
-  if (!targetEnt || !targetEnt.inUse) {
-    self.target_ent = null;
-    self.think = undefined;
-    self.nextthink = 0;
-    return;
-  }
   if (!self.enemy) return;
 
   const endpos: Vec3 = {
@@ -537,7 +545,11 @@ export function turret_brain_link(self: Entity, sys: EntitySystem): void {
 
   const targetEnt = G_PickTarget(self.target, sys);
   self.target_ent = targetEnt;
-  if (!targetEnt) return;
+  if (!targetEnt) {
+    brainTargetSpawnCount.delete(self);
+    return;
+  }
+  brainTargetSpawnCount.set(self, targetEnt.spawn_count);
 
   const master = targetEnt.teammaster ?? targetEnt;
   targetEnt.owner = self;

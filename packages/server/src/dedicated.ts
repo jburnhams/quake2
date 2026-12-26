@@ -426,7 +426,7 @@ export class DedicatedServer implements GameEngine {
         });
 
         this.game.init(0);
-        if (this.sv.name) {
+        if (this.sv.name && this.game.entities.level) {
             this.game.entities.level.mapname = path.basename(this.sv.name, '.bsp');
         }
         // SV_SpawnServer: client edicts come first (1..maxclients), then ge->SpawnEntities

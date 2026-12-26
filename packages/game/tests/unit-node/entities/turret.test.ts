@@ -5,7 +5,7 @@ import {
   RenderFx,
   SoundChannel,
 } from '@quake2ts/shared';
-import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
+import { createTestContext, createTestGame, createEntityFactory } from '@quake2ts/test-utils';
 import { AIFlags } from '../../../src/ai/constants.js';
 import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
 import { monsterThinkFor } from '../../../src/ai/monster.js';
@@ -628,11 +628,8 @@ describe('turret brush entities', () => {
     breach.inUse = false;
     breach.spawnflags = 0;
 
-    const enemy = sys.spawn();
-    enemy.inUse = true;
-
     const brain = sys.spawn();
-    brain.enemy = enemy;
+    brain.enemy = null;
     brain.target_ent = breach;
     brain.think = () => {};
     brain.nextthink = 5;
@@ -642,6 +639,38 @@ describe('turret brush entities', () => {
     expect(brain.think).toBeUndefined();
     expect(brain.nextthink).toBe(0);
     expect(breach.spawnflags).toBe(0);
+  });
+
+  it('turret_brain_think stops before target acquisition when breach slot is reused', () => {
+    const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const sys = game.entities;
+    sys.beginFrame(0.5);
+
+    const breach = sys.spawn();
+    breach.targetname = 't_reuse_breach';
+    breach.teammaster = breach;
+
+    const brain = sys.spawn();
+    brain.target = 't_reuse_breach';
+    brain.killtarget = 't_reuse_enemy';
+    brain.think = () => {};
+    brain.nextthink = 5;
+
+    turret_brain_link(brain, sys);
+    expect(brain.target_ent).toBe(breach);
+
+    sys.free(breach);
+    const replacement = sys.spawn();
+    expect(replacement).toBe(breach);
+    expect(replacement.inUse).toBe(true);
+    expect(replacement.spawn_count).toBeGreaterThan(0);
+
+    brain.enemy = null;
+    turret_brain_think(brain, sys);
+    expect(brain.target_ent).toBeNull();
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
+    expect(replacement.spawnflags).toBe(0);
   });
 
   it('turret_breach_fire attributes rockets to brain activator when present', () => {
