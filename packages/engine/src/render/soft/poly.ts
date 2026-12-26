@@ -199,7 +199,7 @@ function rDrawSpanletTurbulentStipple33(): void {
           16) &
         63;
 
-      const btemp = pbase[sturb + (tturb << 6)] ?? 0;
+      const btemp = pbase[sturb + (tturb << 6)]!;
 
       if (zbuf[pz]! <= izi >> 16) {
         viewbuf[pdest] = btemp;
@@ -259,7 +259,7 @@ function rDrawSpanletTurbulentStipple66(): void {
           16) &
         63;
 
-      const btemp = pbase[sturb + (tturb << 6)] ?? 0;
+      const btemp = pbase[sturb + (tturb << 6)]!;
 
       if (zbuf[pz]! <= izi >> 16) {
         viewbuf[pdest] = btemp;
@@ -290,7 +290,7 @@ function rDrawSpanletTurbulentStipple66(): void {
           16) &
         63;
 
-      const btemp = pbase[sturb + (tturb << 6)] ?? 0;
+      const btemp = pbase[sturb + (tturb << 6)]!;
 
       if (zbuf[pz]! <= izi >> 16) {
         viewbuf[pdest] = btemp;
@@ -329,7 +329,7 @@ function rDrawSpanletTurbulentBlended66(): void {
         16) &
       63;
 
-    const btemp = pbase[sturb + (tturb << 6)] ?? 0;
+    const btemp = pbase[sturb + (tturb << 6)]!;
 
     if (zbuf[sSpanletVars.pz]! <= sSpanletVars.izi >> 16) {
       viewbuf[sSpanletVars.pdest] = alphamap[btemp * 256 + viewbuf[sSpanletVars.pdest]!]!;
@@ -364,7 +364,7 @@ function rDrawSpanletTurbulentBlended33(): void {
         16) &
       63;
 
-    const btemp = pbase[sturb + (tturb << 6)] ?? 0;
+    const btemp = pbase[sturb + (tturb << 6)]!;
 
     if (zbuf[sSpanletVars.pz]! <= sSpanletVars.izi >> 16) {
       viewbuf[sSpanletVars.pdest] = alphamap[btemp + viewbuf[sSpanletVars.pdest]! * 256]!;

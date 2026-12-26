@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ai_checkattack } from '../../../src/ai/targeting.js';
-import { ai_walk } from '../../../src/ai/g_ai.js';
+import { M_CheckAttack_Base, ai_walk } from '../../../src/ai/g_ai.js';
 import { Entity } from '../../../src/entities/entity.js';
+import { EntityFlags } from '../../../src/entities/enums.js';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { AttackState } from '../../../src/ai/constants.js';
 import { createTestContext, createMonsterEntityFactory, createPlayerEntityFactory, spawnEntity, createMonsterInfoFactory } from '@quake2ts/test-utils';
@@ -58,14 +59,35 @@ describe('ai_checkattack', () => {
     const search = vi.fn();
     self.monsterinfo.search = search;
     self.monsterinfo.idle_time = 0;
-    context.timeSeconds = 0.025;
-    vi.spyOn(context.rng, 'randomTimeRange').mockReturnValue(7500);
+    context.timeSeconds = 0.1;
+    vi.spyOn(context.rng, 'randomTimeRange').mockReturnValue(700);
 
     ai_walk(self, 0, context);
-    expect(self.monsterinfo.idle_time).toBe(7.525);
+    expect(self.monsterinfo.idle_time).toBe(0.8);
 
-    context.timeSeconds = 7.525;
+    context.timeSeconds = 0.8;
     ai_walk(self, 0, context);
     expect(search).not.toHaveBeenCalled();
+  });
+
+  it('M_CheckAttack_Base rounds strafe_check_time to exact milliseconds', () => {
+    self.flags |= EntityFlags.Fly;
+    self.monsterinfo.attack = vi.fn();
+    self.monsterinfo.attack_state = AttackState.Straight;
+    self.monsterinfo.attack_finished = 0;
+    self.monsterinfo.strafe_check_time = 0;
+    enemy.origin = { x: 200, y: 0, z: 0 };
+    enemy.absmin = { x: 184, y: -16, z: -24 };
+    enemy.absmax = { x: 216, y: 16, z: 32 };
+    enemy.health = 100;
+    context.timeSeconds = 0.1;
+
+    vi.spyOn(context, 'trace').mockReturnValue({ ent: enemy, fraction: 1 } as any);
+    vi.spyOn(context.rng, 'frandom').mockReturnValue(0.1);
+    vi.spyOn(context.rng, 'randomTimeRange').mockReturnValue(2200);
+
+    M_CheckAttack_Base(self, context, 0, 0, 0, 0, 0, 1);
+    expect(self.monsterinfo.attack_state).toBe(AttackState.Sliding);
+    expect(self.monsterinfo.strafe_check_time).toBe(2.3);
   });
 });

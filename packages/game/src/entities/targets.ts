@@ -222,7 +222,7 @@ function useTargetEarthquake(self: Entity, other: Entity | null, activator: Enti
 const SPAWNFLAG_LIGHTRAMP_TOGGLE = 1;
 
 function target_lightramp_think(self: Entity, context: any) {
-    const frameTime = context.entities.frameTimeSeconds ?? 0.1;
+    const frameTime = context.entities.frameTimeSeconds;
     const timeDelta = roundMs(context.entities.timeSeconds - self.timestamp);
 
     const val = self.movedir.x + (timeDelta / frameTime) * self.movedir.z;
@@ -768,7 +768,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
           // self->movedir[2] = (self->movedir[1] - self->movedir[0]) / (self->speed / gi.frame_time_s);
           // frame_time_s is 0.1 usually.
 
-          const frameTime = context.entities.frameTimeSeconds ?? 0.1;
+          const frameTime = context.entities.frameTimeSeconds;
           const slope = (end - start) / (entity.speed / frameTime);
           entity.movedir = { x: start, y: end, z: slope };
       }

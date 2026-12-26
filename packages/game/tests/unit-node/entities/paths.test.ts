@@ -62,4 +62,34 @@ describe('path_corner', () => {
     expect(monster.origin).toEqual({ x: 100, y: 200, z: 66 });
     expect(monster.event).toBe(EntityEvent.OtherTeleport);
   });
+
+  it('rounds pausetime to whole milliseconds in rerelease and uses fround in v321', () => {
+    const { entities: sys } = createTestContext();
+    sys.timeSeconds = 0.1;
+    const corner = sys.spawn();
+    corner.classname = 'path_corner';
+    corner.targetname = 'p_wait';
+    corner.wait = 0.2;
+    const monster = sys.spawn();
+    monster.movetarget = corner;
+    monster.monsterinfo.stand = vi.fn();
+
+    path_corner_touch(corner, monster, sys);
+    expect(monster.monsterinfo.pausetime).toBe(0.3);
+    expect(monster.monsterinfo.stand).toHaveBeenCalledWith(monster, sys);
+
+    const { entities: sys321 } = createTestContext();
+    (sys321 as { ruleset: string }).ruleset = 'v321';
+    sys321.timeSeconds = 0.1;
+    const corner321 = sys321.spawn();
+    corner321.classname = 'path_corner';
+    corner321.targetname = 'p_wait_321';
+    corner321.wait = 0.2;
+    const monster321 = sys321.spawn();
+    monster321.movetarget = corner321;
+    monster321.monsterinfo.stand = vi.fn();
+
+    path_corner_touch(corner321, monster321, sys321);
+    expect(monster321.monsterinfo.pausetime).toBe(Math.fround(Math.fround(0.1) + 0.2));
+  });
 });

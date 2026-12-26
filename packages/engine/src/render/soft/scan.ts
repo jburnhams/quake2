@@ -275,7 +275,7 @@ function drawTurbSpans(
           ((s + turbTable[turbOffset + ((t >> 16) & cycleMask)]!) >> 16) & 63;
         const tturb =
           ((t + turbTable[turbOffset + ((s >> 16) & cycleMask)]!) >> 16) & 63;
-        viewBuf[pdest++] = pbase[(tturb << 6) + sturb] ?? 0;
+        viewBuf[pdest++] = pbase[(tturb << 6) + sturb]!;
         s = (s + sstep) | 0;
         t = (t + tstep) | 0;
       } while (--spancount > 0);
