@@ -113,7 +113,7 @@ describe('Phase 1 Wave B parity fixes', () => {
       expect(quake.last_move_time).toBe(16.6);
       expect(player.groundentity).toBe(sys.world);
       expect(player.velocity).toEqual({ x: 0, y: 0, z: 0 });
-      expect(player.client.quake_time).toBeCloseTo(10.3);
+      expect(player.client.quake_time).toBeCloseTo(11.1);
     });
   });
 

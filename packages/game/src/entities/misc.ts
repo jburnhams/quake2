@@ -383,8 +383,35 @@ const TELEPORTER_NO_EFFECT = 2;
 
 function funcObjectRelease(self: Entity, sys: EntitySystem): void {
   self.movetype = MoveType.Toss;
-  self.touch = sys.ruleset === 'v321' ? funcObjectTouch321(sys) : func_object_touch;
+  self.touch = sys.ruleset === 'v321' ? funcObjectTouch321(sys) : funcObjectTouchRerelease(sys);
 }
+
+const funcObjectTouchRerelease = bound('entities/misc:funcObjectTouchRerelease', (sys: EntitySystem): NonNullable<Entity['touch']> => (self, other, plane) => {
+  if (!other || !self.dmg || other === self) return;
+  // g_misc.cpp:827-837: only squash thing we fall on top of
+  if (plane && plane.normal && plane.normal.z < 1.0) return;
+  if (!other.takedamage) return;
+  if ((other.damage_debounce_time ?? 0) > sys.timeSeconds) return;
+  const point = closestPointToBox(other.origin, self.absmin, self.absmax);
+  const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
+  T_Damage(
+    other as any,
+    self as any,
+    self as any,
+    ZERO_VEC3,
+    point,
+    plane?.normal || { x: 0, y: 0, z: 1 },
+    self.dmg || 100,
+    1,
+    0,
+    DamageMod.CRUSH,
+    sys.timeSeconds,
+    multicast,
+    undefined,
+    sys,
+  );
+  other.damage_debounce_time = Math.round((sys.timeSeconds + 0.1) * 1000) / 1000;
+});
 
 const funcObjectReleaseThink = bound('entities/misc:funcObjectReleaseThink', (sys: EntitySystem) => (e: Entity) => funcObjectRelease(e, sys));
 
