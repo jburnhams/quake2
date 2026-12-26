@@ -18,7 +18,7 @@ import { generateWireframeIndices } from './geometry.js';
 import { CameraState } from './types/camera.js';
 import { WebGLMatrixBuilder } from './matrix/webgl.js';
 import { buildMatrices } from './matrix/builders.js';
-import type { WorldFogConfig } from './enhancedEnv.js';
+import type { WorldFogConfig, WorldSunLight } from './enhancedEnv.js';
 
 export interface BspSurfaceBindOptions {
   readonly cameraState: CameraState;
@@ -34,6 +34,7 @@ export interface BspSurfaceBindOptions {
   readonly emissiveSampler?: number;
   readonly enhancedLighting?: boolean;
   readonly fog?: WorldFogConfig;
+  readonly sunLight?: WorldSunLight;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -133,6 +134,8 @@ uniform vec3 u_cameraPosition;
 uniform float u_enhancedDetail;
 uniform vec4 u_fogColorDensity;
 uniform vec2 u_fogRange;
+uniform vec4 u_sunDirection;
+uniform vec3 u_sunColor;
 uniform vec4 u_lightStyleFactors;
 uniform vec4 u_styleLayerMapping; // 0, 1, 2... or -1 if invalid
 uniform float u_alpha;
@@ -290,14 +293,16 @@ void main() {
         totalLight = light * 2.0;
 
         if (hasMicroN) {
-          vec3 staticLightDir = normalize(faceN * 0.65 + vec3(0.18, 0.12, 0.70));
+          vec3 sunDir = u_sunDirection.w > 0.0 ? normalize(u_sunDirection.xyz) : normalize(vec3(0.18, 0.12, 0.70));
+          vec3 sunCol = u_sunDirection.w > 0.0 ? u_sunColor : vec3(1.0);
+          vec3 staticLightDir = normalize(faceN * 0.55 + sunDir * 0.85);
           float reliefNdotL = max(dot(microN, staticLightDir), 0.15);
           float baseNdotL = max(dot(faceN, staticLightDir), 0.15);
           float relief = clamp(reliefNdotL / baseNdotL, 0.78, 1.24);
           totalLight *= relief;
           vec3 staticH = normalize(staticLightDir + viewDir);
           float staticSpec = pow(max(dot(microN, staticH), 0.0), 20.0 + gloss * 36.0) * (0.22 * gloss * mipFade * u_enhancedDetail);
-          specLight += totalLight * staticSpec;
+          specLight += totalLight * staticSpec * sunCol;
         }
 
         // Add dynamic lights
@@ -342,10 +347,11 @@ void main() {
         base.rgb *= caustic;
         float fresnel = pow(1.0 - max(dot(waterN, viewDir), 0.0), 3.0) * 0.42 * u_enhancedDetail;
         vec3 skyTint = u_fogColorDensity.w > 0.0 ? u_fogColorDensity.rgb : vec3(0.28, 0.36, 0.46);
-        vec3 sunDir = normalize(vec3(0.32, 0.22, 0.92));
+        vec3 sunDir = u_sunDirection.w > 0.0 ? normalize(u_sunDirection.xyz) : normalize(vec3(0.32, 0.22, 0.92));
+        vec3 sunCol = u_sunDirection.w > 0.0 ? u_sunColor : vec3(1.0, 0.97, 0.90);
         vec3 sunH = normalize(sunDir + viewDir);
         float sunSpec = pow(max(dot(waterN, sunH), 0.0), 64.0) * 0.55 * u_enhancedDetail;
-        base.rgb = mix(base.rgb, max(skyTint * 1.35, vec3(0.18)), fresnel) + vec3(1.0, 0.97, 0.90) * sunSpec;
+        base.rgb = mix(base.rgb, max(skyTint * 1.35, vec3(0.18)), fresnel) + sunCol * sunSpec;
       }
 
       if (u_enhancedDetail > 0.0 && u_hasEmissive) {
@@ -419,6 +425,8 @@ export class BspSurfacePipeline {
   private readonly uniformEnhancedDetail: WebGLUniformLocation | null;
   private readonly uniformFogColorDensity: WebGLUniformLocation | null;
   private readonly uniformFogRange: WebGLUniformLocation | null;
+  private readonly uniformSunDirection: WebGLUniformLocation | null;
+  private readonly uniformSunColor: WebGLUniformLocation | null;
   private readonly uniformTime: WebGLUniformLocation | null;
 
   private readonly uniformRenderMode: WebGLUniformLocation | null;
@@ -461,6 +469,8 @@ export class BspSurfacePipeline {
     this.uniformEnhancedDetail = this.program.getUniformLocation('u_enhancedDetail');
     this.uniformFogColorDensity = this.program.getUniformLocation('u_fogColorDensity');
     this.uniformFogRange = this.program.getUniformLocation('u_fogRange');
+    this.uniformSunDirection = this.program.getUniformLocation('u_sunDirection');
+    this.uniformSunColor = this.program.getUniformLocation('u_sunColor');
     this.uniformTime = this.program.getUniformLocation('u_time');
 
     this.uniformRenderMode = this.program.getUniformLocation('u_renderMode');
@@ -499,6 +509,7 @@ export class BspSurfacePipeline {
       emissiveSampler,
       enhancedLighting = false,
       fog,
+      sunLight,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -565,6 +576,19 @@ export class BspSurfacePipeline {
       fog?.maxDensity ?? 0,
     );
     this.gl.uniform2f(this.uniformFogRange, fog?.start ?? 0, fog?.end ?? 1);
+    this.gl.uniform4f(
+      this.uniformSunDirection,
+      sunLight?.direction[0] ?? 0,
+      sunLight?.direction[1] ?? 0,
+      sunLight?.direction[2] ?? 1,
+      sunLight ? 1.0 : 0.0,
+    );
+    this.gl.uniform3f(
+      this.uniformSunColor,
+      sunLight?.color[0] ?? 1,
+      sunLight?.color[1] ?? 1,
+      sunLight?.color[2] ?? 1,
+    );
     this.gl.uniform1i(this.uniformEmissive, emissiveSampler ?? 0);
     this.gl.uniform1i(this.uniformHasEmissive, emissiveSampler !== undefined ? 1 : 0);
 

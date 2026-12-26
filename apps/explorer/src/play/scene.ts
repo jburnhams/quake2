@@ -24,6 +24,7 @@ import {
   type BrushModelInstance,
   type DLight,
   type Md2Model,
+  type Md3Model,
   type RenderableEntity,
   type SceneEntitySource,
   type SceneSprite,
@@ -158,6 +159,10 @@ const BLUEHYPERBLASTER = 27;
 export class PlayScene {
   /** MD2s loaded so far by name, and every model name already asked for. */
   readonly models = new Map<string, Md2Model>();
+  /** Optional HD MD3 overrides keyed by the original `.md2` path they replace. */
+  readonly md3Models = new Map<string, Md3Model>();
+  /** Per-MD3 surface-name -> resolved skin path map, keyed by original `.md2` path. */
+  readonly md3Skins = new Map<string, ReadonlyMap<string, string>>();
   /** Sprites (`.sp2`) loaded so far by name. */
   readonly sprites = new Map<string, SpriteModel>();
   private readonly requested = new Set<string>();
@@ -416,7 +421,13 @@ export class PlayScene {
     // past BODY, a client number: which of the chosen bodies it is drawn as
     const modelName = (i: number) =>
       i === 255 ? PLAYER_MODEL : i > BODY ? bodyModel(this.bodies[(i - BODY) % this.bodies.length]!) : host.modelName(i);
-    const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, { models: this.models, timeSeconds, viewer });
+    const drawn: RenderableEntity[] = modelEntitiesFromEntities(entities, modelName, {
+      models: this.models,
+      md3Models: this.md3Models,
+      md3Skins: this.md3Skins,
+      timeSeconds,
+      viewer,
+    });
     const sprites: SceneSprite[] = spriteEntitiesFromEntities(entities, modelName, { sprites: this.sprites, timeSeconds, viewer });
     const softEntities: SoftEntityInput[] = [];
     for (const entity of entities) {
@@ -546,7 +557,16 @@ export class PlayScene {
       });
     }
     const weapon = player && gunindex
-      ? viewWeaponEntity({ ...gunBlend, origin: add(origin, ps?.gunoffset), angles: add(angles, ps?.gunangles), model: gunModel, frame: gunFrame, models: this.models })
+      ? viewWeaponEntity({
+          ...gunBlend,
+          origin: add(origin, ps?.gunoffset),
+          angles: add(angles, ps?.gunangles),
+          model: gunModel,
+          frame: gunFrame,
+          models: this.models,
+          md3Models: this.md3Models,
+          md3Skins: this.md3Skins,
+        })
       : undefined;
     if (weapon) drawn.push(weapon);
 

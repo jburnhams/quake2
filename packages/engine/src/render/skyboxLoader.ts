@@ -14,7 +14,7 @@
  */
 import type { BspMap } from '../assets/bsp.js';
 import { decodeTextureBytes, type ImageDecoder } from '../assets/imageDecode.js';
-import { computeSkyboxHorizonColor } from './enhancedEnv.js';
+import { computeSkyboxHorizonColor, computeSkyboxSunLight, type WorldSunLight } from './enhancedEnv.js';
 import type { FileSource } from './prepareWorld.js';
 
 export type QuakeSkySuffix = 'ft' | 'bk' | 'up' | 'dn' | 'lf' | 'rt';
@@ -31,6 +31,7 @@ export interface PreparedSkybox {
   /** 6 square RGBA faces in GL/WebGPU cubemap order: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z. */
   readonly faces: readonly [Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
   readonly horizonColor?: readonly [number, number, number];
+  readonly sunLight?: WorldSunLight;
   readonly rotate: number;
   readonly axis: readonly [number, number, number];
 }
@@ -187,5 +188,6 @@ export async function loadPreparedSkybox(
 
   const { size, faces } = orientQuakeSkyboxFaces(rawFaces);
   const horizonColor = computeSkyboxHorizonColor(faces, size);
-  return { name, size, faces, horizonColor, rotate, axis };
+  const sunLight = computeSkyboxSunLight(faces, size);
+  return { name, size, faces, horizonColor, sunLight, rotate, axis };
 }

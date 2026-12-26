@@ -8,9 +8,10 @@
  * means something through the server's model configstrings.
  */
 import type { Md2Model } from '../assets/md2.js';
+import type { Md3Model } from '../assets/md3.js';
 import type { SpriteModel } from '../assets/sprite.js';
 import type { WorldSprite } from './worldSprite.js';
-import type { RenderableMd2 } from './scene.js';
+import type { RenderableEntity, RenderableMd2, RenderableMd3 } from './scene.js';
 import type { Md2FrameBlend } from './md2Pipeline.js';
 import { rotateForEntity, type BrushModelInstance } from './worldDrawList.js';
 
@@ -172,6 +173,10 @@ export function aliasModelTransform(origin: Vec, angles: Vec, scale = 0): Float3
 export interface ModelEntitiesOptions {
   /** Loaded models by name, from prepareModels. */
   readonly models: ReadonlyMap<string, Md2Model>;
+  /** Optional HD MD3 overrides keyed by original `.md2` path. */
+  readonly md3Models?: ReadonlyMap<string, Md3Model>;
+  /** Per-MD3 surface-name -> resolved skin path map, keyed by original `.md2` path. */
+  readonly md3Skins?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** Seconds, for items that spin (EF_ROTATE turns them 100 degrees a second). */
   readonly timeSeconds?: number;
   /** The entity the view is from: the player is not drawn in first person. */
@@ -179,31 +184,56 @@ export interface ModelEntitiesOptions {
 }
 
 /**
- * The MD2 models to draw: monsters, items, weapons on the floor, gibs. Each is an entity in use
- * with an `.md2` model that has been loaded, at its frame (blended from `oldFrame` when the
- * source gives one), with the skin its number picks.
+ * The MD2 (or HD MD3 override) models to draw: monsters, items, weapons on the floor, gibs.
  */
 export function modelEntitiesFromEntities(
   entities: Iterable<SceneEntitySource>,
   modelName: (index: number) => string | undefined,
-  options: ModelEntitiesOptions
-): RenderableMd2[] {
-  const drawn: RenderableMd2[] = [];
+  options: ModelEntitiesOptions & { readonly md3Models?: undefined },
+): RenderableMd2[];
+export function modelEntitiesFromEntities(
+  entities: Iterable<SceneEntitySource>,
+  modelName: (index: number) => string | undefined,
+  options: ModelEntitiesOptions,
+): RenderableEntity[];
+export function modelEntitiesFromEntities(
+  entities: Iterable<SceneEntitySource>,
+  modelName: (index: number) => string | undefined,
+  options: ModelEntitiesOptions,
+): RenderableEntity[] {
+  const drawn: RenderableEntity[] = [];
   let id = 0;
   for (const entity of entities) {
     id++;
     if (entity === options.viewer || entity.inUse === false || !entity.modelindex) continue;
     if ((entity.svflags ?? 0) & SVF_NOCLIENT) continue;
     const name = modelName(entity.modelindex);
-    const model = name ? options.models.get(name) : undefined;
-    if (!model) continue;
+    if (!name) continue;
     const angles = (entity.effects ?? 0) & EF_ROTATE
       ? { x: 0, y: ((options.timeSeconds ?? 0) * 100) % 360, z: 0 }
       : entity.angles;
-    const skin = model.skins[entity.skin ?? 0] ?? model.skins[0];
     const effects = entity.effects ?? 0;
     const look = entityLook(effects, entity.renderfx ?? 0);
     const frame = animatedFrame(effects, entity.frame ?? 0, options.timeSeconds ?? 0);
+
+    const md3Model = options.md3Models?.get(name);
+    if (md3Model) {
+      const surfaceMap = options.md3Skins?.get(name);
+      drawn.push({
+        type: 'md3',
+        model: md3Model,
+        blend: frameBlend(md3Model, frame, entity.oldFrame, entity.frameLerp),
+        transform: aliasModelTransform(entity.origin, angles, entity.scale),
+        ...(surfaceMap ? { skins: new Map(surfaceMap) } : {}),
+        id,
+        ...(look.alpha !== undefined ? { alpha: look.alpha } : {}),
+      } satisfies RenderableMd3);
+      continue;
+    }
+
+    const model = options.models.get(name);
+    if (!model) continue;
+    const skin = model.skins[entity.skin ?? 0] ?? model.skins[0];
     drawn.push({
       type: 'md2',
       model,
@@ -289,11 +319,30 @@ export interface ViewWeaponOptions {
   readonly oldFrame?: number;
   readonly frameLerp?: number;
   readonly models: ReadonlyMap<string, Md2Model>;
+  /** Optional HD MD3 overrides keyed by original `.md2` path. */
+  readonly md3Models?: ReadonlyMap<string, Md3Model>;
+  /** Per-MD3 surface-name -> resolved skin path map, keyed by original `.md2` path. */
+  readonly md3Skins?: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
 
 /** The first-person weapon, as CL_AddViewWeapon places it: at the eye, turned with the view. */
-export function viewWeaponEntity(options: ViewWeaponOptions): RenderableMd2 | undefined {
-  const model = options.model ? options.models.get(options.model) : undefined;
+export function viewWeaponEntity(options: ViewWeaponOptions & { readonly md3Models?: undefined }): RenderableMd2 | undefined;
+export function viewWeaponEntity(options: ViewWeaponOptions): RenderableEntity | undefined;
+export function viewWeaponEntity(options: ViewWeaponOptions): RenderableEntity | undefined {
+  if (!options.model) return undefined;
+  const md3Model = options.md3Models?.get(options.model);
+  if (md3Model) {
+    const surfaceMap = options.md3Skins?.get(options.model);
+    return {
+      type: 'md3',
+      model: md3Model,
+      blend: frameBlend(md3Model, options.frame, options.oldFrame, options.frameLerp),
+      transform: aliasModelTransform(options.origin, options.angles),
+      ...(surfaceMap ? { skins: new Map(surfaceMap) } : {}),
+      isViewModel: true,
+    } satisfies RenderableMd3;
+  }
+  const model = options.models.get(options.model);
   if (!model) return undefined;
   return {
     type: 'md2',

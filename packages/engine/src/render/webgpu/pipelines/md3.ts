@@ -114,22 +114,24 @@ export interface Md3MaterialGPU {
 export class Md3PipelineGPU {
   private pipeline: GPURenderPipeline;
   private bindGroupLayout: GPUBindGroupLayout;
-  private uniformBuffer: GPUBuffer;
+  private uniformPool: GPUBuffer[] = [];
+  private drawIndex = 0;
+  private meshCache = new WeakMap<Md3Model, Md3ModelMeshGPU[]>();
+  private meshList: Md3ModelMeshGPU[] = [];
+  private meshUses = new Map<Md3Model, number>();
   private sampler: GPUSampler;
   private matrixBuilder: WebGPUMatrixBuilder;
   private tempVpMatrix: mat4 = mat4.create(); // Reused to avoid GC pressure
 
-  constructor(private device: GPUDevice, private format: GPUTextureFormat) {
+  constructor(
+    private device: GPUDevice,
+    private format: GPUTextureFormat,
+    depthFormat: GPUTextureFormat = 'depth24plus',
+  ) {
     this.matrixBuilder = new WebGPUMatrixBuilder();
     const module = device.createShaderModule({
       label: 'md3-shader',
       code: md3Shader
-    });
-
-    this.uniformBuffer = device.createBuffer({
-        label: 'md3-uniform-buffer',
-        size: 256, // Padded to minUniformBufferOffsetAlignment usually 256
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
 
     this.sampler = device.createSampler({
@@ -199,7 +201,7 @@ export class Md3PipelineGPU {
         }]
       },
       depthStencil: {
-        format: 'depth24plus',
+        format: depthFormat,
         depthWriteEnabled: true,
         depthCompare: 'less'
       },
@@ -208,6 +210,42 @@ export class Md3PipelineGPU {
         cullMode: 'back'
       }
     });
+  }
+
+  /** Resets per-frame pooled uniform buffers and mesh reuse slots. */
+  beginFrame(): void {
+    this.drawIndex = 0;
+    this.meshUses.clear();
+  }
+
+  getMesh(model: Md3Model, blend: Md3FrameBlend, lighting?: Md3LightingOptions): Md3ModelMeshGPU {
+    let meshes = this.meshCache.get(model);
+    if (!meshes) {
+      meshes = [];
+      this.meshCache.set(model, meshes);
+    }
+    const use = this.meshUses.get(model) ?? 0;
+    this.meshUses.set(model, use + 1);
+    if (!meshes[use]) {
+      const created = new Md3ModelMeshGPU(this.device, model, blend, lighting);
+      meshes[use] = created;
+      this.meshList.push(created);
+    } else {
+      meshes[use].update(blend, lighting);
+    }
+    return meshes[use];
+  }
+
+  private takeUniformBuffer(): GPUBuffer {
+    const i = this.drawIndex++;
+    if (!this.uniformPool[i]) {
+      this.uniformPool[i] = this.device.createBuffer({
+        label: `md3-uniform-buffer-${i}`,
+        size: 256,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+    }
+    return this.uniformPool[i];
   }
 
   draw(passEncoder: GPURenderPassEncoder,
@@ -243,12 +281,13 @@ export class Md3PipelineGPU {
       uniformData.set(modelMatrix, 16);
       uniformData.set(tint, 32);
 
-      this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData as unknown as ArrayBuffer);
+      const uniformBuffer = this.takeUniformBuffer();
+      this.device.queue.writeBuffer(uniformBuffer, 0, uniformData as unknown as ArrayBuffer);
 
       const bindGroup = this.device.createBindGroup({
           layout: this.bindGroupLayout,
           entries: [
-              { binding: 0, resource: { buffer: this.uniformBuffer } },
+              { binding: 0, resource: { buffer: uniformBuffer } },
               { binding: 1, resource: material.diffuseTexture.createView() },
               { binding: 2, resource: this.sampler }
           ]
@@ -273,6 +312,14 @@ export class Md3PipelineGPU {
   }
 
   destroy(): void {
-      this.uniformBuffer.destroy();
+      for (const buf of this.uniformPool) {
+        buf.destroy();
+      }
+      this.uniformPool = [];
+      for (const mesh of this.meshList) {
+        mesh.destroy();
+      }
+      this.meshList = [];
+      this.meshCache = new WeakMap<Md3Model, Md3ModelMeshGPU[]>();
   }
 }

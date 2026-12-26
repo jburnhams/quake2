@@ -6,7 +6,7 @@
 import type { Vec3 } from '@quake2ts/shared';
 import type { BspMap } from '../assets/bsp.js';
 import { VertexArray, VertexBuffer } from './resources.js';
-import type { RenderableEntity, RenderableMd2 } from './scene.js';
+import type { RenderableEntity, RenderableMd2, RenderableMd3 } from './scene.js';
 import { RF } from './sceneEntities.js';
 import { ShaderProgram } from './shaderProgram.js';
 
@@ -163,17 +163,29 @@ export function buildContactShadowVertices(
 
   for (const entity of entities) {
     if (emitted >= maxShadows) break;
-    if (entity.type !== 'md2') continue;
-    const md2Entity = entity as RenderableMd2;
-    const flags = md2Entity.flags ?? 0;
-    if (flags & (RF.WEAPONMODEL | RF.VIEWERMODEL | RF.FULLBRIGHT | RF.TRANSLUCENT | RF.BEAM)) continue;
-    if ((md2Entity.alpha ?? 1) < 0.8) continue;
+    let frame: { readonly minBounds: Vec3; readonly maxBounds: Vec3 } | undefined;
+    let m: RenderableEntity['transform'];
 
-    const model = md2Entity.model;
-    const frame = model.frames[md2Entity.blend.frame0] ?? model.frames[0];
+    if (entity.type === 'md2') {
+      const md2Entity = entity as RenderableMd2;
+      const flags = md2Entity.flags ?? 0;
+      if (flags & (RF.WEAPONMODEL | RF.VIEWERMODEL | RF.FULLBRIGHT | RF.TRANSLUCENT | RF.BEAM)) continue;
+      if ((md2Entity.alpha ?? 1) < 0.8) continue;
+      frame = md2Entity.model.frames[md2Entity.blend.frame0] ?? md2Entity.model.frames[0];
+      m = md2Entity.transform;
+    } else if (entity.type === 'md3') {
+      const md3Entity = entity as RenderableMd3;
+      if (md3Entity.isViewModel) continue;
+      if ((md3Entity.alpha ?? 1) < 0.8) continue;
+      const frames = md3Entity.model.frames;
+      if (!frames.length) continue;
+      frame = frames[md3Entity.blend.frame0 % frames.length] ?? frames[0];
+      m = md3Entity.transform;
+    } else {
+      continue;
+    }
     if (!frame) continue;
 
-    const m = md2Entity.transform;
     const scale = Math.hypot(m[0] ?? 1, m[1] ?? 0, m[2] ?? 0) || 1;
     const halfX = Math.max(Math.abs(frame.maxBounds.x), Math.abs(frame.minBounds.x));
     const halfY = Math.max(Math.abs(frame.maxBounds.y), Math.abs(frame.minBounds.y));

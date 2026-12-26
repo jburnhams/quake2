@@ -270,8 +270,15 @@ export { uploadWorldWebGL, uploadWorldTexture, uploadWorldSkybox, applyTextureAn
 export {
   parseQuakeFogFile,
   computeSkyboxHorizonColor,
+  computeSkyboxSunLight,
+  parseBerserkerLitFile,
+  synthesizeBspAccentLights,
+  mergeEnhancedDlights,
   resolveEnhancedFog,
   type WorldFogConfig,
+  type WorldSunLight,
+  type WorldAccentLight,
+  type WorldRelightData,
 } from './render/enhancedEnv.js';
 export {
   findEntityFloor,
@@ -313,7 +320,7 @@ export {
   type SceneEntitySource,
   type ViewWeaponOptions,
 } from './render/sceneEntities.js';
-export { prepareModels, type PreparedModels, type PrepareModelsOptions } from './render/prepareModels.js';
+export { prepareModels, resolveMd3ShaderPath, type PreparedModels, type PrepareModelsOptions } from './render/prepareModels.js';
 export {
   FALLBACK_PLAYER_SKIN,
   FALLBACK_WEAPON_SKIN,

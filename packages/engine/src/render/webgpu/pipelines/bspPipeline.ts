@@ -17,7 +17,7 @@ import bspShader from '../shaders/bsp.wgsl?raw';
 import { Texture2D, createLinearSampler, Sampler } from '../resources.js';
 import { CameraState } from '../../types/camera.js';
 import { WebGPUMatrixBuilder } from '../../matrix/webgpu.js';
-import type { WorldFogConfig } from '../../enhancedEnv.js';
+import type { WorldFogConfig, WorldSunLight } from '../../enhancedEnv.js';
 
 // Declare extensions locally for this file
 declare module '../../bsp.js' {
@@ -42,6 +42,7 @@ export interface BspSurfaceBindOptions {
   readonly emissiveTexture?: GPUTextureView;
   readonly enhancedLighting?: boolean;
   readonly fog?: WorldFogConfig;
+  readonly sunLight?: WorldSunLight;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -339,6 +340,7 @@ export class BspSurfacePipeline {
       emissiveTexture,
       enhancedLighting = false,
       fog,
+      sunLight,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -418,7 +420,17 @@ export class BspSurfacePipeline {
         lightOffset += 8;
     }
 
-    this.device.queue.writeBuffer(this.frameUniformBuffer, 0, frameData, 0, lightOffset);
+    // sunDirection at byte 1152 (float 288), sunColor at byte 1168 (float 292)
+    frameData[288] = sunLight?.direction[0] ?? 0;
+    frameData[289] = sunLight?.direction[1] ?? 0;
+    frameData[290] = sunLight?.direction[2] ?? 1;
+    frameData[291] = sunLight ? 1.0 : 0.0;
+    frameData[292] = sunLight?.color[0] ?? 1;
+    frameData[293] = sunLight?.color[1] ?? 1;
+    frameData[294] = sunLight?.color[2] ?? 1;
+    frameData[295] = 0;
+
+    this.device.queue.writeBuffer(this.frameUniformBuffer, 0, frameData, 0, Math.max(lightOffset, 296));
 
     // Update Surface Uniforms
     const surfaceData = new Float32Array(SURFACE_FLOATS);

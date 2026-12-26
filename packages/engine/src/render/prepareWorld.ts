@@ -13,7 +13,15 @@ import { parsePcx } from '../assets/pcx.js';
 import { parseWal } from '../assets/wal.js';
 import { walToRgba, type PreparedTexture } from '../assets/texture.js';
 import { createBspSurfaces, packBspGeometry, type BspBuildOptions, type PackedBspGeometry } from './bsp.js';
-import { parseQuakeFogFile, type WorldFogConfig } from './enhancedEnv.js';
+import {
+  parseBerserkerLitFile,
+  parseQuakeFogFile,
+  synthesizeBspAccentLights,
+  type WorldAccentLight,
+  type WorldFogConfig,
+  type WorldRelightData,
+  type WorldSunLight,
+} from './enhancedEnv.js';
 import { loadPreparedSkybox, type PreparedSkybox } from './skyboxLoader.js';
 
 /** Anything that can read a game file by its path inside the game directory (a VFS, a PAK, the explorer's library). */
@@ -38,6 +46,10 @@ export interface PreparedWorld {
   readonly skybox?: PreparedSkybox;
   /** Optional map-authored atmospheric fog loaded from `maps/<mapName>.fog`. */
   readonly fog?: WorldFogConfig;
+  /** Optional directional sun derived from a `.lit` file or the skybox upper hemisphere. */
+  readonly sunLight?: WorldSunLight;
+  /** Optional accent lights from a `.lit` file or saturated colored BSP `light` entities. */
+  readonly relightLights?: readonly WorldAccentLight[];
 }
 
 export interface PrepareWorldOptions extends BspBuildOptions {
@@ -270,8 +282,26 @@ export async function prepareWorld(
     }
   })();
 
-  const [, skybox, fog] = await Promise.all([texturePromise, skyboxPromise, fogPromise]);
+  const litPromise = (async (): Promise<WorldRelightData | undefined> => {
+    if (!options.mapName) return undefined;
+    const stem = options.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '').trim();
+    if (!stem) return undefined;
+    const litPath = `maps/${stem}.lit`;
+    if (files.hasFile && !files.hasFile(litPath)) return undefined;
+    try {
+      const bytes = await files.readFile(litPath);
+      const text = new TextDecoder('latin1').decode(bytes);
+      return parseBerserkerLitFile(text);
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const [, skybox, fog, litData] = await Promise.all([texturePromise, skyboxPromise, fogPromise, litPromise]);
   missingTextures.sort();
+
+  const sunLight = litData?.sun ?? skybox?.sunLight;
+  const relightLights = litData?.lights.length ? litData.lights : synthesizeBspAccentLights(map);
 
   const textureSizes = new Map<string, { width: number; height: number }>(walSizes);
   const geometry = packBspGeometry(createBspSurfaces(map), map, { ...options, textureSizes });
@@ -287,5 +317,7 @@ export async function prepareWorld(
     lightStyles,
     ...(skybox ? { skybox } : {}),
     ...(fog ? { fog } : {}),
+    ...(sunLight ? { sunLight } : {}),
+    ...(relightLights.length > 0 ? { relightLights } : {}),
   };
 }
