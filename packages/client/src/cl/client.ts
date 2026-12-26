@@ -364,7 +364,7 @@ export class OriginalClient {
   private readonly footsteps: boolean;
   private readonly maxfps: number;
   private readonly predict: boolean;
-  private gun: boolean;
+  gun: boolean;
   hand = 0;
   private readonly vwep: boolean;
   private readonly noskins: boolean;

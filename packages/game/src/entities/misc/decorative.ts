@@ -3,8 +3,7 @@ import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
 import { ATTN_NORM, RenderFx } from '@quake2ts/shared';
 import { bound } from '../../save/saveable.js';
-
-const roundMs = (s: number) => Math.round(s * 1000) / 1000;
+import { roundMs } from '../utils.js';
 
 
 // ============================================================================

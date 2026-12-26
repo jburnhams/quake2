@@ -27,6 +27,7 @@ import { EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
 import type { SpawnRegistry } from './spawn.js';
 import { bound } from '../save/saveable.js';
+import { roundMs } from './utils.js';
 
 export const SPAWNFLAG_LASER_ON = 0x0001;
 const SPAWNFLAG_LASER_RED = 0x0002;
@@ -43,7 +44,6 @@ export const SPAWNFLAG_LASER_ZAP = 0x80000000 | 0;
 const RF_BEAM_LIGHTNING = RenderFx.Beam | RenderFx.Glow;
 /** MODELINDEX_WORLD: a beam needs a non-zero model. */
 const MODELINDEX_WORLD = 1;
-const roundMs = (s: number) => Math.round(s * 1000) / 1000;
 
 /** The colours, as palette indices packed four to an int32 like the C's s.skinnum. */
 const i32 = (v: number) => v | 0;
