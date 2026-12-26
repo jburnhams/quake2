@@ -711,7 +711,13 @@ export class SceneCheck {
       }
       m.used = true;
       if (dist(m.colour, l.color) > 0.2) add(`scene.dlight.colour.${hex(l.color)}`, `light at ${fmt(l.origin)}: id ${hex(l.color)}, /play ${hex(m.colour)}`);
-      if (Math.abs(m.radius - l.intensity) > 32) add(`scene.dlight.radius.${hex(l.color)}`, `light ${hex(l.color)} at ${fmt(l.origin)}: id radius ${Math.round(l.intensity)}, /play ${Math.round(m.radius)}`);
+      // TE_WELDING_SPARKS rolls 100 + (rand() % 75) independently per client (vs rand() & 31 for muzzle flashes).
+      const weldingSparks =
+        dist(l.color, [1, 1, 0.3]) <= 0.05 &&
+        l.intensity >= 100 && l.intensity <= 175 &&
+        m.radius >= 100 && m.radius <= 175;
+      const radiusTol = weldingSparks ? 75 : 32;
+      if (Math.abs(m.radius - l.intensity) > radiusTol) add(`scene.dlight.radius.${hex(l.color)}`, `light ${hex(l.color)} at ${fmt(l.origin)}: id radius ${Math.round(l.intensity)}, /play ${Math.round(m.radius)}`);
     }
     for (const m of lights) if (!m.used) add(`scene.dlight.extra.${hex(m.colour)}`, `/play lights ${hex(m.colour)} radius ${Math.round(m.radius)} at ${fmt(m.origin)}; id has no light there`);
 

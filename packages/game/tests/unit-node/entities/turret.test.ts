@@ -794,4 +794,43 @@ describe('turret brush entities', () => {
       v321Sys,
     );
   });
+
+  it('turret_breach_think drops SnapToEights in rerelease and preserves it in v321', () => {
+    const make = (ruleset: 'rerelease' | 'v321') => {
+      const ctx = createTestContext();
+      const s = ctx.entities;
+      (s as { ruleset: string }).ruleset = ruleset;
+      const base = createEntityFactory({ number: 50, classname: 'turret_base' });
+      const breach = createEntityFactory({
+        number: 51,
+        classname: 'turret_breach',
+        origin: { x: 0, y: 0, z: 0 },
+        angles: { x: 0, y: 15, z: 0 },
+        pos1: { x: 30, y: 0, z: 0 },
+        pos2: { x: -30, y: 360, z: 0 },
+        speed: 50,
+        teammaster: base,
+      });
+      base.teammaster = base;
+      base.teamchain = breach;
+      const driver = createEntityFactory({
+        number: 52,
+        classname: 'turret_driver',
+        origin: { x: 0, y: 0, z: 0 },
+        move_origin: { x: 32, y: 0, z: 0 },
+      });
+      breach.owner = driver;
+      getMoveAngles(breach).x = 0;
+      getMoveAngles(breach).y = 15;
+      turret_breach_think(breach, s);
+      return { driver, dt: ruleset === 'v321' ? 0.1 : s.frameTimeSeconds || 0.1 };
+    };
+
+    const rr = make('rerelease');
+    const v321 = make('v321');
+    const exactX = Math.fround(Math.fround(Math.cos(Math.fround(Math.fround(15) * Math.fround((Math.PI * 2) / 360)))) * 32);
+    expect(rr.driver.velocity.x).toBe(Math.fround(exactX / Math.fround(rr.dt)));
+    expect(v321.driver.velocity.x).toBe(SnapToEights(Math.cos((15 * Math.PI * 2) / 360) * 32) / v321.dt);
+    expect(rr.driver.velocity.x).not.toBe(v321.driver.velocity.x);
+  });
 });
