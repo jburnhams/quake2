@@ -173,6 +173,7 @@ export class PlayScene {
   /** centity_t for each entity: its trail state and where its trail last reached. */
   private readonly centities = new Map<number, FxEntity & { seen: number }>();
   private builds = 0;
+  private lastServerTime = -1;
   /** The client frame being built: cl.time, cls.frametime, the eye, and what the effects add. */
   private now = 0;
   private frametime = 0;
@@ -227,6 +228,7 @@ export class PlayScene {
     this.fx.clear();
     this.owners.clear();
     this.centities.clear();
+    this.lastServerTime = -1;
     this.host.takeEffects();
     this.host.takeEntityEvents();
   }
@@ -471,6 +473,9 @@ export class PlayScene {
     }
 
     // CL_AddPacketEntities: the trails and lights of a blaster bolt, a rocket, a grenade, a gib
+    const serverTime = host.timeSeconds;
+    const isNewServerFrame = serverTime !== this.lastServerTime;
+    this.lastServerTime = serverTime;
     for (const n of withEffects) {
       const cent = this.centity(n);
       const s1 = cent.current;
@@ -481,7 +486,7 @@ export class PlayScene {
         backlerp: 0, skinnum: s1.skinnum, lightstyle: 0, alpha: 0, skin: null, flags: 0,
       };
       attempt(() => fx.entityEffects(cent, s1, s1.effects, ent));
-      if (s1.effects & EF_TELEPORTER) attempt(() => fx.teleporterParticles(s1));
+      if (isNewServerFrame && (s1.effects & EF_TELEPORTER)) attempt(() => fx.teleporterParticles(s1));
       cent.lerp_origin = [...ent.origin];
     }
     // the entities with no effects start their trail afresh when they get one

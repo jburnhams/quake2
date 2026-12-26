@@ -652,7 +652,7 @@ function defaultCfgValues(fs: GameAssetFs): { viewsize: number; crosshair: numbe
     configBytes ? new TextDecoder().decode(configBytes) : '',
   ].join('\n');
   const num = (name: string, fallback: number) => {
-    const matches = [...text.matchAll(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)"?(?=\\s|$)`, 'gm'))];
+    const matches = [...text.matchAll(new RegExp(`^\\s*(?:set[au]?\\s+)?${name}\\s+"?(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)"?(?=\\s|$)`, 'gim'))];
     const parsed = matches.length > 0 ? Number(matches[matches.length - 1]![1]) : Number.NaN;
     return Number.isFinite(parsed) ? parsed : fallback;
   };

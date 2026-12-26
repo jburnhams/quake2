@@ -57,6 +57,11 @@ describe('OriginalClient stuffText cvars', () => {
     expect(client.hand).toBe(2);
     expect(client.refreshPrepped).toBe(false);
 
+    send(makeStuffTextPacket('bind x "hand 0; cl_gun 0; precache"\n'));
+    expect(client.hand).toBe(2);
+    expect(client.gun).toBe(true);
+    expect(client.refreshPrepped).toBe(false);
+
     send(makeStuffTextPacket('setu hand "1"; cl_gun 0; precache\n'));
     expect(client.hand).toBe(1);
     expect(client.gun).toBe(false);

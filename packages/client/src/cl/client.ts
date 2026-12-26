@@ -224,6 +224,25 @@ function toPlayerState(ps: ProtocolPlayerState): PlayerState {
   };
 }
 
+/** Splits stufftext into commands matching C's Cbuf_Execute (preserving semicolons inside double quotes). */
+function splitStuffTextCommands(text: string): string[] {
+  const commands: string[] = [];
+  let start = 0;
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if ((!inQuotes && ch === ';') || ch === '\n' || ch === '\r') {
+      if (i > start) commands.push(text.slice(start, i));
+      start = i + 1;
+      if (ch === '\n' || ch === '\r') inQuotes = false;
+    }
+  }
+  if (start < text.length) commands.push(text.slice(start));
+  return commands;
+}
+
 /** What the platform and the network give CL_Frame. */
 export interface FrameInput {
   /** Milliseconds since the last Qcommon_Frame. */
@@ -685,7 +704,7 @@ export class OriginalClient {
   }
 
   private stuffText(text: string): void {
-    for (const cmd of text.split(/[\r\n;]+/)) {
+    for (const cmd of splitStuffTextCommands(text)) {
       // "precache" ends the downloads; CL_RequestNextDownload then registers everything.
       if (/^\s*precache\b/.test(cmd) && this.state !== 'disconnected') {
         this.registerSounds();
