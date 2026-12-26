@@ -18,6 +18,7 @@ import { generateWireframeIndices } from './geometry.js';
 import { CameraState } from './types/camera.js';
 import { WebGLMatrixBuilder } from './matrix/webgl.js';
 import { buildMatrices } from './matrix/builders.js';
+import type { WorldFogConfig } from './enhancedEnv.js';
 
 export interface BspSurfaceBindOptions {
   readonly cameraState: CameraState;
@@ -32,6 +33,7 @@ export interface BspSurfaceBindOptions {
   readonly refractionSampler?: number; // New: Refraction map sampler
   readonly emissiveSampler?: number;
   readonly enhancedLighting?: boolean;
+  readonly fog?: WorldFogConfig;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -129,6 +131,8 @@ uniform sampler2D u_emissiveMap;
 uniform bool u_hasEmissive;
 uniform vec3 u_cameraPosition;
 uniform float u_enhancedDetail;
+uniform vec4 u_fogColorDensity;
+uniform vec2 u_fogRange;
 uniform vec4 u_lightStyleFactors;
 uniform vec4 u_styleLayerMapping; // 0, 1, 2... or -1 if invalid
 uniform float u_alpha;
@@ -151,6 +155,23 @@ uniform bool u_fullbright;
 uniform float u_ambient;
 
 out vec4 o_color;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
 void main() {
   vec4 finalColor;
@@ -200,6 +221,12 @@ void main() {
         viewDir = normalize(u_cameraPosition - v_position);
         vec2 uvFw = fwidth(v_texCoord);
         mipFade = clamp(1.0 - max(uvFw.x, uvFw.y) * 14.0, 0.0, 1.0);
+
+        if (!u_warp) {
+          vec2 grainUv = v_texCoord * 24.0;
+          float grain = valueNoise(grainUv) * 0.65 + valueNoise(grainUv * 2.13) * 0.35 - 0.5;
+          base.rgb *= 1.0 + grain * (0.09 * mipFade * u_enhancedDetail);
+        }
 
         float maxC = max(base.r, max(base.g, base.b));
         float minC = min(base.r, min(base.g, base.b));
@@ -306,8 +333,30 @@ void main() {
 
       base.rgb = base.rgb * totalLight + specLight * u_brightness;
 
+      if (u_enhancedDetail > 0.0 && u_warp && !u_lightmapOnly && !u_fullbright) {
+        float w1 = sin(v_position.x * 0.055 + u_time * 1.9 + sin(v_position.y * 0.04 - u_time * 1.3));
+        float w2 = cos(v_position.y * 0.062 - u_time * 2.2 + cos(v_position.x * 0.038 + u_time * 1.5));
+        vec3 waterN = normalize(vec3(w1 * 0.22, w2 * 0.22, 1.0));
+        if (dot(waterN, viewDir) < 0.0) waterN = -waterN;
+        float caustic = 0.92 + 0.16 * (0.5 + 0.5 * w1 * w2);
+        base.rgb *= caustic;
+        float fresnel = pow(1.0 - max(dot(waterN, viewDir), 0.0), 3.0) * 0.42 * u_enhancedDetail;
+        vec3 skyTint = u_fogColorDensity.w > 0.0 ? u_fogColorDensity.rgb : vec3(0.28, 0.36, 0.46);
+        vec3 sunDir = normalize(vec3(0.32, 0.22, 0.92));
+        vec3 sunH = normalize(sunDir + viewDir);
+        float sunSpec = pow(max(dot(waterN, sunH), 0.0), 64.0) * 0.55 * u_enhancedDetail;
+        base.rgb = mix(base.rgb, max(skyTint * 1.35, vec3(0.18)), fresnel) + vec3(1.0, 0.97, 0.90) * sunSpec;
+      }
+
       if (u_enhancedDetail > 0.0 && u_hasEmissive) {
          base.rgb += texture(u_emissiveMap, v_texCoord).rgb * (1.25 * u_enhancedDetail);
+      }
+
+      if (u_enhancedDetail > 0.0 && u_fogColorDensity.w > 0.0 && !u_fullbright && !u_lightmapOnly) {
+        float fogDist = distance(u_cameraPosition, v_position);
+        float fogT = clamp((fogDist - u_fogRange.x) / max(u_fogRange.y - u_fogRange.x, 1.0), 0.0, 1.0);
+        float fogFactor = fogT * fogT * (3.0 - 2.0 * fogT) * u_fogColorDensity.w;
+        base.rgb = mix(base.rgb, u_fogColorDensity.rgb, fogFactor);
       }
 
       // Gamma correction
@@ -368,6 +417,8 @@ export class BspSurfacePipeline {
   private readonly uniformHasEmissive: WebGLUniformLocation | null;
   private readonly uniformCameraPosition: WebGLUniformLocation | null;
   private readonly uniformEnhancedDetail: WebGLUniformLocation | null;
+  private readonly uniformFogColorDensity: WebGLUniformLocation | null;
+  private readonly uniformFogRange: WebGLUniformLocation | null;
   private readonly uniformTime: WebGLUniformLocation | null;
 
   private readonly uniformRenderMode: WebGLUniformLocation | null;
@@ -408,6 +459,8 @@ export class BspSurfacePipeline {
     this.uniformHasEmissive = this.program.getUniformLocation('u_hasEmissive');
     this.uniformCameraPosition = this.program.getUniformLocation('u_cameraPosition');
     this.uniformEnhancedDetail = this.program.getUniformLocation('u_enhancedDetail');
+    this.uniformFogColorDensity = this.program.getUniformLocation('u_fogColorDensity');
+    this.uniformFogRange = this.program.getUniformLocation('u_fogRange');
     this.uniformTime = this.program.getUniformLocation('u_time');
 
     this.uniformRenderMode = this.program.getUniformLocation('u_renderMode');
@@ -445,6 +498,7 @@ export class BspSurfacePipeline {
       refractionSampler,
       emissiveSampler,
       enhancedLighting = false,
+      fog,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -499,10 +553,18 @@ export class BspSurfacePipeline {
         this.gl.uniform1i(this.uniformHasRefraction, 0);
     }
 
-    // Bind Enhanced Detail & Emissive
+    // Bind Enhanced Detail, Fog & Emissive
     const camPos = cameraState?.position;
     this.gl.uniform3f(this.uniformCameraPosition, camPos?.[0] ?? 0, camPos?.[1] ?? 0, camPos?.[2] ?? 0);
     this.gl.uniform1f(this.uniformEnhancedDetail, enhancedLighting ? 1.0 : 0.0);
+    this.gl.uniform4f(
+      this.uniformFogColorDensity,
+      fog?.color[0] ?? 0,
+      fog?.color[1] ?? 0,
+      fog?.color[2] ?? 0,
+      fog?.maxDensity ?? 0,
+    );
+    this.gl.uniform2f(this.uniformFogRange, fog?.start ?? 0, fog?.end ?? 1);
     this.gl.uniform1i(this.uniformEmissive, emissiveSampler ?? 0);
     this.gl.uniform1i(this.uniformHasEmissive, emissiveSampler !== undefined ? 1 : 0);
 

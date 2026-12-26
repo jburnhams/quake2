@@ -266,7 +266,19 @@ export {
   type PreparedWorld,
   type PrepareWorldOptions,
 } from './render/prepareWorld.js';
-export { uploadWorldWebGL, uploadWorldTexture, uploadWorldSkybox } from './render/uploadWorld.js';
+export { uploadWorldWebGL, uploadWorldTexture, uploadWorldSkybox, applyTextureAnisotropy } from './render/uploadWorld.js';
+export {
+  parseQuakeFogFile,
+  computeSkyboxHorizonColor,
+  resolveEnhancedFog,
+  type WorldFogConfig,
+} from './render/enhancedEnv.js';
+export {
+  findEntityFloor,
+  buildContactShadowVertices,
+  ContactShadowRenderer,
+  type EntityFloorHit,
+} from './render/contactShadow.js';
 export {
   flipRgbaX,
   flipRgbaY,

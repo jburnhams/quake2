@@ -10,8 +10,31 @@ import type { PreparedWorld } from './prepareWorld.js';
 import { Texture2D, TextureCubeMap } from './resources.js';
 import type { PreparedSkybox } from './skyboxLoader.js';
 
+/** Applies EXT_texture_filter_anisotropic to a bound/existing 2D texture when supported. */
+export function applyTextureAnisotropy(
+  gl: WebGL2RenderingContext,
+  texture: Texture2D,
+  maxAnisotropy: number,
+): void {
+  if (typeof gl.getExtension !== 'function' || typeof gl.texParameterf !== 'function') return;
+  const ext =
+    gl.getExtension('EXT_texture_filter_anisotropic') ||
+    gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
+    gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+  if (!ext || ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT === undefined || ext.TEXTURE_MAX_ANISOTROPY_EXT === undefined) return;
+  if (typeof texture?.bind !== 'function') return;
+  const maxSupported = Number(gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1;
+  const level = Math.max(1, Math.min(maxAnisotropy, maxSupported));
+  texture.bind(0);
+  gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, level);
+}
+
 /** Uploads every mip level with repeat wrapping and trilinear filtering, as surfaces tile. */
-export function uploadWorldTexture(gl: WebGL2RenderingContext, prepared: PreparedTexture): Texture2D {
+export function uploadWorldTexture(
+  gl: WebGL2RenderingContext,
+  prepared: PreparedTexture,
+  maxAnisotropy = 1,
+): Texture2D {
   const texture = new Texture2D(gl);
   const singleLevel = prepared.levels.length === 1;
   texture.setParameters({
@@ -27,6 +50,9 @@ export function uploadWorldTexture(gl: WebGL2RenderingContext, prepared: Prepare
     gl.generateMipmap(gl.TEXTURE_2D);
   } else if (prepared.levels.length > 1) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, prepared.levels.length - 1);
+  }
+  if (maxAnisotropy > 1) {
+    applyTextureAnisotropy(gl, texture, maxAnisotropy);
   }
   return texture;
 }
@@ -57,11 +83,16 @@ export function uploadWorldSkybox(gl: WebGL2RenderingContext, skybox: PreparedSk
   return cubemap;
 }
 
-export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorld): WorldRenderState {
+export function uploadWorldWebGL(
+  gl: WebGL2RenderingContext,
+  world: PreparedWorld,
+  options: { readonly maxAnisotropy?: number } = {},
+): WorldRenderState {
+  const maxAnisotropy = options.maxAnisotropy ?? 1;
   const { surfaces, lightmaps } = uploadBspGeometry(gl, world.geometry);
   const textures = new Map<string, Texture2D>();
   for (const [name, prepared] of world.textures) {
-    textures.set(name, uploadWorldTexture(gl, prepared));
+    textures.set(name, uploadWorldTexture(gl, prepared, maxAnisotropy));
   }
   const emissiveTextures = new Map<string, Texture2D>();
   if (world.emissiveTextures) {
@@ -78,7 +109,13 @@ export function uploadWorldWebGL(gl: WebGL2RenderingContext, world: PreparedWorl
     ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
     lightStyles: world.lightStyles,
     ...(skybox && world.skybox
-      ? { skybox, skyboxRotate: world.skybox.rotate, skyboxAxis: world.skybox.axis }
+      ? {
+          skybox,
+          skyboxRotate: world.skybox.rotate,
+          skyboxAxis: world.skybox.axis,
+          ...(world.skybox.horizonColor ? { skyHorizonColor: world.skybox.horizonColor } : {}),
+        }
       : {}),
+    ...(world.fog ? { fog: world.fog } : {}),
   };
 }

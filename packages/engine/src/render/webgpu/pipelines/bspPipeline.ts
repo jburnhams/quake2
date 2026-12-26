@@ -17,6 +17,7 @@ import bspShader from '../shaders/bsp.wgsl?raw';
 import { Texture2D, createLinearSampler, Sampler } from '../resources.js';
 import { CameraState } from '../../types/camera.js';
 import { WebGPUMatrixBuilder } from '../../matrix/webgpu.js';
+import type { WorldFogConfig } from '../../enhancedEnv.js';
 
 // Declare extensions locally for this file
 declare module '../../bsp.js' {
@@ -40,6 +41,7 @@ export interface BspSurfaceBindOptions {
   readonly lightmapSampler?: GPUSampler;
   readonly emissiveTexture?: GPUTextureView;
   readonly enhancedLighting?: boolean;
+  readonly fog?: WorldFogConfig;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -336,6 +338,7 @@ export class BspSurfacePipeline {
       lightmapSampler,
       emissiveTexture,
       enhancedLighting = false,
+      fog,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -379,7 +382,7 @@ export class BspSurfacePipeline {
     const frameData = new Float32Array(512); // Enough for header + lights
     frameData.set(viewProjection as Float32Array, 0); // 0-15
     frameData.set(cameraPosition as Float32Array, 16); // 16-18
-    frameData[19] = 0; // Padding
+    frameData[19] = fog?.end ?? 1.0; // fogEnd (reuses pad0)
     frameData[20] = timeSeconds;
     frameData[21] = brightness;
     frameData[22] = gamma;
@@ -393,7 +396,11 @@ export class BspSurfacePipeline {
     fullbrightView[0] = fullbright ? 1 : 0;
 
     frameData[26] = enhancedLighting ? 1.0 : 0.0;
-    frameData[27] = 0;
+    frameData[27] = fog?.start ?? 0.0; // fogStart (reuses pad1)
+    frameData[28] = fog?.color[0] ?? 0.0; // fogColorDensity (reuses pad2)
+    frameData[29] = fog?.color[1] ?? 0.0;
+    frameData[30] = fog?.color[2] ?? 0.0;
+    frameData[31] = fog?.maxDensity ?? 0.0;
 
     // Lights start at offset 32 (128 bytes) in the struct
     // Each light is 32 bytes (8 floats)

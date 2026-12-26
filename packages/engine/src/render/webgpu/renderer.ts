@@ -7,6 +7,7 @@ import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
 import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
+import { ContactShadowPipeline } from './pipelines/contactShadow.js';
 import { RandomGenerator } from '@quake2ts/shared';
 import { createWebGPUContext, WebGPUContextOptions, WebGPUContextState } from './context.js';
 import { Camera } from '../camera.js';
@@ -45,6 +46,7 @@ export interface WebGPURenderer extends IWebGPURenderer {
     readonly particles: ParticleRenderer;
     readonly beam: BeamRenderer;
     readonly worldSprite: WorldSpriteRenderer;
+    readonly contactShadow: ContactShadowPipeline;
     // TODO: Add md3: Md3PipelineGPU
   };
 
@@ -106,6 +108,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
         particles: ParticleRenderer;
         beam: BeamRenderer;
         worldSprite: WorldSpriteRenderer;
+        contactShadow: ContactShadowPipeline;
     },
     debugRenderer: WebGPUDebugRenderer,
     profiler?: WebGPUProfiler
@@ -260,8 +263,14 @@ export class WebGPURendererImpl implements WebGPURenderer {
       ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
       lightStyles: world.lightStyles,
       ...(skybox && world.skybox
-        ? { skybox, skyboxRotate: world.skybox.rotate, skyboxAxis: world.skybox.axis }
+        ? {
+            skybox,
+            skyboxRotate: world.skybox.rotate,
+            skyboxAxis: world.skybox.axis,
+            ...(world.skybox.horizonColor ? { skyHorizonColor: world.skybox.horizonColor } : {}),
+          }
         : {}),
+      ...(world.fog ? { fog: world.fog } : {}),
     };
     // IRenderer hands the world back to renderFrame as an opaque value typed with WebGL's
     // defaults; renderFrame reads it as the WebGPU state it is.
@@ -679,6 +688,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     this.pipelines.particles.dispose();
     this.pipelines.beam.dispose();
     this.pipelines.worldSprite.dispose();
+    this.pipelines.contactShadow.dispose();
     this.debug.destroy();
     // TODO: Dispose the md3 pipeline once added
 
@@ -725,6 +735,7 @@ export async function createWebGPURenderer(
   const particleRenderer = new ParticleRenderer(context.device, context.format, depthFormat);
   const beamRenderer = new BeamRenderer(context.device, context.format, depthFormat);
   const worldSpriteRenderer = new WorldSpriteRenderer(context.device, context.format, depthFormat);
+  const contactShadowPipeline = new ContactShadowPipeline(context.device, context.format, depthFormat);
   const postProcessPipeline = new PostProcessPipeline(context.device, context.format);
 
   // Initialize Debug Renderer
@@ -740,6 +751,7 @@ export async function createWebGPURenderer(
     particles: particleRenderer,
     beam: beamRenderer,
     worldSprite: worldSpriteRenderer,
+    contactShadow: contactShadowPipeline,
     // TODO: Add MD3
   };
 

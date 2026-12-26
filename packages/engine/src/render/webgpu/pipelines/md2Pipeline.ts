@@ -320,6 +320,7 @@ export class Md2Pipeline {
         ambientLight = 0.2,
         tint = [1, 1, 1, 1],
         enhancedLighting = false,
+        fog,
         dlights = [],
         renderMode,
         brightness = 1.0,
@@ -395,7 +396,7 @@ export class Md2Pipeline {
       u32View[offset/4 + 0] = modeInt;
       f32View[offset/4 + 1] = enhancedLighting ? 1.0 : 0.0;
       u32View[offset/4 + 2] = emissiveTexture ? 1 : 0;
-      f32View[offset/4 + 3] = 0;
+      f32View[offset/4 + 3] = fog?.start ?? 0.0;
       offset += 16;
 
       // SolidColor (vec4)
@@ -417,7 +418,7 @@ export class Md2Pipeline {
       u32View[offset/4 + 0] = fullbright ? 1 : 0;
       u32View[offset/4 + 1] = resolvedShellColor ? 1 : 0;
       f32View[offset/4 + 2] = resolvedShellScale;
-      f32View[offset/4 + 3] = 0;
+      f32View[offset/4 + 3] = fog?.end ?? 1.0;
       offset += 16;
 
       // shellColor (vec4)
@@ -433,6 +434,13 @@ export class Md2Pipeline {
       f32View[offset/4 + 1] = camPos[1] ?? 0;
       f32View[offset/4 + 2] = camPos[2] ?? 0;
       f32View[offset/4 + 3] = 1;
+      offset += 16;
+
+      // fogColorDensity (vec4)
+      f32View[offset/4 + 0] = fog?.color[0] ?? 0;
+      f32View[offset/4 + 1] = fog?.color[1] ?? 0;
+      f32View[offset/4 + 2] = fog?.color[2] ?? 0;
+      f32View[offset/4 + 3] = fog?.maxDensity ?? 0;
       offset += 16;
 
       // Dlights array

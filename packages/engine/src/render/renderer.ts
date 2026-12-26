@@ -14,6 +14,8 @@ import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from './light.js';
 import { aliasModelLight, RF } from './sceneEntities.js';
 import { BeamRenderer } from './beam.js';
 import { WorldSpriteRenderer } from './worldSprite.js';
+import { ContactShadowRenderer } from './contactShadow.js';
+import { resolveEnhancedFog } from './enhancedEnv.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
 import { findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, reachableAreasFrom, type ViewPoint } from './bspTraversal.js';
@@ -33,7 +35,7 @@ import { IRenderer, Pic } from './interface.js';
 import { BspMap } from '../assets/bsp.js';
 import { BspGeometryBuildResult, buildBspGeometry, createBspSurfaces } from './bsp.js';
 import type { PreparedWorld } from './prepareWorld.js';
-import { uploadWorldTexture, uploadWorldWebGL } from './uploadWorld.js';
+import { applyTextureAnisotropy, uploadWorldTexture, uploadWorldWebGL } from './uploadWorld.js';
 import type { PreparedModels } from './prepareModels.js';
 
 // Re-export Pic for backward compatibility
@@ -86,6 +88,16 @@ export const createRenderer = (
     const particleRenderer = new ParticleRenderer(gl, particleSystem);
     const beamRenderer = new BeamRenderer(gl);
     const worldSpriteRenderer = new WorldSpriteRenderer(gl);
+    const contactShadowRenderer = new ContactShadowRenderer(gl);
+    let activeWorldTextures: ReadonlyMap<string, Texture2D> | undefined;
+    let appliedAnisotropy = 1;
+    const syncAnisotropy = (textures: ReadonlyMap<string, Texture2D> | undefined, level: number) => {
+        if (!textures) return;
+        for (const tex of textures.values()) {
+            applyTextureAnisotropy(gl, tex, level);
+        }
+        appliedAnisotropy = level;
+    };
 
     // Track shader memory
     const shaderBytes = bspPipeline.shaderSize +
@@ -274,6 +286,11 @@ export const createRenderer = (
             : undefined;
 
         const activeEnhanced = options.enhancedLighting ?? enhancedLighting;
+        const targetAniso = activeEnhanced ? 16 : 1;
+        if (options.world?.textures && (targetAniso !== appliedAnisotropy || (activeWorldTextures !== options.world.textures && targetAniso > 1))) {
+            activeWorldTextures = options.world.textures;
+            syncAnisotropy(activeWorldTextures, targetAniso);
+        }
         const activeBloom = options.bloom ?? bloom;
         const activeBloomIntensity = options.bloomIntensity ?? bloomIntensity ?? 0.5;
 
@@ -330,6 +347,7 @@ export const createRenderer = (
         let entityVertices = 0;
         let visibleEntities = 0;
         let culledEntities = 0;
+        const visibleEntityList: RenderableEntity[] = [];
 
         const cameraPos: Vec3 = {
             x: options.camera.position[0],
@@ -451,6 +469,7 @@ export const createRenderer = (
             }
 
             visibleEntities++;
+            visibleEntityList.push(entity);
 
             const position = {
                 x: entity.transform[12],
@@ -512,6 +531,7 @@ export const createRenderer = (
                         const md2Entity = entity as RenderableMd2;
                         const alpha = md2Entity.alpha ?? 1;
                         const tint = entity.tint ?? [1, 1, 1, 1];
+                        const isWeaponModel = Boolean((md2Entity.flags ?? 0) & RF.WEAPONMODEL);
                         md2Pipeline.bind({
                             cameraState: cameraState!,
                             modelViewProjection,
@@ -527,7 +547,8 @@ export const createRenderer = (
                             fullbright: fullbright || !!((md2Entity.flags ?? 0) & RF.FULLBRIGHT),
                             ambient,
                             emissiveSampler: emissiveTexture ? 1 : undefined,
-                            enhancedLighting: activeEnhanced
+                            enhancedLighting: activeEnhanced,
+                            fog: isWeaponModel ? undefined : resolveEnhancedFog(options.world, Boolean(activeEnhanced)),
                         });
                         if (alpha < 1) {
                             gl.enable(gl.BLEND);
@@ -684,6 +705,11 @@ export const createRenderer = (
             }
         }
 
+        // Soft ground-projected entity contact shadows (Enhanced mode only)
+        if (activeEnhanced && options.world?.map) {
+            entityDrawCalls += contactShadowRenderer.render(viewProjection as Float32Array, options.world.map, visibleEntityList);
+        }
+
         // R_DrawBeam: lasers, after the opaque entities
         if (options.beams?.length) beamRenderer.render(viewProjection as Float32Array, options.beams);
 
@@ -719,8 +745,8 @@ export const createRenderer = (
             });
         }
 
-        if (activeBloom && activeBloomIntensity > 0) {
-            frameRenderer.applyBloom?.(activeBloomIntensity);
+        if ((activeBloom && activeBloomIntensity > 0) || activeEnhanced) {
+            frameRenderer.applyBloom?.(activeBloom ? activeBloomIntensity : 0, activeEnhanced);
         }
 
         if (augmentedOptions.waterTint) {
@@ -1018,6 +1044,7 @@ export const createRenderer = (
 
     const setEnhancedLighting = (enabled: boolean) => {
         enhancedLighting = enabled;
+        syncAnisotropy(activeWorldTextures, enabled ? 16 : 1);
     };
 
     const setLodBias = (bias: number) => {
@@ -1091,13 +1118,20 @@ export const createRenderer = (
         }
     };
 
-    const uploadWorld = (world: PreparedWorld): WorldRenderState => uploadWorldWebGL(gl, world);
+    const uploadWorld = (world: PreparedWorld): WorldRenderState => {
+        const level = enhancedLighting ? 16 : 1;
+        const uploaded = uploadWorldWebGL(gl, world, { maxAnisotropy: level });
+        activeWorldTextures = uploaded.textures;
+        appliedAnisotropy = level;
+        return uploaded;
+    };
 
     const uploadModels = (world: WorldRenderState, models: PreparedModels): void => {
         const textures = world.textures as Map<string, Texture2D> | undefined;
         if (!textures) throw new Error('uploadModels: the world has no texture map (upload it with uploadWorld)');
+        const level = activeWorldTextures === textures ? appliedAnisotropy : (enhancedLighting ? 16 : 1);
         for (const [name, prepared] of models.textures) {
-            if (!textures.has(name)) textures.set(name, uploadWorldTexture(gl, prepared));
+            if (!textures.has(name)) textures.set(name, uploadWorldTexture(gl, prepared, level));
         }
         if (models.emissiveTextures && models.emissiveTextures.size > 0) {
             const mutableWorld = world as { emissiveTextures?: Map<string, Texture2D> };
@@ -1157,7 +1191,7 @@ export const createRenderer = (
         uploadWorld,
         uploadModels,
         dispose: () => {
-            // Cleanup logic if needed, typically resource disposal
+            contactShadowRenderer.dispose();
             gpuProfiler.dispose();
         }
     };

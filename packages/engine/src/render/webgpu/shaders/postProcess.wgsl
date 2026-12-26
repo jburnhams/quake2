@@ -36,6 +36,10 @@ struct PostProcessUniforms {
     bloomIntensity: f32,
     bloomThreshold: f32,
     texelSize: vec2f,
+    tonemap: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
 };
 
 @group(0) @binding(0) var uTexture: texture_2d<f32>;
@@ -46,6 +50,20 @@ fn extractBloom(sampleColor: vec3f, threshold: f32) -> vec3f {
     let luma = dot(sampleColor, vec3f(0.2126, 0.7152, 0.0722));
     let factor = smoothstep(threshold - 0.1, threshold + 0.35, luma);
     return sampleColor * factor;
+}
+
+fn applyEnhancedTonemap(c: vec3f) -> vec3f {
+    let peak = max(c.r, max(c.g, c.b));
+    let knee: f32 = 0.78;
+    if (peak <= knee) {
+        return c;
+    }
+    let span: f32 = 1.0 - knee;
+    let over: f32 = peak - knee;
+    let mapped: f32 = knee + (span * over) / (over + span);
+    let scaled = c * (mapped / peak);
+    let desat = clamp((peak - 1.2) * 0.25, 0.0, 0.35);
+    return mix(scaled, vec3f(mapped), desat);
 }
 
 @fragment
@@ -98,6 +116,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
     // Brightness
     color = vec4f(color.rgb * uniforms.brightness, color.a);
+
+    // Filmic highlight roll-off (Enhanced preset only)
+    if (uniforms.tonemap > 0.0) {
+        color = vec4f(applyEnhancedTonemap(color.rgb), color.a);
+    }
 
     // Gamma
     if (uniforms.gamma != 1.0) {

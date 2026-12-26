@@ -8,6 +8,8 @@ import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
 import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
+import { ContactShadowPipeline } from './pipelines/contactShadow.js';
+import { resolveEnhancedFog } from '../enhancedEnv.js';
 import type { Beam } from '../beam.js';
 import type { WorldSprite } from '../worldSprite.js';
 import { particleViewBasis, type ParticleSystem } from '../particleSystem.js';
@@ -104,6 +106,7 @@ export class FrameRenderer {
   public headlessTarget: GPUTexture | null = null;
   private sampler: GPUSampler;
   private repeatSampler: GPUSampler;
+  private anisoRepeatSampler: GPUSampler;
   private clampSampler: GPUSampler;
   private views = new WeakMap<GpuTexture2D, GPUTextureView>();
 
@@ -116,6 +119,8 @@ export class FrameRenderer {
 
   private lastWidth = 0;
   private lastHeight = 0;
+  private intermediateWidth = 0;
+  private intermediateHeight = 0;
   private lastFrameTime = 0;
 
   // Current frame context (available during frame rendering)
@@ -132,6 +137,7 @@ export class FrameRenderer {
       particles: ParticleRenderer;
       beam?: BeamRenderer;
       worldSprite?: WorldSpriteRenderer;
+      contactShadow?: ContactShadowPipeline;
       // TODO: Add the MD3 pipeline
     }
   ) {
@@ -139,6 +145,10 @@ export class FrameRenderer {
       this.repeatSampler = new Sampler(this.context.device, {
         minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear',
         addressModeU: 'repeat', addressModeV: 'repeat', label: 'world-diffuse-sampler',
+      }).sampler;
+      this.anisoRepeatSampler = new Sampler(this.context.device, {
+        minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear',
+        addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 16, label: 'world-diffuse-aniso-sampler',
       }).sampler;
       this.clampSampler = new Sampler(this.context.device, {
         minFilter: 'linear', magFilter: 'linear',
@@ -164,7 +174,7 @@ export class FrameRenderer {
   }
 
   private ensureIntermediateTexture(width: number, height: number): GPUTextureView {
-      if (this.intermediateTexture && this.lastWidth === width && this.lastHeight === height) {
+      if (this.intermediateTexture && this.intermediateWidth === width && this.intermediateHeight === height) {
           return this.intermediateTexture.createView();
       }
 
@@ -178,6 +188,8 @@ export class FrameRenderer {
           usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
           label: 'intermediate-texture'
       });
+      this.intermediateWidth = width;
+      this.intermediateHeight = height;
 
       return this.intermediateTexture.createView();
   }
@@ -340,6 +352,7 @@ export class FrameRenderer {
     const usePostProcess =
       underwaterWarp ||
       activeBloomIntensity > 0 ||
+      Boolean(enhancedLighting) ||
       (gamma !== undefined && gamma !== 1.0) ||
       (brightness !== undefined && brightness !== 1.0) ||
       Boolean(activeWaterTint);
@@ -433,11 +446,12 @@ export class FrameRenderer {
                     texScroll: draw.texScroll,
                     warp: draw.warp,
                     diffuseTexture: diffuse ? this.viewOf(diffuse) : undefined,
-                    diffuseSampler: this.repeatSampler,
+                    diffuseSampler: enhancedLighting ? this.anisoRepeatSampler : this.repeatSampler,
                     lightmapTexture: lightmap ? this.viewOf(lightmap) : undefined,
                     lightmapSampler: this.clampSampler,
                     emissiveTexture: emissive ? this.viewOf(emissive) : undefined,
                     enhancedLighting,
+                    fog: resolveEnhancedFog(world, Boolean(enhancedLighting)),
                     dlights,
                     renderMode: draw.renderMode,
                     lightmapOnly,
@@ -532,6 +546,7 @@ export class FrameRenderer {
                     fullbright: options.fullbright || !!((entity.flags ?? 0) & RF.FULLBRIGHT),
                     ambient: options.ambient,
                     enhancedLighting,
+                    fog: ((entity.flags ?? 0) & RF.WEAPONMODEL) ? undefined : resolveEnhancedFog(options.world, Boolean(enhancedLighting)),
                     tint: (entity.alpha ?? 1) < 1
                         ? [...(entity.tint ?? [1, 1, 1, 1]).slice(0, 3), (entity.tint?.[3] ?? 1) * entity.alpha!] as [number, number, number, number]
                         : entity.tint
@@ -564,6 +579,12 @@ export class FrameRenderer {
                 }
             }
             // TODO: Handle MD3 rendering
+        }
+
+        // Soft ground-projected entity contact shadows (Enhanced mode only)
+        if (enhancedLighting && world?.map && this.pipelines.contactShadow) {
+            const shadowCameraState = options.cameraState ?? (typeof options.camera.toState === 'function' ? options.camera.toState() : undefined);
+            stats.drawCalls += this.pipelines.contactShadow.render(opaquePass, viewProjection, world.map, entities, shadowCameraState);
         }
 
         opaquePass.end();
@@ -652,6 +673,7 @@ export class FrameRenderer {
                 bloomIntensity: activeBloomIntensity,
                 bloomThreshold: 0.7,
                 texelSize: [1 / Math.max(1, frameCtx.width), 1 / Math.max(1, frameCtx.height)],
+                tonemap: Boolean(enhancedLighting),
             }
         );
         ppPass.end();
