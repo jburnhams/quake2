@@ -35,7 +35,7 @@ struct GlobalUniforms {
   renderMode: u32, // 0: Textured, 1: Solid, 2: Solid Faceted
   enhancedDetail: f32,
   hasEmissive: u32,
-  pad4: f32,
+  fogStart: f32,
   solidColor: vec4<f32>,
 
   // Lighting controls
@@ -46,9 +46,10 @@ struct GlobalUniforms {
   fullbright: u32, // boolean as u32
   shellEnabled: u32, // boolean as u32
   shellScale: f32,
-  pad7: f32,
+  fogEnd: f32,
   shellColor: vec4<f32>,
   cameraPosition: vec4<f32>,
+  fogColorDensity: vec4<f32>,
 
   dlights: array<DLight, 32>,
 }
@@ -173,6 +174,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
       if (global.hasEmissive != 0u) {
         rgb += textureSample(t_emissive, s_diffuse, input.texcoord).rgb * (1.25 * global.enhancedDetail);
+      }
+
+      if (global.fogColorDensity.w > 0.0 && global.fullbright == 0u) {
+        let fogDist = distance(global.cameraPosition.xyz, input.worldPosition);
+        let fogT = clamp((fogDist - global.fogStart) / max(global.fogEnd - global.fogStart, 1.0), 0.0, 1.0);
+        let fogFactor = fogT * fogT * (3.0 - 2.0 * fogT) * global.fogColorDensity.w;
+        rgb = mix(rgb, global.fogColorDensity.rgb, fogFactor);
       }
     }
 

@@ -84,6 +84,23 @@ describe('BloomPipeline', () => {
         expect(gl.uniform1f).toHaveBeenCalledWith(expect.anything(), 0.8); // intensity
     });
 
+    it('renders filmic tonemapped composite path when tonemap is true', () => {
+        pipeline.resize(800, 600);
+        const inputTexture = new Texture2D(gl as unknown as WebGL2RenderingContext);
+
+        vi.clearAllMocks();
+        gl.uniformLocations.set('u_texture', {});
+        gl.uniformLocations.set('u_scene', {});
+        gl.uniformLocations.set('u_tonemap', {});
+
+        pipeline.render(inputTexture, 0.45, true);
+
+        expect(gl.drawArrays).toHaveBeenCalledTimes(1 + 4 + 1);
+        expect(gl.disable).toHaveBeenCalledWith(gl.BLEND);
+        expect(gl.activeTexture).toHaveBeenCalledWith(gl.TEXTURE1);
+        expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 1);
+    });
+
     it('disposes resources', () => {
         pipeline.dispose();
         expect(gl.deleteProgram).toHaveBeenCalledTimes(3);

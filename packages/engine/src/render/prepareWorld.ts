@@ -13,6 +13,7 @@ import { parsePcx } from '../assets/pcx.js';
 import { parseWal } from '../assets/wal.js';
 import { walToRgba, type PreparedTexture } from '../assets/texture.js';
 import { createBspSurfaces, packBspGeometry, type BspBuildOptions, type PackedBspGeometry } from './bsp.js';
+import { parseQuakeFogFile, type WorldFogConfig } from './enhancedEnv.js';
 import { loadPreparedSkybox, type PreparedSkybox } from './skyboxLoader.js';
 
 /** Anything that can read a game file by its path inside the game directory (a VFS, a PAK, the explorer's library). */
@@ -35,9 +36,13 @@ export interface PreparedWorld {
   readonly lightStyles: readonly number[];
   /** Optional 6-face cubemap skybox loaded from `env/<sky>{rt,bk,lf,ft,up,dn}.*`. */
   readonly skybox?: PreparedSkybox;
+  /** Optional map-authored atmospheric fog loaded from `maps/<mapName>.fog`. */
+  readonly fog?: WorldFogConfig;
 }
 
 export interface PrepareWorldOptions extends BspBuildOptions {
+  /** Optional map name used to probe `maps/<mapName>.fog`. */
+  readonly mapName?: string;
   /** A 768-byte RGB palette; read from `pics/colormap.pcx` when not given. */
   readonly palette?: Uint8Array;
   /** Optional decoder for PNG/JPG/JPEG/WebP textures (defaults to browser `createImageBitmap`). */
@@ -250,7 +255,22 @@ export async function prepareWorld(
     ? loadPreparedSkybox(map, files, { decodeImage: options.decodeImage })
     : Promise.resolve(undefined);
 
-  const [, skybox] = await Promise.all([texturePromise, skyboxPromise]);
+  const fogPromise = (async (): Promise<WorldFogConfig | undefined> => {
+    if (!options.mapName) return undefined;
+    const stem = options.mapName.replace(/^maps\//i, '').replace(/\.bsp$/i, '').trim();
+    if (!stem) return undefined;
+    const fogPath = `maps/${stem}.fog`;
+    if (files.hasFile && !files.hasFile(fogPath)) return undefined;
+    try {
+      const bytes = await files.readFile(fogPath);
+      const text = new TextDecoder('latin1').decode(bytes);
+      return parseQuakeFogFile(text) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const [, skybox, fog] = await Promise.all([texturePromise, skyboxPromise, fogPromise]);
   missingTextures.sort();
 
   const textureSizes = new Map<string, { width: number; height: number }>(walSizes);
@@ -266,5 +286,6 @@ export async function prepareWorld(
     missingTextures,
     lightStyles,
     ...(skybox ? { skybox } : {}),
+    ...(fog ? { fog } : {}),
   };
 }

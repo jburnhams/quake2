@@ -240,25 +240,27 @@ describe('WebGPU WorldSpriteRenderer', () => {
   });
 });
 
-describe('WebGPU PostProcessPipeline waterTint and bloom layout', () => {
+describe('WebGPU PostProcessPipeline waterTint, bloom, and tonemap layout', () => {
   beforeEach(() => {
     setupWebGPUMocks();
   });
 
-  it('allocates a 48-byte 16-byte-aligned uniform buffer and writes waterTint and bloom fields', () => {
+  it('allocates a 64-byte 16-byte-aligned uniform buffer and writes waterTint, bloom, and tonemap fields', () => {
     const device = createMockGPUDevice();
     const pipeline = new PostProcessPipeline(device, 'bgra8unorm');
 
-    expect(POST_PROCESS_UNIFORM_SIZE).toBe(48);
+    expect(POST_PROCESS_UNIFORM_SIZE).toBe(64);
     expect(POST_PROCESS_UNIFORM_SIZE % 16).toBe(0);
     expect(device.createBuffer).toHaveBeenCalledWith(
-      expect.objectContaining({ size: 48, label: 'PostProcess Uniforms' }),
+      expect.objectContaining({ size: 64, label: 'PostProcess Uniforms' }),
     );
     expect(postProcessWgsl).toContain('waterTint: vec4f');
     expect(postProcessWgsl).toContain('mix(color.rgb, uniforms.waterTint.rgb, uniforms.waterTint.a)');
     expect(postProcessWgsl).toContain('bloomIntensity: f32');
     expect(postProcessWgsl).toContain('bloomThreshold: f32');
     expect(postProcessWgsl).toContain('texelSize: vec2f');
+    expect(postProcessWgsl).toContain('tonemap: f32');
+    expect(postProcessWgsl).toContain('applyEnhancedTonemap');
 
     const pass = createSpyPassEncoder();
     const view = { label: 'src' } as unknown as GPUTextureView;
@@ -273,10 +275,11 @@ describe('WebGPU PostProcessPipeline waterTint and bloom layout', () => {
       bloomIntensity: 0.45,
       bloomThreshold: 0.7,
       texelSize: [1 / 640, 1 / 480],
+      tonemap: true,
     });
 
     const data = (device.queue.writeBuffer as ReturnType<typeof vi.fn>).mock.calls[0][2] as Float32Array;
-    expect(data.byteLength).toBe(48);
+    expect(data.byteLength).toBe(64);
     expect(data[0]).toBeCloseTo(2.5);
     expect(data[1]).toBe(0);
     expect(data[2]).toBe(1.0);
@@ -289,6 +292,7 @@ describe('WebGPU PostProcessPipeline waterTint and bloom layout', () => {
     expect(data[9]).toBeCloseTo(0.7);
     expect(data[10]).toBeCloseTo(1 / 640);
     expect(data[11]).toBeCloseTo(1 / 480);
+    expect(data[12]).toBe(1.0);
 
     pipeline.render(pass, view, sampler, {
       time: 0,
@@ -299,24 +303,42 @@ describe('WebGPU PostProcessPipeline waterTint and bloom layout', () => {
     const defaulted = (device.queue.writeBuffer as ReturnType<typeof vi.fn>).mock.calls[1][2] as Float32Array;
     expect(Array.from(defaulted.slice(4, 9))).toEqual([0, 0, 0, 0, 0]);
     expect(defaulted[9]).toBeCloseTo(0.7);
-    expect(Array.from(defaulted.slice(10, 12))).toEqual([0, 0]);
+    expect(Array.from(defaulted.slice(10, 16))).toEqual([0, 0, 0, 0, 0, 0]);
 
     pipeline.destroy();
   });
 });
 
 describe('Enhanced lighting preset and shader support', () => {
-  it('enables enhancedLighting only in enhanced preset and wires uniforms/bindings in WebGL and WebGPU', () => {
-    expect(getRenderPresetConfig('classic').enhancedLighting).toBe(false);
-    expect(getRenderPresetConfig('enhanced').enhancedLighting).toBe(true);
+  it('enables enhancedLighting, anisotropy, tonemap, atmosphericFog, and contactShadows only in enhanced preset', () => {
+    const classic = getRenderPresetConfig('classic');
+    const enhanced = getRenderPresetConfig('enhanced');
+    expect(classic.enhancedLighting).toBe(false);
+    expect(classic.anisotropy).toBe(1);
+    expect(classic.tonemap).toBe(false);
+    expect(classic.atmosphericFog).toBe(false);
+    expect(classic.contactShadows).toBe(false);
+    expect(enhanced.enhancedLighting).toBe(true);
+    expect(enhanced.anisotropy).toBe(16);
+    expect(enhanced.tonemap).toBe(true);
+    expect(enhanced.atmosphericFog).toBe(true);
+    expect(enhanced.contactShadows).toBe(true);
     expect(BSP_SURFACE_FRAGMENT_SOURCE).toContain('u_enhancedDetail');
     expect(BSP_SURFACE_FRAGMENT_SOURCE).toContain('u_emissiveMap');
+    expect(BSP_SURFACE_FRAGMENT_SOURCE).toContain('u_fogColorDensity');
+    expect(BSP_SURFACE_FRAGMENT_SOURCE).toContain('valueNoise');
+    expect(BSP_SURFACE_FRAGMENT_SOURCE).toContain('caustic');
     expect(MD2_FRAGMENT_SHADER).toContain('u_enhancedDetail');
     expect(MD2_FRAGMENT_SHADER).toContain('u_emissiveMap');
+    expect(MD2_FRAGMENT_SHADER).toContain('u_fogColorDensity');
     expect(bspWgsl).toContain('enhancedDetail: f32');
     expect(bspWgsl).toContain('emissiveMap: texture_2d<f32>');
+    expect(bspWgsl).toContain('fogColorDensity: vec4<f32>');
+    expect(bspWgsl).toContain('valueNoise');
+    expect(bspWgsl).toContain('caustic');
     expect(md2Wgsl).toContain('enhancedDetail: f32');
     expect(md2Wgsl).toContain('t_emissive: texture_2d<f32>');
+    expect(md2Wgsl).toContain('fogColorDensity: vec4<f32>');
   });
 });
 
@@ -387,6 +409,7 @@ describe('WebGPU FrameRenderer parity plumbing', () => {
         bloomIntensity: 0,
         bloomThreshold: 0.7,
         texelSize: [1 / 640, 1 / 480],
+        tonemap: false,
       },
     );
 
@@ -603,10 +626,10 @@ describe('WebGL & WebGPU MD2 shell uniform plumbing', () => {
     const baseBuf = (device.queue.writeBuffer as ReturnType<typeof vi.fn>).mock.calls[0][2] as ArrayBuffer;
     expect(new Uint32Array(baseBuf)[212 / 4]).toBe(0);
     expect(new Float32Array(baseBuf)[216 / 4]).toBe(0);
-    // cameraPosition sits at byte offset 240, dlight[0] sits at byte offset 256
-    expect(new Float32Array(baseBuf)[256 / 4]).toBe(10);
-    expect(new Float32Array(baseBuf)[272 / 4]).toBe(1);
-    expect(new Float32Array(baseBuf)[284 / 4]).toBe(200);
+    // cameraPosition sits at byte offset 240, fogColorDensity at 256, dlight[0] sits at byte offset 272
+    expect(new Float32Array(baseBuf)[272 / 4]).toBe(10);
+    expect(new Float32Array(baseBuf)[288 / 4]).toBe(1);
+    expect(new Float32Array(baseBuf)[300 / 4]).toBe(200);
 
     pipeline.bind(pass, { cameraState, shellFlags: RF.SHELL_RED | RF.SHELL_DOUBLE, tint: [1, 1, 1, 0.3], enhancedLighting: true }, tex, 0.5);
     expect(pass.setPipeline).toHaveBeenLastCalledWith(shellPipeline);

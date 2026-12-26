@@ -189,16 +189,17 @@ export async function createPlayRendererBackend(
     const gl = canvas.getContext('webgl2', { antialias: true });
     if (!gl) throw new Error('This browser has no WebGL 2, which the WebGL renderer requires.');
     const prepared = await prepareWorld(bsp, files, {
+      mapName: map,
       palette,
       hiResTextures: opts.hiResTextures,
       loadEmissive: presetCfg.enhancedLighting,
     });
     const renderer = createRenderer(gl);
-    const world = renderer.uploadWorld(prepared);
-    const lastLightStyles: (string | null | undefined)[] = [];
     renderer.setBloom?.(presetCfg.bloom);
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
+    const world = renderer.uploadWorld(prepared);
+    const lastLightStyles: (string | null | undefined)[] = [];
     return {
       kind: 'webgl',
       resize(width, height) {
@@ -249,16 +250,17 @@ export async function createPlayRendererBackend(
       throw new Error('This browser has no WebGPU, which the WebGPU renderer requires.');
     }
     const prepared = await prepareWorld(bsp, files, {
+      mapName: map,
       palette,
       hiResTextures: opts.hiResTextures,
       loadEmissive: presetCfg.enhancedLighting,
     });
     const renderer = await createWebGPURenderer(canvas);
-    const world = renderer.uploadWorld(prepared);
-    const lastLightStyles: (string | null | undefined)[] = [];
     renderer.setBloom?.(presetCfg.bloom);
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
+    const world = renderer.uploadWorld(prepared);
+    const lastLightStyles: (string | null | undefined)[] = [];
     return {
       kind: 'webgpu',
       resize(width, height) {

@@ -8,7 +8,7 @@ struct DLight {
 struct FrameUniforms {
     viewProjection: mat4x4<f32>,    // 0-64
     cameraPosition: vec3<f32>,      // 64-76
-    pad0: f32,                      // 76-80 (Explicit padding to align next field to 80)
+    fogEnd: f32,                    // 76-80 (reuses pad0)
     time: f32,                      // 80-84
     brightness: f32,                // 84-88
     gamma: f32,                     // 88-92
@@ -16,8 +16,8 @@ struct FrameUniforms {
     numDlights: u32,                // 96-100
     fullbright: u32,                // 100-104
     enhancedDetail: f32,            // 104-108
-    pad1: f32,                      // 108-112 (Aligns next field to 112)
-    pad2: vec4<f32>,                // 112-128 (Aligns next field to 128)
+    fogStart: f32,                  // 108-112 (reuses pad1)
+    fogColorDensity: vec4<f32>,     // 112-128 (reuses pad2)
     dlights: array<DLight, 32>,     // Starts at 128
 }
 
@@ -65,6 +65,23 @@ struct VertexOutput {
 }
 
 const OVERBRIGHT: f32 = 2.0;
+
+fn hash21(p_in: vec2<f32>) -> f32 {
+    var p = fract(p_in * vec2<f32>(123.34, 456.21));
+    p += vec2<f32>(dot(p, p + vec2<f32>(45.32, 45.32)));
+    return fract(p.x * p.y);
+}
+
+fn valueNoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
 @vertex
 fn vertexMain(input: VertexInput) -> VertexOutput {
@@ -120,6 +137,12 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
             viewDir = normalize(frame.cameraPosition - input.worldPos);
             let uvFw = fwidth(input.texCoord);
             mipFade = clamp(1.0 - max(uvFw.x, uvFw.y) * 14.0, 0.0, 1.0);
+
+            if (surface.warp == 0u) {
+                let grainUv = input.texCoord * 24.0;
+                let grain = valueNoise(grainUv) * 0.65 + valueNoise(grainUv * 2.13) * 0.35 - 0.5;
+                base = vec4<f32>(base.rgb * (1.0 + grain * (0.09 * mipFade * frame.enhancedDetail)), base.a);
+            }
 
             let maxC = max(base.r, max(base.g, base.b));
             let minC = min(base.r, min(base.g, base.b));
@@ -223,8 +246,32 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
         totalLight *= frame.brightness;
         var litRgb = base.rgb * totalLight + specLight * frame.brightness;
 
+        if (frame.enhancedDetail > 0.0 && surface.warp != 0u && surface.lightmapOnly == 0u && frame.fullbright == 0u) {
+            let w1 = sin(input.worldPos.x * 0.055 + frame.time * 1.9 + sin(input.worldPos.y * 0.04 - frame.time * 1.3));
+            let w2 = cos(input.worldPos.y * 0.062 - frame.time * 2.2 + cos(input.worldPos.x * 0.038 + frame.time * 1.5));
+            var waterN = normalize(vec3<f32>(w1 * 0.22, w2 * 0.22, 1.0));
+            if (dot(waterN, viewDir) < 0.0) {
+                waterN = -waterN;
+            }
+            let caustic = 0.92 + 0.16 * (0.5 + 0.5 * w1 * w2);
+            litRgb *= caustic;
+            let fresnel = pow(1.0 - max(dot(waterN, viewDir), 0.0), 3.0) * 0.42 * frame.enhancedDetail;
+            let skyTint = select(vec3<f32>(0.28, 0.36, 0.46), frame.fogColorDensity.rgb, frame.fogColorDensity.w > 0.0);
+            let sunDir = normalize(vec3<f32>(0.32, 0.22, 0.92));
+            let sunH = normalize(sunDir + viewDir);
+            let sunSpec = pow(max(dot(waterN, sunH), 0.0), 64.0) * 0.55 * frame.enhancedDetail;
+            litRgb = mix(litRgb, max(skyTint * 1.35, vec3<f32>(0.18)), fresnel) + vec3<f32>(1.0, 0.97, 0.90) * sunSpec;
+        }
+
         if (frame.enhancedDetail > 0.0 && surface.hasEmissive != 0u) {
             litRgb += textureSample(emissiveMap, diffuseSampler, input.texCoord).rgb * (1.25 * frame.enhancedDetail);
+        }
+
+        if (frame.enhancedDetail > 0.0 && frame.fogColorDensity.w > 0.0 && frame.fullbright == 0u && surface.lightmapOnly == 0u) {
+            let fogDist = distance(frame.cameraPosition, input.worldPos);
+            let fogT = clamp((fogDist - frame.fogStart) / max(frame.fogEnd - frame.fogStart, 1.0), 0.0, 1.0);
+            let fogFactor = fogT * fogT * (3.0 - 2.0 * fogT) * frame.fogColorDensity.w;
+            litRgb = mix(litRgb, frame.fogColorDensity.rgb, fogFactor);
         }
 
         base = vec4<f32>(litRgb, base.a);

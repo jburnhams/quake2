@@ -93,6 +93,7 @@ export interface Md2BindOptions {
   readonly diffuseSampler?: number;
   readonly emissiveSampler?: number;
   readonly enhancedLighting?: boolean;
+  readonly fog?: import('./enhancedEnv.js').WorldFogConfig;
   readonly dlights?: readonly DLight[];
   readonly modelMatrix?: Float32List; // Needed for dlight world position calculation
   readonly renderMode?: RenderModeConfig;
@@ -181,6 +182,8 @@ uniform bool u_hasEmissive;
 uniform vec3 u_cameraPosition;
 uniform vec3 u_lightDir;
 uniform float u_enhancedDetail;
+uniform vec4 u_fogColorDensity;
+uniform vec2 u_fogRange;
 uniform vec4 u_tint;
 
 uniform int u_renderMode; // 0: Textured, 1: Solid, 2: Solid Faceted
@@ -266,6 +269,13 @@ void main() {
 
           if (u_hasEmissive) {
               rgb += texture(u_emissiveMap, v_texCoord).rgb * (1.25 * u_enhancedDetail);
+          }
+
+          if (u_fogColorDensity.w > 0.0 && !u_fullbright) {
+              float fogDist = distance(u_cameraPosition, v_position);
+              float fogT = clamp((fogDist - u_fogRange.x) / max(u_fogRange.y - u_fogRange.x, 1.0), 0.0, 1.0);
+              float fogFactor = fogT * fogT * (3.0 - 2.0 * fogT) * u_fogColorDensity.w;
+              rgb = mix(rgb, u_fogColorDensity.rgb, fogFactor);
           }
       }
 
@@ -474,6 +484,8 @@ export class Md2Pipeline {
   private readonly uniformHasEmissive: WebGLUniformLocation | null;
   private readonly uniformCameraPosition: WebGLUniformLocation | null;
   private readonly uniformEnhancedDetail: WebGLUniformLocation | null;
+  private readonly uniformFogColorDensity: WebGLUniformLocation | null;
+  private readonly uniformFogRange: WebGLUniformLocation | null;
 
   private readonly uniformRenderMode: WebGLUniformLocation | null;
   private readonly uniformSolidColor: WebGLUniformLocation | null;
@@ -508,6 +520,8 @@ export class Md2Pipeline {
     this.uniformHasEmissive = this.program.getUniformLocation('u_hasEmissive');
     this.uniformCameraPosition = this.program.getUniformLocation('u_cameraPosition');
     this.uniformEnhancedDetail = this.program.getUniformLocation('u_enhancedDetail');
+    this.uniformFogColorDensity = this.program.getUniformLocation('u_fogColorDensity');
+    this.uniformFogRange = this.program.getUniformLocation('u_fogRange');
 
     this.uniformRenderMode = this.program.getUniformLocation('u_renderMode');
     this.uniformSolidColor = this.program.getUniformLocation('u_solidColor');
@@ -545,6 +559,7 @@ export class Md2Pipeline {
         diffuseSampler = 0,
         emissiveSampler,
         enhancedLighting = false,
+        fog,
         dlights = [],
         renderMode,
         brightness = 1.0,
@@ -591,6 +606,14 @@ export class Md2Pipeline {
     const camPos = cameraState?.position;
     this.gl.uniform3f(this.uniformCameraPosition, camPos?.[0] ?? 0, camPos?.[1] ?? 0, camPos?.[2] ?? 0);
     this.gl.uniform1f(this.uniformEnhancedDetail, enhancedLighting ? 1.0 : 0.0);
+    this.gl.uniform4f(
+      this.uniformFogColorDensity,
+      fog?.color[0] ?? 0,
+      fog?.color[1] ?? 0,
+      fog?.color[2] ?? 0,
+      fog?.maxDensity ?? 0,
+    );
+    this.gl.uniform2f(this.uniformFogRange, fog?.start ?? 0, fog?.end ?? 1);
     this.gl.uniform1i(this.uniformEmissive, emissiveSampler ?? 0);
     this.gl.uniform1i(this.uniformHasEmissive, emissiveSampler !== undefined ? 1 : 0);
 

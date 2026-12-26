@@ -61,19 +61,38 @@ void main() {
 }
 `;
 
-// Simple additive blend shader for final composite to screen
+// Composite shader: additive bloom when u_tonemap is false, or bloom + filmic highlight shoulder when true
 const COMPOSITE_FRAGMENT_SOURCE = `#version 300 es
 precision mediump float;
 
 in vec2 v_texCoord;
 uniform sampler2D u_texture;
+uniform sampler2D u_scene;
 uniform float u_intensity;
+uniform bool u_tonemap;
 
 out vec4 o_color;
 
+vec3 applyEnhancedTonemap(vec3 c) {
+    float peak = max(c.r, max(c.g, c.b));
+    const float knee = 0.78;
+    if (peak <= knee) return c;
+    float span = 1.0 - knee;
+    float over = peak - knee;
+    float mapped = knee + (span * over) / (over + span);
+    vec3 scaled = c * (mapped / peak);
+    float desat = clamp((peak - 1.2) * 0.25, 0.0, 0.35);
+    return mix(scaled, vec3(mapped), desat);
+}
+
 void main() {
-    vec4 color = texture(u_texture, v_texCoord);
-    o_color = vec4(color.rgb * u_intensity, 1.0);
+    vec3 bloom = texture(u_texture, v_texCoord).rgb * u_intensity;
+    if (u_tonemap) {
+        vec3 scene = texture(u_scene, v_texCoord).rgb;
+        o_color = vec4(applyEnhancedTonemap(scene + bloom), 1.0);
+    } else {
+        o_color = vec4(bloom, 1.0);
+    }
 }
 `;
 
@@ -134,75 +153,80 @@ export class BloomPipeline {
         }
     }
 
-    render(sceneTexture: Texture2D, intensity: number = 0.5) {
+    render(sceneTexture: Texture2D, intensity: number = 0.5, tonemap: boolean = false) {
         const gl = this.gl;
         const w = Math.floor(this.width / 2) || 1;
         const h = Math.floor(this.height / 2) || 1;
 
         gl.bindVertexArray(this.vao);
 
-        // 1. Extract Brightness to framebuffer1 (texture1)
-        this.framebuffer1.bind();
-        gl.viewport(0, 0, w, h);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (intensity > 0) {
+            // 1. Extract Brightness to framebuffer1 (texture1)
+            this.framebuffer1.bind();
+            gl.viewport(0, 0, w, h);
+            gl.clear(gl.COLOR_BUFFER_BIT);
 
-        this.extractProgram.use();
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, sceneTexture.texture);
-        gl.uniform1i(this.extractProgram.getUniformLocation('u_texture'), 0);
-        gl.uniform1f(this.extractProgram.getUniformLocation('u_threshold'), 0.7); // Configurable?
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-        // 2. Blur (Ping Pong)
-        this.blurProgram.use();
-        gl.uniform1fv(this.blurProgram.getUniformLocation('u_weight'), [0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216]);
-        const locHorizontal = this.blurProgram.getUniformLocation('u_horizontal');
-        const locTexture = this.blurProgram.getUniformLocation('u_texture');
-
-        const amount = 4; // Total blur passes (2 round trips)
-        let horizontal = true;
-        let first_iteration = true;
-
-        for (let i = 0; i < amount; i++) {
-            this.framebuffer2.bind(); // Target
-            // Source is texture1 initially, then flip flops.
-            // Wait, I need ping pong logic.
-
-            // Pass 1: Texture1 -> Horizontal Blur -> Texture2
-            // Pass 2: Texture2 -> Vertical Blur -> Texture1
-
-            if (horizontal) {
-                this.framebuffer2.bind();
-                gl.bindTexture(gl.TEXTURE_2D, this.texture1.texture);
-            } else {
-                this.framebuffer1.bind();
-                gl.bindTexture(gl.TEXTURE_2D, this.texture2.texture);
-            }
-
-            gl.uniform1i(locHorizontal, horizontal ? 1 : 0);
-            gl.uniform1i(locTexture, 0);
+            this.extractProgram.use();
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, sceneTexture.texture);
+            gl.uniform1i(this.extractProgram.getUniformLocation('u_texture'), 0);
+            gl.uniform1f(this.extractProgram.getUniformLocation('u_threshold'), 0.7); // Configurable?
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-            horizontal = !horizontal;
+            // 2. Blur (Ping Pong)
+            this.blurProgram.use();
+            gl.uniform1fv(this.blurProgram.getUniformLocation('u_weight'), [0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216]);
+            const locHorizontal = this.blurProgram.getUniformLocation('u_horizontal');
+            const locTexture = this.blurProgram.getUniformLocation('u_texture');
+
+            const amount = 4; // Total blur passes (2 round trips)
+            let horizontal = true;
+
+            for (let i = 0; i < amount; i++) {
+                // Pass 1: Texture1 -> Horizontal Blur -> Texture2
+                // Pass 2: Texture2 -> Vertical Blur -> Texture1
+                if (horizontal) {
+                    this.framebuffer2.bind();
+                    gl.bindTexture(gl.TEXTURE_2D, this.texture1.texture);
+                } else {
+                    this.framebuffer1.bind();
+                    gl.bindTexture(gl.TEXTURE_2D, this.texture2.texture);
+                }
+
+                gl.uniform1i(locHorizontal, horizontal ? 1 : 0);
+                gl.uniform1i(locTexture, 0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+                horizontal = !horizontal;
+            }
         }
 
         // Result is in texture1 (since amount=4, last was vertical blur into framebuffer1/texture1)
 
-        // 3. Composite to screen (Additive)
+        // 3. Composite to screen
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, this.width, this.height);
 
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE); // Additive blending
         gl.disable(gl.DEPTH_TEST); // Usually safe for post process overlay
-
         this.compositeProgram.use();
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.texture1.texture);
         gl.uniform1i(this.compositeProgram.getUniformLocation('u_texture'), 0);
         gl.uniform1f(this.compositeProgram.getUniformLocation('u_intensity'), intensity);
+        gl.uniform1i(this.compositeProgram.getUniformLocation('u_tonemap'), tonemap ? 1 : 0);
 
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (tonemap) {
+            gl.disable(gl.BLEND);
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, sceneTexture.texture);
+            gl.uniform1i(this.compositeProgram.getUniformLocation('u_scene'), 1);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.activeTexture(gl.TEXTURE0);
+        } else {
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE, gl.ONE); // Additive blending
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
 
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); // Restore default
         gl.enable(gl.DEPTH_TEST);

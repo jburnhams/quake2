@@ -22,6 +22,7 @@ import { SURF_WARP } from '@quake2ts/shared';
 import { DLight } from './dlight.js';
 import { PostProcessPipeline } from './postprocessing/pipeline.js';
 import { BloomPipeline } from './bloom.js';
+import { resolveEnhancedFog, type WorldFogConfig } from './enhancedEnv.js';
 
 export type { FrameRenderStats, FrameRenderOptions };
 
@@ -64,6 +65,8 @@ export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDr
   readonly skybox?: TSkybox;
   readonly skyboxRotate?: number;
   readonly skyboxAxis?: readonly [number, number, number];
+  readonly skyHorizonColor?: readonly [number, number, number];
+  readonly fog?: WorldFogConfig;
 }
 
 /** `worldpos-debug` and `distance-debug` are drawn by the WebGPU backend only. */
@@ -228,7 +231,7 @@ function bindSurfaceTextures(
 
 export interface FrameRenderer {
   renderFrame(options: FrameRenderOptions): FrameRenderStats;
-  applyBloom?(intensity: number): void;
+  applyBloom?(intensity: number, tonemap?: boolean): void;
 }
 
 function renderViewModel(
@@ -316,14 +319,14 @@ export const createFrameRenderer = (
       return copyTexture;
   };
 
-  const applyBloom = (intensity: number): void => {
+  const applyBloom = (intensity: number, tonemap = false): void => {
     const width = gl.canvas.width;
     const height = gl.canvas.height;
     bloomPipeline.resize(width, height);
     const rt = ensureCopyTexture(width, height);
     rt.bind(0);
     gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, width, height, 0);
-    bloomPipeline.render(rt, intensity);
+    bloomPipeline.render(rt, intensity, tonemap);
   };
 
   const renderFrame = (options: FrameRenderOptions): FrameRenderStats => {
@@ -446,6 +449,7 @@ export const createFrameRenderer = (
             refractionSampler: units.refraction,
             emissiveSampler: units.emissive,
             enhancedLighting,
+            fog: resolveEnhancedFog(world, Boolean(enhancedLighting)),
             texScroll: draw.texScroll,
             warp: draw.warp,
             dlights,

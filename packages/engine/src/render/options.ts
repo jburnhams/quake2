@@ -14,6 +14,10 @@ export interface RenderPresetConfig {
   readonly bloom: boolean;
   readonly bloomIntensity: number;
   readonly enhancedLighting: boolean;
+  readonly anisotropy: number;
+  readonly tonemap: boolean;
+  readonly atmosphericFog: boolean;
+  readonly contactShadows: boolean;
   readonly softMaxHeight: number;
   readonly softMaxWidth: number;
   readonly softPixelated: boolean;
@@ -36,6 +40,10 @@ export function getRenderPresetConfig(preset: RenderQualityPreset): RenderPreset
       bloom: true,
       bloomIntensity: 0.45,
       enhancedLighting: true,
+      anisotropy: 16,
+      tonemap: true,
+      atmosphericFog: true,
+      contactShadows: true,
       softMaxHeight: 540,
       softMaxWidth: 960,
       softPixelated: false,
@@ -47,6 +55,10 @@ export function getRenderPresetConfig(preset: RenderQualityPreset): RenderPreset
     bloom: false,
     bloomIntensity: 0,
     enhancedLighting: false,
+    anisotropy: 1,
+    tonemap: false,
+    atmosphericFog: false,
+    contactShadows: false,
     softMaxHeight: 360,
     softMaxWidth: 640,
     softPixelated: true,
