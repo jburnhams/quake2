@@ -120,4 +120,40 @@ describe('Target Entities', () => {
         expect(callArgs[1].length).toBe(1);
     }
   });
+
+  it('target_killplayers damages visible non-client entities and damages each player only once', () => {
+    const localEngine = {
+      soundIndex: vi.fn().mockReturnValue(1),
+      modelIndex: vi.fn().mockReturnValue(1),
+      sound: vi.fn(),
+    };
+    const sys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    Object.defineProperty(sys, 'maxClients', { value: 1 });
+    sys.inPVS = () => true;
+
+    const player = sys.spawn();
+    expect(player.index).toBe(1);
+    player.client = { inventory: { armor: null, items: new Set() } } as any;
+    player.health = 100;
+    player.takedamage = true;
+    const playerDie = vi.fn();
+    player.die = playerDie;
+
+    const monster = sys.spawn();
+    monster.health = 50;
+    monster.takedamage = true;
+    const monsterDie = vi.fn();
+    monster.die = monsterDie;
+
+    const killer = spawnEntityFromDictionary({ classname: 'target_killplayers' }, { registry, entities: sys });
+    expect(killer.svflags).toBe(ServerFlags.NoClient);
+
+    killer.use?.(killer, null, null);
+
+    expect(monster.health).toBe(0);
+    expect(monsterDie).toHaveBeenCalledTimes(1);
+    // T_Damage clamps health at -999; die running only once proves the PVS pass skipped the client.
+    expect(player.health).toBe(-999);
+    expect(playerDie).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1102,7 +1102,7 @@ const killplayersUse = bound('entities/targets:killplayersUse', (sys): NonNullab
   const multicast = typeof sys.multicast === 'function' ? sys.multicast.bind(sys) : undefined;
   // kill any visible monsters/entities in PVS of any live client
   sys.forEachEntity((ent) => {
-    if (!ent.inUse || ent.health < 1 || !ent.takedamage) return;
+    if (!ent.inUse || ent.client || ent.health < 1 || !ent.takedamage) return;
     for (const player of players) {
       if (sys.inPVS(player.origin, ent.origin)) {
         T_Damage(ent as any, self as any, self as any, ZERO_VEC3, ent.origin, ZERO_VEC3, ent.health, 0, DamageFlags.NO_PROTECTION, DamageMod.TELEFRAG, sys.timeSeconds, multicast, undefined, sys);

@@ -4,6 +4,7 @@ import { Entity, MoveType, Solid, ServerFlags } from '../../../src/entities/enti
 import { createTestContext } from '@quake2ts/test-utils';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
 import { T_Damage } from '../../../src/combat/damage.js';
+import { DamageMod } from '../../../src/combat/damageMods.js';
 import { createEntityFactory } from '@quake2ts/test-utils';
 
 vi.mock('../../../src/combat/damage.js', () => ({
@@ -99,13 +100,47 @@ describe('func_object', () => {
     // Release it to set touch
     entity.think?.(entity, context.entities);
 
+    const sys = context.entities;
+    sys.beginFrame(1.0);
+    entity.absmin = { x: 0, y: 0, z: 0 };
+    entity.absmax = { x: 10, y: 10, z: 10 };
+
     const other = new Entity(2);
+    other.origin = { x: 5, y: 5, z: 0 };
     other.takedamage = true;
     const plane = { normal: { x: 0, y: 0, z: 1 } }; // Hitting floor (normal up)
 
     entity.touch?.(entity, other, plane, undefined);
 
-    expect(T_Damage).toHaveBeenCalled();
+    expect(T_Damage).toHaveBeenCalledTimes(1);
+    expect(T_Damage).toHaveBeenCalledWith(
+      other,
+      entity,
+      entity,
+      { x: 0, y: 0, z: 0 },
+      { x: 5, y: 5, z: 0 },
+      plane.normal,
+      entity.dmg,
+      1,
+      0,
+      DamageMod.CRUSH,
+      1.0,
+      expect.any(Function),
+      undefined,
+      sys,
+    );
+    expect(other.damage_debounce_time).toBe(1.1);
+
+    // Inside debounce window: suppressed
+    sys.beginFrame(1.05);
+    entity.touch?.(entity, other, plane, undefined);
+    expect(T_Damage).toHaveBeenCalledTimes(1);
+
+    // At debounce expiry: triggers again
+    sys.beginFrame(1.1);
+    entity.touch?.(entity, other, plane, undefined);
+    expect(T_Damage).toHaveBeenCalledTimes(2);
+    expect(other.damage_debounce_time).toBe(1.2);
   });
 
   it('should NOT inflict damage if not hitting from above (normal.z < 1)', () => {
