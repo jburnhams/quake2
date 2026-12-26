@@ -689,6 +689,7 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
       entity.use = blasterUse(context.entities);
       entity.movedir = setMovedir(entity.angles);
       entity.angles = { x: 0, y: 0, z: 0 }; // G_SetMovedir clears the angles
+      entity.noise_index = context.entities.soundIndex('weapons/laser2.wav');
 
       if (!entity.dmg) entity.dmg = 15;
       if (!entity.speed) entity.speed = 1000;

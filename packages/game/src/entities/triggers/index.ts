@@ -14,6 +14,7 @@ import { registerTriggerFog } from './fog.js';
 import { registerTriggerFlashlight } from './flashlight.js';
 import { registerTriggerSecret } from './secret.js';
 import { registerTriggerLook } from './look.js';
+import { registerTriggerDisguise } from './disguise.js';
 import { registerBadArea } from './bad_area.js';
 
 export function registerTriggerSpawns(registry: SpawnRegistry): void {
@@ -32,5 +33,6 @@ export function registerTriggerSpawns(registry: SpawnRegistry): void {
   registerTriggerFlashlight(registry);
   registerTriggerSecret(registry);
   registerTriggerLook(registry);
+  registerTriggerDisguise(registry);
   registerBadArea(registry);
 }
