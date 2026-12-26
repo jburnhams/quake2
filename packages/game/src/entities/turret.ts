@@ -25,13 +25,40 @@ import { fire_rocket } from './projectiles.js';
 import type { SpawnContext, SpawnRegistry } from './spawn.js';
 import type { EntitySystem } from './system.js';
 import { G_PickTarget } from './utils.js';
-import { saveables, bound } from '../save/saveable.js';
+import { saveables, bound, saveableState } from '../save/saveable.js';
 import type { MonsterInfo } from './entity.js';
 
 const TURRET_FIRE_FLAG = 65536;
 const SPAWNFLAG_TURRET_BRAIN_IGNORE_SIGHT = 1;
 const ZERO_VEC: Vec3 = { x: 0, y: 0, z: 0 };
-const brainTargetSpawnCount = new WeakMap<Entity, number>();
+const brainTargetSpawnCounts = new WeakMap<EntitySystem, Map<Entity, number>>();
+
+saveableState({
+  name: 'entities/turret:brainTargetSpawnCounts',
+  get: (sys) => {
+    const map = brainTargetSpawnCounts.get(sys);
+    if (!map || map.size === 0) return undefined;
+    const live = new Map<Entity, number>();
+    for (const [brain, count] of map) {
+      if (brain.inUse && brain.target_ent) live.set(brain, count);
+    }
+    return live.size > 0 ? live : undefined;
+  },
+  set: (sys, value) => {
+    if (!(value instanceof Map)) {
+      brainTargetSpawnCounts.delete(sys);
+      return;
+    }
+    const restored = new Map<Entity, number>();
+    for (const [brain, count] of value) {
+      if (brain instanceof Entity && typeof count === 'number') {
+        restored.set(brain, count);
+      }
+    }
+    if (restored.size > 0) brainTargetSpawnCounts.set(sys, restored);
+    else brainTargetSpawnCounts.delete(sys);
+  },
+});
 
 type MutableVec3 = { x: number; y: number; z: number };
 
@@ -469,14 +496,18 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
 
 export function turret_brain_think(self: Entity, sys: EntitySystem): void {
   const targetEnt = self.target_ent;
-  const expectedSpawnCount = brainTargetSpawnCount.get(self);
+  const spawnCounts = brainTargetSpawnCounts.get(sys);
+  const expectedSpawnCount = spawnCounts?.get(self);
   if (
     !targetEnt ||
     !targetEnt.inUse ||
     (expectedSpawnCount !== undefined && targetEnt.spawn_count !== expectedSpawnCount)
   ) {
     self.target_ent = null;
-    brainTargetSpawnCount.delete(self);
+    if (spawnCounts) {
+      spawnCounts.delete(self);
+      if (spawnCounts.size === 0) brainTargetSpawnCounts.delete(sys);
+    }
     self.think = undefined;
     self.nextthink = 0;
     return;
@@ -545,11 +576,19 @@ export function turret_brain_link(self: Entity, sys: EntitySystem): void {
 
   const targetEnt = G_PickTarget(self.target, sys);
   self.target_ent = targetEnt;
+  let spawnCounts = brainTargetSpawnCounts.get(sys);
   if (!targetEnt) {
-    brainTargetSpawnCount.delete(self);
+    if (spawnCounts) {
+      spawnCounts.delete(self);
+      if (spawnCounts.size === 0) brainTargetSpawnCounts.delete(sys);
+    }
     return;
   }
-  brainTargetSpawnCount.set(self, targetEnt.spawn_count);
+  if (!spawnCounts) {
+    spawnCounts = new Map<Entity, number>();
+    brainTargetSpawnCounts.set(sys, spawnCounts);
+  }
+  spawnCounts.set(self, targetEnt.spawn_count);
 
   const master = targetEnt.teammaster ?? targetEnt;
   targetEnt.owner = self;

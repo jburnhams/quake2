@@ -35,6 +35,7 @@ import {
   turret_driver_think,
 } from '../../../src/entities/turret.js';
 import { fire_rocket } from '../../../src/entities/projectiles.js';
+import { parseSaveFile } from '../../../src/save/save.js';
 
 vi.mock('../../../src/combat/damage.js', () => ({
   T_Damage: vi.fn(),
@@ -670,6 +671,49 @@ describe('turret brush entities', () => {
     expect(brain.target_ent).toBeNull();
     expect(brain.think).toBeUndefined();
     expect(brain.nextthink).toBe(0);
+    expect(replacement.spawnflags).toBe(0);
+  });
+
+  it('turret_brain_think stops when breach slot is reused after save/load', () => {
+    const { game: game1 } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const sys1 = game1.entities;
+    sys1.beginFrame(0.5);
+
+    const breach = sys1.spawn();
+    breach.targetname = 't_save_breach';
+    breach.teammaster = breach;
+
+    const brain = sys1.spawn();
+    brain.target = 't_save_breach';
+    brain.killtarget = 't_save_enemy';
+
+    turret_brain_link(brain, sys1);
+    expect(brain.target_ent).toBe(breach);
+
+    const text = JSON.stringify(game1.createSave('rhangar1', 1, 0));
+    expect(sys1.unsaveable.size).toBe(0);
+
+    const { game: game2 } = createTestGame({ config: { ruleset: 'rerelease' } });
+    game2.loadSave(parseSaveFile(text));
+
+    const loadedBrain = game2.entities.getByIndex(brain.index)!;
+    const loadedBreach = game2.entities.getByIndex(breach.index)!;
+    expect(loadedBrain).not.toBe(brain);
+    expect(loadedBreach).not.toBe(breach);
+    expect(loadedBrain.target_ent).toBe(loadedBreach);
+    expect(loadedBrain.think).toBeDefined();
+
+    game2.entities.free(loadedBreach);
+    const replacement = game2.entities.spawn();
+    expect(replacement).toBe(loadedBreach);
+    expect(replacement.inUse).toBe(true);
+    expect(replacement.spawn_count).toBeGreaterThan(0);
+
+    loadedBrain.enemy = null;
+    loadedBrain.think!(loadedBrain, game2.entities);
+    expect(loadedBrain.target_ent).toBeNull();
+    expect(loadedBrain.think).toBeUndefined();
+    expect(loadedBrain.nextthink).toBe(0);
     expect(replacement.spawnflags).toBe(0);
   });
 
