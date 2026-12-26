@@ -31,7 +31,7 @@ import {
 import { Entity, ServerFlags, Solid } from '../entities/entity.js';
 import { EntityFlags } from '../entities/enums.js';
 import type { EntitySystem } from '../entities/system.js';
-import { G_PickTarget } from '../entities/utils.js';
+import { G_PickTarget, roundMs } from '../entities/utils.js';
 import { AIFlags, AttackState, ID_AI_SENSES, RANGE_MELEE, RANGE_MID, RANGE_NEAR, SPAWNFLAG_MONSTER_AMBUSH, type AiSenses } from './constants.js';
 import { FacingIdeal, M_ChangeYaw, M_MoveToGoal, M_walkmove, SV_CloseEnough, vectoyaw } from './m_move.js';
 import { saveables } from '../save/saveable.js';
@@ -280,9 +280,9 @@ export function ai_stand(self: Entity, dist: number, sys: EntitySystem): void {
   if (!(self.spawnflags & SPAWNFLAG_MONSTER_AMBUSH) && mi.idle && now > (mi.idle_time ?? 0)) {
     if (mi.idle_time) {
       mi.idle(self, sys);
-      mi.idle_time = now + randomTime(sys, 15, 30);
+      mi.idle_time = roundMs(now + randomTime(sys, 15, 30));
     } else {
-      mi.idle_time = now + randomTime(sys, 0, 15);
+      mi.idle_time = roundMs(now + randomTime(sys, 0, 15));
     }
   }
 }
@@ -312,9 +312,9 @@ export function ai_walk(self: Entity, dist: number, sys: EntitySystem): void {
   if (mi.search && now > (mi.idle_time ?? 0)) {
     if (mi.idle_time) {
       mi.search(self, sys);
-      mi.idle_time = now + randomTime(sys, 15, 30);
+      mi.idle_time = roundMs(now + randomTime(sys, 15, 30));
     } else {
-      mi.idle_time = now + randomTime(sys, 0, 15);
+      mi.idle_time = roundMs(now + randomTime(sys, 0, 15));
     }
   }
 }
@@ -856,7 +856,7 @@ export function M_CheckAttack_Base(
         let newState = AttackState.Straight;
         if (sys.rng.frandom() < strafeChance) newState = AttackState.Sliding;
         if (newState !== mi.attack_state) {
-          mi.strafe_check_time = now + randomTime(sys, 1, 3);
+          mi.strafe_check_time = roundMs(now + randomTime(sys, 1, 3));
           mi.attack_state = newState;
         }
       }
@@ -977,7 +977,7 @@ export function ai_run_missile(self: Entity, sys: EntitySystem): void {
       mi.attack(self, sys);
       if (sys.ruleset !== 'v321') {
         // level times are whole milliseconds, or `now < attack_finished` flips on a rounding error
-        mi.attack_finished = Math.round((sys.timeSeconds + randomTime(sys, 1, 2)) * 1000) / 1000;
+        mi.attack_finished = roundMs(sys.timeSeconds + randomTime(sys, 1, 2));
       }
     }
     if (mi.attack_state === AttackState.Missile || mi.attack_state === AttackState.Blind) mi.attack_state = AttackState.Straight;

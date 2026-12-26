@@ -222,9 +222,10 @@ function useTargetEarthquake(self: Entity, other: Entity | null, activator: Enti
 const SPAWNFLAG_LIGHTRAMP_TOGGLE = 1;
 
 function target_lightramp_think(self: Entity, context: any) {
-    const timeDelta = context.entities.timeSeconds - self.timestamp;
+    const frameTime = context.entities.frameTimeSeconds ?? 0.1;
+    const timeDelta = roundMs(context.entities.timeSeconds - self.timestamp);
 
-    const val = self.movedir.x + (timeDelta / 0.1) * self.movedir.z;
+    const val = self.movedir.x + (timeDelta / frameTime) * self.movedir.z;
     let charCode = Math.floor('a'.charCodeAt(0) + val);
 
     const styleStr = String.fromCharCode(charCode);
@@ -234,7 +235,7 @@ function target_lightramp_think(self: Entity, context: any) {
     }
 
     if (timeDelta < self.speed) {
-        self.nextthink = context.entities.timeSeconds + 0.1;
+        self.nextthink = roundMs(context.entities.timeSeconds + frameTime);
     } else if (self.spawnflags & SPAWNFLAG_LIGHTRAMP_TOGGLE) {
         // Toggle direction
         const temp = self.movedir.x;
@@ -767,7 +768,8 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
           // self->movedir[2] = (self->movedir[1] - self->movedir[0]) / (self->speed / gi.frame_time_s);
           // frame_time_s is 0.1 usually.
 
-          const slope = (end - start) / (entity.speed / 0.1);
+          const frameTime = context.entities.frameTimeSeconds ?? 0.1;
+          const slope = (end - start) / (entity.speed / frameTime);
           entity.movedir = { x: start, y: end, z: slope };
       }
   });

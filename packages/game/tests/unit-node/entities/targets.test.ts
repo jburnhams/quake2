@@ -205,4 +205,30 @@ describe('Target Entities', () => {
     expect(localEngine.soundIndex).toHaveBeenCalledWith('weapons/laser2.wav');
     expect(ent!.noise_index).toBe(42);
   });
+
+  it('target_lightramp uses frameTimeSeconds for slope and nextthink scheduling', () => {
+    const configstring = vi.fn();
+    const localEngine = { soundIndex: vi.fn().mockReturnValue(1), modelIndex: vi.fn().mockReturnValue(1), sound: vi.fn() };
+    const sys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    (sys.imports as any).configstring = configstring;
+    Object.defineProperty(sys, 'frameTimeSeconds', { value: 0.025, configurable: true });
+    sys.beginFrame(2.7);
+
+    const light = sys.spawn();
+    light.classname = 'light';
+    light.targetname = 'ramp_light';
+    light.style = 5;
+
+    const ramp = spawnEntityFromDictionary({
+      classname: 'target_lightramp',
+      target: 'ramp_light',
+      message: 'az',
+      speed: '1',
+    }, { registry, entities: sys });
+    expect(ramp).not.toBeNull();
+    expect(ramp!.movedir.z).toBeCloseTo(25 / (1 / 0.025), 6);
+
+    ramp!.use?.(ramp!, null, null, sys);
+    expect(ramp!.nextthink).toBe(2.725);
+  });
 });

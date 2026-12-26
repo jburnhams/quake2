@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ai_checkattack } from '../../../src/ai/targeting.js';
+import { ai_walk } from '../../../src/ai/g_ai.js';
 import { Entity } from '../../../src/entities/entity.js';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { AttackState } from '../../../src/ai/constants.js';
@@ -49,5 +50,22 @@ describe('ai_checkattack', () => {
   it('should return false if checkattack returns false', () => {
       self.monsterinfo.checkattack = vi.fn(() => false);
       expect(ai_checkattack(self, 0, context)).toBe(false);
+  });
+
+  it('ai_walk rounds idle_time to exact milliseconds so search does not fire early', () => {
+    self.enemy = null;
+    enemy.inUse = false;
+    const search = vi.fn();
+    self.monsterinfo.search = search;
+    self.monsterinfo.idle_time = 0;
+    context.timeSeconds = 0.025;
+    vi.spyOn(context.rng, 'randomTimeRange').mockReturnValue(7500);
+
+    ai_walk(self, 0, context);
+    expect(self.monsterinfo.idle_time).toBe(7.525);
+
+    context.timeSeconds = 7.525;
+    ai_walk(self, 0, context);
+    expect(search).not.toHaveBeenCalled();
   });
 });

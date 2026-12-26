@@ -3,11 +3,12 @@
  * it reaches them (G_TouchTriggers from M_MoveStep), which is what sends a patrolling monster on
  * to the next corner and holds a monster at a combat point.
  */
+import { EntityEvent } from '@quake2ts/shared';
 import type { SpawnRegistry } from './spawn.js';
 import { Entity, ServerFlags, Solid } from './entity.js';
 import { EntityFlags } from './enums.js';
 import type { EntitySystem } from './system.js';
-import { G_PickTarget } from './utils.js';
+import { G_PickTarget, roundMs } from './utils.js';
 import { AIFlags } from '../ai/constants.js';
 import { vectoyaw } from '../ai/m_move.js';
 import { bound } from '../save/saveable.js';
@@ -40,13 +41,14 @@ export function path_corner_touch(self: Entity, other: Entity | null, sys: Entit
   if (next && next.classname === 'path_corner' && next.spawnflags & SPAWNFLAG_PATH_CORNER_TELEPORT) {
     other.origin = { x: next.origin.x, y: next.origin.y, z: next.origin.z + next.mins.z - other.mins.z };
     next = G_PickTarget(next.target, sys);
+    other.event = EntityEvent.OtherTeleport;
   }
 
   other.goalentity = other.movetarget = next;
 
   if (self.wait) {
     // 3.21 stores level.time + wait in a float
-    other.monsterinfo.pausetime = sys.ruleset === 'v321' ? Math.fround(Math.fround(sys.timeSeconds) + self.wait) : sys.timeSeconds + self.wait;
+    other.monsterinfo.pausetime = sys.ruleset === 'v321' ? Math.fround(Math.fround(sys.timeSeconds) + self.wait) : roundMs(sys.timeSeconds + self.wait);
     other.monsterinfo.stand?.(other, sys);
     return;
   }

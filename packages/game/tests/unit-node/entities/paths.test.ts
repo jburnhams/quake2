@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { registerPathSpawns } from '../../../src/entities/paths.js';
+import { EntityEvent } from '@quake2ts/shared';
+import { path_corner_touch, registerPathSpawns, SPAWNFLAG_PATH_CORNER_TELEPORT } from '../../../src/entities/paths.js';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
 import { Solid } from '../../../src/entities/entity.js';
-import { createEntityFactory } from '@quake2ts/test-utils';
+import { createEntityFactory, createTestContext } from '@quake2ts/test-utils';
 
 describe('path_corner', () => {
   it('should register path_corner', () => {
@@ -35,5 +36,30 @@ describe('path_corner', () => {
     const free = vi.fn();
     registry.get('path_corner')?.(entity, { entities: { linkentity: vi.fn() }, warn: vi.fn(), free } as any);
     expect(free).toHaveBeenCalledWith(entity);
+  });
+
+  it('sets EntityEvent.OtherTeleport when teleporting a monster to a teleport path_corner', () => {
+    const { entities: sys } = createTestContext();
+    const corner = sys.spawn();
+    corner.classname = 'path_corner';
+    corner.targetname = 'p_start';
+    corner.target = 'p_tp';
+
+    const teleportCorner = sys.spawn();
+    teleportCorner.classname = 'path_corner';
+    teleportCorner.targetname = 'p_tp';
+    teleportCorner.spawnflags = SPAWNFLAG_PATH_CORNER_TELEPORT;
+    teleportCorner.origin = { x: 100, y: 200, z: 50 };
+    teleportCorner.mins = { x: -8, y: -8, z: -8 };
+    sys.registerTarget?.(teleportCorner);
+
+    const monster = sys.spawn();
+    monster.movetarget = corner;
+    monster.mins = { x: -16, y: -16, z: -24 };
+    monster.event = EntityEvent.None;
+
+    path_corner_touch(corner, monster, sys);
+    expect(monster.origin).toEqual({ x: 100, y: 200, z: 66 });
+    expect(monster.event).toBe(EntityEvent.OtherTeleport);
   });
 });

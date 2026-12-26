@@ -220,22 +220,42 @@ export function turret_breach_think(self: Entity, sys: EntitySystem): void {
       z: driver.avelocity.z,
     };
 
-    // x & y
-    const yawRad = (self.angles.y + driver.move_origin.y) * ((Math.PI * 2) / 360);
-    const targetX = SnapToEights(self.origin.x + Math.cos(yawRad) * driver.move_origin.x);
-    const targetY = SnapToEights(self.origin.y + Math.sin(yawRad) * driver.move_origin.x);
+    if (sys.ruleset === 'v321') {
+      // x & y
+      const yawRad = (self.angles.y + driver.move_origin.y) * ((Math.PI * 2) / 360);
+      const targetX = SnapToEights(self.origin.x + Math.cos(yawRad) * driver.move_origin.x);
+      const targetY = SnapToEights(self.origin.y + Math.sin(yawRad) * driver.move_origin.x);
 
-    // z
-    const pitchRad = self.angles.x * ((Math.PI * 2) / 360);
-    const targetZ = SnapToEights(
-      self.origin.z + driver.move_origin.x * Math.tan(pitchRad) + driver.move_origin.z,
-    );
+      // z
+      const pitchRad = self.angles.x * ((Math.PI * 2) / 360);
+      const targetZ = SnapToEights(
+        self.origin.z + driver.move_origin.x * Math.tan(pitchRad) + driver.move_origin.z,
+      );
 
-    driver.velocity = {
-      x: (targetX - driver.origin.x) / dt,
-      y: (targetY - driver.origin.y) / dt,
-      z: (targetZ - driver.origin.z) / dt,
-    };
+      driver.velocity = {
+        x: (targetX - driver.origin.x) / dt,
+        y: (targetY - driver.origin.y) / dt,
+        z: (targetZ - driver.origin.z) / dt,
+      };
+    } else {
+      // Rerelease g_turret.cpp:168-184 drops SnapToEights.
+      const deg2rad = Math.fround((Math.PI * 2) / 360);
+      const yawRad = Math.fround(Math.fround(self.angles.y + driver.move_origin.y) * deg2rad);
+      const targetX = Math.fround(self.origin.x + Math.fround(Math.fround(Math.cos(yawRad)) * driver.move_origin.x));
+      const targetY = Math.fround(self.origin.y + Math.fround(Math.fround(Math.sin(yawRad)) * driver.move_origin.x));
+
+      const pitchRad = Math.fround(self.angles.x * deg2rad);
+      const targetZ = Math.fround(
+        self.origin.z + driver.move_origin.x * Math.tan(pitchRad) + driver.move_origin.z,
+      );
+
+      const fdt = Math.fround(dt);
+      driver.velocity = {
+        x: Math.fround(Math.fround(targetX - driver.origin.x) / fdt),
+        y: Math.fround(Math.fround(targetY - driver.origin.y) / fdt),
+        z: Math.fround(Math.fround(targetZ - driver.origin.z) / fdt),
+      };
+    }
 
     if (self.spawnflags & TURRET_FIRE_FLAG) {
       turret_breach_fire(self, sys);

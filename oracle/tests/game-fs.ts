@@ -285,6 +285,8 @@ export class GameAssetFs implements SoftFileSource {
         // ignore
       }
     }
+    // Unmodified 3.21 qcommon/files.c on Linux uses case-sensitive fopen for loose files.
+    if (this.id321Fs) return null;
     const low = norm.toLowerCase();
     if (low !== norm) {
       const alt = join(layer.dir, low);
