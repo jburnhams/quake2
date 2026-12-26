@@ -16,12 +16,13 @@ export function applyTextureAnisotropy(
   texture: Texture2D,
   maxAnisotropy: number,
 ): void {
-  if (typeof gl.getExtension !== 'function') return;
+  if (typeof gl.getExtension !== 'function' || typeof gl.texParameterf !== 'function') return;
   const ext =
     gl.getExtension('EXT_texture_filter_anisotropic') ||
     gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
     gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
-  if (!ext) return;
+  if (!ext || ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT === undefined || ext.TEXTURE_MAX_ANISOTROPY_EXT === undefined) return;
+  if (typeof texture?.bind !== 'function') return;
   const maxSupported = Number(gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1;
   const level = Math.max(1, Math.min(maxAnisotropy, maxSupported));
   texture.bind(0);

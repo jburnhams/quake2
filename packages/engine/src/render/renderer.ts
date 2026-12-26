@@ -287,7 +287,7 @@ export const createRenderer = (
 
         const activeEnhanced = options.enhancedLighting ?? enhancedLighting;
         const targetAniso = activeEnhanced ? 16 : 1;
-        if (options.world?.textures && (targetAniso !== appliedAnisotropy || activeWorldTextures !== options.world.textures)) {
+        if (options.world?.textures && (targetAniso !== appliedAnisotropy || (activeWorldTextures !== options.world.textures && targetAniso > 1))) {
             activeWorldTextures = options.world.textures;
             syncAnisotropy(activeWorldTextures, targetAniso);
         }
