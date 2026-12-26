@@ -833,15 +833,23 @@ export class GameSession {
   private loadNewModels(): void {
     const names = this.scene.newModels();
     if (names.length === 0) return;
+    const isEnhanced = parseRenderQualityPreset(this.options.renderPreset) === 'enhanced';
     prepareModels(this.options.files, names, {
       hiResTextures: this.options.hiResTextures,
-      loadEmissive: parseRenderQualityPreset(this.options.renderPreset) === 'enhanced',
+      loadEmissive: isEnhanced,
+      hiResModels: this.options.hiResTextures !== false && isEnhanced,
     }).then(
       async (prepared) => {
         if (this.disposed) return;
         await this.backend.uploadModels(prepared, names);
         if (this.disposed) return;
         for (const [name, model] of prepared.models) this.scene.models.set(name, model);
+        if (prepared.md3Models) {
+          for (const [name, model] of prepared.md3Models) this.scene.md3Models.set(name, model);
+        }
+        if (prepared.md3Skins) {
+          for (const [name, skins] of prepared.md3Skins) this.scene.md3Skins.set(name, skins);
+        }
         for (const [name, sprite] of prepared.sprites) this.scene.sprites.set(name, sprite);
       },
       () => undefined, // a model that fails to load is not drawn; the game goes on

@@ -22,7 +22,12 @@ import { SURF_WARP } from '@quake2ts/shared';
 import { DLight } from './dlight.js';
 import { PostProcessPipeline } from './postprocessing/pipeline.js';
 import { BloomPipeline } from './bloom.js';
-import { resolveEnhancedFog, type WorldFogConfig } from './enhancedEnv.js';
+import {
+  resolveEnhancedFog,
+  type WorldAccentLight,
+  type WorldFogConfig,
+  type WorldSunLight,
+} from './enhancedEnv.js';
 
 export type { FrameRenderStats, FrameRenderOptions };
 
@@ -67,6 +72,9 @@ export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDr
   readonly skyboxAxis?: readonly [number, number, number];
   readonly skyHorizonColor?: readonly [number, number, number];
   readonly fog?: WorldFogConfig;
+  readonly sunLight?: WorldSunLight;
+  readonly relightAmbient?: readonly [number, number, number];
+  readonly relightLights?: readonly WorldAccentLight[];
 }
 
 /** `worldpos-debug` and `distance-debug` are drawn by the WebGPU backend only. */
@@ -450,6 +458,7 @@ export const createFrameRenderer = (
             emissiveSampler: units.emissive,
             enhancedLighting,
             fog: resolveEnhancedFog(world, Boolean(enhancedLighting)),
+            sunLight: enhancedLighting ? world?.sunLight : undefined,
             texScroll: draw.texScroll,
             warp: draw.warp,
             dlights,
@@ -458,7 +467,9 @@ export const createFrameRenderer = (
             brightness,
             gamma,
             fullbright,
-            ambient,
+            ambient: enhancedLighting && world.relightAmbient
+              ? Math.max(ambient ?? 0, (world.relightAmbient[0] + world.relightAmbient[1] + world.relightAmbient[2]) / 3)
+              : ambient,
           });
           applySurfaceState(gl, state);
           stats.facesDrawn += batch.count;

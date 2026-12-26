@@ -4,12 +4,13 @@ import { SpriteRenderer } from './pipelines/sprite.js';
 import { SkyboxPipeline, SkyboxBindOptions } from './pipelines/skybox.js';
 import { BspSurfacePipeline } from './pipelines/bspPipeline.js';
 import { Md2Pipeline } from './pipelines/md2Pipeline.js';
+import { Md3PipelineGPU } from './pipelines/md3.js';
 import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
 import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
 import { ContactShadowPipeline } from './pipelines/contactShadow.js';
-import { resolveEnhancedFog } from '../enhancedEnv.js';
+import { mergeEnhancedDlights, resolveEnhancedFog } from '../enhancedEnv.js';
 import type { Beam } from '../beam.js';
 import type { WorldSprite } from '../worldSprite.js';
 import { particleViewBasis, type ParticleSystem } from '../particleSystem.js';
@@ -133,6 +134,7 @@ export class FrameRenderer {
       skybox: SkyboxPipeline;
       bsp: BspSurfacePipeline;
       md2: Md2Pipeline;
+      md3?: Md3PipelineGPU;
       postProcess: PostProcessPipeline;
       particles: ParticleRenderer;
       beam?: BeamRenderer;
@@ -366,6 +368,12 @@ export class FrameRenderer {
     }
 
     const viewProjection = new Float32Array(options.camera.viewProjectionMatrix);
+    const effectiveDlights = mergeEnhancedDlights(
+      dlights,
+      world?.relightLights,
+      { x: camera.position[0] ?? 0, y: camera.position[1] ?? 0, z: camera.position[2] ?? 0 },
+      Boolean(enhancedLighting),
+    );
 
     // --- Pass 1: Opaque & Skybox ---
     // Clears the screen and draws solid geometry
@@ -452,13 +460,16 @@ export class FrameRenderer {
                     emissiveTexture: emissive ? this.viewOf(emissive) : undefined,
                     enhancedLighting,
                     fog: resolveEnhancedFog(world, Boolean(enhancedLighting)),
-                    dlights,
+                    sunLight: enhancedLighting ? world?.sunLight : undefined,
+                    dlights: effectiveDlights,
                     renderMode: draw.renderMode,
                     lightmapOnly,
                     brightness,
                     gamma,
                     fullbright,
-                    ambient,
+                    ambient: enhancedLighting && world.relightAmbient
+                      ? Math.max(ambient ?? 0, (world.relightAmbient[0] + world.relightAmbient[1] + world.relightAmbient[2]) / 3)
+                      : ambient,
                     cameraPosition: options.camera.position as Float32Array,
                     modelMatrix: draw.transform,
                 });
@@ -478,8 +489,9 @@ export class FrameRenderer {
 
         runPass(drawList.opaque, drawList.opaqueBatches, opaquePass);
 
-        // Render Entities (MD2)
+        // Render Entities (MD2 & MD3)
         this.pipelines.md2.beginFrame();
+        this.pipelines.md3?.beginFrame();
         for (const entity of entities) {
             // Handle MD2
             if (entity.type === 'md2') {
@@ -538,7 +550,7 @@ export class FrameRenderer {
                     ambientLight: aliasModelLight(entity.ambientLight ?? calculateEntityLight(options.world?.map, {
                         x: modelMatrix[12], y: modelMatrix[13], z: modelMatrix[14],
                     }), entity.flags ?? 0, options.timeSeconds ?? 0),
-                    dlights: options.dlights,
+                    dlights: effectiveDlights,
                     renderMode: pipelineRenderMode,
                     brightness: options.brightness,
                     gamma: options.gamma,
@@ -577,8 +589,54 @@ export class FrameRenderer {
                     this.pipelines.md2.draw(opaquePass, mesh);
                     stats.drawCalls++;
                 }
+            } else if (entity.type === 'md3' && this.pipelines.md3) {
+                const md3Model = entity.model;
+                const modelMatrix = entity.transform as Float32Array;
+                const cameraState = options.cameraState ?? options.camera.toState();
+                const entityLight = aliasModelLight(
+                    calculateEntityLight(options.world?.map, {
+                        x: modelMatrix[12] ?? 0,
+                        y: modelMatrix[13] ?? 0,
+                        z: modelMatrix[14] ?? 0,
+                    }),
+                    entity.flags ?? 0,
+                    options.timeSeconds ?? 0,
+                );
+                const md3Dlights = ((entity.flags ?? 0) & RF.FULLBRIGHT)
+                    ? undefined
+                    : effectiveDlights?.map((d) => ({
+                        origin: d.origin,
+                        color: [d.color.x, d.color.y, d.color.z] as const,
+                        radius: d.intensity,
+                    }));
+                const lighting = {
+                    ...entity.lighting,
+                    ambient: [entityLight, entityLight, entityLight] as const,
+                    dynamicLights: md3Dlights,
+                    modelMatrix: entity.transform,
+                };
+                const mesh = this.pipelines.md3.getMesh(md3Model, entity.blend, lighting);
+                const alpha = entity.alpha ?? 1;
+                const baseTint = entity.tint ?? [1, 1, 1, 1];
+                const tint = new Float32Array([baseTint[0], baseTint[1], baseTint[2], baseTint[3] * alpha]);
+                for (const surface of md3Model.surfaces) {
+                    const surfaceMesh = mesh.surfaces.get(surface.name);
+                    if (!surfaceMesh) continue;
+                    const skinName = entity.skins?.get(surface.name) ?? surface.shaders[0]?.name;
+                    const texture = skinName ? options.world?.textures?.get(skinName) : undefined;
+                    if (!texture) continue;
+                    this.pipelines.md3.draw(
+                        opaquePass,
+                        surfaceMesh,
+                        { diffuseTexture: texture },
+                        viewProjection,
+                        modelMatrix,
+                        tint,
+                        cameraState,
+                    );
+                    stats.drawCalls++;
+                }
             }
-            // TODO: Handle MD3 rendering
         }
 
         // Soft ground-projected entity contact shadows (Enhanced mode only)

@@ -3,6 +3,7 @@ import { SpriteRenderer } from './pipelines/sprite.js';
 import { SkyboxPipeline } from './pipelines/skybox.js';
 import { BspSurfacePipeline } from './pipelines/bspPipeline.js';
 import { Md2Pipeline } from './pipelines/md2Pipeline.js';
+import { Md3PipelineGPU } from './pipelines/md3.js';
 import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
@@ -42,6 +43,7 @@ export interface WebGPURenderer extends IWebGPURenderer {
     readonly skybox: SkyboxPipeline;
     readonly bsp: BspSurfacePipeline;
     readonly md2: Md2Pipeline;
+    readonly md3: Md3PipelineGPU;
     readonly postProcess: PostProcessPipeline;
     readonly particles: ParticleRenderer;
     readonly beam: BeamRenderer;
@@ -104,6 +106,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
         skybox: SkyboxPipeline;
         bsp: BspSurfacePipeline;
         md2: Md2Pipeline;
+        md3: Md3PipelineGPU;
         postProcess: PostProcessPipeline;
         particles: ParticleRenderer;
         beam: BeamRenderer;
@@ -271,6 +274,9 @@ export class WebGPURendererImpl implements WebGPURenderer {
           }
         : {}),
       ...(world.fog ? { fog: world.fog } : {}),
+      ...(world.sunLight ? { sunLight: world.sunLight } : world.skybox?.sunLight ? { sunLight: world.skybox.sunLight } : {}),
+      ...(world.relightAmbient ? { relightAmbient: world.relightAmbient } : {}),
+      ...(world.relightLights?.length ? { relightLights: world.relightLights } : {}),
     };
     // IRenderer hands the world back to renderFrame as an opaque value typed with WebGL's
     // defaults; renderFrame reads it as the WebGPU state it is.
@@ -684,6 +690,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     this.pipelines.skybox.destroy();
     this.pipelines.bsp.destroy();
     this.pipelines.md2.dispose();
+    this.pipelines.md3.destroy();
     this.pipelines.postProcess.destroy();
     this.pipelines.particles.dispose();
     this.pipelines.beam.dispose();
@@ -732,6 +739,7 @@ export async function createWebGPURenderer(
   );
 
   const md2Pipeline = new Md2Pipeline(context.device, context.format, depthFormat);
+  const md3Pipeline = new Md3PipelineGPU(context.device, context.format, depthFormat);
   const particleRenderer = new ParticleRenderer(context.device, context.format, depthFormat);
   const beamRenderer = new BeamRenderer(context.device, context.format, depthFormat);
   const worldSpriteRenderer = new WorldSpriteRenderer(context.device, context.format, depthFormat);
@@ -747,6 +755,7 @@ export async function createWebGPURenderer(
     skybox: skyboxPipeline,
     bsp: bspPipeline,
     md2: md2Pipeline,
+    md3: md3Pipeline,
     postProcess: postProcessPipeline,
     particles: particleRenderer,
     beam: beamRenderer,

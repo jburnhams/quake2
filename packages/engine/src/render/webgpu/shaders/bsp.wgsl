@@ -18,7 +18,9 @@ struct FrameUniforms {
     enhancedDetail: f32,            // 104-108
     fogStart: f32,                  // 108-112 (reuses pad1)
     fogColorDensity: vec4<f32>,     // 112-128 (reuses pad2)
-    dlights: array<DLight, 32>,     // Starts at 128
+    dlights: array<DLight, 32>,     // Starts at 128, ends at 1152
+    sunDirection: vec4<f32>,        // 1152-1168 (xyz, w = enabled)
+    sunColor: vec4<f32>,            // 1168-1184 (rgb, pad)
 }
 
 struct SurfaceUniforms {
@@ -206,14 +208,16 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
 
                 if (hasMicroN) {
-                    let staticLightDir = normalize(faceN * 0.65 + vec3<f32>(0.18, 0.12, 0.70));
+                    let sunDir = select(normalize(vec3<f32>(0.18, 0.12, 0.70)), normalize(frame.sunDirection.xyz), frame.sunDirection.w > 0.0);
+                    let sunCol = select(vec3<f32>(1.0, 1.0, 1.0), frame.sunColor.rgb, frame.sunDirection.w > 0.0);
+                    let staticLightDir = normalize(faceN * 0.55 + sunDir * 0.85);
                     let reliefNdotL = max(dot(microN, staticLightDir), 0.15);
                     let baseNdotL = max(dot(faceN, staticLightDir), 0.15);
                     let relief = clamp(reliefNdotL / baseNdotL, 0.78, 1.24);
                     totalLight *= relief;
                     let staticH = normalize(staticLightDir + viewDir);
                     let staticSpec = pow(max(dot(microN, staticH), 0.0), 20.0 + gloss * 36.0) * (0.22 * gloss * mipFade * frame.enhancedDetail);
-                    specLight += totalLight * staticSpec;
+                    specLight += totalLight * staticSpec * sunCol;
                 }
 
                 // Dynamic lights add to the lightmap, as R_AddDynamicLights does, so a surface
@@ -257,10 +261,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
             litRgb *= caustic;
             let fresnel = pow(1.0 - max(dot(waterN, viewDir), 0.0), 3.0) * 0.42 * frame.enhancedDetail;
             let skyTint = select(vec3<f32>(0.28, 0.36, 0.46), frame.fogColorDensity.rgb, frame.fogColorDensity.w > 0.0);
-            let sunDir = normalize(vec3<f32>(0.32, 0.22, 0.92));
+            let sunDir = select(normalize(vec3<f32>(0.32, 0.22, 0.92)), normalize(frame.sunDirection.xyz), frame.sunDirection.w > 0.0);
+            let sunCol = select(vec3<f32>(1.0, 0.97, 0.90), frame.sunColor.rgb, frame.sunDirection.w > 0.0);
             let sunH = normalize(sunDir + viewDir);
             let sunSpec = pow(max(dot(waterN, sunH), 0.0), 64.0) * 0.55 * frame.enhancedDetail;
-            litRgb = mix(litRgb, max(skyTint * 1.35, vec3<f32>(0.18)), fresnel) + vec3<f32>(1.0, 0.97, 0.90) * sunSpec;
+            litRgb = mix(litRgb, max(skyTint * 1.35, vec3<f32>(0.18)), fresnel) + sunCol * sunSpec;
         }
 
         if (frame.enhancedDetail > 0.0 && surface.hasEmissive != 0u) {

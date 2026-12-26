@@ -15,7 +15,7 @@ import { aliasModelLight, RF } from './sceneEntities.js';
 import { BeamRenderer } from './beam.js';
 import { WorldSpriteRenderer } from './worldSprite.js';
 import { ContactShadowRenderer } from './contactShadow.js';
-import { resolveEnhancedFog } from './enhancedEnv.js';
+import { mergeEnhancedDlights, resolveEnhancedFog } from './enhancedEnv.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
 import { findLeafForPoint, findViewPoint, gatherVisibleFaces, isClusterInView, reachableAreasFrom, type ViewPoint } from './bspTraversal.js';
@@ -286,6 +286,12 @@ export const createRenderer = (
             : undefined;
 
         const activeEnhanced = options.enhancedLighting ?? enhancedLighting;
+        const mergedDlights = mergeEnhancedDlights(
+            culledLights,
+            options.world?.relightLights,
+            { x: options.camera.position[0], y: options.camera.position[1], z: options.camera.position[2] },
+            Boolean(activeEnhanced),
+        );
         const targetAniso = activeEnhanced ? 16 : 1;
         if (options.world?.textures && (targetAniso !== appliedAnisotropy || (activeWorldTextures !== options.world.textures && targetAniso > 1))) {
             activeWorldTextures = options.world.textures;
@@ -300,7 +306,7 @@ export const createRenderer = (
             sky: effectiveSky,
             renderMode: effectiveRenderMode,
             disableLightmaps: renderOptions?.showLightmaps === false && debugMode !== DebugMode.Lightmaps,
-            dlights: culledLights,
+            dlights: mergedDlights,
             lightmapOnly,
             brightness,
             gamma,
@@ -480,8 +486,9 @@ export const createRenderer = (
                 ? entity.ambientLight
                 : calculateEntityLight(options.world?.map, position);
             // RF_FULLBRIGHT, RF_MINLIGHT and RF_GLOW, as R_DrawAliasModel shades
-            const light = entity.type === 'md2' && entity.flags
-                ? aliasModelLight(baseLight, entity.flags, options.timeSeconds ?? 0)
+            const entityFlags = entity.flags ?? 0;
+            const light = entityFlags
+                ? aliasModelLight(baseLight, entityFlags, options.timeSeconds ?? 0)
                 : baseLight;
 
             const highlightColor = (entity.id !== undefined) ? highlightedEntities.get(entity.id) : undefined;
@@ -538,7 +545,7 @@ export const createRenderer = (
                             modelMatrix: entity.transform,
                             lightDirection: MODEL_LIGHT_DIRECTION,
                             ambientLight: light,
-                            dlights: options.dlights,
+                            dlights: mergedDlights,
                             renderMode: activeRenderMode,
                             tint: alpha < 1 ? [tint[0], tint[1], tint[2], tint[3] * alpha] : entity.tint,
                             brightness,
@@ -622,7 +629,7 @@ export const createRenderer = (
                         // Use type assertion for Md3 properties
                         const md3Entity = entity as RenderableMd3;
 
-                        const md3Dlights = options.dlights ? options.dlights.map(d => ({
+                        const md3Dlights = mergedDlights ? mergedDlights.map(d => ({
                             origin: d.origin,
                             color: [d.color.x, d.color.y, d.color.z] as const,
                             radius: d.intensity
@@ -674,7 +681,7 @@ export const createRenderer = (
                                      renderMode: activeRenderMode,
                                      brightness,
                                      gamma,
-                                     fullbright,
+                                     fullbright: fullbright || Boolean((md3Entity.flags ?? 0) & RF.FULLBRIGHT),
                                      globalAmbient: ambient
                                 };
 
