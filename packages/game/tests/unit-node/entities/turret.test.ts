@@ -18,10 +18,15 @@ import {
   SP_turret_base,
   SP_turret_breach,
   SP_turret_driver,
+  SP_turret_invisible_brain,
   SnapToEights,
   getMoveAngles,
   registerTurretBrushSpawns,
   turret_blocked,
+  turret_brain_activate,
+  turret_brain_deactivate,
+  turret_brain_link,
+  turret_brain_think,
   turret_breach_finish_init,
   turret_breach_think,
   turret_driver_die,
@@ -79,6 +84,7 @@ describe('turret brush entities', () => {
     expect(registry.get('turret_breach')).toBe(SP_turret_breach);
     expect(registry.get('turret_base')).toBe(SP_turret_base);
     expect(registry.get('turret_driver')).toBe(SP_turret_driver);
+    expect(registry.get('turret_invisible_brain')).toBe(SP_turret_invisible_brain);
   });
 
   it('SP_turret_breach applies default speed, dmg, and pitch/yaw bounds', () => {
@@ -520,5 +526,98 @@ describe('turret brush entities', () => {
     turret_driver_die(driver1, null, null, 100, { x: 0, y: 0, z: 0 }, DamageMod.UNKNOWN, sys);
     expect(breach.owner).toBeNull();
     expect(breach.teamchain).toBe(trailing);
+  });
+
+  it('SP_turret_invisible_brain frees itself when missing killtarget or target', () => {
+    const sys = context.entities;
+    const warn = vi.fn();
+
+    const noKill = sys.spawn();
+    noKill.target = 'b';
+    SP_turret_invisible_brain(noKill, { ...context, keyValues: {}, warn });
+    expect(sys.free).toHaveBeenCalledWith(noKill);
+    expect(warn).toHaveBeenCalledWith('turret_invisible_brain with no killtarget!');
+
+    vi.mocked(sys.free).mockClear();
+    warn.mockClear();
+
+    const noTarget = sys.spawn();
+    noTarget.killtarget = 'k';
+    SP_turret_invisible_brain(noTarget, { ...context, keyValues: {}, warn });
+    expect(sys.free).toHaveBeenCalledWith(noTarget);
+    expect(warn).toHaveBeenCalledWith('turret_invisible_brain with no target!');
+  });
+
+  it('turret_invisible_brain links, propagates activator, aims at bbox center, and fires', () => {
+    const sys = context.entities;
+    sys.timeSeconds = 1.0;
+    sys.skill = 2;
+
+    const base = sys.spawn();
+    base.classname = 'turret_base';
+    base.teammaster = base;
+
+    const breach = sys.spawn();
+    breach.classname = 'turret_breach';
+    breach.targetname = 't_brain_breach';
+    breach.origin = { x: 0, y: 0, z: 0 };
+    breach.angles = { x: 0, y: 0, z: 0 };
+    breach.teammaster = base;
+    base.teamchain = breach;
+    sys.registerTarget?.(breach);
+
+    const enemy = sys.spawn();
+    enemy.classname = 'func_train';
+    enemy.targetname = 't_barrier';
+    enemy.inUse = true;
+    enemy.absmin = { x: 100, y: -10, z: 10 };
+    enemy.absmax = { x: 120, y: 10, z: 30 };
+    sys.registerTarget?.(enemy);
+
+    const player = sys.spawn();
+    player.classname = 'player';
+
+    const brain = sys.spawn();
+    brain.classname = 'turret_invisible_brain';
+    brain.targetname = 't_brain';
+    brain.target = 't_brain_breach';
+    brain.killtarget = 't_barrier';
+    brain.origin = { x: -32, y: 0, z: 16 };
+    brain.wait = 2;
+    brain.delay = 0.5;
+
+    SP_turret_invisible_brain(brain, { ...context, keyValues: {} });
+    expect(brain.movetype).toBe(MoveType.Push);
+    expect(brain.use).toBeDefined();
+    expect(brain.think).toBeUndefined();
+
+    // Activate switches use to deactivate and schedules link.
+    turret_brain_activate(brain, player, sys);
+    expect(brain.enemy).toBe(player);
+    expect(brain.activator).toBe(player);
+    expect(brain.monsterinfo.attack_finished).toBe(3);
+
+    turret_brain_link(brain, sys);
+    expect(brain.enemy).toBe(enemy);
+    expect(brain.target_ent).toBe(breach);
+    expect(breach.owner).toBe(brain);
+    expect(base.owner).toBe(brain);
+    expect(base.activator).toBe(player);
+    expect(breach.teamchain).toBe(brain);
+    expect(brain.teammaster).toBe(base);
+    expect(brain.flags & EntityFlags.TeamSlave).toBeTruthy();
+
+    vi.mocked(sys.trace).mockReturnValue({ fraction: 1, ent: null, endpos: { x: 110, y: 0, z: 20 } } as any);
+    sys.timeSeconds = 3.5;
+    brain.monsterinfo.trail_time = 2.0;
+    turret_brain_think(brain, sys);
+    expect(breach.spawnflags & 65536).toBeTruthy();
+    expect(getMoveAngles(breach).y).toBeCloseTo(0, 4);
+    expect(getMoveAngles(breach).x).toBeLessThan(0);
+
+    // Deactivate clears think and nextthink.
+    turret_brain_deactivate(brain);
+    expect(brain.think).toBeUndefined();
+    expect(brain.nextthink).toBe(0);
   });
 });

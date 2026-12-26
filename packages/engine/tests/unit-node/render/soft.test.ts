@@ -4,7 +4,7 @@ import { cFloatToInt32 } from '../../../src/render/soft/math.js';
 import { dDrawZSpans } from '../../../src/render/soft/scan.js';
 import { rDrawSurface } from '../../../src/render/soft/surf.js';
 import type { SoftSurface } from '../../../src/render/soft/model.js';
-import { SoftState } from '../../../src/render/soft/state.js';
+import { RDF_NOWORLDMODEL, RF_TRANSLUCENT, SoftState } from '../../../src/render/soft/state.js';
 import {
   MAXHEIGHT,
   MAXWIDTH,
@@ -805,5 +805,52 @@ describe('SoftRenderer', () => {
     expect(surfdat[125 * 16]).toBe(77);
     expect(surfdat[126 * 16]).toBe(77);
     expect(surfdat[127 * 16]).toBe(77);
+  });
+
+  it('rTextureAnimation falls back to r_worldentity frame when currententity is null', () => {
+    const files = makeFileSource({});
+    const vid = makeVid();
+    const state = new SoftState(files, new SoftImageManager(files), vid);
+    const img0 = { name: 'f0', type: 'wall' as const, width: 16, height: 16, registration_sequence: 1, transparent: false, pixels: [] };
+    const img1 = { name: 'f1', type: 'wall' as const, width: 16, height: 16, registration_sequence: 1, transparent: false, pixels: [] };
+    const tex1 = { image: img1, numframes: 2, next: null } as unknown as Parameters<SoftState['rTextureAnimation']>[0];
+    const tex0 = { image: img0, numframes: 2, next: tex1 } as unknown as Parameters<SoftState['rTextureAnimation']>[0];
+    tex1.next = tex0;
+
+    state.currententity = null;
+    state.r_worldentity.frame = 3;
+    expect(state.rTextureAnimation(tex0)).toBe(img1);
+
+    state.r_worldentity.frame = 4;
+    expect(state.rTextureAnimation(tex0)).toBe(img0);
+  });
+
+  it('drawEntitiesOnList leaves currententity on the trailing entity for rTextureAnimation matching r_main.c', () => {
+    const pal = makeTestPalette();
+    const files = makeFileSource({
+      'pics/colormap.pcx': makeColormapPcx(pal),
+    });
+    const renderer = new SoftRenderer(files, { mode: 0, gamma: 1.0 });
+
+    renderer.renderFrame({
+      rdflags: RDF_NOWORLDMODEL,
+      entities: [
+        { frame: 1, flags: RF_TRANSLUCENT },
+        { frame: 2, flags: 0 },
+      ],
+    });
+
+    expect(renderer.state.currententity).toBe(renderer.state.r_newrefdef.entities[1]);
+    expect(renderer.state.currententity?.frame).toBe(2);
+
+    const img0 = { name: 'f0', type: 'wall' as const, width: 16, height: 16, registration_sequence: 1, transparent: false, pixels: [] };
+    const img1 = { name: 'f1', type: 'wall' as const, width: 16, height: 16, registration_sequence: 1, transparent: false, pixels: [] };
+    const img2 = { name: 'f2', type: 'wall' as const, width: 16, height: 16, registration_sequence: 1, transparent: false, pixels: [] };
+    const tex2 = { image: img2, numframes: 3, next: null } as unknown as Parameters<SoftState['rTextureAnimation']>[0];
+    const tex1 = { image: img1, numframes: 3, next: tex2 } as unknown as Parameters<SoftState['rTextureAnimation']>[0];
+    const tex0 = { image: img0, numframes: 3, next: tex1 } as unknown as Parameters<SoftState['rTextureAnimation']>[0];
+    tex2.next = tex0;
+
+    expect(renderer.state.rTextureAnimation(tex0)).toBe(img2);
   });
 });

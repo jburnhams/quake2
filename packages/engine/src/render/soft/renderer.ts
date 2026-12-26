@@ -303,6 +303,7 @@ export class SoftRenderer {
     const ents = s.r_newrefdef.entities;
     for (let i = 0; i < ents.length; i++) {
       const ent = ents[i]!;
+      s.currententity = ent;
       if (ent.flags & RF_TRANSLUCENT) {
         hasTranslucent = true;
         continue;
@@ -314,6 +315,7 @@ export class SoftRenderer {
     }
     for (let i = 0; i < ents.length; i++) {
       const ent = ents[i]!;
+      s.currententity = ent;
       if (!(ent.flags & RF_TRANSLUCENT)) {
         continue;
       }

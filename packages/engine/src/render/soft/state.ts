@@ -1360,7 +1360,8 @@ export class SoftState {
       return tex.image;
     }
 
-    let c = this.currententity ? (this.currententity.frame % tex.numframes) | 0 : 0;
+    const ent = this.currententity ?? this.r_worldentity;
+    let c = (ent.frame % tex.numframes) | 0;
     let cur: SoftTexInfo = tex;
     while (c > 0 && cur.next) {
       cur = cur.next;
