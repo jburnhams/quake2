@@ -113,7 +113,7 @@ export interface SceneFrame {
   /** The clock the renderer animates with (light styles, spinning items), in seconds. */
   readonly timeSeconds: number;
   /** Impacts and explosions the game sent since the last frame. */
-  readonly impacts: { type: number; pos: Vec }[];
+  readonly impacts: { type: number; pos: Vec; dir?: Vec }[];
 }
 
 export interface PlaySceneOptions {
@@ -381,7 +381,11 @@ export class PlayScene {
         if (effect.flash < originalTables.monsterFlashOffset.length) attempt(() => fx.muzzleFlash2(effect.entity, effect.flash));
       } else {
         attempt(() => fx.tempEntity(tempEntityMessage(effect)));
-        impacts.push({ type: effect.type, pos: { ...effect.pos } });
+        impacts.push({
+          type: effect.type,
+          pos: { ...effect.pos },
+          ...(effect.dir ? { dir: { ...effect.dir } } : {}),
+        });
       }
     }
 

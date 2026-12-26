@@ -9,6 +9,7 @@ import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
 import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
 import { ContactShadowPipeline } from './pipelines/contactShadow.js';
+import { DecalPipeline } from './pipelines/decal.js';
 import { RandomGenerator } from '@quake2ts/shared';
 import { createWebGPUContext, WebGPUContextOptions, WebGPUContextState } from './context.js';
 import { Camera } from '../camera.js';
@@ -112,6 +113,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
         beam: BeamRenderer;
         worldSprite: WorldSpriteRenderer;
         contactShadow: ContactShadowPipeline;
+        decal: DecalPipeline;
     },
     debugRenderer: WebGPUDebugRenderer,
     profiler?: WebGPUProfiler
@@ -696,6 +698,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     this.pipelines.beam.dispose();
     this.pipelines.worldSprite.dispose();
     this.pipelines.contactShadow.dispose();
+    this.pipelines.decal.dispose();
     this.debug.destroy();
     // TODO: Dispose the md3 pipeline once added
 
@@ -744,6 +747,7 @@ export async function createWebGPURenderer(
   const beamRenderer = new BeamRenderer(context.device, context.format, depthFormat);
   const worldSpriteRenderer = new WorldSpriteRenderer(context.device, context.format, depthFormat);
   const contactShadowPipeline = new ContactShadowPipeline(context.device, context.format, depthFormat);
+  const decalPipeline = new DecalPipeline(context.device, context.format, depthFormat);
   const postProcessPipeline = new PostProcessPipeline(context.device, context.format);
 
   // Initialize Debug Renderer
@@ -761,6 +765,7 @@ export async function createWebGPURenderer(
     beam: beamRenderer,
     worldSprite: worldSpriteRenderer,
     contactShadow: contactShadowPipeline,
+    decal: decalPipeline,
     // TODO: Add MD3
   };
 

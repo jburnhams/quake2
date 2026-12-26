@@ -1,5 +1,6 @@
 // Renderer backend selection and lifecycle for /play: WebGL2, WebGPU, or id's ported ref_soft.
 import {
+  DecalPool,
   MAXHEIGHT,
   MAXWIDTH,
   RDF_UNDERWATER,
@@ -138,14 +139,41 @@ export interface CreatePlayRendererBackendOptions {
   readonly preset?: RenderQualityPreset;
 }
 
-function syncParticles(system: ParticleSystem, particles: SceneFrame['particles'], palette: Uint8Array): void {
+export function classifyEnhancedParticle(r: number, g: number, b: number): { readonly blendMode: 'alpha' | 'additive'; readonly size: number } {
+  const maxC = Math.max(r, g, b);
+  const minC = Math.min(r, g, b);
+  const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+  const isDeepRed = r > 0.32 && g < 0.18 && b < 0.18;
+  if (!isDeepRed && ((maxC >= 0.72 && sat >= 0.35) || (r > 0.85 && g > 0.78 && b > 0.55))) {
+    return { blendMode: 'additive', size: 3.4 };
+  }
+  return { blendMode: 'alpha', size: 2.5 };
+}
+
+function syncParticles(system: ParticleSystem, particles: SceneFrame['particles'], palette: Uint8Array, enhanced = false): void {
   system.killAll();
   for (const p of particles) {
     const i = (p.color & 255) * 3;
+    const r = palette[i]! / 255;
+    const g = palette[i + 1]! / 255;
+    const b = palette[i + 2]! / 255;
+    if (!enhanced) {
+      system.spawn({
+        position: { x: p.origin[0], y: p.origin[1], z: p.origin[2] },
+        color: [r, g, b, p.alpha],
+        size: 2,
+        lifetime: 1,
+        gravity: 0,
+        fade: false,
+      });
+      continue;
+    }
+    const { blendMode, size } = classifyEnhancedParticle(r, g, b);
     system.spawn({
       position: { x: p.origin[0], y: p.origin[1], z: p.origin[2] },
-      color: [palette[i]! / 255, palette[i + 1]! / 255, palette[i + 2]! / 255, p.alpha],
-      size: 2,
+      color: [r, g, b, blendMode === 'additive' ? Math.min(1, p.alpha * 0.95) : p.alpha],
+      size,
+      blendMode,
       lifetime: 1,
       gravity: 0,
       fade: false,
@@ -199,6 +227,7 @@ export async function createPlayRendererBackend(
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
     const world = renderer.uploadWorld(prepared);
+    const decalPool = presetCfg.enhancedLighting ? new DecalPool() : undefined;
     const lastLightStyles: (string | null | undefined)[] = [];
     return {
       kind: 'webgl',
@@ -214,7 +243,10 @@ export async function createPlayRendererBackend(
         gl.viewport(0, 0, canvas.width, canvas.height);
         renderer.setUnderwaterWarp?.(presetCfg.underwaterWarp && underwater);
         syncLightStyles(lastLightStyles, frame.lightStyles, (i, pattern) => renderer.setLightStyle(i, pattern));
-        syncParticles(renderer.particleSystem, frame.particles, palette);
+        if (decalPool && frame.impacts.length > 0) {
+          for (const impact of frame.impacts) decalPool.addImpact(bsp, impact, frame.timeSeconds);
+        }
+        syncParticles(renderer.particleSystem, frame.particles, palette, presetCfg.enhancedLighting);
         renderer.renderFrame(
           {
             camera,
@@ -234,12 +266,14 @@ export async function createPlayRendererBackend(
             })),
             // V_RenderView's screen blend (R_PolyBlend): damage, drowning, powerups
             ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
+            ...(decalPool ? { decals: decalPool } : {}),
             enhancedLighting: presetCfg.enhancedLighting,
           },
           frame.entities,
         );
       },
       dispose() {
+        decalPool?.clear();
         renderer.dispose?.();
       },
     };
@@ -260,6 +294,7 @@ export async function createPlayRendererBackend(
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
     renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
     const world = renderer.uploadWorld(prepared);
+    const decalPool = presetCfg.enhancedLighting ? new DecalPool() : undefined;
     const lastLightStyles: (string | null | undefined)[] = [];
     return {
       kind: 'webgpu',
@@ -275,7 +310,10 @@ export async function createPlayRendererBackend(
       render(frame, camera, deltaTime, underwater) {
         renderer.setUnderwaterWarp?.(presetCfg.underwaterWarp && underwater);
         syncLightStyles(lastLightStyles, frame.lightStyles, (i, pattern) => renderer.setLightStyle(i, pattern));
-        syncParticles(renderer.particleSystem, frame.particles, palette);
+        if (decalPool && frame.impacts.length > 0) {
+          for (const impact of frame.impacts) decalPool.addImpact(bsp, impact, frame.timeSeconds);
+        }
+        syncParticles(renderer.particleSystem, frame.particles, palette, presetCfg.enhancedLighting);
         renderer.renderFrame(
           {
             camera,
@@ -294,6 +332,7 @@ export async function createPlayRendererBackend(
               alpha: b.alpha,
             })),
             ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
+            ...(decalPool ? { decals: decalPool } : {}),
             bloom: presetCfg.bloom,
             bloomIntensity: presetCfg.bloomIntensity,
             enhancedLighting: presetCfg.enhancedLighting,
@@ -303,6 +342,7 @@ export async function createPlayRendererBackend(
         );
       },
       dispose() {
+        decalPool?.clear();
         renderer.dispose();
       },
     };

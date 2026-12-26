@@ -39,7 +39,7 @@ export class ParticleRenderer {
 
     const bindGroupLayout0 = device.createBindGroupLayout({
       label: 'ParticleSystem.BindGroupLayout0',
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
+      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
     });
     this.bindGroupLayout1 = device.createBindGroupLayout({
       label: 'ParticleSystem.BindGroupLayout1',
@@ -84,7 +84,7 @@ export class ParticleRenderer {
 
     this.uniformBuffer = device.createBuffer({
       label: 'particle-uniforms',
-      size: 64,
+      size: 80,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.bindGroup0 = device.createBindGroup({
@@ -138,7 +138,8 @@ export class ParticleRenderer {
     viewUp: Vec3,
     system: ParticleSystem,
     textures: ReadonlyMap<number, Texture2D> = new Map(),
-    cameraState?: CameraState
+    cameraState?: CameraState,
+    enhancedLighting = false,
   ): void {
     let vp = viewProjection;
     let right = viewRight;
@@ -161,7 +162,10 @@ export class ParticleRenderer {
     const indices = new Uint16Array(indexBytes / 2);
     indices.set(mesh.indices);
 
-    this.device.queue.writeBuffer(this.uniformBuffer, 0, new Float32Array(vp) as unknown as BufferSource);
+    const uniformData = new Float32Array(20);
+    uniformData.set(vp, 0);
+    uniformData[16] = enhancedLighting ? 1.0 : 0.0;
+    this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData as unknown as BufferSource);
     this.device.queue.writeBuffer(this.vertexBuffer, 0, mesh.vertices as unknown as BufferSource);
     this.device.queue.writeBuffer(this.indexBuffer, 0, indices as unknown as BufferSource);
 

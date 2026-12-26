@@ -347,10 +347,22 @@ precision highp float;
 in vec2 v_uv;
 in vec4 v_color;
 
+uniform float u_enhanced;
+
 out vec4 o_color;
 
 void main() {
   float dist = distance(v_uv, vec2(0.5));
+  if (u_enhanced > 0.5) {
+    float softMask = clamp(1.0 - dist * 2.0, 0.0, 1.0);
+    float halo = softMask * softMask;
+    float core = exp(-dist * dist * 28.0) * smoothstep(0.5, 0.32, dist);
+    float maxC = max(max(v_color.r, v_color.g), v_color.b);
+    vec3 rgb = v_color.rgb + vec3(0.35 * core * maxC);
+    float alpha = v_color.a * clamp(halo * 0.72 + core * 0.45, 0.0, 1.0);
+    o_color = vec4(rgb, alpha);
+    return;
+  }
   float alpha = v_color.a * (1.0 - smoothstep(0.35, 0.5, dist));
   o_color = vec4(v_color.rgb, alpha);
 }`;
@@ -362,6 +374,8 @@ export interface ParticleRenderOptions {
   readonly viewUp?: Vec3; // Optional override, extracted from view matrix if not provided
   /** The particles to draw instead of the system the renderer was made with. */
   readonly system?: ParticleSystem;
+  /** Soft radial halo and hot core when Enhanced lighting is active. */
+  readonly enhancedLighting?: boolean;
 }
 
 export class ParticleRenderer {
@@ -453,6 +467,10 @@ export class ParticleRenderer {
     this.program.use();
     const vpLoc = this.program.getUniformLocation('u_viewProjection');
     this.gl.uniformMatrix4fv(vpLoc, false, vp);
+    const enhLoc = this.program.getUniformLocation('u_enhanced');
+    if (enhLoc !== null && typeof this.gl.uniform1f === 'function') {
+      this.gl.uniform1f(enhLoc, options.enhancedLighting ? 1.0 : 0.0);
+    }
     // The element buffer binding belongs to the bound vertex array; the upload above may have
     // bound it to another one, so bind it again with this one.
     this.vertexArray.bind();

@@ -9,6 +9,7 @@ import { routes } from '../src/routes';
 import { PlayScene } from '../src/play/scene';
 import {
   SoftAssetCache,
+  classifyEnhancedParticle,
   createPlayRendererBackend,
   parseRendererKind,
   softResolution,
@@ -257,5 +258,13 @@ describe('renderer selector UI', () => {
     await userEvent.click(toggle);
     await waitFor(() => expect(router.state.location.search).not.toContain('hd=0'));
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('classifies bright sparks/explosions as additive and blood/smoke as alpha in enhanced mode', () => {
+    expect(classifyEnhancedParticle(1.0, 0.7, 0.1)).toEqual({ blendMode: 'additive', size: 3.4 });
+    expect(classifyEnhancedParticle(0.2, 0.85, 1.0)).toEqual({ blendMode: 'additive', size: 3.4 });
+    expect(classifyEnhancedParticle(0.95, 0.9, 0.7)).toEqual({ blendMode: 'additive', size: 3.4 });
+    expect(classifyEnhancedParticle(0.55, 0.05, 0.05)).toEqual({ blendMode: 'alpha', size: 2.5 });
+    expect(classifyEnhancedParticle(0.45, 0.45, 0.45)).toEqual({ blendMode: 'alpha', size: 2.5 });
   });
 });
