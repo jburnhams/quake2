@@ -488,14 +488,16 @@ export class FrameRenderer {
                 // We need to resolve this to a Texture2D from the world texture cache.
                 // Wait, options.world.textures is ReadonlyMap<string, Texture2D>.
                 let texture: Texture2D | undefined;
+                let resolvedSkin: string | undefined;
                 if (entity.skin && options.world?.textures) {
                     texture = options.world.textures.get(entity.skin);
+                    if (texture) resolvedSkin = entity.skin;
                 }
 
                 // Fallback to model skin if available?
-                const resolvedSkin = entity.skin ?? (model.skins.length > 0 ? model.skins[0].name : undefined);
                 if (!texture && model.skins.length > 0 && options.world?.textures) {
                     texture = options.world.textures.get(model.skins[0].name);
+                    if (texture) resolvedSkin = model.skins[0].name;
                 }
 
                 if (!texture) continue;
