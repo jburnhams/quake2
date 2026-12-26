@@ -141,6 +141,11 @@ export function applyEntityKeyValues(entity: Entity, values: ParsedEntity): void
       continue;
     }
 
+    // Match g_spawn.cpp: s.sound is a runtime/save field, not a map-spawn key ("sounds" is the map key).
+    if (lowerKey === 'sound') {
+      continue;
+    }
+
     const descriptor = FIELD_LOOKUP.get(lowerKey as ParseableKeys);
     if (!descriptor) {
       continue;

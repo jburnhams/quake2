@@ -67,6 +67,10 @@ export function clipVelocity(inVel: Vec3, normal: Vec3, overbounce: number): Vec
   return clipVelocityVec3(inVel, normal, overbounce);
 }
 
+export function roundMs(seconds: number): number {
+  return Math.round(seconds * 1000) / 1000;
+}
+
 export function G_PickTarget(targetName: string | undefined | null, context: EntitySystem): Entity | null {
   if (!targetName) {
     return null;

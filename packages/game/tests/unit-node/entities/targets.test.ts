@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createDefaultSpawnRegistry, spawnEntityFromDictionary } from '../../../src/entities/spawn.js';
+import { applyEntityKeyValues, createDefaultSpawnRegistry, spawnEntityFromDictionary } from '../../../src/entities/spawn.js';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { Solid, ServerFlags } from '../../../src/entities/entity.js';
+import { EntityEffects } from '../../../src/entities/enums.js';
 import { ConfigStringIndex } from '@quake2ts/shared';
 
 describe('Target Entities', () => {
@@ -155,5 +156,44 @@ describe('Target Entities', () => {
     // T_Damage clamps health at -999; die running only once proves the PVS pass skipped the client.
     expect(player.health).toBe(-999);
     expect(playerDie).toHaveBeenCalledTimes(1);
+  });
+
+  it('target_blacklight and target_orb spawn with expected props, rotate on think, and free in deathmatch', () => {
+    const localEngine = { soundIndex: vi.fn().mockReturnValue(1), modelIndex: vi.fn().mockReturnValue(7), sound: vi.fn() };
+    const sys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    sys.beginFrame(0.1);
+
+    const bl = spawnEntityFromDictionary({ classname: 'target_blacklight' }, { registry, entities: sys });
+    expect(bl.modelindex).toBe(7);
+    expect(bl.scale).toBe(6);
+    expect(bl.skin).toBe(0);
+    expect(bl.effects & (EntityEffects.TrackerTrail | EntityEffects.Tracker)).toBe(EntityEffects.TrackerTrail | EntityEffects.Tracker);
+    bl.think?.(bl, sys);
+    expect(bl.nextthink).toBe(Math.round((0.1 + sys.frameTimeSeconds) * 1000) / 1000);
+
+    const orb = spawnEntityFromDictionary({ classname: 'target_orb' }, { registry, entities: sys });
+    expect(orb.modelindex).toBe(7);
+    expect(orb.scale).toBe(8);
+    expect(orb.skin).toBe(1);
+    expect(orb.frame).toBe(2);
+    expect(orb.effects & EntityEffects.SphereTrans).toBe(EntityEffects.SphereTrans);
+    expect(orb.nextthink).toBe(0.2);
+
+    const dmSys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    Object.defineProperty(dmSys, 'deathmatch', { value: true });
+    const dmBl = spawnEntityFromDictionary({ classname: 'target_blacklight' }, { registry, entities: dmSys });
+    const dmOrb = spawnEntityFromDictionary({ classname: 'target_orb' }, { registry, entities: dmSys });
+    expect(dmBl).toBeNull();
+    expect(dmOrb).toBeNull();
+  });
+
+  it('applyEntityKeyValues ignores non-spawn "sound" key while preserving "sounds"', () => {
+    const localEngine = { soundIndex: vi.fn().mockReturnValue(1), modelIndex: vi.fn().mockReturnValue(1), sound: vi.fn() };
+    const sys = new EntitySystem(localEngine as any, undefined, undefined, 2048);
+    const ent = sys.spawn();
+    ent.sound = 0;
+    applyEntityKeyValues(ent, { sound: '9', sounds: '4' });
+    expect(ent.sound).toBe(0);
+    expect(ent.sounds).toBe(4);
   });
 });
