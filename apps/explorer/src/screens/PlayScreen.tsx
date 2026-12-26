@@ -42,6 +42,7 @@ import { HD_PK2, OUTDOOR_MAPS, resolveCatalogGame, useCatalog, useBeasts, useDem
 import { defaultMapForGame } from '../library/catalog';
 import { DemoProgress } from '../library/DemoProgress';
 import { GameSession, type LevelTransition, type PlayerCarryState, type PlayerStatus, type ReplayStatus } from '../play/session';
+import { StatusBar } from '../play/StatusBar';
 import { RENDER_PRESET_CHOICES, parseRenderQualityPreset, type RenderQualityPreset } from '@quake2ts/engine';
 import { RENDERER_CHOICES, parseRendererKind, rendererLabel, type RendererKind } from '../play/rendererBackend';
 import { consumeStashedReplay, stashReplayForNavigation } from '../play/replayBridge';
@@ -523,7 +524,7 @@ export function PlayScreen({ embed = false }: { embed?: boolean }) {
           <span className="type-body-sm text-destructive">{replayError}</span>
         ) : null}
         <p className="type-body-sm text-muted-foreground">
-          The world, doors, lifts, monsters, items, muzzle flashes, impacts and sound. Not yet: the status bar.
+          The world, doors, lifts, monsters, items, status bar, muzzle flashes, impacts and sound.
         </p>
         <div className="ms-auto flex items-center gap-2">
           <ButtonLink to="/deathmatch" size="sm" variant="ghost">
@@ -908,10 +909,8 @@ function Game({
                 </NativeSelect>
               </div>
             </div>
-          ) : status ? (
-            <Status tone={status.dead ? 'danger' : status.health < 30 ? 'warning' : 'neutral'}>
-              {status.dead ? 'Dead' : `Health ${status.health}`}
-            </Status>
+          ) : status?.dead ? (
+            <Status tone="danger">Dead</Status>
           ) : null}
           {status?.arena ? (
             <Status tone="neutral">{status.duel ? `You ${status.arena.kills} · Bot ${status.arena.deaths}` : `Kills ${status.arena.kills} · Deaths ${status.arena.deaths} · Enemies ${status.arena.alive}`}</Status>
@@ -969,6 +968,16 @@ function Game({
           </div>
         ) : null}
       </div>
+      {status?.hud && !status.watch ? (
+        <StatusBar
+          hud={status.hud}
+          files={files}
+          hiResTextures={hiResTextures}
+          dead={status.dead}
+          showCrosshair={captured && !watch && !replayStatus?.active}
+          liftForReplay={Boolean(replayStatus?.active)}
+        />
+      ) : null}
       {session && replayStatus?.active ? (
         <div data-controls className={`pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center gap-3 border-t border-border bg-background/90 px-4 py-2 backdrop-blur-sm ${fading}`}>
           <Button

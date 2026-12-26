@@ -16,6 +16,7 @@ Includes:
 - Genuinely community-retextured HD MD2 skins (`mean_channel_diff >= 20.0` vs original `.pcx`,
   strictly excluding id-derived upscales/copies, max 256px, WebP q=74)
 - Sparse, black-floored MD2 emissive glow masks (`<skin_stem>_light.webp`, max 128px, q=68)
+- Community-retextured HD HUD icons & digit sprites (`pics/*.webp`, `mean_channel_diff >= 20.0`, q=78)
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ MD2_SKIN_QUALITY = 74
 MD2_SKIN_MIN_MEAN_DIFF = 20.0
 MD2_LIGHT_MAX_DIM = 128
 MD2_LIGHT_QUALITY = 68
+HUD_PIC_QUALITY = 78
+HUD_PIC_ALPHA_QUALITY = 95
+HUD_PIC_MIN_MEAN_DIFF = 20.0
+HUD_PIC_PREFIXES = ("i_", "w_", "a_", "p_", "k_", "num_", "anum_")
 EMISSIVE_BLACK_FLOOR = 10
 SKY_SUFFIXES = ("rt", "bk", "lf", "ft", "up", "dn")
 DIFFUSE_EXTS = (".tga", ".png", ".jpg", ".jpeg")
@@ -306,6 +311,43 @@ def main() -> None:
                     md2_light_count += 1
                     md2_light_bytes += len(light_webp)
 
+        # Community-retextured HD HUD icons & digit sprites (strictly mean_channel_diff >= 20.0)
+        hud_pic_count = 0
+        hud_pic_alpha_count = 0
+        hud_pic_bytes = 0
+        for pak_name in sorted(pak_entries):
+            if not pak_name.startswith("pics/") or not pak_name.endswith(".pcx"):
+                continue
+            base_name = pak_name[len("pics/") :]
+            if not base_name.startswith(HUD_PIC_PREFIXES):
+                continue
+            stem = pak_name.rsplit(".", 1)[0]
+            cand_raw = None
+            for ext in DIFFUSE_EXTS:
+                k = stem + ext
+                if k in p0_map:
+                    cand_raw = p0.read(p0_map[k])
+                    break
+            if cand_raw is None:
+                continue
+            diff_val, _pcx_sz, _bers_sz = mean_channel_diff(pak_entries[pak_name], cand_raw)
+            if diff_val < HUD_PIC_MIN_MEAN_DIFF:
+                continue
+            with Image.open(io.BytesIO(cand_raw)) as img:
+                img.load()
+                use_alpha = has_real_alpha(img)
+                img = img.convert("RGBA" if use_alpha else "RGB")
+                out = io.BytesIO()
+                if use_alpha:
+                    img.save(out, format="WEBP", quality=HUD_PIC_QUALITY, alpha_quality=HUD_PIC_ALPHA_QUALITY, method=6)
+                    hud_pic_alpha_count += 1
+                else:
+                    img.save(out, format="WEBP", quality=HUD_PIC_QUALITY, method=6)
+                out_bytes = out.getvalue()
+            entries[f"{stem}.webp"] = out_bytes
+            hud_pic_count += 1
+            hud_pic_bytes += len(out_bytes)
+
     if missing:
         raise SystemExit(f"Unmatched demo1 textures: {missing}")
 
@@ -328,6 +370,7 @@ def main() -> None:
         f"{world_light_count} sparse world emissive glow masks (*_light.webp, max {WORLD_LIGHT_MAX_DIM}px, q={WORLD_LIGHT_QUALITY}),\n"
         f"{md2_skin_count} community-retextured HD MD2 skins (mean_diff >= {MD2_SKIN_MIN_MEAN_DIFF}, max {MD2_SKIN_MAX_DIM}px, q={MD2_SKIN_QUALITY}),\n"
         f"{md2_light_count} sparse MD2 emissive glow masks (*_light.webp, max {MD2_LIGHT_MAX_DIM}px, q={MD2_LIGHT_QUALITY}),\n"
+        f"{hud_pic_count} community-retextured HD HUD pics (pics/*.webp, mean_diff >= {HUD_PIC_MIN_MEAN_DIFF}, q={HUD_PIC_QUALITY}),\n"
         "and textures/wal-sizes.json preserving original BSP texel-space UV dimensions.\n\n"
         "Original Berserker@Quake2 credits.txt:\n"
         "--------------------------------------\n"
@@ -342,6 +385,7 @@ def main() -> None:
         f"+ {world_light_count} world _light [{world_light_bytes/1024:.1f} KB] "
         f"+ {md2_skin_count} md2 skins [{md2_skin_bytes/1024:.1f} KB] "
         f"+ {md2_light_count} md2 _light [{md2_light_bytes/1024:.1f} KB] "
+        f"+ {hud_pic_count} hud pics [{hud_pic_alpha_count} alpha, {hud_pic_bytes/1024:.1f} KB] "
         f"= {size_kb:.1f} KB [{size_kb/1024:.2f} MiB])"
     )
 

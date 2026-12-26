@@ -23,13 +23,17 @@ describe('hd.pk2', () => {
     expect(hdFile.byteLength).toBeLessThan(1.5 * 1024 * 1024);
   });
 
-  it('includes compressed world emissives, community MD2 skins, and MD2 emissives', () => {
+  it('includes compressed world emissives, community MD2 skins, MD2 emissives, and HD HUD pics', () => {
     const worldLights = [...hdEntries].filter((e) => e.startsWith('textures/') && e.endsWith('_light.webp'));
     const md2Skins = [...hdEntries].filter((e) => e.startsWith('models/') && e.endsWith('.webp') && !e.endsWith('_light.webp'));
     const md2Lights = [...hdEntries].filter((e) => e.startsWith('models/') && e.endsWith('_light.webp'));
+    const hudPics = [...hdEntries].filter((e) => e.startsWith('pics/') && e.endsWith('.webp'));
     expect(worldLights.length).toBeGreaterThanOrEqual(15);
     expect(md2Skins.length).toBeGreaterThanOrEqual(15);
     expect(md2Lights.length).toBeGreaterThanOrEqual(30);
+    expect(hudPics.length).toBeGreaterThanOrEqual(40);
+    expect(hdEntries.has('pics/num_0.webp')).toBe(true);
+    expect(hdEntries.has('pics/i_health.webp')).toBe(true);
   });
 
   it('includes all 6 HD unit1_ skybox faces', () => {
