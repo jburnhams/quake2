@@ -69,12 +69,18 @@ export async function readSoundWithOggFallback(source: FileSource, path: string)
   if (source.hasFile && !source.hasFile(oggPath)) {
     return null;
   }
+  let oggBytes: Uint8Array;
   try {
-    const oggBytes = await source.readFile(oggPath);
+    oggBytes = await source.readFile(oggPath);
+  } catch {
+    return null;
+  }
+  try {
     const exactBuffer = oggBytes.buffer.slice(oggBytes.byteOffset, oggBytes.byteOffset + oggBytes.byteLength) as ArrayBuffer;
     const decoded = await decodeOgg(exactBuffer);
     return encodeMonoWav16(decoded.channelData, decoded.sampleRate);
-  } catch {
+  } catch (err) {
+    console.warn(`Failed to decode Ogg sound ${oggPath}:`, err);
     return null;
   }
 }

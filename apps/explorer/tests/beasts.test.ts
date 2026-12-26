@@ -28,12 +28,20 @@ describe('beasts.pk2', () => {
     for (const b of BEASTS) {
       const model = await md2(`models/monsters/${b.id}/tris.md2`);
       expect(model.header.numFrames, b.id).toBe(BEAST_FRAMES.death[1] + 1);
-      expect(buildMd2Geometry(model).indices.length, b.id).toBeGreaterThan(0);
+      expect(model.header.numGlCommands, b.id).toBe(0);
+      expect(model.glCommands, b.id).toHaveLength(0);
+      const geo = buildMd2Geometry(model);
+      expect(geo.indices.length, b.id).toBeGreaterThan(0);
+      expect(geo.vertices.every((v) => v.vertexIndex < model.header.numVertices), b.id).toBe(true);
     }
     for (const body of BEAST_BODIES) {
       const model = await md2(`players/${body}/tris.md2`);
       expect(model.header.numFrames, body).toBe(198);
-      expect(buildMd2Geometry(model).indices.length, body).toBeGreaterThan(0);
+      expect(model.header.numGlCommands, body).toBe(0);
+      expect(model.glCommands, body).toHaveLength(0);
+      const geo = buildMd2Geometry(model);
+      expect(geo.indices.length, body).toBeGreaterThan(0);
+      expect(geo.vertices.every((v) => v.vertexIndex < model.header.numVertices), body).toBe(true);
     }
   });
 });

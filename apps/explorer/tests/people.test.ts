@@ -25,7 +25,11 @@ describe('people.pk2', () => {
     const bytes = await archive.readFile(`players/${name}/tris.md2`);
     const md2 = parseMd2(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     expect(md2.frames).toHaveLength(198);
-    expect(buildMd2Geometry(md2).indices.length).toBeGreaterThan(0);
+    expect(md2.header.numGlCommands).toBe(0);
+    expect(md2.glCommands).toHaveLength(0);
+    const geo = buildMd2Geometry(md2);
+    expect(geo.indices.length).toBeGreaterThan(0);
+    expect(geo.vertices.every((v) => v.vertexIndex < md2.header.numVertices)).toBe(true);
     expect(entries.has(`players/${name}/skin.pcx`)).toBe(true);
   });
 
