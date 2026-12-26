@@ -952,6 +952,43 @@ export function registerTargetSpawns(registry: SpawnRegistry) {
     entity.use = killplayersUse(context.entities);
     entity.svflags = ServerFlags.NoClient;
   });
+
+  // SP_target_blacklight (rogue/g_rogue_newtarg.cpp:281-299)
+  registry.register('target_blacklight', (entity, context) => {
+    const sys = context.entities;
+    if (sys.deathmatch) {
+      sys.free(entity);
+      return;
+    }
+    entity.mins = { x: 0, y: 0, z: 0 };
+    entity.maxs = { x: 0, y: 0, z: 0 };
+    entity.effects |= EntityEffects.TrackerTrail | EntityEffects.Tracker;
+    entity.think = blacklightThink(sys);
+    entity.modelindex = sys.modelIndex('models/items/spawngro3/tris.md2');
+    entity.scale = 6;
+    entity.skin = 0;
+    entity.nextthink = roundTargetMs(sys.timeSeconds + sys.frameTimeSeconds);
+    sys.linkentity(entity);
+  });
+
+  // SP_target_orb (rogue/g_rogue_newtarg.cpp:304-324)
+  registry.register('target_orb', (entity, context) => {
+    const sys = context.entities;
+    if (sys.deathmatch) {
+      sys.free(entity);
+      return;
+    }
+    entity.mins = { x: 0, y: 0, z: 0 };
+    entity.maxs = { x: 0, y: 0, z: 0 };
+    entity.think = blacklightThink(sys);
+    entity.nextthink = roundTargetMs(sys.timeSeconds + 0.1);
+    entity.skin = 1;
+    entity.modelindex = sys.modelIndex('models/items/spawngro3/tris.md2');
+    entity.frame = 2;
+    entity.scale = 8;
+    entity.effects |= EntityEffects.SphereTrans;
+    sys.linkentity(entity);
+  });
 }
 
 // Callbacks entities hold, named so a save can restore them.
@@ -1093,6 +1130,15 @@ const chainedLightUse = bound('entities/targets:chainedLightUse', (sys): NonNull
 });
 const steamStartThink = bound('entities/targets:steamStartThink', (sys): NonNullable<Entity['think']> => (self) => targetSteamStart(self, sys, contextOf(sys).warn));
 const angerUse = bound('entities/targets:angerUse', (sys): NonNullable<Entity['use']> => (self, other, activator) => targetAngerUse(self, other ?? null, activator ?? null, sys, contextOf(sys).warn));
+const roundTargetMs = (s: number) => Math.round(s * 1000) / 1000;
+const blacklightThink = bound('entities/targets:blacklightThink', (sys): NonNullable<Entity['think']> => (self) => {
+  self.angles = {
+    x: Math.fround(self.angles.x + sys.rng.frandomMax(10)),
+    y: Math.fround(self.angles.y + sys.rng.frandomMax(10)),
+    z: Math.fround(self.angles.z + sys.rng.frandomMax(10)),
+  };
+  self.nextthink = roundTargetMs(sys.timeSeconds + sys.frameTimeSeconds);
+});
 const killplayersUse = bound('entities/targets:killplayersUse', (sys): NonNullable<Entity['use']> => (self) => {
   const players: Entity[] = [];
   for (let i = 1; i <= sys.maxClients; i++) {

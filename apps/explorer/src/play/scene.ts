@@ -148,6 +148,7 @@ const RF_TRANSLUCENT = 32;
 const RF_BEAM = 128;
 const EF_ROTATE = 1;
 const EF_BFG = 0x80;
+const EF_TELEPORTER = 0x00020000;
 const EF_PLASMA = 0x01000000;
 const EF_SPHERETRANS = 0x10000000;
 const EF_TRACKERTRAIL = 0x80000000;
@@ -480,6 +481,7 @@ export class PlayScene {
         backlerp: 0, skinnum: s1.skinnum, lightstyle: 0, alpha: 0, skin: null, flags: 0,
       };
       attempt(() => fx.entityEffects(cent, s1, s1.effects, ent));
+      if (s1.effects & EF_TELEPORTER) attempt(() => fx.teleporterParticles(s1));
       cent.lerp_origin = [...ent.origin];
     }
     // the entities with no effects start their trail afresh when they get one

@@ -644,7 +644,7 @@ function computeImageMetrics(a: Uint8Array, b: Uint8Array): { mae: number; rmse:
   };
 }
 
-function defaultCfgValues(fs: GameAssetFs): { viewsize: number; crosshair: number } {
+function defaultCfgValues(fs: GameAssetFs): { viewsize: number; crosshair: number; hand: number } {
   const defaultBytes = fs.readFile('default.cfg');
   const configBytes = fs.readFile('config.cfg');
   const text = [
@@ -656,7 +656,7 @@ function defaultCfgValues(fs: GameAssetFs): { viewsize: number; crosshair: numbe
     const parsed = matches.length > 0 ? Number(matches[matches.length - 1]![1]) : Number.NaN;
     return Number.isFinite(parsed) ? parsed : fallback;
   };
-  return { viewsize: num('viewsize', 100), crosshair: num('crosshair', 0) };
+  return { viewsize: num('viewsize', 100), crosshair: num('crosshair', 0), hand: num('hand', 0) };
 }
 
 // ---------------------------------------------------------------------------
@@ -738,8 +738,10 @@ function runDemoTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
       vrect: { x: 0, y: 0, width: w, height: h },
       viewsize: cfgVals.viewsize,
       crosshair: cfgVals.crosshair,
+      hand: cfgVals.hand,
     });
     const ts = new SoftRenderer(fs, { mode: 0, gamma: 1 });
+    ts.setCvar('hand', cfgVals.hand);
     if (w === 640 && h === 480) ts.setMode(3);
     else if (w !== 320 || h !== 240) ts.setSize(w, h);
 
@@ -803,6 +805,7 @@ function runDemoTask(task: SweepTask, cfg: WorkerManifest['options']): TaskResul
       }
       const entsToDraw = entityOrderOk ? orderedEnts : rd.entities;
 
+      ts.setCvar('hand', client.hand);
       ts.renderFrame({
         x: rd.x,
         y: rd.y,

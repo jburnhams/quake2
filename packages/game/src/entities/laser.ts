@@ -43,6 +43,7 @@ export const SPAWNFLAG_LASER_ZAP = 0x80000000 | 0;
 const RF_BEAM_LIGHTNING = RenderFx.Beam | RenderFx.Glow;
 /** MODELINDEX_WORLD: a beam needs a non-zero model. */
 const MODELINDEX_WORLD = 1;
+const roundMs = (s: number) => Math.round(s * 1000) / 1000;
 
 /** The colours, as palette indices packed four to an int32 like the C's s.skinnum. */
 const i32 = (v: number) => v | 0;
@@ -221,6 +222,70 @@ function target_laser_start(self: Entity, sys: EntitySystem, warn: (msg: string)
   else target_laser_off(self);
 }
 
+function target_mal_laser_on(self: Entity, sys: EntitySystem): void {
+  if (!self.activator) self.activator = self;
+  self.spawnflags |= SPAWNFLAG_LASER_ZAP | SPAWNFLAG_LASER_ON;
+  self.svflags &= ~ServerFlags.NoClient;
+  self.nextthink = roundMs(sys.timeSeconds + self.wait + self.delay);
+}
+
+function target_mal_laser_use(self: Entity, activator: Entity | null, sys: EntitySystem): void {
+  self.activator = activator;
+  if (self.spawnflags & SPAWNFLAG_LASER_ON) target_laser_off(self);
+  else target_mal_laser_on(self, sys);
+}
+
+function mal_laser_think2(self: Entity, sys: EntitySystem): void {
+  self.svflags |= ServerFlags.NoClient;
+  self.think = malLaserThink(sys);
+  self.nextthink = roundMs(sys.timeSeconds + self.wait);
+  self.spawnflags |= SPAWNFLAG_LASER_ZAP;
+}
+
+function mal_laser_think(self: Entity, sys: EntitySystem): void {
+  self.svflags &= ~ServerFlags.NoClient;
+  target_laser_think(self, sys);
+  self.think = malLaserThink2(sys);
+  self.nextthink = roundMs(sys.timeSeconds + 0.1);
+}
+
+function SP_target_mal_laser(self: Entity, sys: EntitySystem): void {
+  self.movetype = MoveType.None;
+  self.solid = Solid.Not;
+  self.renderfx |= RenderFx.Beam;
+  self.modelindex = MODELINDEX_WORLD; // must be non-zero
+
+  self.frame = self.spawnflags & SPAWNFLAG_LASER_FAT ? 16 : 4;
+
+  if (self.spawnflags & SPAWNFLAG_LASER_RED) self.skin = i32(0xf2f2f0f0);
+  else if (self.spawnflags & SPAWNFLAG_LASER_GREEN) self.skin = i32(0xd0d1d2d3);
+  else if (self.spawnflags & SPAWNFLAG_LASER_BLUE) self.skin = i32(0xf3f3f1f1);
+  else if (self.spawnflags & SPAWNFLAG_LASER_YELLOW) self.skin = i32(0xdcdddedf);
+  else if (self.spawnflags & SPAWNFLAG_LASER_ORANGE) self.skin = i32(0xe0e1e2e3);
+
+  // G_SetMovedir
+  if (self.angles.x === 0 && self.angles.y === -1 && self.angles.z === 0) self.movedir = { x: 0, y: 0, z: 1 };
+  else if (self.angles.x === 0 && self.angles.y === -2 && self.angles.z === 0) self.movedir = { x: 0, y: 0, z: -1 };
+  else self.movedir = fAngleVectors(self.angles).forward;
+  self.angles = { x: 0, y: 0, z: 0 };
+
+  if (!self.delay) self.delay = 0.1;
+  if (!self.wait) self.wait = 0.1;
+  if (!self.dmg) self.dmg = 5;
+
+  self.mins = { x: -8, y: -8, z: -8 };
+  self.maxs = { x: 8, y: 8, z: 8 };
+
+  self.nextthink = roundMs(sys.timeSeconds + self.delay);
+  self.think = malLaserThink(sys);
+  self.use = malLaserUse(sys);
+
+  sys.linkentity(self);
+
+  if (self.spawnflags & SPAWNFLAG_LASER_ON) target_mal_laser_on(self, sys);
+  else target_laser_off(self);
+}
+
 export function registerTargetLaser(registry: SpawnRegistry): void {
   // SP_target_laser: let everything else get spawned before we start firing
   registry.register('target_laser', (self, context) => {
@@ -230,9 +295,17 @@ export function registerTargetLaser(registry: SpawnRegistry): void {
     // FL_TRAP_LASER_FIELD is bit 33, past the port's 32-bit flags
     self.nextthink = sys.timeSeconds + 1;
   });
+
+  // SP_target_mal_laser (xatrix/g_xatrix_target.cpp:47-98)
+  registry.register('target_mal_laser', (self, context) => {
+    SP_target_mal_laser(self, context.entities);
+  });
 }
 
 // Callbacks entities hold, named so a save can restore them.
 const target_laser_start_use = bound('entities/laser:target_laser_start_use', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => target_laser_use(e, activator ?? null, sys));
 const target_laser_start_think = bound('entities/laser:target_laser_start_think', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => target_laser_think(e, sys));
 const targetLaserStartThink = bound('entities/laser:targetLaserStartThink', (sys: EntitySystem) => (e: Entity) => target_laser_start(e, sys, warnFor(sys)));
+const malLaserUse = bound('entities/laser:malLaserUse', (sys: EntitySystem): NonNullable<Entity['use']> => (e, _other, activator) => target_mal_laser_use(e, activator ?? null, sys));
+const malLaserThink = bound('entities/laser:malLaserThink', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => mal_laser_think(e, sys));
+const malLaserThink2 = bound('entities/laser:malLaserThink2', (sys: EntitySystem): NonNullable<Entity['think']> => (e) => mal_laser_think2(e, sys));

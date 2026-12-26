@@ -1,8 +1,10 @@
 import { Entity, MoveType, Solid, ServerFlags, EntityEffects } from '../entity.js';
 import { EntitySystem } from '../system.js';
 import { SpawnRegistry, SpawnContext } from '../spawn.js';
-import { RenderFx } from '@quake2ts/shared';
+import { ATTN_NORM, RenderFx } from '@quake2ts/shared';
 import { bound } from '../../save/saveable.js';
+
+const roundMs = (s: number) => Math.round(s * 1000) / 1000;
 
 
 // ============================================================================
@@ -44,21 +46,19 @@ function misc_blackhole_think(self: Entity, context: EntitySystem) {
     if (self.timestamp <= context.timeSeconds) {
         self.frame++;
         if (self.frame >= 19) self.frame = 0;
-        self.timestamp = context.timeSeconds + 0.1;
+        self.timestamp = roundMs(context.timeSeconds + 0.1);
     }
 
     if (self.spawnflags & SPAWNFLAG_BLACKHOLE_AUTO_NOISE) {
+        const dt = context.frameTimeSeconds;
         self.angles = {
-            x: self.angles.x + 50 * 0.1,
-            y: self.angles.y + 50 * 0.1,
+            x: Math.fround(self.angles.x + Math.fround(50 * dt)),
+            y: Math.fround(self.angles.y + Math.fround(50 * dt)),
             z: self.angles.z
         };
     }
 
-    self.nextthink = context.timeSeconds + 0.025; // FRAME_TIME_MS (40 Hz)
-    // Original uses FRAME_TIME_MS which is usually 0.1 or 0.05?
-    // G_RunFrame calls RunEntity thinks.
-    // If we want smooth rotation, we need small interval.
+    self.nextthink = roundMs(context.timeSeconds + context.frameTimeSeconds);
 }
 
 function misc_blackhole_use(self: Entity, other: Entity | null, activator: Entity | null, context: EntitySystem) {
@@ -76,11 +76,11 @@ export function registerMiscBlackhole(registry: SpawnRegistry) {
 
         entity.use = registerMiscBlackhole_use(context.entities);
         entity.think = registerMiscBlackhole_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.05; // 20_hz
+        entity.nextthink = roundMs(context.entities.timeSeconds + 0.05); // 20_hz
 
         if (entity.spawnflags & SPAWNFLAG_BLACKHOLE_AUTO_NOISE) {
-            // entity.s.sound = ... "world/blackhole.wav"
-            // entity.s.loop_attenuation = ATTN_NORM
+            entity.sound = context.entities.soundIndex('world/blackhole.wav');
+            entity.loop_attenuation = ATTN_NORM;
         }
 
         context.entities.linkentity(entity);
@@ -171,3 +171,37 @@ const registerMiscBlackhole_think = bound('entities/misc/decorative:registerMisc
 const registerMiscEasterTank_think = bound('entities/misc/decorative:registerMiscEasterTank_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_eastertank_think(self, sys));
 const registerMiscEasterChick_think = bound('entities/misc/decorative:registerMiscEasterChick_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_easterchick_think(self, sys));
 const registerMiscEasterChick2_think = bound('entities/misc/decorative:registerMiscEasterChick2_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_easterchick2_think(self, sys));
+
+// ============================================================================
+// MISC CTF BANNERS (rerelease ctf/g_ctf.cpp:2168-2207)
+// ============================================================================
+
+const SPAWNFLAG_CTF_BANNER_BLUE = 1;
+
+function misc_ctf_banner_think(self: Entity, context: EntitySystem) {
+    self.frame = (self.frame + 1) % 16;
+    self.nextthink = roundMs(context.timeSeconds + 0.1);
+}
+
+const misc_ctf_banner_think_bound = bound('entities/misc/decorative:misc_ctf_banner_think', (sys: EntitySystem): NonNullable<Entity['think']> => (self) => misc_ctf_banner_think(self, sys));
+
+function spawnCtfBanner(entity: Entity, context: SpawnContext, model: string) {
+    const sys = context.entities;
+    entity.movetype = MoveType.None;
+    entity.solid = Solid.Not;
+    entity.modelindex = sys.modelIndex(model);
+    if (entity.spawnflags & SPAWNFLAG_CTF_BANNER_BLUE) entity.skin = 1;
+    entity.frame = sys.rng.irandom(16);
+    sys.linkentity(entity);
+    entity.think = misc_ctf_banner_think_bound(sys);
+    entity.nextthink = roundMs(sys.timeSeconds + 0.1);
+}
+
+export function registerMiscCtfBanners(registry: SpawnRegistry) {
+    registry.register('misc_ctf_banner', (entity: Entity, context: SpawnContext) => {
+        spawnCtfBanner(entity, context, 'models/ctf/banner/tris.md2');
+    });
+    registry.register('misc_ctf_small_banner', (entity: Entity, context: SpawnContext) => {
+        spawnCtfBanner(entity, context, 'models/ctf/banner/small.md2');
+    });
+}

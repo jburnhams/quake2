@@ -268,6 +268,8 @@ export interface ClientOptions {
   footsteps?: boolean;
   predict?: boolean;
   gun?: boolean;
+  /** hand (0 = right, 1 = left, 2 = hidden). */
+  hand?: number;
   vwep?: boolean;
   noskins?: boolean;
   /** scr_vrect: the 3D view's rectangle (the whole screen at viewsize 100). */
@@ -362,7 +364,8 @@ export class OriginalClient {
   private readonly footsteps: boolean;
   private readonly maxfps: number;
   private readonly predict: boolean;
-  private readonly gun: boolean;
+  private gun: boolean;
+  hand = 0;
   private readonly vwep: boolean;
   private readonly noskins: boolean;
   private readonly vrect: { x: number; y: number; width: number; height: number };
@@ -374,6 +377,7 @@ export class OriginalClient {
     this.maxfps = options.maxfps ?? 90;
     this.predict = options.predict ?? true;
     this.gun = options.gun ?? true;
+    this.hand = options.hand ?? 0;
     this.vwep = options.vwep ?? true;
     this.noskins = options.noskins ?? false;
     this.vrect = options.vrect ?? { x: 0, y: 0, width: 640, height: 480 };
@@ -681,10 +685,24 @@ export class OriginalClient {
   }
 
   private stuffText(text: string): void {
-    // "precache" ends the downloads; CL_RequestNextDownload then registers everything.
-    if (/^\s*precache\b/.test(text) && this.state !== 'disconnected') {
-      this.registerSounds();
-      this.prepRefresh();
+    for (const cmd of text.split(/[\r\n;]+/)) {
+      // "precache" ends the downloads; CL_RequestNextDownload then registers everything.
+      if (/^\s*precache\b/.test(cmd) && this.state !== 'disconnected') {
+        this.registerSounds();
+        this.prepRefresh();
+        continue;
+      }
+      const handMatch = /^\s*(?:set[au]?\s+)?hand\s+"?(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"?(?:\s|$)/i.exec(cmd);
+      if (handMatch) {
+        const val = Number(handMatch[1]);
+        if (Number.isFinite(val)) this.hand = val;
+        continue;
+      }
+      const gunMatch = /^\s*(?:set[au]?\s+)?cl_gun\s+"?(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"?(?:\s|$)/i.exec(cmd);
+      if (gunMatch) {
+        const val = Number(gunMatch[1]);
+        if (Number.isFinite(val)) this.gun = val !== 0;
+      }
     }
   }
 

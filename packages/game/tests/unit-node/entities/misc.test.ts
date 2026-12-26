@@ -174,3 +174,64 @@ describe('rerelease vs v321 decorative & target_actor spawns', () => {
         expect(target.svflags & ServerFlags.Respawning).toBe(0);
     });
 });
+
+describe('misc_blackhole and CTF banners', () => {
+    it('misc_blackhole rounds nextthink/timestamp to whole ms and sets auto noise sound', () => {
+        const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+        const sys = game.entities;
+        sys.beginFrame(0.05);
+        const bh = sys.spawn();
+        bh.classname = 'misc_blackhole';
+        bh.spawnflags = 1;
+        sys.getSpawnFunction('misc_blackhole')?.(bh, {
+            entities: sys,
+            keyValues: { classname: 'misc_blackhole', spawnflags: '1' },
+            health_multiplier: 1,
+            warn: vi.fn(),
+            free: (e) => sys.free(e),
+        });
+        expect(bh.nextthink).toBe(0.1);
+        expect(bh.sound).toBeGreaterThan(0);
+        expect(bh.loop_attenuation).toBe(1);
+
+        // First think at 0.05 sets timestamp to exact 0.15 (not 0.15000000000000002)
+        bh.think?.(bh, sys);
+        expect(bh.frame).toBe(1);
+        expect(bh.timestamp).toBe(0.15);
+        expect(bh.nextthink).toBe(0.05 + sys.frameTimeSeconds);
+
+        // Frame advances at exact t = 0.15
+        sys.beginFrame(0.15);
+        bh.think?.(bh, sys);
+        expect(bh.frame).toBe(2);
+        expect(bh.timestamp).toBe(0.25);
+    });
+
+    it.each([
+        ['misc_ctf_banner', 0],
+        ['misc_ctf_small_banner', 1],
+    ])('%s spawns with expected skin/frame range and advances frame', (classname, spawnflags) => {
+        const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+        const sys = game.entities;
+        sys.beginFrame(0.2);
+        const banner = sys.spawn();
+        banner.classname = classname;
+        banner.spawnflags = spawnflags;
+        sys.getSpawnFunction(classname)?.(banner, {
+            entities: sys,
+            keyValues: { classname, spawnflags: String(spawnflags) },
+            health_multiplier: 1,
+            warn: vi.fn(),
+            free: (e) => sys.free(e),
+        });
+        expect(banner.modelindex).toBeGreaterThan(0);
+        expect(banner.skin).toBe(spawnflags);
+        expect(banner.frame).toBeGreaterThanOrEqual(0);
+        expect(banner.frame).toBeLessThan(16);
+        expect(banner.nextthink).toBe(0.3);
+
+        const prevFrame = banner.frame;
+        banner.think?.(banner, sys);
+        expect(banner.frame).toBe((prevFrame + 1) % 16);
+    });
+});

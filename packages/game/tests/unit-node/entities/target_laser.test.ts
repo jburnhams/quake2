@@ -191,4 +191,37 @@ describe('target_laser', () => {
         expect(entity.svflags & ServerFlags.NoClient).toBeFalsy();
         expect(entity.nextthink).toBeGreaterThan(0);
     });
+
+    it('target_mal_laser initializes defaults, handles start-on vs start-off, and pulses between think/think2', () => {
+        const spawnFn = game.entities.getSpawnFunction('target_mal_laser');
+        expect(spawnFn).toBeDefined();
+
+        const off = game.entities.spawn();
+        off.classname = 'target_mal_laser';
+        off.spawnflags = 2; // RED, starts off
+        spawnFn?.(off, spawnContext);
+        expect(off.dmg).toBe(5);
+        expect(off.delay).toBe(0.1);
+        expect(off.wait).toBe(0.1);
+        expect(off.frame).toBe(4);
+        expect(off.svflags & ServerFlags.NoClient).toBeTruthy();
+
+        const on = game.entities.spawn();
+        on.classname = 'target_mal_laser';
+        on.spawnflags = 1 | 64; // START_ON | FAT
+        on.angles = { x: 0, y: 0, z: 0 };
+        game.entities.beginFrame(1.0);
+        spawnFn?.(on, spawnContext);
+        expect(on.frame).toBe(16);
+        expect(on.svflags & ServerFlags.NoClient).toBeFalsy();
+        expect(on.nextthink).toBe(1.2);
+
+        on.think!(on);
+        expect(on.svflags & ServerFlags.NoClient).toBeFalsy();
+        expect(on.nextthink).toBe(1.1);
+
+        on.think!(on);
+        expect(on.svflags & ServerFlags.NoClient).toBeTruthy();
+        expect(on.nextthink).toBe(1.1);
+    });
 });
