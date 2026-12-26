@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parseBerserkerLitFile } from '@quake2ts/engine';
 import { parseBsp } from '@quake2ts/formats/bsp';
 import { ZipArchive } from 'strata-vfs';
 import { OUTDOOR_MAPS } from '../src/library/context';
@@ -16,6 +17,19 @@ const SKY_SUFFIXES = ['rt', 'bk', 'lf', 'ft', 'up', 'dn'] as const;
 describe('outdoor.pk2', () => {
   it('stays well under Cloudflare asset limit (25 MiB)', () => {
     expect(file.byteLength).toBeLessThan(5 * 1024 * 1024);
+  });
+
+  it('includes synthesized .lit relighting files for all 5 maps and sparse emissive masks', async () => {
+    for (const mapName of OUTDOOR_MAPS) {
+      const litPath = `maps/${mapName}.lit`;
+      expect(entries.has(litPath), `missing ${litPath}`).toBe(true);
+      const rawLit = await archive.readFile(litPath);
+      const lit = parseBerserkerLitFile(new TextDecoder().decode(rawLit));
+      expect(lit.sun, `${mapName} missing sun`).toBeDefined();
+      expect(lit.ambient, `${mapName} missing ambient`).toHaveLength(3);
+    }
+    const emissives = [...entries].filter((e) => e.startsWith('textures/') && e.endsWith('_light.webp'));
+    expect(emissives.length).toBeGreaterThanOrEqual(5);
   });
 
   it('contains all 5 self-contained bright outdoor maps with every texture and sky face', async () => {

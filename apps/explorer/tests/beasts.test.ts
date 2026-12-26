@@ -3,6 +3,7 @@
 // models in the committed beasts.pk2.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { buildMd2Geometry } from '@quake2ts/engine';
 import { BspWriter, buildArena } from '@quake2ts/bsp-tools';
 import { parseMd2 } from '@quake2ts/formats';
 import { ZipArchive } from 'strata-vfs';
@@ -24,8 +25,24 @@ const md2 = async (path: string) => {
 
 describe('beasts.pk2', () => {
   it('has every beast with the frames the game code names, and the player bodies with a player’s 198', async () => {
-    for (const b of BEASTS) expect((await md2(`models/monsters/${b.id}/tris.md2`)).header.numFrames, b.id).toBe(BEAST_FRAMES.death[1] + 1);
-    for (const body of BEAST_BODIES) expect((await md2(`players/${body}/tris.md2`)).header.numFrames, body).toBe(198);
+    for (const b of BEASTS) {
+      const model = await md2(`models/monsters/${b.id}/tris.md2`);
+      expect(model.header.numFrames, b.id).toBe(BEAST_FRAMES.death[1] + 1);
+      expect(model.header.numGlCommands, b.id).toBe(0);
+      expect(model.glCommands, b.id).toHaveLength(0);
+      const geo = buildMd2Geometry(model);
+      expect(geo.indices.length, b.id).toBeGreaterThan(0);
+      expect(geo.vertices.every((v) => v.vertexIndex < model.header.numVertices), b.id).toBe(true);
+    }
+    for (const body of BEAST_BODIES) {
+      const model = await md2(`players/${body}/tris.md2`);
+      expect(model.header.numFrames, body).toBe(198);
+      expect(model.header.numGlCommands, body).toBe(0);
+      expect(model.glCommands, body).toHaveLength(0);
+      const geo = buildMd2Geometry(model);
+      expect(geo.indices.length, body).toBeGreaterThan(0);
+      expect(geo.vertices.every((v) => v.vertexIndex < model.header.numVertices), body).toBe(true);
+    }
   });
 });
 
