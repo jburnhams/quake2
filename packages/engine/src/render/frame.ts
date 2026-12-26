@@ -1,6 +1,7 @@
 import type { Beam } from './beam.js';
 import type { WorldSprite } from './worldSprite.js';
 import type { ParticleSystem } from './particleSystem.js';
+import type { DecalSource } from './decal.js';
 import type { BspMap } from '../assets/bsp.js';
 import { applySurfaceState, BspSurfacePipeline } from './bspPipeline.js';
 import { gatherVisibleFaces } from './bspTraversal.js';
@@ -124,6 +125,8 @@ interface FrameRenderOptions {
   readonly sprites?: readonly WorldSprite[];
   /** Doors, lifts and other brush-model entities, each drawn at its entity's position. */
   readonly brushModels?: readonly BrushModelInstance[];
+  /** Optional persistent procedural surface decals (Enhanced mode only). */
+  readonly decals?: DecalSource;
 
   // Injected matrices from adapter (internal use)
   readonly _viewMatrix?: mat4;

@@ -287,6 +287,20 @@ export {
   type EntityFloorHit,
 } from './render/contactShadow.js';
 export {
+  DecalKind,
+  DecalPool,
+  DecalRenderer,
+  clipDecalPolygonToFace,
+  findImpactSurface,
+  mapTempEntityToDecal,
+  type DecalPolygonVertex,
+  type DecalSource,
+  type DecalSpec,
+  type ImpactEvent,
+  type ImpactSurfaceHit,
+  type SurfaceDecal,
+} from './render/decal.js';
+export {
   flipRgbaX,
   flipRgbaY,
   loadPreparedSkybox,

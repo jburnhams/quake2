@@ -15,6 +15,7 @@ import { aliasModelLight, RF } from './sceneEntities.js';
 import { BeamRenderer } from './beam.js';
 import { WorldSpriteRenderer } from './worldSprite.js';
 import { ContactShadowRenderer } from './contactShadow.js';
+import { DecalRenderer } from './decal.js';
 import { mergeEnhancedDlights, resolveEnhancedFog } from './enhancedEnv.js';
 import { GpuProfiler, RenderStatistics, FrameStats } from './gpuProfiler.js';
 import { boxIntersectsFrustum, extractFrustumPlanes, transformAabb } from './culling.js';
@@ -89,6 +90,7 @@ export const createRenderer = (
     const beamRenderer = new BeamRenderer(gl);
     const worldSpriteRenderer = new WorldSpriteRenderer(gl);
     const contactShadowRenderer = new ContactShadowRenderer(gl);
+    const decalRenderer = new DecalRenderer(gl);
     let activeWorldTextures: ReadonlyMap<string, Texture2D> | undefined;
     let appliedAnisotropy = 1;
     const syncAnisotropy = (textures: ReadonlyMap<string, Texture2D> | undefined, level: number) => {
@@ -717,6 +719,11 @@ export const createRenderer = (
             entityDrawCalls += contactShadowRenderer.render(viewProjection as Float32Array, options.world.map, visibleEntityList);
         }
 
+        // Persistent procedural surface decals (Enhanced mode only)
+        if (activeEnhanced && options.decals) {
+            entityDrawCalls += decalRenderer.render(viewProjection as Float32Array, options.decals, options.timeSeconds ?? 0);
+        }
+
         // R_DrawBeam: lasers, after the opaque entities
         if (options.beams?.length) beamRenderer.render(viewProjection as Float32Array, options.beams);
 
@@ -730,7 +737,7 @@ export const createRenderer = (
         // Use CameraState for particle rendering
         // ParticleRenderer now builds matrices internally from cameraState
         if (cameraState) {
-            particleRenderer.render({ cameraState, system: particles });
+            particleRenderer.render({ cameraState, system: particles, enhancedLighting: activeEnhanced });
         } else {
             // Fallback to camera for legacy/test paths
             const vm = options.camera.viewMatrix;
@@ -748,7 +755,8 @@ export const createRenderer = (
                 viewProjection: viewProjection as Float32Array,
                 viewRight,
                 viewUp,
-                system: particles
+                system: particles,
+                enhancedLighting: activeEnhanced,
             });
         }
 
@@ -1199,6 +1207,7 @@ export const createRenderer = (
         uploadModels,
         dispose: () => {
             contactShadowRenderer.dispose();
+            decalRenderer.dispose();
             gpuProfiler.dispose();
         }
     };

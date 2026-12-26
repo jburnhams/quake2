@@ -10,6 +10,8 @@ import { ParticleRenderer } from './pipelines/particleSystem.js';
 import { BeamRenderer } from './pipelines/beam.js';
 import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
 import { ContactShadowPipeline } from './pipelines/contactShadow.js';
+import { DecalPipeline } from './pipelines/decal.js';
+import type { DecalSource } from '../decal.js';
 import { mergeEnhancedDlights, resolveEnhancedFog } from '../enhancedEnv.js';
 import type { Beam } from '../beam.js';
 import type { WorldSprite } from '../worldSprite.js';
@@ -85,6 +87,8 @@ export interface FrameRenderOptions {
   readonly sprites?: readonly WorldSprite[];
   /** Doors, lifts and other brush-model entities, each drawn at its entity's position. */
   readonly brushModels?: readonly BrushModelInstance[];
+  /** Optional persistent procedural surface decals (Enhanced mode only). */
+  readonly decals?: DecalSource;
 }
 
 export type { WebGPUContextState };
@@ -140,6 +144,7 @@ export class FrameRenderer {
       beam?: BeamRenderer;
       worldSprite?: WorldSpriteRenderer;
       contactShadow?: ContactShadowPipeline;
+      decal?: DecalPipeline;
       // TODO: Add the MD3 pipeline
     }
   ) {
@@ -645,6 +650,12 @@ export class FrameRenderer {
             stats.drawCalls += this.pipelines.contactShadow.render(opaquePass, viewProjection, world.map, entities, shadowCameraState);
         }
 
+        // Persistent procedural surface decals (Enhanced mode only)
+        if (enhancedLighting && options.decals && this.pipelines.decal) {
+            const decalCameraState = options.cameraState ?? (typeof options.camera.toState === 'function' ? options.camera.toState() : undefined);
+            stats.drawCalls += this.pipelines.decal.render(opaquePass, viewProjection, options.decals, timeSeconds || 0, decalCameraState);
+        }
+
         opaquePass.end();
 
         // --- Pass 2: Transparent ---
@@ -702,7 +713,7 @@ export class FrameRenderer {
             label: 'particle-render-pass'
         });
         const cameraState = options.cameraState ?? options.camera.toState();
-        this.pipelines.particles.render(particlePass, viewProjection, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, options.particles, undefined, cameraState);
+        this.pipelines.particles.render(particlePass, viewProjection, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, options.particles, undefined, cameraState, Boolean(enhancedLighting));
         particlePass.end();
     }
 
