@@ -754,5 +754,44 @@ describe('turret brush entities', () => {
       expect.any(Number),
       sys,
     );
+
+    const driver = sys.spawn();
+    driver.activator = null;
+    breach.owner = driver;
+    turret_breach_fire(breach, sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      driver,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      sys,
+    );
+
+    const v321Context = createTestContext();
+    const v321Sys = v321Context.entities;
+    (v321Sys as { ruleset: string }).ruleset = 'v321';
+    const v321Breach = v321Sys.spawn();
+    v321Breach.angles = { x: 0, y: 0, z: 0 };
+    v321Breach.origin = { x: 0, y: 0, z: 0 };
+    v321Breach.move_origin = { x: 0, y: 0, z: 0 };
+    v321Breach.teammaster = v321Breach;
+    const v321Driver = v321Sys.spawn();
+    const v321Player = v321Sys.spawn();
+    v321Driver.activator = v321Player;
+    v321Breach.owner = v321Driver;
+    turret_breach_fire(v321Breach, v321Sys);
+    expect(fire_rocket).toHaveBeenLastCalledWith(
+      v321Driver,
+      expect.anything(),
+      expect.anything(),
+      expect.any(Number),
+      expect.any(Number),
+      150,
+      expect.any(Number),
+      v321Sys,
+    );
   });
 });

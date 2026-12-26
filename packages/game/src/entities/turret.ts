@@ -142,7 +142,7 @@ export function turret_breach_fire(self: Entity, sys: EntitySystem): void {
   const damage = Math.trunc(100 + sys.rng.frandom() * 50);
   const speed = Math.trunc(550 + 50 * sys.skill);
   const turretOwner = (self.teammaster ?? self).owner;
-  const owner = turretOwner?.activator ?? turretOwner ?? self;
+  const owner = (sys.ruleset !== 'v321' ? turretOwner?.activator : null) ?? turretOwner ?? self;
   fire_rocket(owner, start, f, damage, speed, 150, damage, sys);
   sys.positionedSound(start, self, SoundChannel.Weapon, 'weapons/rocklf1a.wav', 1, ATTN_NORM, 0);
 }
