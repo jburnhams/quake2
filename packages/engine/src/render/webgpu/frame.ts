@@ -579,7 +579,8 @@ export class FrameRenderer {
 
         // Soft ground-projected entity contact shadows (Enhanced mode only)
         if (enhancedLighting && world?.map && this.pipelines.contactShadow) {
-            stats.drawCalls += this.pipelines.contactShadow.render(opaquePass, viewProjection, world.map, entities);
+            const shadowCameraState = options.cameraState ?? (typeof options.camera.toState === 'function' ? options.camera.toState() : undefined);
+            stats.drawCalls += this.pipelines.contactShadow.render(opaquePass, viewProjection, world.map, entities, shadowCameraState);
         }
 
         opaquePass.end();

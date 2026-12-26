@@ -261,6 +261,8 @@ export class ContactShadowRenderer {
     const hadCull = gl.isEnabled(gl.CULL_FACE);
     const hadDepthTest = gl.isEnabled(gl.DEPTH_TEST);
     const hadOffset = gl.isEnabled(gl.POLYGON_OFFSET_FILL);
+    const rawDepthMask = typeof gl.getParameter === 'function' ? gl.getParameter(gl.DEPTH_WRITEMASK) : true;
+    const hadDepthMask = rawDepthMask === undefined || rawDepthMask === null ? true : Boolean(rawDepthMask);
 
     this.program.use();
     gl.uniformMatrix4fv(this.uniformVp, false, viewProjection);
@@ -286,7 +288,7 @@ export class ContactShadowRenderer {
     if (hadCull) gl.enable(gl.CULL_FACE);
     if (!hadBlend) gl.disable(gl.BLEND);
     if (!hadDepthTest) gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(true);
+    gl.depthMask(hadDepthMask);
     return 1;
   }
 

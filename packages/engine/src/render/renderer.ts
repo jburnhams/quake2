@@ -334,6 +334,7 @@ export const createRenderer = (
         let entityVertices = 0;
         let visibleEntities = 0;
         let culledEntities = 0;
+        const visibleEntityList: RenderableEntity[] = [];
 
         const cameraPos: Vec3 = {
             x: options.camera.position[0],
@@ -455,6 +456,7 @@ export const createRenderer = (
             }
 
             visibleEntities++;
+            visibleEntityList.push(entity);
 
             const position = {
                 x: entity.transform[12],
@@ -692,7 +694,7 @@ export const createRenderer = (
 
         // Soft ground-projected entity contact shadows (Enhanced mode only)
         if (activeEnhanced && options.world?.map) {
-            entityDrawCalls += contactShadowRenderer.render(viewProjection as Float32Array, options.world.map, allEntities);
+            entityDrawCalls += contactShadowRenderer.render(viewProjection as Float32Array, options.world.map, visibleEntityList);
         }
 
         // R_DrawBeam: lasers, after the opaque entities

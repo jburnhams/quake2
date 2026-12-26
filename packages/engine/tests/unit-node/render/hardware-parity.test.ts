@@ -14,6 +14,13 @@ import {
   WORLD_SPRITE_UNIFORM_SIZE,
   WorldSpriteRenderer,
 } from '../../../src/render/webgpu/pipelines/worldSprite.js';
+import { ContactShadowPipeline } from '../../../src/render/webgpu/pipelines/contactShadow.js';
+import { ContactShadowRenderer } from '../../../src/render/contactShadow.js';
+import { WebGPUMatrixBuilder } from '../../../src/render/matrix/webgpu.js';
+import { mat4 } from 'gl-matrix';
+import type { BspMap } from '../../../src/assets/bsp.js';
+import type { Md2Model } from '../../../src/assets/md2.js';
+import type { RenderableMd2 } from '../../../src/render/scene.js';
 import {
   BSP_SURFACE_FRAGMENT_SOURCE,
   getRenderPresetConfig,
@@ -641,5 +648,96 @@ describe('WebGL & WebGPU MD2 shell uniform plumbing', () => {
     expect(Array.from(new Float32Array(shellBuf).slice(224 / 4, 240 / 4))).toEqual([1, 0, 1, 1]);
 
     pipeline.dispose();
+  });
+});
+
+describe('ContactShadow WebGL & WebGPU fixes', () => {
+  beforeEach(() => {
+    setupWebGPUMocks();
+  });
+
+  function makeFloorMap(): BspMap {
+    return {
+      vertices: [[-128, -128, 0], [128, -128, 0], [128, 128, 0], [-128, 128, 0]],
+      edges: [{ vertices: [0, 1] }, { vertices: [1, 2] }, { vertices: [2, 3] }, { vertices: [3, 0] }],
+      surfEdges: [0, 1, 2, 3],
+      planes: [{ normal: [0, 0, 1], dist: 0, type: 2 }],
+      faces: [{ planeIndex: 0, side: 0, firstEdge: 0, numEdges: 4, texInfo: 0, styles: [0, 255, 255, 255], lightOffset: 0 }],
+      models: [{ mins: [-128, -128, 0], maxs: [128, 128, 0], origin: [0, 0, 0], headNode: -1, firstFace: 0, numFaces: 1 }],
+      nodes: [],
+      leafs: [{ contents: 0, cluster: 0, area: 0, mins: [-128, -128, 0], maxs: [128, 128, 0], firstLeafFace: 0, numLeafFaces: 1, firstLeafBrush: 0, numLeafBrushes: 0 }],
+      leafLists: { leafFaces: [[0]], leafBrushes: [[]] },
+    } as unknown as BspMap;
+  }
+
+  function makeMonster(): RenderableMd2 {
+    const model = {
+      header: {} as Md2Model['header'],
+      skins: [{ name: 'skin.pcx' }],
+      texCoords: [],
+      triangles: [],
+      glCommands: [],
+      frames: [{ name: 'stand1', vertices: [], minBounds: { x: -16, y: -16, z: -24 }, maxBounds: { x: 16, y: 16, z: 32 } }],
+    };
+    return {
+      id: 1,
+      type: 'md2',
+      model,
+      blend: { frame0: 0, frame1: 0, lerp: 0 },
+      transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 24, 1],
+    };
+  }
+
+  it('ContactShadowPipeline builds WebGPU [0, 1] NDC viewProjection from cameraState and draws one batch', () => {
+    const device = createMockGPUDevice();
+    const pipeline = new ContactShadowPipeline(device, 'bgra8unorm', 'depth24plus');
+    const pass = createSpyPassEncoder();
+    const cameraState = {
+      position: [0, -100, 40] as [number, number, number],
+      angles: [0, 90, 0] as [number, number, number],
+      fov: 90,
+      aspect: 4 / 3,
+      near: 1,
+      far: 1000,
+    };
+    const builder = new WebGPUMatrixBuilder();
+    const expectedVp = mat4.create();
+    mat4.multiply(expectedVp, builder.buildProjectionMatrix(cameraState), builder.buildViewMatrix(cameraState));
+
+    const bogusGlVp = new Float32Array(16).fill(99);
+    const drawCalls = pipeline.render(pass, bogusGlVp, makeFloorMap(), [makeMonster()], cameraState);
+    expect(drawCalls).toBe(1);
+    const writtenVp = (device.queue.writeBuffer as ReturnType<typeof vi.fn>).mock.calls[0][2] as Float32Array;
+    expect(Array.from(writtenVp)).toEqual(Array.from(expectedVp));
+    expect(pass.draw).toHaveBeenCalledWith(6);
+    pipeline.dispose();
+  });
+
+  it('ContactShadowRenderer restores prior DEPTH_WRITEMASK when initially false', () => {
+    const gl = createMockWebGL2Context();
+    (gl as any).createVertexArray = vi.fn(() => ({}));
+    (gl as any).bindVertexArray = vi.fn();
+    (gl as any).createBuffer = vi.fn(() => ({}));
+    (gl as any).bindBuffer = vi.fn();
+    (gl as any).bufferData = vi.fn();
+    (gl as any).enableVertexAttribArray = vi.fn();
+    (gl as any).vertexAttribPointer = vi.fn();
+    (gl as any).deleteVertexArray = vi.fn();
+    (gl as any).deleteBuffer = vi.fn();
+    (gl as any).uniformMatrix4fv = vi.fn();
+    (gl as any).drawArrays = vi.fn();
+    (gl as any).isEnabled = vi.fn(() => false);
+    (gl as any).getParameter = vi.fn((pname: number) => (pname === gl.DEPTH_WRITEMASK ? false : null));
+    (gl as any).depthMask = vi.fn();
+    (gl as any).blendFuncSeparate = vi.fn();
+    (gl as any).polygonOffset = vi.fn();
+    (gl as any).uniformLocations?.set('u_viewProjection', {});
+
+    const renderer = new ContactShadowRenderer(gl as unknown as WebGL2RenderingContext);
+    const drawCalls = renderer.render(new Float32Array(16), makeFloorMap(), [makeMonster()]);
+    expect(drawCalls).toBe(1);
+    expect((gl as any).depthMask).toHaveBeenNthCalledWith(1, false);
+    expect((gl as any).depthMask).toHaveBeenNthCalledWith(2, false);
+    renderer.dispose();
   });
 });

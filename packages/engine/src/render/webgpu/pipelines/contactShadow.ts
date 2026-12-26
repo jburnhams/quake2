@@ -2,9 +2,12 @@
  * Batched WebGPU renderer for soft ground-projected entity contact shadows (Enhanced mode only).
  * Reuses `buildContactShadowVertices` from contactShadow.ts.
  */
+import { mat4 } from 'gl-matrix';
 import type { BspMap } from '../../../assets/bsp.js';
 import { buildContactShadowVertices } from '../../contactShadow.js';
+import { WebGPUMatrixBuilder } from '../../matrix/webgpu.js';
 import type { RenderableEntity } from '../../scene.js';
+import type { CameraState } from '../../types/camera.js';
 import contactShadowShader from '../shaders/contactShadow.wgsl?raw';
 
 const FLOATS_PER_VERTEX = 6;
@@ -15,6 +18,8 @@ export class ContactShadowPipeline {
   private readonly pipeline: GPURenderPipeline;
   private readonly uniformBuffer: GPUBuffer;
   private readonly bindGroup: GPUBindGroup;
+  private readonly matrixBuilder = new WebGPUMatrixBuilder();
+  private readonly tempVpMatrix: mat4 = mat4.create();
   private vertexBuffer: GPUBuffer | null = null;
 
   constructor(
@@ -126,13 +131,22 @@ export class ContactShadowPipeline {
     viewProjection: Float32Array,
     map: BspMap | undefined,
     entities: readonly RenderableEntity[],
+    cameraState?: CameraState,
   ): number {
     const verts = buildContactShadowVertices(map, entities);
     const vertCount = verts.length / FLOATS_PER_VERTEX;
     if (vertCount < VERTS_PER_QUAD) return 0;
 
+    let vp: Float32Array = viewProjection;
+    if (cameraState) {
+      const view = this.matrixBuilder.buildViewMatrix(cameraState);
+      const proj = this.matrixBuilder.buildProjectionMatrix(cameraState);
+      mat4.multiply(this.tempVpMatrix, proj, view);
+      vp = this.tempVpMatrix as Float32Array;
+    }
+
     const vb = this.ensureVertexBuffer(verts.byteLength);
-    this.device.queue.writeBuffer(this.uniformBuffer, 0, viewProjection as unknown as BufferSource);
+    this.device.queue.writeBuffer(this.uniformBuffer, 0, vp as unknown as BufferSource);
     this.device.queue.writeBuffer(vb, 0, verts as unknown as BufferSource);
 
     passEncoder.setPipeline(this.pipeline);

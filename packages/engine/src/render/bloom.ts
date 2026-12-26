@@ -86,7 +86,7 @@ vec3 applyEnhancedTonemap(vec3 c) {
 }
 
 void main() {
-    vec3 bloom = texture(u_texture, v_texCoord).rgb * u_intensity;
+    vec3 bloom = u_intensity > 0.0 ? texture(u_texture, v_texCoord).rgb * u_intensity : vec3(0.0);
     if (u_tonemap) {
         vec3 scene = texture(u_scene, v_texCoord).rgb;
         o_color = vec4(applyEnhancedTonemap(scene + bloom), 1.0);
