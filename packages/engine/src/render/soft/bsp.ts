@@ -3,7 +3,6 @@ import {
   angleVectors,
   boxOnPlaneSide,
   dotProduct,
-  f,
   rConcatRotations,
   vectorAdd,
   vectorCopy,
@@ -29,8 +28,12 @@ import {
   BMODEL_FULLY_CLIPPED,
   RDF_NOWORLDMODEL,
   RF_BEAM,
+  type SoftClipPlane,
   type SoftState,
 } from './state.js';
+
+const f = Math.fround;
+const bmodelMinmaxs = new Float32Array(6);
 
 const PITCH = 0;
 const YAW = 1;
@@ -389,6 +392,129 @@ export function rDrawSubmodelPolygons(
   }
 }
 
+let wVisframe = 0;
+let wFramecount = 0;
+let wSurfaces: SoftSurface[] = [];
+let wMarksurfaces: SoftSurface[] = [];
+let wAreabits: Uint8Array | null = null;
+let wIdxs: Int32Array | number[] = [];
+let wPidxs: Int32Array | number[] = [];
+let wCps: SoftClipPlane[] = [];
+let wM0 = 0;
+let wM1 = 0;
+let wM2 = 0;
+
+function recursiveWorldNodeFast(
+  state: SoftState,
+  node: SoftNode,
+  clipflags: number,
+): void {
+  if (node.contents === CONTENTS_SOLID || node.visframe !== wVisframe) {
+    return;
+  }
+
+  let flags = clipflags;
+  if (flags !== 0) {
+    const mm = node.minmaxs;
+    for (let i = 0; i < 4; i++) {
+      const bit = 1 << i;
+      if ((flags & bit) === 0) {
+        continue;
+      }
+
+      const pindex = wPidxs[i]!;
+      const cp = wCps[i]!;
+      const cn = cp.normal;
+      const nx = cn[0], ny = cn[1], nz = cn[2];
+      const cdist = cp.dist;
+
+      const rx = mm[wIdxs[pindex]!]!;
+      const ry = mm[wIdxs[pindex + 1]!]!;
+      const rz = mm[wIdxs[pindex + 2]!]!;
+      if (f(f(f(f(rx * nx) + f(ry * ny)) + f(rz * nz)) - cdist) <= 0) {
+        return;
+      }
+
+      const ax = mm[wIdxs[pindex + 3]!]!;
+      const ay = mm[wIdxs[pindex + 4]!]!;
+      const az = mm[wIdxs[pindex + 5]!]!;
+      if (f(f(f(f(ax * nx) + f(ay * ny)) + f(az * nz)) - cdist) >= 0) {
+        flags &= ~bit;
+      }
+    }
+  }
+
+  c_drawnode = (c_drawnode + 1) | 0;
+
+  if (node.contents !== CONTENTS_NODE) {
+    if (wAreabits) {
+      if ((wAreabits[node.area >> 3]! & (1 << (node.area & 7))) === 0) {
+        return;
+      }
+    }
+
+    const c = node.nummarksurfaces;
+    if (c > 0) {
+      const start = node.firstmarksurface;
+      for (let i = 0; i < c; i++) {
+        wMarksurfaces[start + i]!.visframe = wFramecount;
+      }
+    }
+
+    node.key = state.r_currentkey;
+    state.r_currentkey = (state.r_currentkey + 1) | 0;
+  } else {
+    const plane = node.plane!;
+    let dot: number;
+
+    switch (plane.type) {
+      case PLANE_X:
+        dot = f(wM0 - plane.dist);
+        break;
+      case PLANE_Y:
+        dot = f(wM1 - plane.dist);
+        break;
+      case PLANE_Z:
+        dot = f(wM2 - plane.dist);
+        break;
+      default: {
+        const pn = plane.normal;
+        dot = f(f(f(f(wM0 * pn[0]) + f(wM1 * pn[1])) + f(wM2 * pn[2])) - plane.dist);
+        break;
+      }
+    }
+
+    const side = dot >= 0 ? 0 : 1;
+
+    recursiveWorldNodeFast(state, node.children[side]!, flags);
+
+    const c = node.numsurfaces;
+    if (c > 0) {
+      const start = node.firstsurface;
+
+      if (dot < -BACKFACE_EPSILON) {
+        for (let i = 0; i < c; i++) {
+          const surf = wSurfaces[start + i]!;
+          if ((surf.flags & SURF_PLANEBACK) !== 0 && surf.visframe === wFramecount) {
+            rRenderFace(state, surf, flags);
+          }
+        }
+      } else if (dot > BACKFACE_EPSILON) {
+        for (let i = 0; i < c; i++) {
+          const surf = wSurfaces[start + i]!;
+          if ((surf.flags & SURF_PLANEBACK) === 0 && surf.visframe === wFramecount) {
+            rRenderFace(state, surf, flags);
+          }
+        }
+      }
+
+      state.r_currentkey = (state.r_currentkey + 1) | 0;
+    }
+
+    recursiveWorldNodeFast(state, node.children[side ^ 1]!, flags);
+  }
+}
+
 /**
  * Port of ref_soft/r_bsp.c:R_RecursiveWorldNode.
  */
@@ -397,123 +523,20 @@ export function rRecursiveWorldNode(
   node: SoftNode,
   clipflags: number,
 ): void {
-  if (node.contents === CONTENTS_SOLID) {
-    return; // solid
-  }
-
-  if (node.visframe !== state.r_visframecount) {
-    return;
-  }
-
-  // cull the clipping planes if not trivial accept
-  let flags = clipflags;
-  if (flags !== 0) {
-    const idxs = state.r_frustum_indexes;
-    const mm = node.minmaxs;
-    for (let i = 0; i < 4; i++) {
-      if ((flags & (1 << i)) === 0) {
-        continue; // don't need to clip against it
-      }
-
-      const pindex = state.pfrustum_indexes[i]!;
-      const cp = state.view_clipplanes[i]!;
-
-      scratchReject[0] = mm[idxs[pindex]!]!;
-      scratchReject[1] = mm[idxs[pindex + 1]!]!;
-      scratchReject[2] = mm[idxs[pindex + 2]!]!;
-
-      let d = f(dotProduct(scratchReject, cp.normal) - cp.dist);
-      if (d <= 0) {
-        return;
-      }
-
-      scratchAccept[0] = mm[idxs[pindex + 3]!]!;
-      scratchAccept[1] = mm[idxs[pindex + 4]!]!;
-      scratchAccept[2] = mm[idxs[pindex + 5]!]!;
-
-      d = f(dotProduct(scratchAccept, cp.normal) - cp.dist);
-      if (d >= 0) {
-        flags &= ~(1 << i); // node is entirely on screen
-      }
-    }
-  }
-
-  c_drawnode = (c_drawnode + 1) | 0;
-
-  // if a leaf node, draw stuff
-  if (node.contents !== CONTENTS_NODE) {
-    const areabits = state.r_newrefdef.areabits;
-    if (areabits) {
-      if ((areabits[node.area >> 3]! & (1 << (node.area & 7))) === 0) {
-        return; // not visible
-      }
-    }
-
-    const c = node.nummarksurfaces;
-    if (c > 0) {
-      const marksurfaces = state.r_worldmodel!.marksurfaces;
-      const start = node.firstmarksurface;
-      for (let i = 0; i < c; i++) {
-        marksurfaces[start + i]!.visframe = state.r_framecount;
-      }
-    }
-
-    node.key = state.r_currentkey;
-    state.r_currentkey = (state.r_currentkey + 1) | 0; // all bmodels in a leaf share the same key
-  } else {
-    // node is just a decision point, so go down the appropriate sides
-    const plane = node.plane!;
-    let dot: number;
-
-    switch (plane.type) {
-      case PLANE_X:
-        dot = f(state.modelorg[0] - plane.dist);
-        break;
-      case PLANE_Y:
-        dot = f(state.modelorg[1] - plane.dist);
-        break;
-      case PLANE_Z:
-        dot = f(state.modelorg[2] - plane.dist);
-        break;
-      default:
-        dot = f(dotProduct(state.modelorg, plane.normal) - plane.dist);
-        break;
-    }
-
-    const side = dot >= 0 ? 0 : 1;
-
-    // recurse down the children, front side first
-    rRecursiveWorldNode(state, node.children[side]!, flags);
-
-    // draw stuff
-    const c = node.numsurfaces;
-    if (c > 0) {
-      const surfaces = state.r_worldmodel!.surfaces;
-      const start = node.firstsurface;
-
-      if (dot < -BACKFACE_EPSILON) {
-        for (let i = 0; i < c; i++) {
-          const surf = surfaces[start + i]!;
-          if ((surf.flags & SURF_PLANEBACK) !== 0 && surf.visframe === state.r_framecount) {
-            rRenderFace(state, surf, flags);
-          }
-        }
-      } else if (dot > BACKFACE_EPSILON) {
-        for (let i = 0; i < c; i++) {
-          const surf = surfaces[start + i]!;
-          if ((surf.flags & SURF_PLANEBACK) === 0 && surf.visframe === state.r_framecount) {
-            rRenderFace(state, surf, flags);
-          }
-        }
-      }
-
-      // all surfaces on the same node share the same sequence number
-      state.r_currentkey = (state.r_currentkey + 1) | 0;
-    }
-
-    // recurse down the back side
-    rRecursiveWorldNode(state, node.children[side ^ 1]!, flags);
-  }
+  const world = state.r_worldmodel!;
+  const morg = state.modelorg;
+  wVisframe = state.r_visframecount;
+  wFramecount = state.r_framecount;
+  wSurfaces = world.surfaces;
+  wMarksurfaces = world.marksurfaces;
+  wAreabits = state.r_newrefdef.areabits;
+  wIdxs = state.r_frustum_indexes;
+  wPidxs = state.pfrustum_indexes;
+  wCps = state.view_clipplanes;
+  wM0 = morg[0];
+  wM1 = morg[1];
+  wM2 = morg[2];
+  recursiveWorldNodeFast(state, node, clipflags);
 }
 
 /**
@@ -674,7 +697,7 @@ export function rDrawBEntitiesOnList(state: SoftState): void {
   const maxs: Vec3 = [0, 0, 0];
   const wmins: Vec3 = [0, 0, 0];
   const wmaxs: Vec3 = [0, 0, 0];
-  const minmaxs = new Float32Array(6);
+  const minmaxs = bmodelMinmaxs;
 
   state.insubmodel = true;
   state.r_dlightframecount = state.r_framecount;

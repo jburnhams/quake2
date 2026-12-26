@@ -18,7 +18,7 @@ export interface Level {
   readonly blockers: readonly Solid[];
 }
 
-export interface LevelOptions extends Pick<MovementOptions, 'spacing' | 'maxNodes'> {
+export interface LevelOptions extends Pick<MovementOptions, 'spacing' | 'maxNodes' | 'extraStarts'> {
   readonly skill?: Skill;
   readonly spawnpoint?: string;
 }
@@ -82,7 +82,7 @@ export function buildLevel(bsp: BspMap | ArrayBuffer, options: LevelOptions = {}
     }
   }
   const movement = buildMovementGraph(world, playerStart(entities, options.spawnpoint).position, {
-    spacing: options.spacing, maxNodes: options.maxNodes, solids, gates, lifts, triggers,
+    spacing: options.spacing, maxNodes: options.maxNodes, extraStarts: options.extraStarts, solids, gates, lifts, triggers,
   });
   return { world, entities, goals, movement, blockers: [...solids, ...gates], gates: new Set([...gates.map((g) => g.entity), ...elevators]) };
 }

@@ -2,7 +2,7 @@
  * Differential fuzzing gates for the pure-TS `ref_soft` software renderer against C `q2ref-soft`.
  *
  * 1. Repros (`oracle/tests/fuzz-render-cases/*.json`): every saved shrunk repro must have 0 diffs.
- * 2. Fixed PR corpus (seeds 1..24 across demo1, demo2, demo3): 0 diffs.
+ * 2. Fixed PR corpus (seeds 1..24 across demo1, demo2, demo3, and procedural rand-* maps): 0 diffs.
  * 3. Fresh sweep (`FUZZ_RENDER_CASES=n`, `FUZZ_RENDER_SEED=...`, `FUZZ_RENDER_MAX_MODE=...`,
  *    `FUZZ_RENDER_STRICT=1`): shrinks every failing case into `oracle/build/fuzz-render/repros/`
  *    and writes `oracle/build/fuzz-render/summary.md`.

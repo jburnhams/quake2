@@ -4,7 +4,7 @@
 // reaches the browser, since a visitor downloads 39 MB the first time.
 import { FolderTree, Gamepad2 } from 'lucide-react';
 import { ButtonLink, ColorSchemeChoice, LinkCard, LinkCardList, TextLink, format } from 'strata-react';
-import { useCatalog } from '../library/context';
+import { OUTDOOR_MAP_DETAILS, useCatalog } from '../library/context';
 import { defaultMapForGame } from '../library/catalog';
 
 const REPO = 'https://github.com/jburnhams/quake2';
@@ -64,7 +64,25 @@ export function IntroScreen() {
               })}
             </LinkCardList>
           </section>
-        ) : null}
+        ) : (
+          <section className="grid gap-3" aria-labelledby="outdoor-maps">
+            <h2 id="outdoor-maps" className="type-heading">Bright outdoor maps</h2>
+            <p className="type-body-sm text-muted-foreground">
+              Self-contained Action Quake 2 community maps with full 6-face daylight skyboxes (plus Berserker@Quake2 HD textures and sky on demo1).
+            </p>
+            <LinkCardList label="Bright outdoor maps">
+              {OUTDOOR_MAP_DETAILS.map((m) => (
+                <LinkCard
+                  key={m.name}
+                  as="h3"
+                  to={`/play?${new URLSearchParams({ map: m.name }).toString()}`}
+                  title={m.title}
+                  description={m.description}
+                />
+              ))}
+            </LinkCardList>
+          </section>
+        )}
 
         <section className="grid gap-3" aria-labelledby="where">
           <h2 id="where" className="type-heading">Where it stands</h2>
@@ -74,8 +92,8 @@ export function IntroScreen() {
               that see, chase and fight you, and weapons. A browser test walks it from the start to the exit.
             </li>
             <li>Collision is ported line for line and checked against the original C code's own traces.</li>
-            <li>The renderer draws demo1 textured and lit in WebGL, WebGPU and id's ported software renderer (ref_soft).</li>
-            <li>Not there yet: the status bar, sky, and the levels after the first.</li>
+            <li>The renderer draws demo1 textured and lit (with 6-face cubemap skyboxes and hi-res texture overrides) in WebGL, WebGPU and id's ported software renderer (ref_soft).</li>
+            <li>Not there yet: the status bar, and the levels after the first.</li>
           </ul>
         </section>
 

@@ -7,7 +7,8 @@
  * One line a tick: msec buttons pitch yaw roll forwardmove sidemove upmove.
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PakArchive } from '@quake2ts/engine';
 import { LocalHost } from '@quake2ts/server';
 import type { UserCommand } from '@quake2ts/shared';
@@ -15,7 +16,7 @@ import { walkObjective, type Objective } from '../../packages/e2e-tests/helpers/
 import { PAK_PATH } from './oracle';
 import { withoutMonsters } from './rgame';
 
-export const DEMO1_ROUTE = join(__dirname, 'fixtures', 'demo1-route.txt');
+export const DEMO1_ROUTE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'demo1-route.txt');
 
 const byTarget = (t: string) => (h: LocalHost) => h.map.game.entities.find((e) => e.inUse && e.target === t);
 const byName = (t: string) => (h: LocalHost) => h.map.game.entities.find((e) => e.inUse && e.targetname === t);

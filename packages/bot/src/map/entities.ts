@@ -54,11 +54,38 @@ export function readEntities(bsp: BspMap, skill: Skill = 1): MapEntity[] {
   return out;
 }
 
-/** The single player start, chosen as SelectSingleSpawnPoint does: the named one, else an unnamed one, else any. */
+export function isPlayableSpawn(classname: string | undefined): boolean {
+  if (!classname || classname === 'info_player_intermission') return false;
+  return classname.startsWith('info_player_') || classname === 'info_reinforcements_start';
+}
+
+/** The single player start, falling back to DM/coop/team starts for multiplayer-only maps. */
 export function playerStart(entities: readonly MapEntity[], spawnpoint?: string): MapEntity {
   const starts = entities.filter((e) => e.classname === 'info_player_start');
   const wanted = spawnpoint?.toLowerCase();
-  const found = starts.find((e) => e.props['targetname']?.toLowerCase() === wanted) ?? starts.find((e) => !e.props['targetname']) ?? starts[0];
-  if (!found) throw new Error('map has no info_player_start');
+  const found =
+    starts.find((e) => e.props['targetname']?.toLowerCase() === wanted) ??
+    starts.find((e) => !e.props['targetname']) ??
+    starts[0] ??
+    entities.find((e) => e.classname === 'info_player_deathmatch') ??
+    entities.find((e) => e.classname === 'info_player_coop') ??
+    entities.find((e) => isPlayableSpawn(e.classname));
+  if (!found) throw new Error('map has no player start');
   return found;
+}
+
+/** Unique spawn positions across single-player, deathmatch, coop, and team start entities. */
+export function allPlayerStarts(entities: readonly MapEntity[]): Point[] {
+  const seen = new Set<string>();
+  const out: Point[] = [];
+  for (const e of entities) {
+    if (!isPlayableSpawn(e.classname)) {
+      continue;
+    }
+    const key = `${Math.round(e.position[0])},${Math.round(e.position[1])},${Math.round(e.position[2])}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e.position);
+  }
+  return out;
 }

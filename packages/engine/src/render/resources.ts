@@ -99,6 +99,7 @@ export class VertexArray {
 export interface TextureParameters {
   readonly wrapS?: GLenum;
   readonly wrapT?: GLenum;
+  readonly wrapR?: GLenum;
   readonly minFilter?: GLenum;
   readonly magFilter?: GLenum;
 }
@@ -133,6 +134,9 @@ export class Texture2D {
     }
     if (params.wrapT !== undefined) {
       this.gl.texParameteri(this.target, this.gl.TEXTURE_WRAP_T, params.wrapT);
+    }
+    if (params.wrapR !== undefined) {
+      this.gl.texParameteri(this.target, this.gl.TEXTURE_WRAP_R, params.wrapR);
     }
     if (params.minFilter !== undefined) {
       this.gl.texParameteri(this.target, this.gl.TEXTURE_MIN_FILTER, params.minFilter);
@@ -194,6 +198,9 @@ export class TextureCubeMap {
     }
     if (params.wrapT !== undefined) {
       this.gl.texParameteri(this.target, this.gl.TEXTURE_WRAP_T, params.wrapT);
+    }
+    if (params.wrapR !== undefined) {
+      this.gl.texParameteri(this.target, this.gl.TEXTURE_WRAP_R, params.wrapR);
     }
     if (params.minFilter !== undefined) {
       this.gl.texParameteri(this.target, this.gl.TEXTURE_MIN_FILTER, params.minFilter);

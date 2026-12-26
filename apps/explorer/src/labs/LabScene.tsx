@@ -106,11 +106,10 @@ type SceneState = { status: 'loading' } | { status: 'ready'; prepared: PreparedW
 /** What lives on one GL context: made again when the viewport restores a lost one, or for another map. */
 type Scene = { context: number; prepared: PreparedWorld; models: PreparedModels | null; renderer: Renderer; world: WorldRenderState; camera: Camera; particles: ParticleSystem };
 
-// As far as id's GL renderer draws (R_SetupGL: zFar 4096); the camera's own 1000 cut off a big
-// room's far wall, and the frustum culled every leaf past it.
+// Extended past id's 1997 zFar=4096 so large outdoor maps (5,000-8,000+ units) do not clip distant geometry.
 const FOV = 75;
-const NEAR = 0.1;
-const FAR = 4096;
+const NEAR = 1;
+const FAR = 16384;
 /** World units a second the free camera flies, about as fast as a player runs; Shift is three times that. */
 const FLY_SPEED = 320;
 
@@ -173,7 +172,10 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
   // Read the world's files once per map; its GPU side is made in `render`, on the viewport's context.
   React.useEffect(() => {
     let cancelled = false;
-    const files = { readFile: async (path: string) => new Uint8Array(await library.read(path)) };
+    const files = {
+      hasFile: (path: string) => library.vfs.hasFile(path),
+      readFile: async (path: string) => new Uint8Array(await library.read(path)),
+    };
     prepareWorld(map, files).then(
       (prepared) => {
         if (!cancelled) setState({ status: 'ready', prepared });
@@ -192,7 +194,10 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
   React.useEffect(() => {
     if (!wanted?.length) return;
     let cancelled = false;
-    const files = { readFile: async (path: string) => new Uint8Array(await library.read(path)) };
+    const files = {
+      hasFile: (path: string) => library.vfs.hasFile(path),
+      readFile: async (path: string) => new Uint8Array(await library.read(path)),
+    };
     prepareModels(files, wanted).then(
       (prepared) => {
         if (!cancelled) setModels(prepared);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderRoutes } from 'strata-react/testing';
-import { Camera, loadPalette, parseBsp, prepareModels, type FileSource } from '@quake2ts/engine';
+import { Camera, getRenderPresetConfig, loadPalette, parseBsp, parseRenderQualityPreset, prepareModels, type FileSource } from '@quake2ts/engine';
 import { PakArchive } from '@quake2ts/formats';
 import { LocalHost } from '@quake2ts/server';
 import { routes } from '../src/routes';
@@ -62,6 +62,24 @@ describe('renderer backend helpers', () => {
     expect(parseRendererKind('unknown')).toBe('webgl');
     expect(parseRendererKind('webgpu')).toBe('webgpu');
     expect(parseRendererKind('soft')).toBe('soft');
+  });
+
+  it('parses render quality presets and applies classic vs enhanced software resolution caps', () => {
+    expect(parseRenderQualityPreset(null)).toBe('classic');
+    expect(parseRenderQualityPreset('unknown')).toBe('classic');
+    expect(parseRenderQualityPreset('classic')).toBe('classic');
+    expect(parseRenderQualityPreset('enhanced')).toBe('enhanced');
+
+    const classic = getRenderPresetConfig('classic');
+    expect(classic.bloom).toBe(false);
+    expect(classic.softPixelated).toBe(true);
+    expect(softResolution(1280, 720, classic.softMaxHeight, classic.softMaxWidth)).toEqual({ width: 640, height: 360 });
+
+    const enhanced = getRenderPresetConfig('enhanced');
+    expect(enhanced.bloom).toBe(true);
+    expect(enhanced.bloomIntensity).toBeCloseTo(0.45);
+    expect(enhanced.softPixelated).toBe(false);
+    expect(softResolution(1280, 720, enhanced.softMaxHeight, enhanced.softMaxWidth)).toEqual({ width: 960, height: 540 });
   });
 
   it('caps software resolution while preserving aspect ratio and avoiding upscaling', () => {
@@ -199,5 +217,45 @@ describe('renderer selector UI', () => {
 
     await userEvent.selectOptions(select, 'webgl');
     expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('renderer=');
+  });
+
+  it('lets /play and /deathmatch switch render quality between classic and enhanced', async () => {
+    const { router } = render('/play?map=none');
+    const quality = await screen.findByRole('combobox', { name: 'Render quality' }, wait);
+    expect(quality).toHaveValue('classic');
+    expect(Array.from((quality as HTMLSelectElement).options).map((o) => o.value)).toEqual(['classic', 'enhanced']);
+
+    await userEvent.selectOptions(quality, 'enhanced');
+    await waitFor(() => expect(router.state.location.search).toContain('preset=enhanced'));
+    await userEvent.selectOptions(quality, 'classic');
+    await waitFor(() => expect(router.state.location.search).not.toContain('preset='));
+  });
+
+  it('includes preset=enhanced in the /deathmatch Play link when enhanced is selected', async () => {
+    render('/deathmatch');
+    const quality = await screen.findByRole('combobox', { name: 'Render quality' }, wait);
+    expect(quality).toHaveValue('classic');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('preset=');
+
+    await userEvent.selectOptions(quality, 'enhanced');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).toContain('preset=enhanced');
+
+    await userEvent.selectOptions(quality, 'classic');
+    expect(screen.getByRole('link', { name: 'Play' }).getAttribute('href')).not.toContain('preset=');
+  });
+
+  it('lets /play toggle HD textures and syncs the hd=0 query param', async () => {
+    const { router } = render('/play?map=none');
+    const toggle = await screen.findByRole('button', { name: 'HD' }, wait);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(router.state.location.search).not.toContain('hd=0');
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(router.state.location.search).toContain('hd=0'));
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(router.state.location.search).not.toContain('hd=0'));
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
   });
 });

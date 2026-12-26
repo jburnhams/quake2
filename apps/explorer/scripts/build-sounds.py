@@ -1,6 +1,10 @@
-"""Builds public/sounds.pak: the threedee animals' sounds and the hand weapons' swings.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["zopfli"]
+# ///
+"""Builds public/sounds.pk2: the threedee animals' sounds and the hand weapons' swings.
 
-    python apps/explorer/scripts/build-sounds.py <dir> [server]
+    uv run --with zopfli python apps/explorer/scripts/build-sounds.py <dir> [server]
 
 <dir> holds Kenney's RPG sounds (CC0, opengameart.org/content/50-rpg-sound-effects) unpacked. The
 animals' sounds are the ones strata-threedee keeps with each model (`threedee sound list cow`), taken
@@ -14,9 +18,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from pk2_util import write_pk2
+
 SOURCE = Path(sys.argv[1])
 SERVER = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8379"
-OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pak"
+OUT = Path(__file__).resolve().parents[1] / "public" / "sounds.pk2"
 
 # body -> its model's name in the library
 ANIMALS = {
@@ -64,23 +70,20 @@ def sized(data: bytes) -> bytes:
     return data[:4] + struct.pack("<I", len(data) - 8) + data[8 : at + 4] + struct.pack("<I", len(data) - at - 8) + data[at + 8 :]
 
 
-def pak(files: dict[str, bytes]) -> bytes:
-    body, directory = bytearray(), bytearray()
-    for path, data in sorted(files.items()):
-        directory += struct.pack("<56sii", path.encode("ascii"), 12 + len(body), len(data))
-        body += data
-    return b"PACK" + struct.pack("<ii", 12 + len(body), len(directory)) + bytes(body) + bytes(directory)
+def main() -> None:
+    files: dict[str, bytes] = {}
+    for body, name in ANIMALS.items():
+        found = takes(name)
+        for kind, (action, take) in KINDS.items():
+            ids = found.get(action)
+            assert ids, f"{name} has no {action} sound"
+            files[f"sound/bodies/{body}/{kind}.wav"] = sized(convert(get(f"/api/sounds/{ids[take % len(ids)]}.wav")))
+    for body, name in WEAPONS.items():
+        files[f"sound/bodies/{body}/attack.wav"] = sized(wav(name))
+
+    write_pk2(OUT, files)
+    print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
 
 
-files: dict[str, bytes] = {}
-for body, name in ANIMALS.items():
-    found = takes(name)
-    for kind, (action, take) in KINDS.items():
-        ids = found.get(action)
-        assert ids, f"{name} has no {action} sound"
-        files[f"sound/bodies/{body}/{kind}.wav"] = sized(convert(get(f"/api/sounds/{ids[take % len(ids)]}.wav")))
-for body, name in WEAPONS.items():
-    files[f"sound/bodies/{body}/attack.wav"] = sized(wav(name))
-
-OUT.write_bytes(pak(files))
-print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
+if __name__ == "__main__":
+    main()

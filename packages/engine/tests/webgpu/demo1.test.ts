@@ -92,4 +92,47 @@ describe.skipIf(!demoPakAvailable())('demo1 (WebGPU)', () => {
       expect(stats.detail).toBeGreaterThanOrEqual(SHOT_EXPECTATIONS.minDetail);
     });
   }
+
+  it('renders enhanced lighting and bloom cleanly without validation errors and differs from classic', async () => {
+    const shot = DEMO1_SHOTS.find((s) => s.name === 'view-blaster') ?? DEMO1_SHOTS[0]!;
+    const camera = new Camera(SHOT_WIDTH, SHOT_HEIGHT);
+    camera.fov = 90;
+    camera.setPosition(...shot.origin);
+    camera.setRotation(...shot.angles);
+
+    const brushModels = shotBrushModels(prepared.map, shot);
+    const { names, entities: sources } = shotModelEntities(prepared.map, shot);
+    const models = await prepareModels(files, [...names, ...(shot.viewWeapon ? [shot.viewWeapon.model] : [])]);
+    renderer.uploadModels(world, models);
+    const entities: RenderableEntity[] = modelEntitiesFromEntities(sources, (i) => names[i], { models: models.models });
+    const weapon = viewWeaponEntity({
+      origin: { x: shot.origin[0], y: shot.origin[1], z: shot.origin[2] },
+      angles: { x: shot.angles[0], y: shot.angles[1], z: shot.angles[2] },
+      model: shot.viewWeapon?.model, frame: shot.viewWeapon?.frame ?? 0, oldFrame: shot.viewWeapon?.oldFrame, frameLerp: shot.viewWeapon?.frameLerp, models: models.models,
+    });
+    if (weapon) entities.push(weapon);
+
+    const target = (renderer as unknown as { frameRenderer: { headlessTarget: GPUTexture } }).frameRenderer.headlessTarget;
+    renderer.device.pushErrorScope('validation');
+    renderer.renderFrame({ camera, world, clearColor: CLEAR_COLOR, timeSeconds: 0, brushModels, enhancedLighting: false, bloom: false }, entities);
+    const classicPixels = new Uint8Array(await captureTexture(renderer.device, target, SHOT_WIDTH, SHOT_HEIGHT));
+    renderer.renderFrame({ camera, world, clearColor: CLEAR_COLOR, timeSeconds: 0, brushModels, enhancedLighting: true, bloom: true, bloomIntensity: 0.45 }, entities);
+    const enhancedPixels = new Uint8Array(await captureTexture(renderer.device, target, SHOT_WIDTH, SHOT_HEIGHT));
+    const validation = await renderer.device.popErrorScope();
+    expect(validation?.message ?? null).toBeNull();
+    expect(errors).toEqual([]);
+
+    let changed = 0;
+    for (let i = 0; i < classicPixels.length; i += 4) {
+      if (
+        Math.abs(classicPixels[i]! - enhancedPixels[i]!) +
+        Math.abs(classicPixels[i + 1]! - enhancedPixels[i + 1]!) +
+        Math.abs(classicPixels[i + 2]! - enhancedPixels[i + 2]!) > 2
+      ) {
+        changed++;
+      }
+    }
+    console.log(`webgpu enhanced vs classic changed pixels: ${changed}`);
+    expect(changed).toBeGreaterThan(100);
+  });
 });

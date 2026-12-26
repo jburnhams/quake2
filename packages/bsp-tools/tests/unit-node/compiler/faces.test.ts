@@ -12,8 +12,12 @@ import {
   tryMergeWinding,
   extractFaces,
   assignFacesToNodes,
+  subdivideFaces,
   fixTJunctions
 } from '../../../src/compiler/faces';
+import { buildArena } from '../../../src/builder/arena';
+import { box } from '../../../src/builder/primitives';
+import type { BspData, BspTexInfo } from '../../../src/types/bsp';
 import type { CompileFace, CompilePlane, MapBrush } from '../../../src/types/compile';
 import type { TreeElement, TreeNode, TreeLeaf } from '../../../src/compiler/tree';
 import { createDummyBrush } from './helpers';
@@ -391,6 +395,134 @@ describe('faces', () => {
       // Verify (2,1) is present
       const hasPoint = f1.winding.points.some(p => Math.abs(p.x - 2) < 0.01 && Math.abs(p.y - 1) < 0.01 && Math.abs(p.z) < 0.01);
       expect(hasPoint).toBe(true);
+    });
+  });
+
+  describe('subdivideFaces', () => {
+    const f32 = Math.fround;
+
+    function faceExtents(bsp: BspData, faceIndex: number): [number, number] {
+      const face = bsp.faces[faceIndex]!;
+      const ti = bsp.texInfo[face.texInfo]!;
+      const mins = [Infinity, Infinity];
+      const maxs = [-Infinity, -Infinity];
+      for (let i = 0; i < face.numEdges; i++) {
+        const se = bsp.surfEdges[face.firstEdge + i]!;
+        const v = se >= 0 ? bsp.vertices[bsp.edges[se]!.vertices[0]]! : bsp.vertices[bsp.edges[-se]!.vertices[1]]!;
+        const px = f32(v.x), py = f32(v.y), pz = f32(v.z);
+        const s = f32(f32(f32(f32(px * f32(ti.s.x)) + f32(py * f32(ti.s.y))) + f32(pz * f32(ti.s.z))) + f32(ti.sOffset));
+        const t = f32(f32(f32(f32(px * f32(ti.t.x)) + f32(py * f32(ti.t.y))) + f32(pz * f32(ti.t.z))) + f32(ti.tOffset));
+        if (s < mins[0]) mins[0] = s;
+        if (s > maxs[0]) maxs[0] = s;
+        if (t < mins[1]) mins[1] = t;
+        if (t > maxs[1]) maxs[1] = t;
+      }
+      return [
+        (Math.trunc(Math.ceil(f32(maxs[0] / 16))) - Math.trunc(Math.floor(f32(mins[0] / 16)))) * 16,
+        (Math.trunc(Math.ceil(f32(maxs[1] / 16))) - Math.trunc(Math.floor(f32(mins[1] / 16)))) * 16,
+      ];
+    }
+
+    it('subdivides oversized faces including non-unit S/T vectors while preserving area', () => {
+      const texInfos: BspTexInfo[] = [
+        {
+          s: { x: 2, y: 0, z: 0 },
+          sOffset: 10,
+          t: { x: 0, y: -0.5, z: 0 },
+          tOffset: 5,
+          flags: 0,
+          value: 0,
+          texture: 'test',
+          nextTexInfo: -1,
+        },
+      ];
+      const w: Winding = {
+        numPoints: 4,
+        points: [
+          { x: 0, y: 0, z: 0 },
+          { x: 0, y: 1200, z: 0 },
+          { x: 400, y: 1200, z: 0 },
+          { x: 400, y: 0, z: 0 },
+        ],
+      };
+      const origArea = windingArea(w);
+      const out = subdivideFaces(
+        [{ planeNum: 0, texInfo: 0, winding: w, contents: CONTENTS_SOLID, next: null }],
+        texInfos,
+      );
+      expect(out.length).toBeGreaterThan(1);
+      let totalArea = 0;
+      for (const f of out) {
+        expect(f.winding.numPoints).toBeGreaterThanOrEqual(3);
+        totalArea += windingArea(f.winding);
+        let minS = Infinity, maxS = -Infinity, minT = Infinity, maxT = -Infinity;
+        for (const p of f.winding.points) {
+          const s = f32(f32(f32(p.x) * f32(2)) + f32(10));
+          const t = f32(f32(f32(p.y) * f32(-0.5)) + f32(5));
+          minS = Math.min(minS, s);
+          maxS = Math.max(maxS, s);
+          minT = Math.min(minT, t);
+          maxT = Math.max(maxT, t);
+        }
+        expect((Math.ceil(f32(maxS / 16)) - Math.floor(f32(minS / 16))) * 16).toBeLessThanOrEqual(256);
+        expect((Math.ceil(f32(maxT / 16)) - Math.floor(f32(minT / 16))) * 16).toBeLessThanOrEqual(256);
+      }
+      expect(totalArea).toBeCloseTo(origArea, 2);
+    });
+
+    it('keeps every face within 256-unit extents on buildArena(2048x512, 6 pillars) and large submodels', () => {
+      const bigBrush = {
+        classname: 'func_wall',
+        properties: {},
+        brushes: [
+          box({
+            origin: { x: 0, y: 0, z: 64 },
+            size: { x: 640, y: 512, z: 64 },
+            texture: 'e1u1/metal2_1',
+          }),
+        ],
+      };
+      const { bsp } = buildArena({
+        size: 2048,
+        height: 512,
+        pillars: 6,
+        entities: [{ classname: 'info_player_start', properties: { origin: '0 0 24' } }, bigBrush],
+      });
+
+      expect(bsp.faces.length).toBeGreaterThan(20);
+      expect(bsp.models.length).toBe(2);
+      expect(bsp.models[1]!.numFaces).toBeGreaterThan(6);
+
+      for (let i = 0; i < bsp.faces.length; i++) {
+        const face = bsp.faces[i]!;
+        expect(face.numEdges).toBeGreaterThanOrEqual(3);
+        const [extS, extT] = faceExtents(bsp, i);
+        expect(extS, `face ${i} S extent`).toBeLessThanOrEqual(256);
+        expect(extT, `face ${i} T extent`).toBeLessThanOrEqual(256);
+      }
+    });
+
+    it('terminates on zero-length texture vectors and degenerate windings', () => {
+      const texInfos: BspTexInfo[] = [
+        {
+          s: { x: 0, y: 0, z: 0 },
+          sOffset: 0,
+          t: { x: 0, y: 0, z: 0 },
+          tOffset: 0,
+          flags: 0,
+          value: 0,
+          texture: 'zero',
+          nextTexInfo: -1,
+        },
+      ];
+      const face: CompileFace = {
+        planeNum: 0,
+        texInfo: 0,
+        winding: { numPoints: 2, points: [{ x: 0, y: 0, z: 0 }, { x: 1000, y: 0, z: 0 }] },
+        contents: CONTENTS_SOLID,
+        next: null,
+      };
+      expect(subdivideFaces([face], texInfos)).toHaveLength(1);
     });
   });
 });

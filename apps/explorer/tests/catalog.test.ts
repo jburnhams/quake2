@@ -3,6 +3,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from './setup';
 import { Library } from '../src/library/library';
 import { defaultMapForGame, fetchCatalog, mountRemoteGame, type Catalog, type GameManifest } from '../src/library/catalog';
+import { HD_PK2, OUTDOOR_PK2, OWN_PAK_PRIORITY } from '../src/library/context';
+import type { Archive } from 'strata-vfs';
 
 const SAMPLE_CATALOG: Catalog = {
   games: [
@@ -101,5 +103,35 @@ describe('local game catalog', () => {
     expect(library.activeGame).toBe('xatrix');
     expect(library.vfs.hasFile('maps/xswamp.bsp')).toBe(true);
     expect(library.vfs.hasFile('maps/base1.bsp')).toBe(false);
+  });
+
+  it('orders hd.pk2 above outdoor.pk2 regardless of mount order and supports without([HD_PK2])', async () => {
+    const fake = (name: string, files: Record<string, string>): Archive => ({
+      name,
+      size: 16,
+      listEntries: () => Object.entries(files).map(([k, v]) => ({ name: k, offset: 0, length: v.length })),
+      readFile: (p) => new TextEncoder().encode(files[p] ?? ''),
+    });
+    const outdoor = fake(OUTDOOR_PK2, { 'textures/shared.webp': 'outdoor', 'maps/beach.bsp': 'b' });
+    const hd = fake(HD_PK2, { 'textures/shared.webp': 'hd', 'env/unit1_rt.webp': 'sky' });
+    const user = fake('user.pk2', { 'textures/shared.webp': 'user' });
+
+    const hdFirst = new Library();
+    hdFirst.mountArchive(hd, OWN_PAK_PRIORITY[HD_PK2]);
+    hdFirst.mountArchive(outdoor, OWN_PAK_PRIORITY[OUTDOOR_PK2]);
+    expect(new TextDecoder().decode(await hdFirst.vfs.readFile('textures/shared.webp'))).toBe('hd');
+
+    const outdoorFirst = new Library();
+    outdoorFirst.mountArchive(outdoor, OWN_PAK_PRIORITY[OUTDOOR_PK2]);
+    outdoorFirst.mountArchive(hd, OWN_PAK_PRIORITY[HD_PK2]);
+    expect(new TextDecoder().decode(await outdoorFirst.vfs.readFile('textures/shared.webp'))).toBe('hd');
+
+    const withoutHd = hdFirst.vfs.without([HD_PK2]);
+    expect(new TextDecoder().decode(await withoutHd.readFile('textures/shared.webp'))).toBe('outdoor');
+    expect(withoutHd.hasFile('env/unit1_rt.webp')).toBe(false);
+
+    // User archive mounted without explicit priority overrides built-in packs
+    hdFirst.mountArchive(user);
+    expect(new TextDecoder().decode(await hdFirst.vfs.readFile('textures/shared.webp'))).toBe('user');
   });
 });

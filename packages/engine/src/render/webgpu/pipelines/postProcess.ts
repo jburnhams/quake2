@@ -1,10 +1,17 @@
 import postProcessShader from '../shaders/postProcess.wgsl?raw';
 
+/** PostProcessUniforms layout: time(0), strength(4), gamma(8), brightness(12), waterTint(16..31), bloomIntensity(32), bloomThreshold(36), texelSize(40..47) = 48 bytes. */
+export const POST_PROCESS_UNIFORM_SIZE = 48;
+
 export interface PostProcessOptions {
     readonly time: number;
     readonly strength: number;
     readonly gamma: number;
     readonly brightness: number;
+    readonly waterTint?: readonly [number, number, number, number];
+    readonly bloomIntensity?: number;
+    readonly bloomThreshold?: number;
+    readonly texelSize?: readonly [number, number];
 }
 
 export class PostProcessPipeline {
@@ -80,9 +87,9 @@ export class PostProcessPipeline {
             }
         });
 
-        // 4 floats: time, strength, gamma, brightness
+        // 12 floats (48 bytes, 16-byte aligned): time, strength, gamma, brightness, waterTint (vec4), bloomIntensity, bloomThreshold, texelSize (vec2)
         this.uniformBuffer = device.createBuffer({
-            size: 4 * 4,
+            size: POST_PROCESS_UNIFORM_SIZE,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             label: 'PostProcess Uniforms'
         });
@@ -95,11 +102,21 @@ export class PostProcessPipeline {
         options: PostProcessOptions
     ) {
         // Update uniforms
+        const waterTint = options.waterTint ?? [0, 0, 0, 0];
+        const texelSize = options.texelSize ?? [0, 0];
         const uniformData = new Float32Array([
             options.time,
             options.strength,
             options.gamma,
-            options.brightness
+            options.brightness,
+            waterTint[0],
+            waterTint[1],
+            waterTint[2],
+            waterTint[3],
+            options.bloomIntensity ?? 0,
+            options.bloomThreshold ?? 0.7,
+            texelSize[0],
+            texelSize[1],
         ]);
         this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData);
 

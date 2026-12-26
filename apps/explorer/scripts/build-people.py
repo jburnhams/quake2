@@ -1,7 +1,7 @@
-"""Builds public/people.pak: KayKit's rigged adventurers as Quake 2 player models.
+"""Builds public/people.pk2: KayKit's rigged adventurers as Quake 2 player models.
 
     git clone https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 <dir>
-    uv run --project ../strata-threedee --with meshoptimizer==0.2.30a0 python apps/explorer/scripts/build-people.py <dir> [palette]
+    uv run --project ../strata-threedee --with meshoptimizer==0.2.30a0 --with zopfli python apps/explorer/scripts/build-people.py <dir> [palette]
 The palette is as for build-beasts.py. The models are by Kay Lousberg (CC0 1.0).
 """
 
@@ -15,11 +15,9 @@ import numpy as np
 from strata_python.model3d import pcx, quake2
 from strata_python.model3d.gltf import Glb, Json, Surface
 
-SOURCE = Path(sys.argv[1]) / "addons/kaykit_character_pack_adventures/Characters/gltf"
-PALETTE = pcx.palette_from(
-    Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / ".paks/baseq2/pak0.pak").read_bytes()
-)
-OUT = Path(__file__).resolve().parents[1] / "public" / "people.pak"
+from pk2_util import write_pk2
+
+OUT = Path(__file__).resolve().parents[1] / "public" / "people.pk2"
 
 # Every file holds all the weapons at once: each character keeps only what is listed here.
 # folder name -> (file, the meshes it is made of besides its body, the clip it attacks with)
@@ -57,8 +55,8 @@ class Thinned(Glb):
         self.surfaces = list(self._scene())
 
 
-def load(file: str, extras: set[str]) -> Thinned:
-    glb = Thinned((SOURCE / f"{file}.glb").read_bytes())
+def load(source: Path, file: str, extras: set[str]) -> Thinned:
+    glb = Thinned((source / f"{file}.glb").read_bytes())
     glb.faces = {}
     found = set()
     for node in glb.doc["nodes"]:
@@ -82,13 +80,22 @@ def pak(files: dict[str, bytes]) -> bytes:
     return b"PACK" + struct.pack("<ii", 12 + len(body), len(directory)) + bytes(body) + bytes(directory)
 
 
-files: dict[str, bytes] = {}
-for folder, (file, extras, attack) in PEOPLE.items():
-    clips = {"idle": "Idle", "walk": "Walking_A", "run": "Running_A", "attack": attack,
-             "pain": "Hit_A", "death": "Death_A", "jump": "Jump_Full_Short"}  # fmt: skip
-    made, notes = quake2.convert(load(file, extras), quake2.Request(folder, "player", palette=PALETTE, clips=clips))
-    files |= {p: d for p, d in made.items() if not p.endswith(".png")}
-    print(f"{folder}: {' '.join(notes)}")
+def main() -> None:
+    source = Path(sys.argv[1]) / "addons/kaykit_character_pack_adventures/Characters/gltf"
+    palette = pcx.palette_from(
+        Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).resolve().parents[3] / ".paks/baseq2/pak0.pak").read_bytes()
+    )
+    files: dict[str, bytes] = {}
+    for folder, (file, extras, attack) in PEOPLE.items():
+        clips = {"idle": "Idle", "walk": "Walking_A", "run": "Running_A", "attack": attack,
+                 "pain": "Hit_A", "death": "Death_A", "jump": "Jump_Full_Short"}  # fmt: skip
+        made, notes = quake2.convert(load(source, file, extras), quake2.Request(folder, "player", palette=palette, clips=clips))
+        files |= {p: d for p, d in made.items() if not p.endswith(".png")}
+        print(f"{folder}: {' '.join(notes)}")
 
-OUT.write_bytes(pak(files))
-print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
+    write_pk2(OUT, files)
+    print(f"{OUT}: {len(files)} files, {OUT.stat().st_size / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    main()

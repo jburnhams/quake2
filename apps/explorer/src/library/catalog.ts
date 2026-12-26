@@ -163,11 +163,11 @@ export function applyRemoteManifest(
   }
   library.clear();
   library.setActiveGame(manifest.game);
-  for (const src of manifest.sources) {
+  manifest.sources.forEach((src, idx) => {
     const entries = bySource.get(src.name) ?? [];
-    if (entries.length === 0) continue;
-    library.mountArchive(new RemoteArchive(manifest.game, src, entries, base));
-  }
+    if (entries.length === 0) return;
+    library.mountArchive(new RemoteArchive(manifest.game, src, entries, base), idx);
+  });
 }
 
 const mountGeneration = new WeakMap<Library, number>();
@@ -196,6 +196,13 @@ const PREFERRED_START_MAP: Record<string, string> = {
   zaero: 'zbase1',
   jugfull: 'base1',
   smd: 'smd1',
+  action: 'teamjungle',
+  berserker: 'map1',
+  quake4: 'airdefense1',
+  pball: 'siegecastle',
+  roarke: 'dod1_1',
+  dday: 'dday1',
+  '007': '007dm1',
   demo: 'demo1',
 };
 

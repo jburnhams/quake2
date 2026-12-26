@@ -6,7 +6,11 @@ import { BspSurfacePipeline } from './pipelines/bspPipeline.js';
 import { Md2Pipeline } from './pipelines/md2Pipeline.js';
 import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
-import type { ParticleSystem } from '../particleSystem.js';
+import { BeamRenderer } from './pipelines/beam.js';
+import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
+import type { Beam } from '../beam.js';
+import type { WorldSprite } from '../worldSprite.js';
+import { particleViewBasis, type ParticleSystem } from '../particleSystem.js';
 import { computeSkyScroll, removeViewTranslation } from '../skybox.js';
 import { Camera } from '../camera.js';
 import { RenderableEntity } from '../scene.js';
@@ -17,6 +21,7 @@ import type { PackedBspSurface } from '../bsp.js';
 import type { WorldRenderState as SharedWorldRenderState } from '../frame.js';
 import { calculateEntityLight, MODEL_LIGHT_DIRECTION } from '../light.js';
 import { aliasModelLight, RF } from '../sceneEntities.js';
+import { RF_SHELL_MASK } from '../md2Pipeline.js';
 import { buildWorldDrawList, type BrushModelInstance, type WorldBatch, type WorldDraw } from '../worldDrawList.js';
 import { CameraState } from '../types/camera.js';
 
@@ -29,6 +34,8 @@ import type { RenderModeConfig } from '../frame.js';
 export interface SkyRenderState {
   readonly scrollSpeeds?: readonly [number, number];
   readonly cubemap?: TextureCubeMap;
+  readonly rotate?: number;
+  readonly axis?: readonly [number, number, number];
 }
 
 /** A world surface on WebGPU: the packed CPU data plus the GPU buffers uploadWorld made for it. */
@@ -39,13 +46,14 @@ export type WebGPUWorldSurface = PackedBspSurface & {
   worldVertexBuffer?: GPUBuffer;
 };
 
-export type WorldRenderState = SharedWorldRenderState<Texture2D, WebGPUWorldSurface>;
+export type WorldRenderState = SharedWorldRenderState<Texture2D, WebGPUWorldSurface, TextureCubeMap>;
 
 export interface FrameRenderOptions {
   readonly camera: Camera;
   readonly cameraState?: CameraState; // New: Optional CameraState for native path
   readonly world?: WorldRenderState;
-  readonly sky?: SkyRenderState;
+  /** Skybox override; pass `null` to suppress `world.skybox`. */
+  readonly sky?: SkyRenderState | null;
   readonly timeSeconds?: number;
   readonly deltaTime?: number;
   /** Live particles to draw after the world and models (the renderer passes its own system). */
@@ -53,8 +61,10 @@ export interface FrameRenderOptions {
   readonly clearColor?: readonly [number, number, number, number];
   readonly renderMode?: RenderModeConfig;
   readonly underwaterWarp?: boolean; // Enable underwater distortion
+  readonly waterTint?: readonly [number, number, number, number]; // Screen blend / R_PolyBlend
   readonly bloom?: boolean; // Enable bloom
   readonly bloomIntensity?: number; // Bloom intensity (default 0.5)
+  readonly enhancedLighting?: boolean; // Enable procedural relief, specular, and emissive glow
   // Callback for drawing 2D elements during the HUD pass
   readonly onDraw2D?: () => void;
   readonly dlights?: readonly DLight[];
@@ -66,6 +76,10 @@ export interface FrameRenderOptions {
   readonly ambient?: number;
   readonly lightStyleOverrides?: Map<number, string>;
   readonly portalState?: ReadonlyArray<boolean>;
+  /** Lasers and other RF_BEAM entities (R_DrawBeam). */
+  readonly beams?: readonly Beam[];
+  /** Sprite entities and effects (R_DrawSpriteModel), drawn facing the view. */
+  readonly sprites?: readonly WorldSprite[];
   /** Doors, lifts and other brush-model entities, each drawn at its entity's position. */
   readonly brushModels?: readonly BrushModelInstance[];
 }
@@ -116,6 +130,8 @@ export class FrameRenderer {
       md2: Md2Pipeline;
       postProcess: PostProcessPipeline;
       particles: ParticleRenderer;
+      beam?: BeamRenderer;
+      worldSprite?: WorldSpriteRenderer;
       // TODO: Add the MD3 pipeline
     }
   ) {
@@ -311,11 +327,22 @@ export class FrameRenderer {
         ambient,
         lightStyleOverrides,
         portalState,
-        underwaterWarp
+        underwaterWarp,
+        waterTint,
+        bloom,
+        bloomIntensity,
+        enhancedLighting
     } = options;
 
     // Determine if post processing is needed
-    const usePostProcess = underwaterWarp || (gamma !== undefined && gamma !== 1.0) || (brightness !== undefined && brightness !== 1.0);
+    const activeWaterTint = waterTint && waterTint[3] > 0 ? waterTint : undefined;
+    const activeBloomIntensity = bloom ? (bloomIntensity ?? 0.5) : 0;
+    const usePostProcess =
+      underwaterWarp ||
+      activeBloomIntensity > 0 ||
+      (gamma !== undefined && gamma !== 1.0) ||
+      (brightness !== undefined && brightness !== 1.0) ||
+      Boolean(activeWaterTint);
 
     let renderPassTarget = renderTarget;
     let intermediateView: GPUTextureView | null = null;
@@ -348,13 +375,21 @@ export class FrameRenderer {
     const opaquePass = commandEncoder.beginRenderPass(opaquePassDescriptor);
 
     // Render Skybox
-    if (options.sky && options.sky.cubemap) {
+    const skyCubemap =
+      options.sky === null
+        ? undefined
+        : options.sky?.cubemap ?? (options.sky === undefined ? world?.skybox : undefined);
+    if (skyCubemap) {
         const cameraState = options.cameraState ?? options.camera.toState();
-        const scroll = computeSkyScroll(options.timeSeconds ?? 0, options.sky.scrollSpeeds ?? [0.01, 0.02]);
+        const scrollSpeeds = options.sky?.scrollSpeeds ?? (options.sky === undefined ? [0, 0] : [0.01, 0.02]);
+        const scroll = computeSkyScroll(options.timeSeconds ?? 0, scrollSpeeds);
         this.pipelines.skybox.draw(opaquePass, {
             cameraState,
             scroll,
-            cubemap: options.sky.cubemap
+            cubemap: skyCubemap,
+            rotate: options.sky?.rotate ?? (options.sky === undefined ? world?.skyboxRotate : undefined),
+            axis: options.sky?.axis ?? (options.sky === undefined ? world?.skyboxAxis : undefined),
+            timeSeconds: options.timeSeconds,
         });
         stats.skyDrawn = true;
     }
@@ -387,6 +422,7 @@ export class FrameRenderer {
                 const diffuse = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
                     ?? world.textures?.get(draw.texture);
                 const lightmap = draw.lightmapAtlas !== undefined ? world.lightmaps?.[draw.lightmapAtlas]?.texture : undefined;
+                const emissive = enhancedLighting ? world.emissiveTextures?.get(draw.texture) : undefined;
                 this.pipelines.bsp.bind(pass, {
                     cameraState,
                     styleIndices: draw.styleIndices,
@@ -400,6 +436,8 @@ export class FrameRenderer {
                     diffuseSampler: this.repeatSampler,
                     lightmapTexture: lightmap ? this.viewOf(lightmap) : undefined,
                     lightmapSampler: this.clampSampler,
+                    emissiveTexture: emissive ? this.viewOf(emissive) : undefined,
+                    enhancedLighting,
                     dlights,
                     renderMode: draw.renderMode,
                     lightmapOnly,
@@ -450,16 +488,23 @@ export class FrameRenderer {
                 // We need to resolve this to a Texture2D from the world texture cache.
                 // Wait, options.world.textures is ReadonlyMap<string, Texture2D>.
                 let texture: Texture2D | undefined;
+                let resolvedSkin: string | undefined;
                 if (entity.skin && options.world?.textures) {
                     texture = options.world.textures.get(entity.skin);
+                    if (texture) resolvedSkin = entity.skin;
                 }
 
                 // Fallback to model skin if available?
                 if (!texture && model.skins.length > 0 && options.world?.textures) {
                     texture = options.world.textures.get(model.skins[0].name);
+                    if (texture) resolvedSkin = model.skins[0].name;
                 }
 
                 if (!texture) continue;
+
+                const emissiveTexture = enhancedLighting && resolvedSkin
+                    ? options.world?.emissiveTextures?.get(resolvedSkin)
+                    : undefined;
 
                 const mesh = this.pipelines.md2.getMesh(model);
                 mesh.update(model, blend);
@@ -486,13 +531,37 @@ export class FrameRenderer {
                     // RF_FULLBRIGHT takes no light from the world or dlights; RF_TRANSLUCENT draws at its alpha
                     fullbright: options.fullbright || !!((entity.flags ?? 0) & RF.FULLBRIGHT),
                     ambient: options.ambient,
+                    enhancedLighting,
                     tint: (entity.alpha ?? 1) < 1
                         ? [...(entity.tint ?? [1, 1, 1, 1]).slice(0, 3), (entity.tint?.[3] ?? 1) * entity.alpha!] as [number, number, number, number]
                         : entity.tint
-                }, texture, blend.lerp);
+                }, texture, blend.lerp, emissiveTexture);
 
                 this.pipelines.md2.draw(opaquePass, mesh);
                 stats.drawCalls++;
+
+                // RF_SHELL_*: additive extruded powerup shell pass along vertex normals
+                const entityFlags = entity.flags ?? 0;
+                if ((entityFlags & RF_SHELL_MASK) !== 0 && renderMode?.mode !== 'wireframe') {
+                    const alpha = entity.alpha ?? 1;
+                    const shellAlpha = alpha < 1 ? alpha * 0.3 : 0.3;
+                    this.pipelines.md2.bind(opaquePass, {
+                        cameraState,
+                        modelViewProjection: viewProjection,
+                        modelMatrix: modelMatrix,
+                        lightDirection: MODEL_LIGHT_DIRECTION,
+                        ambientLight: 1.0,
+                        tint: [1, 1, 1, shellAlpha],
+                        brightness: 1.0,
+                        gamma: 1.0,
+                        fullbright: true,
+                        ambient: 0.0,
+                        enhancedLighting: false,
+                        shellFlags: entityFlags,
+                    }, texture, blend.lerp);
+                    this.pipelines.md2.draw(opaquePass, mesh);
+                    stats.drawCalls++;
+                }
             }
             // TODO: Handle MD3 rendering
         }
@@ -521,6 +590,29 @@ export class FrameRenderer {
         transparentPass.end();
     } else {
         opaquePass.end();
+    }
+
+    // --- Beams & World Sprites: after the world and opaque models, depth tested ---
+    const drawBeams = Boolean(options.beams?.length && this.pipelines.beam);
+    const drawSprites = Boolean(options.sprites?.length && this.pipelines.worldSprite);
+    if (drawBeams || drawSprites) {
+        const overlayPass = commandEncoder.beginRenderPass({
+            colorAttachments: [{ view: renderPassTarget, loadOp: 'load', storeOp: 'store' }],
+            depthStencilAttachment: { view: depthTexture, depthLoadOp: 'load', depthStoreOp: 'store' },
+            label: 'beams-and-sprites-pass'
+        });
+        const cameraState = options.cameraState ?? (typeof options.camera.toState === 'function' ? options.camera.toState() : undefined);
+        if (drawBeams && this.pipelines.beam && options.beams) {
+            this.pipelines.beam.render(overlayPass, viewProjection, options.beams, cameraState);
+        }
+        if (drawSprites && this.pipelines.worldSprite && options.sprites) {
+            const vm = options.camera.viewMatrix;
+            const { right, up } = cameraState
+                ? particleViewBasis(cameraState.angles)
+                : { right: { x: vm[0], y: vm[4], z: vm[8] }, up: { x: vm[1], y: vm[5], z: vm[9] } };
+            this.pipelines.worldSprite.render(overlayPass, viewProjection, options.sprites, right, up, world?.textures, cameraState);
+        }
+        overlayPass.end();
     }
 
     // --- Particles: after the world and models, depth tested, writing no depth ---
@@ -555,7 +647,11 @@ export class FrameRenderer {
                 time: timeSeconds || 0,
                 strength: underwaterWarp ? 1.0 : 0.0,
                 gamma: gamma ?? 1.0,
-                brightness: brightness ?? 1.0
+                brightness: brightness ?? 1.0,
+                waterTint: activeWaterTint ?? [0, 0, 0, 0],
+                bloomIntensity: activeBloomIntensity,
+                bloomThreshold: 0.7,
+                texelSize: [1 / Math.max(1, frameCtx.width), 1 / Math.max(1, frameCtx.height)],
             }
         );
         ppPass.end();

@@ -1,5 +1,6 @@
 import { normalizePath } from './pak.js';
-import { TextureCache, type PreparedTexture, parseWalTexture, preparePcxTexture, prepareTgaTexture } from './texture.js';
+import { TextureCache, type PreparedTexture } from './texture.js';
+import { decodeTextureBytes, type ImageDecoder } from './imageDecode.js';
 import { AudioRegistry, type DecodedAudio } from './audio.js';
 import { Md2Loader, type Md2Model } from './md2.js';
 import { Md3Loader, type Md3Model } from './md3.js';
@@ -112,6 +113,7 @@ export interface AssetManagerOptions {
   readonly maxConcurrentLoads?: number;
   readonly bspWorkerPath?: string;
   readonly audioWorkerPath?: string;
+  readonly decodeImage?: ImageDecoder;
 }
 
 export class AssetManager {
@@ -129,8 +131,10 @@ export class AssetManager {
   private readonly loadQueue: AssetTask[] = [];
   private activeLoads = 0;
   private readonly maxConcurrentLoads: number;
+  private readonly decodeImage?: ImageDecoder;
 
   constructor(private readonly vfs: VirtualFileSystem, options: AssetManagerOptions = {}) {
+    this.decodeImage = options.decodeImage;
     this.textures = new TextureCache({
         capacity: options.textureCacheCapacity ?? 128,
         maxMemory: options.textureMemoryLimit
@@ -194,17 +198,12 @@ export class AssetManager {
     if (cached) return cached;
 
     const buffer = await this.vfs.readFile(path);
-    const ext = path.split('.').pop()?.toLowerCase();
-
-    let texture: PreparedTexture;
-
-    if (ext === 'wal') {
-        texture = parseWalTexture(buffer as unknown as ArrayBuffer, this.palette);
-    } else if (ext === 'pcx') {
-        texture = preparePcxTexture(parsePcx(buffer as unknown as ArrayBuffer));
-    } else if (ext === 'tga') {
-        texture = prepareTgaTexture(parseTga(buffer as unknown as ArrayBuffer));
-    } else {
+    const ext = path.split('.').pop()?.toLowerCase() ?? '';
+    const texture = await decodeTextureBytes(buffer as unknown as Uint8Array, ext, {
+      palette: this.palette,
+      decodeImage: this.decodeImage,
+    });
+    if (!texture) {
         throw new Error(`Unsupported texture format for loadTexture: ${ext}`);
     }
 

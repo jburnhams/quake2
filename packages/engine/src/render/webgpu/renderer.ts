@@ -5,11 +5,13 @@ import { BspSurfacePipeline } from './pipelines/bspPipeline.js';
 import { Md2Pipeline } from './pipelines/md2Pipeline.js';
 import { PostProcessPipeline } from './pipelines/postProcess.js';
 import { ParticleRenderer } from './pipelines/particleSystem.js';
+import { BeamRenderer } from './pipelines/beam.js';
+import { WorldSpriteRenderer } from './pipelines/worldSprite.js';
 import { RandomGenerator } from '@quake2ts/shared';
 import { createWebGPUContext, WebGPUContextOptions, WebGPUContextState } from './context.js';
 import { Camera } from '../camera.js';
 import { IWebGPURenderer, Pic, WebGPUCapabilities, ComputePipeline } from '../interface.js';
-import { Texture2D, VertexBuffer, IndexBuffer, setResourceTracker } from './resources.js';
+import { Texture2D, TextureCubeMap, VertexBuffer, IndexBuffer, setResourceTracker } from './resources.js';
 import { PreparedTexture } from '../../assets/texture.js';
 import { RenderableEntity } from '../scene.js';
 import { CollisionVisRenderer } from '../collisionVis.js';
@@ -40,8 +42,10 @@ export interface WebGPURenderer extends IWebGPURenderer {
     readonly bsp: BspSurfacePipeline;
     readonly md2: Md2Pipeline;
     readonly postProcess: PostProcessPipeline;
+    readonly particles: ParticleRenderer;
+    readonly beam: BeamRenderer;
+    readonly worldSprite: WorldSpriteRenderer;
     // TODO: Add md3: Md3PipelineGPU
-    // TODO: Add particles: ParticleRenderer
   };
 
   // Helper methods to upload geometry
@@ -73,6 +77,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     underwaterWarp: false,
     bloom: false,
     bloomIntensity: 0.5,
+    enhancedLighting: false,
     lodBias: 1.0,
     debugMode: DebugMode.None,
   };
@@ -99,6 +104,8 @@ export class WebGPURendererImpl implements WebGPURenderer {
         md2: Md2Pipeline;
         postProcess: PostProcessPipeline;
         particles: ParticleRenderer;
+        beam: BeamRenderer;
+        worldSprite: WorldSpriteRenderer;
     },
     debugRenderer: WebGPUDebugRenderer,
     profiler?: WebGPUProfiler
@@ -172,6 +179,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     // Apply render state to options
     const augmentedOptions: WebGPUFrameRenderOptions = {
         ...localOptions,
+        sky: renderOptions?.showSkybox === false ? null : localOptions.sky,
         particles,
         dlights: culledLights,
         brightness: this.renderState.brightness,
@@ -179,8 +187,9 @@ export class WebGPURendererImpl implements WebGPURenderer {
         fullbright: this.renderState.fullbright,
         ambient: this.renderState.ambient,
         underwaterWarp: this.renderState.underwaterWarp,
-        bloom: this.renderState.bloom,
-        bloomIntensity: this.renderState.bloomIntensity,
+        bloom: localOptions.bloom ?? this.renderState.bloom,
+        bloomIntensity: localOptions.bloomIntensity ?? this.renderState.bloomIntensity,
+        enhancedLighting: localOptions.enhancedLighting ?? this.renderState.enhancedLighting,
         lightStyleOverrides: this.lightStyleOverrides,
     };
 
@@ -224,7 +233,36 @@ export class WebGPURendererImpl implements WebGPURenderer {
     const textures = new Map<string, Texture2D>();
     for (const [name, prepared] of world.textures) textures.set(name, this.uploadPreparedTexture(name, prepared));
 
-    const state: WebGPUWorldRenderState = { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
+    const emissiveTextures = new Map<string, Texture2D>();
+    if (world.emissiveTextures) {
+      for (const [name, prepared] of world.emissiveTextures) {
+        emissiveTextures.set(name, this.uploadPreparedTexture(`${name}_light`, prepared));
+      }
+    }
+
+    let skybox: TextureCubeMap | undefined;
+    if (world.skybox) {
+      skybox = new TextureCubeMap(this.device, {
+        size: world.skybox.size,
+        format: 'rgba8unorm',
+        label: 'world-skybox',
+      });
+      for (let i = 0; i < 6; i++) {
+        skybox.uploadFace(i, world.skybox.faces[i]! as unknown as BufferSource);
+      }
+    }
+
+    const state: WebGPUWorldRenderState = {
+      map: world.map,
+      surfaces,
+      lightmaps,
+      textures,
+      ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
+      lightStyles: world.lightStyles,
+      ...(skybox && world.skybox
+        ? { skybox, skyboxRotate: world.skybox.rotate, skyboxAxis: world.skybox.axis }
+        : {}),
+    };
     // IRenderer hands the world back to renderFrame as an opaque value typed with WebGL's
     // defaults; renderFrame reads it as the WebGPU state it is.
     return state as unknown as WorldRenderState;
@@ -235,6 +273,17 @@ export class WebGPURendererImpl implements WebGPURenderer {
     if (!textures) throw new Error('uploadModels: the world has no texture map (upload it with uploadWorld)');
     for (const [name, prepared] of models.textures) {
       if (!textures.has(name)) textures.set(name, this.uploadPreparedTexture(name, prepared));
+    }
+    if (models.emissiveTextures && models.emissiveTextures.size > 0) {
+      const mutableWorld = world as unknown as { emissiveTextures?: Map<string, Texture2D> };
+      if (!mutableWorld.emissiveTextures) {
+        mutableWorld.emissiveTextures = new Map<string, Texture2D>();
+      }
+      for (const [name, prepared] of models.emissiveTextures) {
+        if (!mutableWorld.emissiveTextures.has(name)) {
+          mutableWorld.emissiveTextures.set(name, this.uploadPreparedTexture(`${name}_light`, prepared));
+        }
+      }
     }
   }
 
@@ -487,6 +536,10 @@ export class WebGPURendererImpl implements WebGPURenderer {
     this.renderState.bloomIntensity = Math.max(0.0, Math.min(1.0, value));
   }
 
+  setEnhancedLighting(enabled: boolean): void {
+    this.renderState.enhancedLighting = enabled;
+  }
+
   setLodBias(bias: number): void {
     this.renderState.lodBias = Math.max(0.0, Math.min(2.0, bias));
   }
@@ -624,6 +677,8 @@ export class WebGPURendererImpl implements WebGPURenderer {
     this.pipelines.md2.dispose();
     this.pipelines.postProcess.destroy();
     this.pipelines.particles.dispose();
+    this.pipelines.beam.dispose();
+    this.pipelines.worldSprite.dispose();
     this.debug.destroy();
     // TODO: Dispose the md3 pipeline once added
 
@@ -666,8 +721,10 @@ export async function createWebGPURenderer(
       depthFormat
   );
 
-  const md2Pipeline = new Md2Pipeline(context.device, context.format);
+  const md2Pipeline = new Md2Pipeline(context.device, context.format, depthFormat);
   const particleRenderer = new ParticleRenderer(context.device, context.format, depthFormat);
+  const beamRenderer = new BeamRenderer(context.device, context.format, depthFormat);
+  const worldSpriteRenderer = new WorldSpriteRenderer(context.device, context.format, depthFormat);
   const postProcessPipeline = new PostProcessPipeline(context.device, context.format);
 
   // Initialize Debug Renderer
@@ -681,6 +738,8 @@ export async function createWebGPURenderer(
     md2: md2Pipeline,
     postProcess: postProcessPipeline,
     particles: particleRenderer,
+    beam: beamRenderer,
+    worldSprite: worldSpriteRenderer,
     // TODO: Add MD3
   };
 
@@ -688,8 +747,8 @@ export async function createWebGPURenderer(
       context.width = canvas.width;
       context.height = canvas.height;
   } else {
-      context.width = 800;
-      context.height = 600;
+      context.width = options?.width ?? context.width ?? 800;
+      context.height = options?.height ?? context.height ?? 600;
   }
 
   const frameRenderer = new FrameRenderer(context, pipelines);

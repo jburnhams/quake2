@@ -1,28 +1,31 @@
 // @vitest-environment node
 // The beasts (strata-threedee's animals as monsters) in the real game on the lab's arena, and their
-// models in the committed beasts.pak.
+// models in the committed beasts.pk2.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BspWriter, buildArena } from '@quake2ts/bsp-tools';
 import { parseMd2 } from '@quake2ts/formats';
-import { PakArchive } from '@quake2ts/formats';
+import { ZipArchive } from 'strata-vfs';
 import { BEASTS, BEAST_FRAMES } from '@quake2ts/game';
 import { ArenaRun, ID_TUNING } from '../src/labs/monsters/run';
 import { MONSTER_DEFAULTS } from '../src/labs/monsters/roster';
 import { BEAST_BODIES } from '../src/play/scene';
 
 const bytes = BspWriter.write(buildArena({ size: 2048, pillars: 0 }).bsp);
-const file = readFileSync(new URL('../public/beasts.pak', import.meta.url));
-const pak = PakArchive.fromArrayBuffer('beasts.pak', file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
-const md2 = (path: string) => {
-  const data = pak.readFile(path);
+const file = readFileSync(new URL('../public/beasts.pk2', import.meta.url));
+const archive = ZipArchive.fromArrayBuffer(
+  'beasts.pk2',
+  file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer,
+);
+const md2 = async (path: string) => {
+  const data = await archive.readFile(path);
   return parseMd2(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
 };
 
-describe('beasts.pak', () => {
-  it('has every beast with the frames the game code names, and the player bodies with a player’s 198', () => {
-    for (const b of BEASTS) expect(md2(`models/monsters/${b.id}/tris.md2`).header.numFrames, b.id).toBe(BEAST_FRAMES.death[1] + 1);
-    for (const body of BEAST_BODIES) expect(md2(`players/${body}/tris.md2`).header.numFrames, body).toBe(198);
+describe('beasts.pk2', () => {
+  it('has every beast with the frames the game code names, and the player bodies with a player’s 198', async () => {
+    for (const b of BEASTS) expect((await md2(`models/monsters/${b.id}/tris.md2`)).header.numFrames, b.id).toBe(BEAST_FRAMES.death[1] + 1);
+    for (const body of BEAST_BODIES) expect((await md2(`players/${body}/tris.md2`)).header.numFrames, body).toBe(198);
   });
 });
 

@@ -32,11 +32,21 @@ struct PostProcessUniforms {
     strength: f32,
     gamma: f32,
     brightness: f32,
+    waterTint: vec4f,
+    bloomIntensity: f32,
+    bloomThreshold: f32,
+    texelSize: vec2f,
 };
 
 @group(0) @binding(0) var uTexture: texture_2d<f32>;
 @group(0) @binding(1) var uSampler: sampler;
 @group(0) @binding(2) var<uniform> uniforms: PostProcessUniforms;
+
+fn extractBloom(sampleColor: vec3f, threshold: f32) -> vec3f {
+    let luma = dot(sampleColor, vec3f(0.2126, 0.7152, 0.0722));
+    let factor = smoothstep(threshold - 0.1, threshold + 0.35, luma);
+    return sampleColor * factor;
+}
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
@@ -52,6 +62,40 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
 
     var color = textureSample(uTexture, uSampler, uv);
 
+    // Dual-ring soft bloom in uniform control flow
+    if (uniforms.bloomIntensity > 0.0) {
+        let t = uniforms.texelSize;
+        var bloomAcc = vec3f(0.0);
+        var weightSum: f32 = 0.0;
+        let inner = array<vec2f, 4>(
+            vec2f( 2.0,  2.0),
+            vec2f(-2.0,  2.0),
+            vec2f( 2.0, -2.0),
+            vec2f(-2.0, -2.0)
+        );
+        let outer = array<vec2f, 8>(
+            vec2f( 5.0,  0.0),
+            vec2f(-5.0,  0.0),
+            vec2f( 0.0,  5.0),
+            vec2f( 0.0, -5.0),
+            vec2f( 3.5,  3.5),
+            vec2f(-3.5,  3.5),
+            vec2f( 3.5, -3.5),
+            vec2f(-3.5, -3.5)
+        );
+        for (var i = 0; i < 4; i++) {
+            let suv = clamp(uv + inner[i] * t, vec2f(0.001), vec2f(0.999));
+            bloomAcc += extractBloom(textureSample(uTexture, uSampler, suv).rgb, uniforms.bloomThreshold);
+            weightSum += 1.0;
+        }
+        for (var i = 0; i < 8; i++) {
+            let suv = clamp(uv + outer[i] * t, vec2f(0.001), vec2f(0.999));
+            bloomAcc += extractBloom(textureSample(uTexture, uSampler, suv).rgb, uniforms.bloomThreshold) * 0.6;
+            weightSum += 0.6;
+        }
+        color = vec4f(color.rgb + (bloomAcc / weightSum) * uniforms.bloomIntensity, color.a);
+    }
+
     // Brightness
     color = vec4f(color.rgb * uniforms.brightness, color.a);
 
@@ -59,6 +103,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     if (uniforms.gamma != 1.0) {
         // Avoid negative/zero base for pow
         color = vec4f(pow(abs(color.rgb), vec3f(1.0 / uniforms.gamma)), color.a);
+    }
+
+    // Water tint / screen blend (R_PolyBlend)
+    if (uniforms.waterTint.a > 0.0) {
+        color = vec4f(mix(color.rgb, uniforms.waterTint.rgb, uniforms.waterTint.a), color.a);
     }
 
     return color;

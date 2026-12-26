@@ -252,6 +252,8 @@ export function WatchScreen() {
           <h1 className="type-label">Watch the demo</h1>
           {catalog && activeGame ? (
             <NativeSelect
+              size="sm"
+              className="w-auto max-w-48"
               aria-label="Game or mod"
               value={activeGame.id}
               onChange={(e) => {

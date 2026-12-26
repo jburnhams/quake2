@@ -49,6 +49,9 @@ export interface Renderer extends IRenderer {
     getTextures(): ReadonlyMap<string, Pic>;
 }
 
+const RF_SHELL_MASK =
+    RF.SHELL_RED | RF.SHELL_GREEN | RF.SHELL_BLUE | RF.SHELL_DOUBLE | RF.SHELL_HALF_DAM;
+
 // Helper to generate a stable pseudo-random color from a number
 function colorFromId(id: number): [number, number, number, number] {
     // Simple hash function to generate RGB
@@ -130,6 +133,7 @@ export const createRenderer = (
     let underwaterWarp = false;
     let bloom = false;
     let bloomIntensity = 0.5;
+    let enhancedLighting = false;
 
     // LOD state
     let lodBias = 1.0;
@@ -243,7 +247,7 @@ export const createRenderer = (
 
         let effectiveSky = options.sky;
         if (renderOptions?.showSkybox === false) {
-            effectiveSky = undefined;
+            effectiveSky = null;
         }
 
         // Get cameraState from options or build from camera
@@ -269,6 +273,10 @@ export const createRenderer = (
             )
             : undefined;
 
+        const activeEnhanced = options.enhancedLighting ?? enhancedLighting;
+        const activeBloom = options.bloom ?? bloom;
+        const activeBloomIntensity = options.bloomIntensity ?? bloomIntensity ?? 0.5;
+
         const augmentedOptions = {
             ...options,
             cameraState,
@@ -283,8 +291,9 @@ export const createRenderer = (
             ambient,
             lightStyleOverrides,
             underwaterWarp,
-            bloom,
-            bloomIntensity,
+            bloom: false,
+            bloomIntensity: activeBloomIntensity,
+            enhancedLighting: activeEnhanced,
             portalState
         };
 
@@ -478,10 +487,15 @@ export const createRenderer = (
                         // Use type assertion to access skin since it might not exist on all RenderableEntity types
                         const skinName = (entity as any).skin;
                         const texture = skinName ? options.world?.textures?.get(skinName) : undefined;
+                        const emissiveTexture = activeEnhanced && skinName ? options.world?.emissiveTextures?.get(skinName) : undefined;
 
                         if (texture && texture !== lastTexture) {
                             texture.bind(0);
                             lastTexture = texture;
+                        }
+                        if (emissiveTexture) {
+                            emissiveTexture.bind(1);
+                            gl.activeTexture(gl.TEXTURE0);
                         }
 
                         let activeRenderMode: RenderModeConfig | undefined = effectiveRenderMode;
@@ -511,7 +525,9 @@ export const createRenderer = (
                             gamma,
                             // RF_FULLBRIGHT: R_DrawAliasModel takes no light from the world or dlights
                             fullbright: fullbright || !!((md2Entity.flags ?? 0) & RF.FULLBRIGHT),
-                            ambient
+                            ambient,
+                            emissiveSampler: emissiveTexture ? 1 : undefined,
+                            enhancedLighting: activeEnhanced
                         });
                         if (alpha < 1) {
                             gl.enable(gl.BLEND);
@@ -525,6 +541,33 @@ export const createRenderer = (
                         }
                         entityDrawCalls++;
                         entityVertices += mesh.geometry.vertices.length;
+
+                        // RF_SHELL_*: additive extruded powerup shell pass along vertex normals
+                        const entityFlags = md2Entity.flags ?? 0;
+                        if ((entityFlags & RF_SHELL_MASK) !== 0 && activeRenderMode?.mode !== 'wireframe') {
+                            const shellAlpha = alpha < 1 ? alpha * 0.3 : 0.3;
+                            md2Pipeline.bind({
+                                cameraState: cameraState!,
+                                modelViewProjection,
+                                modelMatrix: entity.transform,
+                                lightDirection: MODEL_LIGHT_DIRECTION,
+                                ambientLight: 1.0,
+                                tint: [1, 1, 1, shellAlpha],
+                                brightness: 1.0,
+                                gamma: 1.0,
+                                fullbright: true,
+                                ambient: 0.0,
+                                shellFlags: entityFlags,
+                                enhancedLighting: false,
+                            });
+                            gl.enable(gl.BLEND);
+                            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+                            gl.depthMask(false);
+                            md2Pipeline.draw(mesh);
+                            gl.depthMask(true);
+                            gl.disable(gl.BLEND);
+                            entityDrawCalls++;
+                        }
 
                         if (highlightColor) {
                              const highlightMode: RenderModeConfig = {
@@ -542,7 +585,8 @@ export const createRenderer = (
                                 brightness: 1.0,
                                 gamma: 1.0,
                                 fullbright: true,
-                                ambient: 0.0
+                                ambient: 0.0,
+                                enhancedLighting: false,
                             });
                             md2Pipeline.draw(mesh, highlightMode);
                             entityDrawCalls++;
@@ -673,6 +717,10 @@ export const createRenderer = (
                 viewUp,
                 system: particles
             });
+        }
+
+        if (activeBloom && activeBloomIntensity > 0) {
+            frameRenderer.applyBloom?.(activeBloomIntensity);
         }
 
         if (augmentedOptions.waterTint) {
@@ -968,6 +1016,10 @@ export const createRenderer = (
         bloomIntensity = value;
     };
 
+    const setEnhancedLighting = (enabled: boolean) => {
+        enhancedLighting = enabled;
+    };
+
     const setLodBias = (bias: number) => {
         lodBias = Math.max(0.0, Math.min(2.0, bias));
     };
@@ -1047,6 +1099,17 @@ export const createRenderer = (
         for (const [name, prepared] of models.textures) {
             if (!textures.has(name)) textures.set(name, uploadWorldTexture(gl, prepared));
         }
+        if (models.emissiveTextures && models.emissiveTextures.size > 0) {
+            const mutableWorld = world as { emissiveTextures?: Map<string, Texture2D> };
+            if (!mutableWorld.emissiveTextures) {
+                mutableWorld.emissiveTextures = new Map<string, Texture2D>();
+            }
+            for (const [name, prepared] of models.emissiveTextures) {
+                if (!mutableWorld.emissiveTextures.has(name)) {
+                    mutableWorld.emissiveTextures.set(name, uploadWorldTexture(gl, prepared));
+                }
+            }
+        }
     };
 
     const uploadBspGeometry = (map: BspMap): BspGeometryBuildResult => {
@@ -1086,6 +1149,7 @@ export const createRenderer = (
         setUnderwaterWarp,
         setBloom,
         setBloomIntensity,
+        setEnhancedLighting,
         setLodBias,
         setAreaPortalState,
         renderInstanced,

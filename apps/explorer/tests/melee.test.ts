@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PakArchive, parseBsp } from '@quake2ts/formats';
+import { ZipArchive } from 'strata-vfs';
 import { BEASTS } from '@quake2ts/game';
 import { hashBytesHex } from '@quake2ts/shared';
 import { LocalHost } from '@quake2ts/server';
@@ -22,11 +23,15 @@ describe('fighting without guns', () => {
   });
 
   it('has a sound for every body that cries out', () => {
-    const file = at('../public/sounds.pak');
-    const pak = PakArchive.fromArrayBuffer('sounds', new Uint8Array(file).buffer);
-    for (const body of Object.keys(MELEE)) expect(pak.getEntry(`sound/bodies/${body}/attack.wav`), body).toBeDefined();
+    const file = at('../public/sounds.pk2');
+    const archive = ZipArchive.fromArrayBuffer(
+      'sounds.pk2',
+      file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer,
+    );
+    const entries = new Set(archive.listEntries().map((e) => e.name));
+    for (const body of Object.keys(MELEE)) expect(entries.has(`sound/bodies/${body}/attack.wav`), body).toBe(true);
     for (const beast of BEASTS) {
-      for (const kind of ['sight', 'attack', 'pain', 'death', 'idle', 'walk', 'run', 'jump']) expect(pak.getEntry(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBeDefined();
+      for (const kind of ['sight', 'attack', 'pain', 'death', 'idle', 'walk', 'run', 'jump']) expect(entries.has(`sound/bodies/${beast.id}/${kind}.wav`), beast.id).toBe(true);
     }
   });
 

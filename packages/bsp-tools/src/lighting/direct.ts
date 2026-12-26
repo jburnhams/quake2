@@ -68,14 +68,23 @@ export function calculateDirectLightStyles(
     }
 
     // Point or spot light
-    const delta = subtractVec3(light.origin, point);
-    const dist = lengthVec3(delta);
+    const ox = light.origin.x - point.x;
+    const oy = light.origin.y - point.y;
+    const oz = light.origin.z - point.z;
+    const dist = Math.sqrt(ox * ox + oy * oy + oz * oz);
 
     // Very close?
     if (dist < 1.0) continue;
 
-    const dir = scaleVec3(delta, 1.0 / dist);
-    const dot = dotVec3(dir, normal);
+    // Linear falloff contributes zero beyond light.intensity; skip shadow ray
+    const isLinear = light.falloff !== 'inverse' && light.falloff !== 'inverse_square';
+    if (isLinear && dist >= light.intensity) continue;
+
+    const invDist = 1.0 / dist;
+    const dx = ox * invDist;
+    const dy = oy * invDist;
+    const dz = oz * invDist;
+    const dot = dx * normal.x + dy * normal.y + dz * normal.z;
 
     // Face points away from light
     if (dot <= 0.001) continue;
@@ -92,14 +101,13 @@ export function calculateDirectLightStyles(
       scale = (light.intensity / (dist * dist)) * dot;
     } else {
       // Linear falloff, intensity - wait * dist. Let's use standard Q2 formula
-      const wait = 1.0;
-      scale = (light.intensity - wait * dist) * dot;
+      scale = (light.intensity - dist) * dot;
       if (scale < 0) scale = 0;
     }
 
     if (light.type === 'spot' && light.direction) {
       // Spot attenuation
-      const spotDot = -dotVec3(dir, light.direction);
+      const spotDot = -(dx * light.direction.x + dy * light.direction.y + dz * light.direction.z);
       const outerCos = Math.cos((light.outerCone || 10) * Math.PI / 180);
       const innerCos = Math.cos((light.innerCone || 0) * Math.PI / 180);
 

@@ -15,7 +15,14 @@ import { WebGPUMatrixBuilder } from '../../matrix/webgpu.js';
 import { Md2Model } from '../../../assets/md2.js';
 import { MAX_DLIGHTS } from '../../dlight.js';
 import { RenderModeConfig } from '../../frame.js';
-import { Md2BindOptions, Md2FrameBlend, Md2Geometry, buildMd2Geometry } from '../../md2Pipeline.js';
+import {
+  Md2BindOptions,
+  Md2FrameBlend,
+  Md2Geometry,
+  POWERSUIT_SCALE,
+  buildMd2Geometry,
+  shellColorForFlags,
+} from '../../md2Pipeline.js';
 import md2ShaderCode from '../shaders/md2.wgsl?raw';
 
 export class Md2MeshBuffers {
@@ -123,10 +130,12 @@ export class Md2MeshBuffers {
 
 export class Md2Pipeline {
   private pipeline: RenderPipeline;
+  private shellPipeline: RenderPipeline;
 
   private frameBindGroupLayout: import('../resources.js').BindGroupLayout;
 
   private defaultSampler: Sampler;
+  private defaultBlackTexture: Texture2D;
   private matrixBuilder = new WebGPUMatrixBuilder();
   private meshCache = new WeakMap<Md2Model, Md2MeshBuffers[]>();
   /** How many meshes of each model this frame has used; reset by beginFrame. */
@@ -140,7 +149,11 @@ export class Md2Pipeline {
   private framePool: UniformBuffer[] = [];
   private drawIndex = 0;
 
-  constructor(private device: GPUDevice, private format: GPUTextureFormat) {
+  constructor(
+    private device: GPUDevice,
+    private format: GPUTextureFormat,
+    depthFormat: GPUTextureFormat = 'depth24plus',
+  ) {
       // Shader
       const shaderModule = new ShaderModule(device, {
           code: md2ShaderCode,
@@ -172,6 +185,7 @@ export class Md2Pipeline {
       bindGroupBuilder.addUniformBuffer(1, GPUShaderStage.VERTEX); // Frame
       bindGroupBuilder.addTexture(2, GPUShaderStage.FRAGMENT);
       bindGroupBuilder.addSampler(3, GPUShaderStage.FRAGMENT);
+      bindGroupBuilder.addTexture(4, GPUShaderStage.FRAGMENT);
 
       const bindGroupLayout = bindGroupBuilder.build(device);
 
@@ -207,12 +221,51 @@ export class Md2Pipeline {
           depthStencil: {
               depthWriteEnabled: true,
               depthCompare: 'less',
-              format: 'depth24plus'
+              format: depthFormat
           },
           label: 'md2-pipeline'
       });
 
+      this.shellPipeline = new RenderPipeline(device, {
+          layout: pipelineLayout,
+          vertex: {
+              module: shaderModule,
+              entryPoint: 'vertexMain',
+              buffers: [vertexBufferLayout]
+          },
+          fragment: {
+              module: shaderModule,
+              entryPoint: 'fragmentMain',
+              targets: [{
+                  format: this.format,
+                  blend: {
+                      color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
+                      alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' }
+                  },
+                  writeMask: GPUColorWrite.ALL
+              }]
+          },
+          primitive: {
+              topology: 'triangle-list',
+              cullMode: 'back',
+              frontFace: 'cw'
+          },
+          depthStencil: {
+              depthWriteEnabled: false,
+              depthCompare: 'less',
+              format: depthFormat
+          },
+          label: 'md2-shell-pipeline'
+      });
+
       this.defaultSampler = createLinearSampler(device);
+      this.defaultBlackTexture = new Texture2D(device, {
+          width: 1,
+          height: 1,
+          format: 'rgba8unorm',
+          label: 'md2-default-black',
+      });
+      this.defaultBlackTexture.upload(new Uint8Array([0, 0, 0, 255]));
 
       this.frameBindGroupLayout = bindGroupLayout;
   }
@@ -252,7 +305,13 @@ export class Md2Pipeline {
     return { global: this.globalPool[i], frame: this.framePool[i] };
   }
 
-  bind(passEncoder: GPURenderPassEncoder, options: Md2BindOptions, texture: Texture2D, blend: number): void {
+  bind(
+    passEncoder: GPURenderPassEncoder,
+    options: Md2BindOptions,
+    texture: Texture2D,
+    blend: number,
+    emissiveTexture?: Texture2D,
+  ): void {
       const {
         cameraState,
         modelViewProjection,
@@ -260,13 +319,20 @@ export class Md2Pipeline {
         lightDirection = [0, 0, 1],
         ambientLight = 0.2,
         tint = [1, 1, 1, 1],
+        enhancedLighting = false,
         dlights = [],
         renderMode,
         brightness = 1.0,
         gamma = 1.0,
         fullbright = false,
-        ambient = 0.0
+        ambient = 0.0,
+        shellColor,
+        shellScale,
+        shellFlags
       } = options;
+
+      const resolvedShellColor = shellColor ?? (shellFlags !== undefined ? shellColorForFlags(shellFlags) : null);
+      const resolvedShellScale = resolvedShellColor ? (shellScale ?? POWERSUIT_SCALE) : 0.0;
 
       // 1. Write Global Uniforms
       const buffer = new ArrayBuffer(2048);
@@ -317,7 +383,7 @@ export class Md2Pipeline {
       f32View[offset/4 + 3] = tint[3];
       offset += 16;
 
-      // RenderMode (u32) + 3 pads
+      // RenderMode (u32), enhancedDetail (f32), hasEmissive (u32), pad4 (f32)
       let modeInt = 0;
       let color = [1, 1, 1, 1];
       if (renderMode) {
@@ -326,7 +392,10 @@ export class Md2Pipeline {
 
           if (renderMode.color) color = [...renderMode.color];
       }
-      u32View[offset/4] = modeInt;
+      u32View[offset/4 + 0] = modeInt;
+      f32View[offset/4 + 1] = enhancedLighting ? 1.0 : 0.0;
+      u32View[offset/4 + 2] = emissiveTexture ? 1 : 0;
+      f32View[offset/4 + 3] = 0;
       offset += 16;
 
       // SolidColor (vec4)
@@ -344,8 +413,26 @@ export class Md2Pipeline {
       f32View[offset/4 + 3] = ambient;
       offset += 16;
 
-      // fullbright (u32) + 3 pads
+      // fullbright (u32), shellEnabled (u32), shellScale (f32), pad7 (f32)
       u32View[offset/4 + 0] = fullbright ? 1 : 0;
+      u32View[offset/4 + 1] = resolvedShellColor ? 1 : 0;
+      f32View[offset/4 + 2] = resolvedShellScale;
+      f32View[offset/4 + 3] = 0;
+      offset += 16;
+
+      // shellColor (vec4)
+      f32View[offset/4 + 0] = resolvedShellColor ? resolvedShellColor[0] : 0;
+      f32View[offset/4 + 1] = resolvedShellColor ? resolvedShellColor[1] : 0;
+      f32View[offset/4 + 2] = resolvedShellColor ? resolvedShellColor[2] : 0;
+      f32View[offset/4 + 3] = 1;
+      offset += 16;
+
+      // cameraPosition (vec4)
+      const camPos = cameraState?.position ?? [0, 0, 0];
+      f32View[offset/4 + 0] = camPos[0] ?? 0;
+      f32View[offset/4 + 1] = camPos[1] ?? 0;
+      f32View[offset/4 + 2] = camPos[2] ?? 0;
+      f32View[offset/4 + 3] = 1;
       offset += 16;
 
       // Dlights array
@@ -377,10 +464,11 @@ export class Md2Pipeline {
           { binding: 0, resource: uniforms.global },
           { binding: 1, resource: uniforms.frame },
           { binding: 2, resource: texture.createView() },
-          { binding: 3, resource: this.defaultSampler }
+          { binding: 3, resource: this.defaultSampler },
+          { binding: 4, resource: (emissiveTexture ?? this.defaultBlackTexture).createView() },
       ], 'md2-bind-group');
 
-      passEncoder.setPipeline(this.pipeline.pipeline);
+      passEncoder.setPipeline(resolvedShellColor ? this.shellPipeline.pipeline : this.pipeline.pipeline);
       passEncoder.setBindGroup(0, bg.bindGroup);
   }
 
@@ -391,9 +479,15 @@ export class Md2Pipeline {
   }
 
   dispose(): void {
-    // Should be implemented to release resources.
-    // However, buffers are managed by mesh cache.
-    // Pipelines are managed by device.
-    // This is mostly for cleanup if needed.
+    for (const buffer of this.globalPool) {
+      buffer.destroy();
+    }
+    for (const buffer of this.framePool) {
+      buffer.destroy();
+    }
+    this.globalPool = [];
+    this.framePool = [];
+    this.meshUses.clear();
+    this.defaultBlackTexture.destroy();
   }
 }
