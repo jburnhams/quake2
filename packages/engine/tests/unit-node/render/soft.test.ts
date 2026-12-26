@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getBlocklights, rAddDynamicLights } from '../../../src/render/soft/light.js';
 import { cFloatToInt32 } from '../../../src/render/soft/math.js';
 import { dDrawZSpans } from '../../../src/render/soft/scan.js';
+import { rDrawSurface } from '../../../src/render/soft/surf.js';
 import type { SoftSurface } from '../../../src/render/soft/model.js';
 import { SoftState } from '../../../src/render/soft/state.js';
 import {
@@ -757,5 +758,52 @@ describe('SoftRenderer', () => {
     expect(d125!.width).toBe(125);
     expect(d125!.height).toBe(125);
     expect(d125!.pixels[0]![0]).toBe(42);
+  });
+
+  it('overreads contiguous mip1 pixels on odd-dimension WAL blocks matching ref_soft R_DrawSurface', () => {
+    const w = 125;
+    const h = 125;
+    const m0 = w * h;
+    const m1 = (w >> 1) * (h >> 1);
+    const m2 = (w >> 2) * (h >> 2);
+    const m3 = (w >> 3) * (h >> 3);
+    const bytes = new Uint8Array(100 + m0 + m1 + m2 + m3);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(32, w, true);
+    view.setUint32(36, h, true);
+    view.setUint32(40, 100, true);
+    bytes.fill(11, 100, 100 + m0);
+    bytes.fill(77, 100 + m0, 100 + m0 + m1);
+    const wal = loadWal8(bytes)!;
+
+    const files = makeFileSource({});
+    const vid = makeVid();
+    vid.colormap = Uint8Array.from({ length: 256 * 64 }, (_, i) => i & 0xff);
+    const state = new SoftState(files, new SoftImageManager(files), vid);
+    const surfdat = new Uint8Array(16 * 128);
+    state.r_drawsurf.image = {
+      name: 'odd125',
+      type: 'wall',
+      width: w,
+      height: h,
+      registration_sequence: 1,
+      transparent: false,
+      pixels: wal.pixels,
+    };
+    state.r_drawsurf.surf = {
+      texturemins: [0, 0],
+      extents: [16, 128],
+    } as SoftSurface;
+    state.r_drawsurf.surfdat = surfdat;
+    state.r_drawsurf.surfmip = 0;
+    state.r_drawsurf.surfwidth = 16;
+    state.r_drawsurf.surfheight = 128;
+    state.r_drawsurf.rowbytes = 16;
+
+    rDrawSurface(state);
+    expect(surfdat[124 * 16]).toBe(11);
+    expect(surfdat[125 * 16]).toBe(77);
+    expect(surfdat[126 * 16]).toBe(77);
+    expect(surfdat[127 * 16]).toBe(77);
   });
 });

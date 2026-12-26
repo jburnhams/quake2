@@ -79,8 +79,8 @@ export const SP_func_object: SpawnFunction = (entity, context) => {
         entity.solid = Solid.Bsp;
         entity.movetype = MoveType.Push;
         entity.think = funcObjectReleaseThink(context.entities);
-        // 3.21 g_misc.c: level.time + 2 * FRAMETIME (0.2s); keep 0.1s for rerelease.
-        context.entities.scheduleThink(entity, context.entities.timeSeconds + (isV321 ? 0.2 : 0.1));
+        // 3.21 g_misc.c: level.time + 2 * FRAMETIME (0.2s); rerelease g_misc.cpp:874: level.time + 20_hz (0.05s).
+        context.entities.scheduleThink(entity, context.entities.timeSeconds + (isV321 ? 0.2 : 0.05));
     } else {
         entity.solid = Solid.Not;
         entity.movetype = MoveType.Push;

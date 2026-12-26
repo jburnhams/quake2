@@ -413,7 +413,7 @@ export function createGame(
     // Collect packet entities
     const packetEntities: EntityState[] = [];
     entities.forEachEntity((ent) => {
-        if (!ent.inUse || ent === player) return; // Skip player in this list if handled separately (or keep if needed for 3rd person?)
+        if (!ent.inUse || ent === player || (ent.svflags & ServerFlags.NoClient) !== 0) return; // Skip player (handled separately) and server-hidden entities
         // Usually player is sent as entity 1, but also has dedicated state.
         // For now let's include all non-player entities that have a model.
         if (ent.modelindex > 0 || ent.solid === Solid.Bsp) {

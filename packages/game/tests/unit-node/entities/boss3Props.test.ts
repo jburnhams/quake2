@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ATTN_NORM, RenderFx, ServerCommand, SoundChannel, TempEntity } from '@quake2ts/shared';
-import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
-import { EntityFlags, MoveType, Solid } from '../../../src/entities/entity.js';
+import { createTestContext, createTestGame, createEntityFactory } from '@quake2ts/test-utils';
+import { EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
 import { SpawnRegistry } from '../../../src/entities/spawn.js';
 import { MulticastType } from '../../../src/imports.js';
 import {
@@ -55,8 +55,18 @@ describe('boss3 prop entities', () => {
     expect(sys.soundIndex).toHaveBeenCalledWith('misc/bigtele.wav');
     expect(boss.use).toBeDefined();
     expect(boss.think).toBeDefined();
-    expect(boss.nextthink).toBeCloseTo(sys.timeSeconds + 0.1, 5);
+    expect(boss.nextthink).toBeCloseTo(sys.timeSeconds + 0.025, 5);
     expect(sys.linkentity).toHaveBeenCalledWith(boss);
+  });
+
+  it('SP_monster_boss3_stand uses 0.1s initial think in v321 ruleset', () => {
+    const sys = context.entities;
+    sys.ruleset = 'v321';
+    const boss = createEntityFactory({ number: 2, classname: 'monster_boss3_stand' });
+
+    SP_monster_boss3_stand(boss, { ...context, keyValues: {} });
+
+    expect(boss.nextthink).toBeCloseTo(sys.timeSeconds + 0.1, 5);
   });
 
   it('Think_Boss3Stand cycles from FRAME_stand201 (414) through FRAME_stand260 (473)', () => {
@@ -73,8 +83,32 @@ describe('boss3 prop entities', () => {
     expect(boss.nextthink).toBeCloseTo(sys.timeSeconds + 0.1, 5);
   });
 
-  it('Use_Boss3 multicasts TE_BOSSTPORT and frees entity', () => {
+  it('Use_Boss3 multicasts TE_BOSSTPORT and hides entity in rerelease', () => {
     const sys = context.entities;
+    const boss = createEntityFactory({
+      number: 4,
+      classname: 'monster_boss3_stand',
+      origin: { x: 10, y: 20, z: 30 },
+      solid: Solid.BoundingBox,
+    });
+
+    Use_Boss3(boss, null, null, sys);
+
+    expect(sys.multicast).toHaveBeenCalledWith(
+      { x: 10, y: 20, z: 30 },
+      MulticastType.Pvs,
+      ServerCommand.temp_entity,
+      TempEntity.BOSSTPORT,
+      { x: 10, y: 20, z: 30 },
+    );
+    expect(boss.svflags & ServerFlags.NoClient).toBeTruthy();
+    expect(boss.solid).toBe(Solid.Not);
+    expect(sys.free).not.toHaveBeenCalled();
+  });
+
+  it('Use_Boss3 multicasts TE_BOSSTPORT and frees entity in v321 ruleset', () => {
+    const sys = context.entities;
+    sys.ruleset = 'v321';
     const boss = createEntityFactory({
       number: 4,
       classname: 'monster_boss3_stand',
@@ -91,6 +125,22 @@ describe('boss3 prop entities', () => {
       { x: 10, y: 20, z: 30 },
     );
     expect(sys.free).toHaveBeenCalledWith(boss);
+  });
+
+  it('snapshot excludes monster_boss3_stand after Use_Boss3 sets NoClient in rerelease', () => {
+    const { game } = createTestGame({ config: { ruleset: 'rerelease' } });
+    const boss = game.entities.spawn();
+    boss.classname = 'monster_boss3_stand';
+    SP_monster_boss3_stand(boss, { entities: game.entities, keyValues: {} } as any);
+
+    const before = game.frame({ frame: 1, deltaMs: 25, nowMs: 25 });
+    expect(before.state.packetEntities.some((e) => e.number === boss.index)).toBe(true);
+
+    Use_Boss3(boss, null, null, game.entities);
+    expect(boss.svflags & ServerFlags.NoClient).toBeTruthy();
+
+    const after = game.frame({ frame: 2, deltaMs: 25, nowMs: 50 });
+    expect(after.state.packetEntities.some((e) => e.number === boss.index)).toBe(false);
   });
 
   it('SP_monster_commander_body initializes model, flags, sounds, and drop think', () => {

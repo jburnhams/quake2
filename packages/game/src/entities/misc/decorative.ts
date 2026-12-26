@@ -110,7 +110,7 @@ export function registerMiscEasterTank(registry: SpawnRegistry) {
         entity.modelindex = context.entities.modelIndex("models/monsters/tank/tris.md2");
         entity.frame = 254;
         entity.think = registerMiscEasterTank_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1;
+        entity.nextthink = context.entities.timeSeconds + (context.entities.ruleset === 'v321' ? 0.1 : 0.05);
         context.entities.linkentity(entity);
     });
 }
@@ -134,7 +134,7 @@ export function registerMiscEasterChick(registry: SpawnRegistry) {
         entity.modelindex = context.entities.modelIndex("models/monsters/bitch/tris.md2");
         entity.frame = 208;
         entity.think = registerMiscEasterChick_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.1;
+        entity.nextthink = context.entities.timeSeconds + (context.entities.ruleset === 'v321' ? 0.1 : 0.05);
         context.entities.linkentity(entity);
     });
 }
@@ -158,7 +158,7 @@ export function registerMiscEasterChick2(registry: SpawnRegistry) {
         entity.modelindex = context.entities.modelIndex("models/monsters/bitch/tris.md2");
         entity.frame = 248;
         entity.think = registerMiscEasterChick2_think(context.entities);
-        entity.nextthink = context.entities.timeSeconds + 0.05; // 20_hz
+        entity.nextthink = context.entities.timeSeconds + (context.entities.ruleset === 'v321' ? 0.1 : 0.05); // 20_hz in rerelease
         context.entities.linkentity(entity);
     });
 }

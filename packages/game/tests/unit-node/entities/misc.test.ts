@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { EntitySystem } from '../../../src/entities/system.js';
 import { createTestContext, createTestGame, spawnEntityFromDictionary, createEntityFactory } from '@quake2ts/test-utils';
 import { SP_func_object } from '../../../src/entities/misc.js';
-import { MoveType, Solid } from '../../../src/entities/entity.js';
+import { SP_target_actor } from '../../../src/entities/monsters/actor.js';
+import { MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
 import * as damageModule from '../../../src/combat/damage.js';
 
 // Mock T_Damage
@@ -146,5 +147,30 @@ describe('func_object', () => {
         }
 
         expect(damageModule.T_Damage).toHaveBeenCalled();
+    });
+});
+
+describe('rerelease vs v321 decorative & target_actor spawns', () => {
+    it.each([
+        ['misc_eastertank', 0.05, 0.1],
+        ['misc_easterchick', 0.05, 0.1],
+        ['misc_easterchick2', 0.05, 0.1],
+    ])('%s sets nextthink to %ss in rerelease and %ss in v321', (classname, rereleaseDelay, v321Delay) => {
+        const rr = createTestGame({ config: { ruleset: 'rerelease' } }).game.entities;
+        const rrEnt = spawnEntityFromDictionary(rr, { classname });
+        expect(rrEnt.nextthink).toBeCloseTo(rr.timeSeconds + rereleaseDelay, 5);
+
+        const v321 = createTestGame({ config: { ruleset: 'v321' } }).game.entities;
+        const v321Ent = spawnEntityFromDictionary(v321, { classname });
+        expect(v321Ent.nextthink).toBeCloseTo(v321.timeSeconds + v321Delay, 5);
+    });
+
+    it('SP_target_actor sets svflags to ServerFlags.NoClient (not Respawning)', () => {
+        const context = createTestContext();
+        const target = createEntityFactory({ classname: 'target_actor', targetname: 't_actor' });
+        SP_target_actor(target, context as any);
+
+        expect(target.svflags).toBe(ServerFlags.NoClient);
+        expect(target.svflags & ServerFlags.Respawning).toBe(0);
     });
 });
