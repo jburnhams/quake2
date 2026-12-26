@@ -110,14 +110,23 @@ export function loadWal8(bytes: Uint8Array): DecodedWal8 | null {
 
   const mip0Size = width * height;
   const size = Math.trunc((mip0Size * (256 + 64 + 16 + 4)) / 256);
-  if (!Number.isSafeInteger(mip0Size) || !Number.isSafeInteger(ofs + size) || ofs + size > bytes.length) {
+  const actualMipSum =
+    mip0Size +
+    (width >> 1) * (height >> 1) +
+    (width >> 2) * (height >> 2) +
+    (width >> 3) * (height >> 3);
+  if (!Number.isSafeInteger(mip0Size) || !Number.isSafeInteger(ofs + size) || ofs + actualMipSum > bytes.length) {
     return null;
   }
 
+  // Intentional C ref_soft parity (ref_soft/r_image.c:470-476): pixels[1..3] are sliced by
+  // mip0Size / 4 and / 16 while actualMipSum only validates compact retail odd-size WALs
+  // (e.g. 73x72 len=7057, 125x125 len=20755) without over-reading past bytes.length.
   const mip1Size = Math.trunc(mip0Size / 4);
   const mip2Size = Math.trunc(mip0Size / 16);
 
-  const raw = bytes.slice(ofs, ofs + size);
+  const raw = new Uint8Array(size);
+  raw.set(bytes.subarray(ofs, Math.min(bytes.length, ofs + size)));
   const p0 = raw.subarray(0, mip0Size);
   const p1 = raw.subarray(mip0Size, mip0Size + mip1Size);
   const p2 = raw.subarray(mip0Size + mip1Size, mip0Size + mip1Size + mip2Size);

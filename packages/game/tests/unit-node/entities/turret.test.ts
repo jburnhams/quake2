@@ -8,6 +8,7 @@ import {
 import { createTestContext, createEntityFactory } from '@quake2ts/test-utils';
 import { AIFlags } from '../../../src/ai/constants.js';
 import { MASK_MONSTERSOLID_321 } from '../../../src/ai/m_move321.js';
+import { monsterThinkFor } from '../../../src/ai/monster.js';
 import { T_Damage } from '../../../src/combat/damage.js';
 import { DamageMod } from '../../../src/combat/damageMods.js';
 import { DeadFlag, Entity, EntityFlags, MoveType, ServerFlags, Solid } from '../../../src/entities/entity.js';
@@ -229,6 +230,7 @@ describe('turret brush entities', () => {
     expect(driver.teammaster).toBe(base);
     expect(driver.flags & EntityFlags.TeamSlave).toBeTruthy();
 
+    driver.angles = { x: 15, y: 90, z: 0 };
     turret_driver_die(driver, null, null, 10, driver.origin, DamageMod.BLASTER, sys);
 
     expect(getMoveAngles(breach).x).toBe(0);
@@ -238,9 +240,53 @@ describe('turret brush entities', () => {
     expect(breach.owner).toBeNull();
     expect(base.owner).toBeNull();
     expect(driver.deadflag).toBe(DeadFlag.Dead);
+    expect(driver.angles.x).toBe(0);
+    expect(driver.movetype).toBe(MoveType.Step);
+    expect(driver.think).toBe(monsterThinkFor(sys));
 
     // Calling again when already detached must not throw
     expect(() => turret_driver_die(driver, null, null, 10, driver.origin, DamageMod.BLASTER, sys)).not.toThrow();
+  });
+
+  it('turret_driver_die skips rerelease movetype/think/angle transition in v321', () => {
+    const sys = context.entities;
+    (sys as { ruleset: string }).ruleset = 'v321';
+
+    const base = sys.spawn();
+    base.classname = 'turret_base';
+    base.teammaster = base;
+
+    const breach = sys.spawn();
+    breach.classname = 'turret_breach';
+    breach.targetname = 't_breach_321';
+    breach.origin = { x: 100, y: 0, z: 50 };
+    breach.angles = { x: 0, y: 90, z: 0 };
+    breach.teammaster = base;
+    base.teamchain = breach;
+    sys.registerTarget?.(breach);
+
+    const driver = sys.spawn();
+    driver.classname = 'turret_driver';
+    driver.target = 't_breach_321';
+    driver.origin = { x: 100, y: -32, z: 40 };
+
+    SP_turret_driver(driver, { ...context, keyValues: {} });
+    turret_driver_link(driver, sys);
+    driver.angles = { x: 15, y: 90, z: 0 };
+    const originalThink = driver.think;
+
+    turret_driver_die(driver, null, null, 10, driver.origin, DamageMod.BLASTER, sys);
+
+    expect(breach.teamchain).toBeNull();
+    expect(driver.teammaster).toBeNull();
+    expect(driver.flags & EntityFlags.TeamSlave).toBe(0);
+    expect(breach.owner).toBeNull();
+    expect(base.owner).toBeNull();
+    expect(driver.deadflag).toBe(DeadFlag.Dead);
+    expect(driver.movetype).toBe(MoveType.Push);
+    expect(driver.think).toBe(originalThink);
+    expect(driver.think).not.toBe(monsterThinkFor(sys));
+    expect(driver.angles.x).toBe(15);
   });
 
   it('turret_breach_think clamps angles, syncs teamchain avelocity.y, drives owner velocity, and fires rocket', () => {

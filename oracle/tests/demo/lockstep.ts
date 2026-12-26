@@ -145,12 +145,17 @@ export function lockstep(
   let clock = 0;
   const device = virtualDevice(() => clock);
   const assets = options?.assets ?? pakAssets();
-  // Qcommon_Init executes default.cfg from pak0.pak (which sets crosshair 1, viewsize 100).
+  // Qcommon_Init executes default.cfg then config.cfg (later `set` values win).
   const defaultCfgBytes = assets.loadFile('default.cfg');
-  const defaultCfg = defaultCfgBytes ? new TextDecoder().decode(defaultCfgBytes) : '';
+  const configCfgBytes = assets.loadFile('config.cfg');
+  const cfgText = [
+    defaultCfgBytes ? new TextDecoder().decode(defaultCfgBytes) : '',
+    configCfgBytes ? new TextDecoder().decode(configCfgBytes) : '',
+  ].join('\n');
   const cfgNum = (name: string, fallback: number) => {
-    const m = defaultCfg.match(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?\\d+(?:\\.\\d+)?)"?`, 'm'));
-    return m ? Number(m[1]) : fallback;
+    const matches = [...cfgText.matchAll(new RegExp(`^\\s*set\\s+${name}\\s+"?(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)"?(?=\\s|$)`, 'gm'))];
+    const parsed = matches.length > 0 ? Number(matches[matches.length - 1]![1]) : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : fallback;
   };
   const firstVid = frames.find((f) => Array.isArray(f.frame?.vid))?.frame?.vid as [number, number] | undefined;
   const firstRef = frames.find((f) => f.ref)?.ref;
@@ -162,7 +167,11 @@ export function lockstep(
   const client = new OriginalClient({
     assets,
     soundDevice: device,
-    sound: { loadas8bit: true },
+    sound: {
+      loadas8bit: cfgNum('s_loadas8bit', 1) !== 0,
+      volume: cfgNum('s_volume', 0.7),
+      mixahead: cfgNum('s_mixahead', 0.2),
+    },
     vrect,
     viewsize: cfgNum('viewsize', 100),
     crosshair: cfgNum('crosshair', 0),

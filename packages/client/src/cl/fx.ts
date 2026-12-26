@@ -183,6 +183,18 @@ const rogue = (what: string): never => {
 
 /** A shorthand for the many inclusive ranges of muzzle flash numbers. */
 const inRange = (n: number, from: number, to: number) => n >= from && n <= to;
+const SOLDIER_MACHINEGUN_MZ2 = new Set([
+  t.MZ2_SOLDIER_MACHINEGUN_1, t.MZ2_SOLDIER_MACHINEGUN_2, t.MZ2_SOLDIER_MACHINEGUN_3, t.MZ2_SOLDIER_MACHINEGUN_4,
+  t.MZ2_SOLDIER_MACHINEGUN_5, t.MZ2_SOLDIER_MACHINEGUN_6, t.MZ2_SOLDIER_MACHINEGUN_7, t.MZ2_SOLDIER_MACHINEGUN_8,
+]);
+const SOLDIER_BLASTER_MZ2 = new Set([
+  t.MZ2_SOLDIER_BLASTER_1, t.MZ2_SOLDIER_BLASTER_2, t.MZ2_SOLDIER_BLASTER_3, t.MZ2_SOLDIER_BLASTER_4,
+  t.MZ2_SOLDIER_BLASTER_5, t.MZ2_SOLDIER_BLASTER_6, t.MZ2_SOLDIER_BLASTER_7, t.MZ2_SOLDIER_BLASTER_8,
+]);
+const SOLDIER_SHOTGUN_MZ2 = new Set([
+  t.MZ2_SOLDIER_SHOTGUN_1, t.MZ2_SOLDIER_SHOTGUN_2, t.MZ2_SOLDIER_SHOTGUN_3, t.MZ2_SOLDIER_SHOTGUN_4,
+  t.MZ2_SOLDIER_SHOTGUN_5, t.MZ2_SOLDIER_SHOTGUN_6, t.MZ2_SOLDIER_SHOTGUN_7, t.MZ2_SOLDIER_SHOTGUN_8,
+]);
 
 export class ClientEffects {
   readonly dlights: CDLight[] = Array.from({ length: d.MAX_DLIGHTS }, emptyDlight);
@@ -398,13 +410,13 @@ export class ClientEffects {
     const n = flash;
 
     if (inRange(n, t.MZ2_INFANTRY_MACHINEGUN_1, t.MZ2_INFANTRY_MACHINEGUN_13)) gunfire('infantry/infatck1.wav');
-    else if (inRange(n, t.MZ2_SOLDIER_MACHINEGUN_1, t.MZ2_SOLDIER_MACHINEGUN_8)) gunfire('soldier/solatck3.wav');
+    else if (SOLDIER_MACHINEGUN_MZ2.has(n)) gunfire('soldier/solatck3.wav');
     else if (inRange(n, t.MZ2_GUNNER_MACHINEGUN_1, t.MZ2_GUNNER_MACHINEGUN_8)) gunfire('gunner/gunatck2.wav');
     else if (n === t.MZ2_ACTOR_MACHINEGUN_1 || inRange(n, t.MZ2_SUPERTANK_MACHINEGUN_1, t.MZ2_SUPERTANK_MACHINEGUN_6)
       || n === t.MZ2_TURRET_MACHINEGUN) gunfire('infantry/infatck1.wav');
     else if (inRange(n, t.MZ2_BOSS2_MACHINEGUN_L1, t.MZ2_BOSS2_MACHINEGUN_L5)
       || n === t.MZ2_CARRIER_MACHINEGUN_L1 || n === t.MZ2_CARRIER_MACHINEGUN_L2) gunfire('infantry/infatck1.wav', ATTN_NONE);
-    else if (inRange(n, t.MZ2_SOLDIER_BLASTER_1, t.MZ2_SOLDIER_BLASTER_8) || n === t.MZ2_TURRET_BLASTER) {
+    else if (SOLDIER_BLASTER_MZ2.has(n) || n === t.MZ2_TURRET_BLASTER) {
       this.setColor(dl, 1, 1, 0); sound('soldier/solatck2.wav');
     } else if (n === t.MZ2_FLYER_BLASTER_1 || n === t.MZ2_FLYER_BLASTER_2) {
       this.setColor(dl, 1, 1, 0); sound('flyer/flyatck3.wav');
@@ -414,7 +426,7 @@ export class ClientEffects {
       this.setColor(dl, 1, 1, 0); sound('hover/hovatck1.wav');
     } else if (n === t.MZ2_FLOAT_BLASTER_1) {
       this.setColor(dl, 1, 1, 0); sound('floater/fltatck1.wav');
-    } else if (inRange(n, t.MZ2_SOLDIER_SHOTGUN_1, t.MZ2_SOLDIER_SHOTGUN_8)) {
+    } else if (SOLDIER_SHOTGUN_MZ2.has(n)) {
       this.setColor(dl, 1, 1, 0);
       this.smokeAndFlash(origin);
       sound('soldier/solatck1.wav');

@@ -725,4 +725,37 @@ describe('SoftRenderer', () => {
     expect(zbuf[0]).toBe(8192);
     expect(zbuf[1]).toBe(10240);
   });
+
+  it('loads odd-dimension WAL files matching ref_soft R_LoadWal', () => {
+    const makeWal = (w: number, h: number) => {
+      const m0 = w * h;
+      const m1 = (w >> 1) * (h >> 1);
+      const m2 = (w >> 2) * (h >> 2);
+      const m3 = (w >> 3) * (h >> 3);
+      const bytes = new Uint8Array(100 + m0 + m1 + m2 + m3);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(32, w, true);
+      view.setUint32(36, h, true);
+      view.setUint32(40, 100, true);
+      bytes[100] = 42;
+      bytes[100 + m0 + m1 + m2 + m3 - 1] = 99;
+      return bytes;
+    };
+
+    const wal73 = makeWal(73, 72);
+    expect(wal73.length).toBe(7057);
+    const d73 = loadWal8(wal73);
+    expect(d73).not.toBeNull();
+    expect(d73!.width).toBe(73);
+    expect(d73!.height).toBe(72);
+    expect(d73!.pixels[0]![0]).toBe(42);
+
+    const wal125 = makeWal(125, 125);
+    expect(wal125.length).toBe(20755);
+    const d125 = loadWal8(wal125);
+    expect(d125).not.toBeNull();
+    expect(d125!.width).toBe(125);
+    expect(d125!.height).toBe(125);
+    expect(d125!.pixels[0]![0]).toBe(42);
+  });
 });

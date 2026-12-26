@@ -12,6 +12,7 @@ import {
 import { AIFlags } from '../ai/constants.js';
 import { FindTarget, visible } from '../ai/g_ai.js';
 import { MASK_MONSTERSOLID_321 } from '../ai/m_move321.js';
+import { monsterThinkFor } from '../ai/monster.js';
 import { monster_use } from '../ai/monsterStart.js';
 import { T_Damage, type Damageable } from '../combat/damage.js';
 import { DamageMod } from '../combat/damageMods.js';
@@ -306,6 +307,14 @@ export function turret_driver_die(
   self.teammaster = null;
   self.flags &= ~EntityFlags.TeamSlave;
 
+  if (sys.ruleset !== 'v321' && !self.deadflag) {
+    // Match rerelease g_turret.cpp:308-315: switch normal deaths to the monster_think lifecycle.
+    self.angles = { ...self.angles, x: 0 };
+    self.movetype = MoveType.Step;
+    self.think = monsterThinkFor(sys);
+    self.nextthink = roundTime(sys.timeSeconds + frameTime(sys));
+  }
+
   infantry_die(self, inflictor, attacker, damage, point, DamageMod.UNKNOWN, sys);
 }
 
@@ -410,8 +419,10 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
   self.mins = { x: -16, y: -16, z: -24 };
   self.maxs = { x: 16, y: 16, z: 32 };
 
+  const isV321 = sys.ruleset === 'v321';
   self.health = 100;
-  self.gib_health = 0;
+  self.max_health = 100;
+  self.gib_health = isV321 ? 0 : -40;
   self.mass = 200;
   self.viewheight = 24;
 
@@ -424,12 +435,12 @@ export function SP_turret_driver(self: Entity, context: SpawnContext): void {
   if (level) level.total_monsters = (level.total_monsters ?? 0) + 1;
 
   self.svflags |= ServerFlags.Monster;
-  self.renderfx |= RenderFx.FrameLerp;
+  if (isV321) self.renderfx |= RenderFx.FrameLerp;
   self.takedamage = true;
   self.use = SP_turret_driver_use(sys);
-  self.clipmask = sys.ruleset === 'v321' ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
+  self.clipmask = isV321 ? MASK_MONSTERSOLID_321 : MASK_MONSTERSOLID;
   self.old_origin = { ...self.origin };
-  self.monsterinfo.aiflags |= AIFlags.StandGround | AIFlags.Ducked;
+  self.monsterinfo.aiflags |= isV321 ? AIFlags.StandGround | AIFlags.Ducked : AIFlags.StandGround;
 
   if (self.item) {
     const itemDef = findItemByClassname(self.item, sys);
