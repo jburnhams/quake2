@@ -13,6 +13,7 @@
 // dynamic lights (play/scene.ts), and the sound the game and the effects start goes through the client's mixer (play/audio.ts). Models are loaded the first time the game names them, in the background, so one
 // that appears mid-game (a gib) shows a frame or two later.
 import { isPlayableSpawn } from '@quake2ts/bot/map';
+import { readPlayerHud, type PlayerHudSnapshot } from './hud';
 import { loadNavigation } from './navigation';
 import {
   Camera,
@@ -141,7 +142,7 @@ export type FrameInspection = {
 };
 
 /** `boss` is the map's health bars (target_healthbar): the name and each shown bar's share of health. */
-export type PlayerStatus = { health: number; dead: boolean; map: string; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; watching: number; mode: SpectatorMode } };
+export type PlayerStatus = { health: number; dead: boolean; map: string; hud?: PlayerHudSnapshot; boss?: { name: string; shares: number[] }; arena?: ArenaScore; duel?: boolean; watch?: { scores: BotScore[]; watching: number; mode: SpectatorMode } };
 
 export type ReplayStatus = {
   active: boolean;
@@ -890,6 +891,7 @@ export class GameSession {
       health: player.health,
       dead: player.health <= 0,
       map: this.host.map.name,
+      ...(!this.melee ? { hud: readPlayerHud(this.host) } : {}),
       ...(this.melee
         ? { watch: { scores: this.melee.fight.scores(), watching: this.melee.fight.bots.indexOf(this.melee.director.subject!) + 1, mode: this.melee.camera.mode } }
         : {}),

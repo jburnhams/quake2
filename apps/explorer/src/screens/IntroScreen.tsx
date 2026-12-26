@@ -93,7 +93,7 @@ export function IntroScreen() {
             </li>
             <li>Collision is ported line for line and checked against the original C code's own traces.</li>
             <li>The renderer draws demo1 textured and lit (with 6-face cubemap skyboxes and hi-res texture overrides) in WebGL, WebGPU and id's ported software renderer (ref_soft).</li>
-            <li>Not there yet: the status bar, and the levels after the first.</li>
+            <li>Includes the classic HUD status bar (health, armor, ammo, keys, powerup timers, and pickups); the free demo includes demo1 while full retail games unlock every level locally.</li>
           </ul>
         </section>
 
