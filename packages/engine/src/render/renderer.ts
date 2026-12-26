@@ -90,6 +90,14 @@ export const createRenderer = (
     const worldSpriteRenderer = new WorldSpriteRenderer(gl);
     const contactShadowRenderer = new ContactShadowRenderer(gl);
     let activeWorldTextures: ReadonlyMap<string, Texture2D> | undefined;
+    let appliedAnisotropy = 1;
+    const syncAnisotropy = (textures: ReadonlyMap<string, Texture2D> | undefined, level: number) => {
+        if (!textures) return;
+        for (const tex of textures.values()) {
+            applyTextureAnisotropy(gl, tex, level);
+        }
+        appliedAnisotropy = level;
+    };
 
     // Track shader memory
     const shaderBytes = bspPipeline.shaderSize +
@@ -278,6 +286,11 @@ export const createRenderer = (
             : undefined;
 
         const activeEnhanced = options.enhancedLighting ?? enhancedLighting;
+        const targetAniso = activeEnhanced ? 16 : 1;
+        if (options.world?.textures && (targetAniso !== appliedAnisotropy || activeWorldTextures !== options.world.textures)) {
+            activeWorldTextures = options.world.textures;
+            syncAnisotropy(activeWorldTextures, targetAniso);
+        }
         const activeBloom = options.bloom ?? bloom;
         const activeBloomIntensity = options.bloomIntensity ?? bloomIntensity ?? 0.5;
 
@@ -1031,12 +1044,7 @@ export const createRenderer = (
 
     const setEnhancedLighting = (enabled: boolean) => {
         enhancedLighting = enabled;
-        if (activeWorldTextures) {
-            const level = enabled ? 16 : 1;
-            for (const tex of activeWorldTextures.values()) {
-                applyTextureAnisotropy(gl, tex, level);
-            }
-        }
+        syncAnisotropy(activeWorldTextures, enabled ? 16 : 1);
     };
 
     const setLodBias = (bias: number) => {
@@ -1111,16 +1119,19 @@ export const createRenderer = (
     };
 
     const uploadWorld = (world: PreparedWorld): WorldRenderState => {
-        const uploaded = uploadWorldWebGL(gl, world, { maxAnisotropy: enhancedLighting ? 16 : 1 });
+        const level = enhancedLighting ? 16 : 1;
+        const uploaded = uploadWorldWebGL(gl, world, { maxAnisotropy: level });
         activeWorldTextures = uploaded.textures;
+        appliedAnisotropy = level;
         return uploaded;
     };
 
     const uploadModels = (world: WorldRenderState, models: PreparedModels): void => {
         const textures = world.textures as Map<string, Texture2D> | undefined;
         if (!textures) throw new Error('uploadModels: the world has no texture map (upload it with uploadWorld)');
+        const level = activeWorldTextures === textures ? appliedAnisotropy : (enhancedLighting ? 16 : 1);
         for (const [name, prepared] of models.textures) {
-            if (!textures.has(name)) textures.set(name, uploadWorldTexture(gl, prepared));
+            if (!textures.has(name)) textures.set(name, uploadWorldTexture(gl, prepared, level));
         }
         if (models.emissiveTextures && models.emissiveTextures.size > 0) {
             const mutableWorld = world as { emissiveTextures?: Map<string, Texture2D> };

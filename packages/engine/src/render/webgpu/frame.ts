@@ -119,6 +119,8 @@ export class FrameRenderer {
 
   private lastWidth = 0;
   private lastHeight = 0;
+  private intermediateWidth = 0;
+  private intermediateHeight = 0;
   private lastFrameTime = 0;
 
   // Current frame context (available during frame rendering)
@@ -172,7 +174,7 @@ export class FrameRenderer {
   }
 
   private ensureIntermediateTexture(width: number, height: number): GPUTextureView {
-      if (this.intermediateTexture && this.lastWidth === width && this.lastHeight === height) {
+      if (this.intermediateTexture && this.intermediateWidth === width && this.intermediateHeight === height) {
           return this.intermediateTexture.createView();
       }
 
@@ -186,6 +188,8 @@ export class FrameRenderer {
           usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
           label: 'intermediate-texture'
       });
+      this.intermediateWidth = width;
+      this.intermediateHeight = height;
 
       return this.intermediateTexture.createView();
   }

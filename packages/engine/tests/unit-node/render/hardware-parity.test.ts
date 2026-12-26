@@ -740,4 +740,40 @@ describe('ContactShadow WebGL & WebGPU fixes', () => {
     expect((gl as any).depthMask).toHaveBeenNthCalledWith(2, false);
     renderer.dispose();
   });
+
+  it('WebGPU FrameRenderer recreates intermediateTexture when frame size changes', () => {
+    const device = createMockGPUDevice();
+    const ctx = {
+      device,
+      context: { getCurrentTexture: () => ({ createView: () => ({ label: 'rt' }) }) },
+      format: 'bgra8unorm' as GPUTextureFormat,
+      width: 640,
+      height: 480,
+    };
+    const pipelines = {
+      sprite: {},
+      skybox: { draw: vi.fn() },
+      bsp: { beginFrame: vi.fn(), bind: vi.fn(), drawRange: vi.fn(), draw: vi.fn() },
+      md2: { beginFrame: vi.fn(), bind: vi.fn(), draw: vi.fn(), getMesh: vi.fn() },
+      postProcess: { render: vi.fn() },
+      particles: { render: vi.fn() },
+    } as any;
+    const frameRenderer = new FrameRenderer(ctx as any, pipelines);
+    const camera = new Camera(90, 4 / 3, 1, 1000);
+
+    frameRenderer.renderFrame({ camera, enhancedLighting: true });
+    const countAfterFirst = (device.createTexture as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c) => c[0]?.label === 'intermediate-texture',
+    ).length;
+    expect(countAfterFirst).toBe(1);
+
+    ctx.width = 800;
+    ctx.height = 600;
+    frameRenderer.renderFrame({ camera, enhancedLighting: true });
+    const intermediateCalls = (device.createTexture as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c) => c[0]?.label === 'intermediate-texture',
+    );
+    expect(intermediateCalls.length).toBe(2);
+    expect(intermediateCalls[1][0].size).toEqual([800, 600]);
+  });
 });

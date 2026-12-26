@@ -101,6 +101,25 @@ describe('BloomPipeline', () => {
         expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 1);
     });
 
+    it('restores prior FRAMEBUFFER_BINDING after resize and clamps negative intensity to 0', () => {
+        const sentinelFb = { id: 'scene-fb' };
+        gl.getParameter = vi.fn((pname: number) => (pname === gl.FRAMEBUFFER_BINDING ? sentinelFb : null));
+        pipeline.resize(1024, 768);
+        expect(gl.bindFramebuffer).toHaveBeenLastCalledWith(gl.FRAMEBUFFER, sentinelFb);
+
+        const inputTexture = new Texture2D(gl as unknown as WebGL2RenderingContext);
+        vi.clearAllMocks();
+        gl.uniformLocations.set('u_texture', {});
+        gl.uniformLocations.set('u_scene', {});
+        gl.uniformLocations.set('u_tonemap', {});
+        gl.uniformLocations.set('u_intensity', {});
+
+        pipeline.render(inputTexture, -0.5, true);
+        // Extract + blur skipped; only composite runs with intensity clamped to 0
+        expect(gl.drawArrays).toHaveBeenCalledTimes(1);
+        expect(gl.uniform1f).toHaveBeenCalledWith(expect.anything(), 0);
+    });
+
     it('disposes resources', () => {
         pipeline.dispose();
         expect(gl.deleteProgram).toHaveBeenCalledTimes(3);

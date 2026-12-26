@@ -5,7 +5,6 @@
  */
 import type { Vec3 } from '@quake2ts/shared';
 import type { BspMap } from '../assets/bsp.js';
-import { findLeaf } from './light.js';
 import { VertexArray, VertexBuffer } from './resources.js';
 import type { RenderableEntity, RenderableMd2 } from './scene.js';
 import { RF } from './sceneEntities.js';
@@ -14,7 +13,7 @@ import { ShaderProgram } from './shaderProgram.js';
 const CONTENTS_SOLID = 1;
 const FLOATS_PER_VERTEX = 6; // x, y, z, u, v, alpha
 const VERTS_PER_QUAD = 6;
-const PROBE_OFFSETS = [0, 24, 56, 88] as const;
+const SPLIT_EPS = 1e-3;
 
 export interface EntityFloorHit {
   readonly x: number;
@@ -68,8 +67,9 @@ function pointInsideConvexFace(point: Vec3, verts: readonly Vec3[], normal: Vec3
 }
 
 /**
- * Probes up to 4 BSP leaves downward from `origin` to find the nearest upward-facing floor
- * polygon directly beneath `(origin.x, origin.y)`. Returns null if over a pit/ledge or inside solid.
+ * Recursively traverses every BSP leaf intersected by the downward segment from `origin` to
+ * `(origin.x, origin.y, origin.z - maxDrop)` in front-to-back order so thin empty leaves cannot
+ * hide a valid floor face. Stops descending once a solid leaf is reached.
  */
 export function findEntityFloor(map: BspMap, origin: Vec3, maxDrop = 96): EntityFloorHit | null {
   if (!map.models?.length || !map.leafs?.length) return null;
@@ -77,16 +77,15 @@ export function findEntityFloor(map: BspMap, origin: Vec3, maxDrop = 96): Entity
   let best: EntityFloorHit | null = null;
   const visitedLeaves = new Set<number>();
 
-  for (const offset of PROBE_OFFSETS) {
-    if (offset > maxDrop + 8) break;
-    const probe: Vec3 = { x: origin.x, y: origin.y, z: origin.z - offset };
-    const { leaf, index: leafIndex } = findLeaf(map, probe);
-    if (leaf.contents & CONTENTS_SOLID) break;
-    if (visitedLeaves.has(leafIndex)) continue;
+  const checkLeaf = (leafIndex: number): boolean => {
+    const leaf = map.leafs[leafIndex];
+    if (!leaf) return false;
+    if (leaf.contents & CONTENTS_SOLID) return true;
+    if (visitedLeaves.has(leafIndex)) return false;
     visitedLeaves.add(leafIndex);
 
     const leafFaces = map.leafLists?.leafFaces?.[leafIndex];
-    if (!leafFaces) continue;
+    if (!leafFaces) return false;
 
     for (const faceIndex of leafFaces) {
       const face = map.faces[faceIndex];
@@ -110,8 +109,39 @@ export function findEntityFloor(map: BspMap, origin: Vec3, maxDrop = 96): Entity
 
       best = { x: hitPt.x, y: hitPt.y, z: hitPt.z, normal, drop };
     }
-  }
+    return false;
+  };
 
+  const traverse = (nodeIndex: number, z0: number, z1: number): boolean => {
+    if (nodeIndex < 0) {
+      return checkLeaf(-(nodeIndex + 1));
+    }
+    const node = map.nodes?.[nodeIndex];
+    if (!node) return false;
+    const plane = map.planes[node.planeIndex];
+    if (!plane) return false;
+
+    const d0 = plane.normal[0] * origin.x + plane.normal[1] * origin.y + plane.normal[2] * z0 - plane.dist;
+    const d1 = plane.normal[0] * origin.x + plane.normal[1] * origin.y + plane.normal[2] * z1 - plane.dist;
+
+    if (d0 >= -SPLIT_EPS && d1 >= -SPLIT_EPS) {
+      return traverse(node.children[0], z0, z1);
+    }
+    if (d0 <= SPLIT_EPS && d1 <= SPLIT_EPS) {
+      return traverse(node.children[1], z0, z1);
+    }
+
+    const frac = d0 / (d0 - d1);
+    const zMid = z0 + (z1 - z0) * frac;
+    const firstSide = d0 >= 0 ? 0 : 1;
+    const secondSide = 1 - firstSide;
+    if (traverse(node.children[firstSide], z0, zMid)) {
+      return true;
+    }
+    return traverse(node.children[secondSide], zMid, z1);
+  };
+
+  traverse(map.models[0]!.headNode, origin.z, origin.z - maxDrop);
   return best;
 }
 

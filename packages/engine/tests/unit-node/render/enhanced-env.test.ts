@@ -163,6 +163,37 @@ describe('contactShadow', () => {
     expect(findEntityFloor(map, { x: 120, y: 0, z: 20 })).toBeNull();
   });
 
+  it('traverses thin empty leaves between probe origin and solid floor', () => {
+    // Node 0 splits at z=8 (front=upper air leaf 0, back=node 1).
+    // Node 1 splits at z=0 (front=thin lower air leaf 1 owning floor face 0, back=solid leaf 2).
+    const map = {
+      vertices: [[-64, -64, 0], [64, -64, 0], [64, 64, 0], [-64, 64, 0]],
+      edges: [{ vertices: [0, 1] }, { vertices: [1, 2] }, { vertices: [2, 3] }, { vertices: [3, 0] }],
+      surfEdges: [0, 1, 2, 3],
+      planes: [
+        { normal: [0, 0, 1], dist: 8, type: 2 },
+        { normal: [0, 0, 1], dist: 0, type: 2 },
+      ],
+      faces: [{ planeIndex: 1, side: 0, firstEdge: 0, numEdges: 4, texInfo: 0, styles: [0, 255, 255, 255], lightOffset: 0 }],
+      models: [{ mins: [-64, -64, -64], maxs: [64, 64, 64], origin: [0, 0, 0], headNode: 0, firstFace: 0, numFaces: 1 }],
+      nodes: [
+        { planeIndex: 0, children: [-1, 1] },
+        { planeIndex: 1, children: [-2, -3] },
+      ],
+      leafs: [
+        { contents: 0, cluster: 0, area: 0, mins: [-64, -64, 8], maxs: [64, 64, 64], firstLeafFace: 0, numLeafFaces: 0, firstLeafBrush: 0, numLeafBrushes: 0 },
+        { contents: 0, cluster: 0, area: 0, mins: [-64, -64, 0], maxs: [64, 64, 8], firstLeafFace: 0, numLeafFaces: 1, firstLeafBrush: 0, numLeafBrushes: 0 },
+        { contents: 1, cluster: -1, area: 0, mins: [-64, -64, -64], maxs: [64, 64, 0], firstLeafFace: 0, numLeafFaces: 0, firstLeafBrush: 0, numLeafBrushes: 0 },
+      ],
+      leafLists: { leafFaces: [[], [0], []], leafBrushes: [[], [], []] },
+    } as unknown as BspMap;
+
+    const hit = findEntityFloor(map, { x: 0, y: 0, z: 12 }, 40);
+    expect(hit).not.toBeNull();
+    expect(hit!.z).toBeCloseTo(0);
+    expect(hit!.drop).toBeCloseTo(12);
+  });
+
   it('emits quads for grounded monsters, skips view/fullbright/tiny entities, and fades with height', () => {
     const map = makeFloorBsp(-128, 128, -128, 128, 0);
     const lowMonster = makeMd2Entity(1, 0, 0, 24);

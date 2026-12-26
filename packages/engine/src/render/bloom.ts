@@ -144,12 +144,17 @@ export class BloomPipeline {
             // Downscale by 2 for performance and bloom radius
             const w = Math.floor(width / 2) || 1;
             const h = Math.floor(height / 2) || 1;
+            const prevFb = typeof this.gl.getParameter === 'function'
+                ? (this.gl.getParameter(this.gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null | undefined) ?? null
+                : null;
 
             this.texture1.upload(w, h, null);
             this.framebuffer1.attachTexture2D(this.gl.COLOR_ATTACHMENT0, this.texture1);
 
             this.texture2.upload(w, h, null);
             this.framebuffer2.attachTexture2D(this.gl.COLOR_ATTACHMENT0, this.texture2);
+
+            this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, prevFb);
         }
     }
 
@@ -157,10 +162,11 @@ export class BloomPipeline {
         const gl = this.gl;
         const w = Math.floor(this.width / 2) || 1;
         const h = Math.floor(this.height / 2) || 1;
+        const safeIntensity = Number.isFinite(intensity) && intensity > 0 ? intensity : 0;
 
         gl.bindVertexArray(this.vao);
 
-        if (intensity > 0) {
+        if (safeIntensity > 0) {
             // 1. Extract Brightness to framebuffer1 (texture1)
             this.framebuffer1.bind();
             gl.viewport(0, 0, w, h);
@@ -212,7 +218,7 @@ export class BloomPipeline {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.texture1.texture);
         gl.uniform1i(this.compositeProgram.getUniformLocation('u_texture'), 0);
-        gl.uniform1f(this.compositeProgram.getUniformLocation('u_intensity'), intensity);
+        gl.uniform1f(this.compositeProgram.getUniformLocation('u_intensity'), safeIntensity);
         gl.uniform1i(this.compositeProgram.getUniformLocation('u_tonemap'), tonemap ? 1 : 0);
 
         if (tonemap) {
