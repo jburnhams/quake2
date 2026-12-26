@@ -188,12 +188,17 @@ export async function createPlayRendererBackend(
   if (kind === 'webgl') {
     const gl = canvas.getContext('webgl2', { antialias: true });
     if (!gl) throw new Error('This browser has no WebGL 2, which the WebGL renderer requires.');
-    const prepared = await prepareWorld(bsp, files, { palette, hiResTextures: opts.hiResTextures });
+    const prepared = await prepareWorld(bsp, files, {
+      palette,
+      hiResTextures: opts.hiResTextures,
+      loadEmissive: presetCfg.enhancedLighting,
+    });
     const renderer = createRenderer(gl);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
     renderer.setBloom?.(presetCfg.bloom);
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
+    renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
     return {
       kind: 'webgl',
       resize(width, height) {
@@ -228,6 +233,7 @@ export async function createPlayRendererBackend(
             })),
             // V_RenderView's screen blend (R_PolyBlend): damage, drowning, powerups
             ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
+            enhancedLighting: presetCfg.enhancedLighting,
           },
           frame.entities,
         );
@@ -242,12 +248,17 @@ export async function createPlayRendererBackend(
     if (typeof navigator === 'undefined' || !('gpu' in navigator) || !(navigator as Navigator & { gpu?: unknown }).gpu) {
       throw new Error('This browser has no WebGPU, which the WebGPU renderer requires.');
     }
-    const prepared = await prepareWorld(bsp, files, { palette, hiResTextures: opts.hiResTextures });
+    const prepared = await prepareWorld(bsp, files, {
+      palette,
+      hiResTextures: opts.hiResTextures,
+      loadEmissive: presetCfg.enhancedLighting,
+    });
     const renderer = await createWebGPURenderer(canvas);
     const world = renderer.uploadWorld(prepared);
     const lastLightStyles: (string | null | undefined)[] = [];
     renderer.setBloom?.(presetCfg.bloom);
     renderer.setBloomIntensity?.(presetCfg.bloomIntensity);
+    renderer.setEnhancedLighting?.(presetCfg.enhancedLighting);
     return {
       kind: 'webgpu',
       resize(width, height) {
@@ -283,6 +294,7 @@ export async function createPlayRendererBackend(
             ...(frame.view.blend[3] > 0 ? { waterTint: frame.view.blend } : {}),
             bloom: presetCfg.bloom,
             bloomIntensity: presetCfg.bloomIntensity,
+            enhancedLighting: presetCfg.enhancedLighting,
             underwaterWarp: presetCfg.underwaterWarp && underwater,
           },
           frame.entities,

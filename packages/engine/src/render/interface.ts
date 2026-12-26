@@ -115,6 +115,7 @@ export interface IRenderer {
   setUnderwaterWarp(enabled: boolean): void;
   setBloom(enabled: boolean): void;
   setBloomIntensity(value: number): void;
+  setEnhancedLighting?(enabled: boolean): void;
   setLodBias(bias: number): void;
 
   renderInstanced(model: Md2Model | Md3Model, instances: InstanceData[]): void;

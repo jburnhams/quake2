@@ -128,7 +128,7 @@ function Setup({ maps, localActive }: { maps: readonly string[]; localActive: bo
           ))}
         </NativeSelect>
       </Field>
-      <Field label="Render quality" hint="Classic keeps exact parity settings; Enhanced enables bloom and higher software resolution.">
+      <Field label="Render quality" hint="Classic keeps exact parity settings; Enhanced adds procedural relief, specular highlights, emissive glow, bloom, and higher software resolution.">
         <NativeSelect value={preset} onChange={(e) => setPreset(parseRenderQualityPreset(e.currentTarget.value))}>
           {RENDER_PRESET_CHOICES.map((p) => (
             <option key={p.id} value={p.id}>

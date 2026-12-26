@@ -30,6 +30,8 @@ export interface BspSurfaceBindOptions {
   readonly diffuseSampler?: number;
   readonly lightmapSampler?: number;
   readonly refractionSampler?: number; // New: Refraction map sampler
+  readonly emissiveSampler?: number;
+  readonly enhancedLighting?: boolean;
   readonly surfaceFlags?: SurfaceFlag;
   readonly timeSeconds?: number;
   readonly texScroll?: readonly [number, number];
@@ -123,6 +125,10 @@ in vec4 v_screenPos;
 uniform sampler2D u_diffuseMap;
 uniform sampler2D u_lightmapAtlas;
 uniform sampler2D u_refractionMap; // New: Refraction map
+uniform sampler2D u_emissiveMap;
+uniform bool u_hasEmissive;
+uniform vec3 u_cameraPosition;
+uniform float u_enhancedDetail;
 uniform vec4 u_lightStyleFactors;
 uniform vec4 u_styleLayerMapping; // 0, 1, 2... or -1 if invalid
 uniform float u_alpha;
@@ -181,6 +187,54 @@ void main() {
       }
 
       vec3 totalLight = vec3(1.0);
+      vec3 specLight = vec3(0.0);
+
+      vec3 microN = vec3(0.0, 0.0, 1.0);
+      vec3 faceN = vec3(0.0, 0.0, 1.0);
+      float gloss = 0.0;
+      float mipFade = 0.0;
+      bool hasMicroN = false;
+      vec3 viewDir = vec3(0.0, 0.0, 1.0);
+
+      if (u_enhancedDetail > 0.0 && !u_lightmapOnly && !u_fullbright) {
+        viewDir = normalize(u_cameraPosition - v_position);
+        vec2 uvFw = fwidth(v_texCoord);
+        mipFade = clamp(1.0 - max(uvFw.x, uvFw.y) * 14.0, 0.0, 1.0);
+
+        float maxC = max(base.r, max(base.g, base.b));
+        float minC = min(base.r, min(base.g, base.b));
+        float sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0.0;
+        float baseLuma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
+        gloss = clamp((1.0 - sat * 0.65) * smoothstep(0.12, 0.75, baseLuma), 0.08, 0.85);
+
+        vec3 dp1 = dFdx(v_position);
+        vec3 dp2 = dFdy(v_position);
+        vec2 duv1 = dFdx(v_texCoord);
+        vec2 duv2 = dFdy(v_texCoord);
+        vec2 texel = 1.0 / max(vec2(textureSize(u_diffuseMap, 0)), vec2(1.0));
+        const vec3 lumaW = vec3(0.299, 0.587, 0.114);
+        float lR = dot(texture(u_diffuseMap, v_texCoord + vec2(texel.x, 0.0)).rgb, lumaW);
+        float lL = dot(texture(u_diffuseMap, v_texCoord - vec2(texel.x, 0.0)).rgb, lumaW);
+        float lU = dot(texture(u_diffuseMap, v_texCoord + vec2(0.0, texel.y)).rgb, lumaW);
+        float lD = dot(texture(u_diffuseMap, v_texCoord - vec2(0.0, texel.y)).rgb, lumaW);
+        vec3 faceCross = cross(dp1, dp2);
+        float nLen = length(faceCross);
+        if (nLen > 1e-6 && mipFade > 0.01) {
+          vec3 rawN = faceCross / nLen;
+          faceN = dot(rawN, viewDir) < 0.0 ? -rawN : rawN;
+
+          float dU = (lR - lL) * (2.6 * mipFade * u_enhancedDetail);
+          float dV = (lU - lD) * (2.6 * mipFade * u_enhancedDetail);
+
+          vec3 dp2perp = cross(dp2, rawN);
+          vec3 dp1perp = cross(rawN, dp1);
+          vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+          vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+          float invMax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-12);
+          microN = normalize(faceN - (T * dU + B * dV) * invMax);
+          hasMicroN = true;
+        }
+      }
 
       if (u_applyLightmap && !u_fullbright) {
         // Multi-style lightmap accumulation
@@ -208,6 +262,17 @@ void main() {
 
         totalLight = light * 2.0;
 
+        if (hasMicroN) {
+          vec3 staticLightDir = normalize(faceN * 0.65 + vec3(0.18, 0.12, 0.70));
+          float reliefNdotL = max(dot(microN, staticLightDir), 0.15);
+          float baseNdotL = max(dot(faceN, staticLightDir), 0.15);
+          float relief = clamp(reliefNdotL / baseNdotL, 0.78, 1.24);
+          totalLight *= relief;
+          vec3 staticH = normalize(staticLightDir + viewDir);
+          float staticSpec = pow(max(dot(microN, staticH), 0.0), 20.0 + gloss * 36.0) * (0.22 * gloss * mipFade * u_enhancedDetail);
+          specLight += totalLight * staticSpec;
+        }
+
         // Add dynamic lights
         for (int i = 0; i < MAX_DLIGHTS; i++) {
           if (i >= u_numDlights) break;
@@ -217,7 +282,16 @@ void main() {
           // Quake 2 dlight formula
           if (dist < dlight.intensity) {
              float contribution = (dlight.intensity - dist) * (1.0 / 255.0);
-             totalLight += dlight.color * contribution;
+             if (hasMicroN) {
+               vec3 dDir = normalize(dlight.position - v_position);
+               float ndotl = clamp(0.45 + 0.75 * max(dot(microN, dDir), 0.0), 0.45, 1.2);
+               totalLight += dlight.color * (contribution * ndotl);
+               vec3 dHalf = normalize(dDir + viewDir);
+               float dSpec = pow(max(dot(microN, dHalf), 0.0), 24.0 + gloss * 40.0) * (gloss * 0.75 * mipFade * u_enhancedDetail);
+               specLight += dlight.color * (contribution * dSpec);
+             } else {
+               totalLight += dlight.color * contribution;
+             }
           }
         }
       } else if (u_fullbright) {
@@ -230,7 +304,11 @@ void main() {
       // Apply brightness
       totalLight *= u_brightness;
 
-      base.rgb *= totalLight;
+      base.rgb = base.rgb * totalLight + specLight * u_brightness;
+
+      if (u_enhancedDetail > 0.0 && u_hasEmissive) {
+         base.rgb += texture(u_emissiveMap, v_texCoord).rgb * (1.25 * u_enhancedDetail);
+      }
 
       // Gamma correction
       if (u_gamma != 1.0) {
@@ -286,6 +364,10 @@ export class BspSurfacePipeline {
   private readonly uniformLightmap: WebGLUniformLocation | null;
   private readonly uniformRefraction: WebGLUniformLocation | null; // New
   private readonly uniformHasRefraction: WebGLUniformLocation | null; // New
+  private readonly uniformEmissive: WebGLUniformLocation | null;
+  private readonly uniformHasEmissive: WebGLUniformLocation | null;
+  private readonly uniformCameraPosition: WebGLUniformLocation | null;
+  private readonly uniformEnhancedDetail: WebGLUniformLocation | null;
   private readonly uniformTime: WebGLUniformLocation | null;
 
   private readonly uniformRenderMode: WebGLUniformLocation | null;
@@ -322,6 +404,10 @@ export class BspSurfacePipeline {
     this.uniformLightmap = this.program.getUniformLocation('u_lightmapAtlas');
     this.uniformRefraction = this.program.getUniformLocation('u_refractionMap');
     this.uniformHasRefraction = this.program.getUniformLocation('u_hasRefraction');
+    this.uniformEmissive = this.program.getUniformLocation('u_emissiveMap');
+    this.uniformHasEmissive = this.program.getUniformLocation('u_hasEmissive');
+    this.uniformCameraPosition = this.program.getUniformLocation('u_cameraPosition');
+    this.uniformEnhancedDetail = this.program.getUniformLocation('u_enhancedDetail');
     this.uniformTime = this.program.getUniformLocation('u_time');
 
     this.uniformRenderMode = this.program.getUniformLocation('u_renderMode');
@@ -357,6 +443,8 @@ export class BspSurfacePipeline {
       diffuseSampler = 0,
       lightmapSampler,
       refractionSampler,
+      emissiveSampler,
+      enhancedLighting = false,
       surfaceFlags = SURF_NONE,
       timeSeconds = 0,
       texScroll,
@@ -410,6 +498,13 @@ export class BspSurfacePipeline {
     } else {
         this.gl.uniform1i(this.uniformHasRefraction, 0);
     }
+
+    // Bind Enhanced Detail & Emissive
+    const camPos = cameraState?.position;
+    this.gl.uniform3f(this.uniformCameraPosition, camPos?.[0] ?? 0, camPos?.[1] ?? 0, camPos?.[2] ?? 0);
+    this.gl.uniform1f(this.uniformEnhancedDetail, enhancedLighting ? 1.0 : 0.0);
+    this.gl.uniform1i(this.uniformEmissive, emissiveSampler ?? 0);
+    this.gl.uniform1i(this.uniformHasEmissive, emissiveSampler !== undefined ? 1 : 0);
 
     // Render Mode Logic
     let modeInt = 0; // Textured

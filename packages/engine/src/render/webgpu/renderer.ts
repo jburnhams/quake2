@@ -77,6 +77,7 @@ export class WebGPURendererImpl implements WebGPURenderer {
     underwaterWarp: false,
     bloom: false,
     bloomIntensity: 0.5,
+    enhancedLighting: false,
     lodBias: 1.0,
     debugMode: DebugMode.None,
   };
@@ -186,8 +187,9 @@ export class WebGPURendererImpl implements WebGPURenderer {
         fullbright: this.renderState.fullbright,
         ambient: this.renderState.ambient,
         underwaterWarp: this.renderState.underwaterWarp,
-        bloom: this.renderState.bloom,
-        bloomIntensity: this.renderState.bloomIntensity,
+        bloom: localOptions.bloom ?? this.renderState.bloom,
+        bloomIntensity: localOptions.bloomIntensity ?? this.renderState.bloomIntensity,
+        enhancedLighting: localOptions.enhancedLighting ?? this.renderState.enhancedLighting,
         lightStyleOverrides: this.lightStyleOverrides,
     };
 
@@ -231,6 +233,13 @@ export class WebGPURendererImpl implements WebGPURenderer {
     const textures = new Map<string, Texture2D>();
     for (const [name, prepared] of world.textures) textures.set(name, this.uploadPreparedTexture(name, prepared));
 
+    const emissiveTextures = new Map<string, Texture2D>();
+    if (world.emissiveTextures) {
+      for (const [name, prepared] of world.emissiveTextures) {
+        emissiveTextures.set(name, this.uploadPreparedTexture(`${name}_light`, prepared));
+      }
+    }
+
     let skybox: TextureCubeMap | undefined;
     if (world.skybox) {
       skybox = new TextureCubeMap(this.device, {
@@ -243,18 +252,17 @@ export class WebGPURendererImpl implements WebGPURenderer {
       }
     }
 
-    const state: WebGPUWorldRenderState = skybox && world.skybox
-      ? {
-          map: world.map,
-          surfaces,
-          lightmaps,
-          textures,
-          lightStyles: world.lightStyles,
-          skybox,
-          skyboxRotate: world.skybox.rotate,
-          skyboxAxis: world.skybox.axis,
-        }
-      : { map: world.map, surfaces, lightmaps, textures, lightStyles: world.lightStyles };
+    const state: WebGPUWorldRenderState = {
+      map: world.map,
+      surfaces,
+      lightmaps,
+      textures,
+      ...(emissiveTextures.size > 0 ? { emissiveTextures } : {}),
+      lightStyles: world.lightStyles,
+      ...(skybox && world.skybox
+        ? { skybox, skyboxRotate: world.skybox.rotate, skyboxAxis: world.skybox.axis }
+        : {}),
+    };
     // IRenderer hands the world back to renderFrame as an opaque value typed with WebGL's
     // defaults; renderFrame reads it as the WebGPU state it is.
     return state as unknown as WorldRenderState;
@@ -265,6 +273,17 @@ export class WebGPURendererImpl implements WebGPURenderer {
     if (!textures) throw new Error('uploadModels: the world has no texture map (upload it with uploadWorld)');
     for (const [name, prepared] of models.textures) {
       if (!textures.has(name)) textures.set(name, this.uploadPreparedTexture(name, prepared));
+    }
+    if (models.emissiveTextures && models.emissiveTextures.size > 0) {
+      const mutableWorld = world as unknown as { emissiveTextures?: Map<string, Texture2D> };
+      if (!mutableWorld.emissiveTextures) {
+        mutableWorld.emissiveTextures = new Map<string, Texture2D>();
+      }
+      for (const [name, prepared] of models.emissiveTextures) {
+        if (!mutableWorld.emissiveTextures.has(name)) {
+          mutableWorld.emissiveTextures.set(name, this.uploadPreparedTexture(`${name}_light`, prepared));
+        }
+      }
     }
   }
 
@@ -515,6 +534,10 @@ export class WebGPURendererImpl implements WebGPURenderer {
 
   setBloomIntensity(value: number): void {
     this.renderState.bloomIntensity = Math.max(0.0, Math.min(1.0, value));
+  }
+
+  setEnhancedLighting(enabled: boolean): void {
+    this.renderState.enhancedLighting = enabled;
   }
 
   setLodBias(bias: number): void {

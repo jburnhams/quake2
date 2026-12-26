@@ -19,8 +19,17 @@ const demoPak = PakArchive.fromArrayBuffer(
 );
 
 describe('hd.pk2', () => {
-  it('stays well under Cloudflare asset limit (25 MiB)', () => {
-    expect(hdFile.byteLength).toBeLessThan(3 * 1024 * 1024);
+  it('stays well under Cloudflare asset limit (25 MiB) and compressed budget (1.5 MiB)', () => {
+    expect(hdFile.byteLength).toBeLessThan(1.5 * 1024 * 1024);
+  });
+
+  it('includes compressed world emissives, community MD2 skins, and MD2 emissives', () => {
+    const worldLights = [...hdEntries].filter((e) => e.startsWith('textures/') && e.endsWith('_light.webp'));
+    const md2Skins = [...hdEntries].filter((e) => e.startsWith('models/') && e.endsWith('.webp') && !e.endsWith('_light.webp'));
+    const md2Lights = [...hdEntries].filter((e) => e.startsWith('models/') && e.endsWith('_light.webp'));
+    expect(worldLights.length).toBeGreaterThanOrEqual(15);
+    expect(md2Skins.length).toBeGreaterThanOrEqual(15);
+    expect(md2Lights.length).toBeGreaterThanOrEqual(30);
   });
 
   it('includes all 6 HD unit1_ skybox faces', () => {

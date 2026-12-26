@@ -241,4 +241,57 @@ describe('prepareWorld hi-res overrides and skybox loading', () => {
     expect(Math.max(...uList)).toBeCloseTo(1, 5);
     expect(Math.max(...vList)).toBeCloseTo(1, 5);
   });
+
+  it('loads textures/*_light.* and overrides/*_light.* emissives unless loadEmissive is false', async () => {
+    const mapTex = makeSingleFaceBsp('e1u1/lamp');
+    const storeTex = new Map<string, Uint8Array>([
+      ['textures/e1u1/lamp.wal', makeWal('e1u1/lamp', 64, 64)],
+      ['textures/e1u1/lamp_light.webp', new Uint8Array([1, 2, 3])],
+    ]);
+    const filesTex: FileSource = {
+      hasFile: (p) => storeTex.has(p.toLowerCase()),
+      readFile: async (p) => {
+        const b = storeTex.get(p.toLowerCase());
+        if (!b) throw new Error(`missing: ${p}`);
+        return b;
+      },
+    };
+    const decodeImage = async (_bytes: Uint8Array, ext: string) => ({
+      width: 16,
+      height: 16,
+      rgba: new Uint8Array(16 * 16 * 4).fill(ext === 'webp' ? 200 : 120),
+    });
+
+    const withEmissive = await prepareWorld(mapTex, filesTex, {
+      palette: new Uint8Array(768).fill(128),
+      decodeImage,
+    });
+    expect(withEmissive.emissiveTextures?.get('e1u1/lamp')?.source).toBe('webp');
+
+    const withoutEmissive = await prepareWorld(mapTex, filesTex, {
+      palette: new Uint8Array(768).fill(128),
+      decodeImage,
+      loadEmissive: false,
+    });
+    expect(withoutEmissive.emissiveTextures).toBeUndefined();
+
+    const mapOvr = makeSingleFaceBsp('e1u1/panel');
+    const storeOvr = new Map<string, Uint8Array>([
+      ['textures/e1u1/panel.wal', makeWal('e1u1/panel', 64, 64)],
+      ['overrides/panel_light.png', new Uint8Array([4, 5, 6])],
+    ]);
+    const filesOvr: FileSource = {
+      hasFile: (p) => storeOvr.has(p.toLowerCase()),
+      readFile: async (p) => {
+        const b = storeOvr.get(p.toLowerCase());
+        if (!b) throw new Error(`missing: ${p}`);
+        return b;
+      },
+    };
+    const withOvr = await prepareWorld(mapOvr, filesOvr, {
+      palette: new Uint8Array(768).fill(128),
+      decodeImage,
+    });
+    expect(withOvr.emissiveTextures?.get('e1u1/panel')?.source).toBe('png');
+  });
 });

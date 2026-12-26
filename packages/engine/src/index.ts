@@ -301,7 +301,7 @@ export {
   type SceneEntitySource,
   type ViewWeaponOptions,
 } from './render/sceneEntities.js';
-export { prepareModels, type PreparedModels } from './render/prepareModels.js';
+export { prepareModels, type PreparedModels, type PrepareModelsOptions } from './render/prepareModels.js';
 export {
   FALLBACK_PLAYER_SKIN,
   FALLBACK_WEAPON_SKIN,

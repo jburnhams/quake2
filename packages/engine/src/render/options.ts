@@ -13,6 +13,7 @@ export interface RenderPresetConfig {
   readonly preset: RenderQualityPreset;
   readonly bloom: boolean;
   readonly bloomIntensity: number;
+  readonly enhancedLighting: boolean;
   readonly softMaxHeight: number;
   readonly softMaxWidth: number;
   readonly softPixelated: boolean;
@@ -34,6 +35,7 @@ export function getRenderPresetConfig(preset: RenderQualityPreset): RenderPreset
       preset: 'enhanced',
       bloom: true,
       bloomIntensity: 0.45,
+      enhancedLighting: true,
       softMaxHeight: 540,
       softMaxWidth: 960,
       softPixelated: false,
@@ -44,6 +46,7 @@ export function getRenderPresetConfig(preset: RenderQualityPreset): RenderPreset
     preset: 'classic',
     bloom: false,
     bloomIntensity: 0,
+    enhancedLighting: false,
     softMaxHeight: 360,
     softMaxWidth: 640,
     softPixelated: true,
