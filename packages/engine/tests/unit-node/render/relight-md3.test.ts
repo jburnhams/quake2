@@ -9,6 +9,8 @@ import {
   synthesizeBspAccentLights,
 } from '../../../src/render/enhancedEnv.js';
 import { prepareModels, resolveMd3ShaderPath } from '../../../src/render/prepareModels.js';
+import { prepareWorld } from '../../../src/render/prepareWorld.js';
+import { modelEntitiesFromEntities, RF, viewWeaponEntity } from '../../../src/render/sceneEntities.js';
 import { Md3PipelineGPU, Md3SurfaceMeshGPU } from '../../../src/render/webgpu/pipelines/md3.js';
 import { buildContactShadowVertices } from '../../../src/render/contactShadow.js';
 import type { RenderableMd3 } from '../../../src/render/scene.js';
@@ -312,8 +314,75 @@ describe('buildContactShadowVertices for RenderableMd3', () => {
       transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 24, 1],
     };
     const weapon: RenderableMd3 = { ...monster, isViewModel: true };
+    const fullbrightMd3: RenderableMd3 = { ...monster, flags: RF.FULLBRIGHT };
 
-    const verts = buildContactShadowVertices(map, [monster, weapon]);
+    const verts = buildContactShadowVertices(map, [monster, weapon, fullbrightMd3]);
     expect(verts.length).toBe(36);
+  });
+});
+
+describe('MD3 flags & .lit worldspawn ambient propagation', () => {
+  it('preserves RF flags on MD3 entity overrides and view weapons', () => {
+    const md3Model = {
+      header: {} as Md3Model['header'],
+      frames: [{ minBounds: { x: -8, y: -8, z: -8 }, maxBounds: { x: 8, y: 8, z: 8 }, localOrigin: { x: 0, y: 0, z: 0 }, radius: 12, name: 'idle' }],
+      tags: [],
+      surfaces: [{ name: 'body', flags: 0, numFrames: 1, shaders: [], triangles: [], texCoords: [], vertices: [[]] }],
+    } as Md3Model;
+    const md3Models = new Map([['models/items/test.md2', md3Model]]);
+    const md3Skins = new Map([['models/items/test.md2', new Map([['body', 'models/items/skin.webp']])]]);
+
+    const entities = modelEntitiesFromEntities(
+      [{ modelindex: 1, origin: { x: 10, y: 20, z: 30 }, angles: { x: 0, y: 0, z: 0 }, inUse: true, renderfx: RF.GLOW }],
+      (idx) => (idx === 1 ? 'models/items/test.md2' : undefined),
+      { models: new Map(), md3Models, md3Skins },
+    );
+    expect(entities.length).toBe(1);
+    expect(entities[0]!.type).toBe('md3');
+    expect((entities[0] as RenderableMd3).flags).toBe(RF.GLOW);
+
+    const viewModel = viewWeaponEntity({
+      model: 'models/items/test.md2',
+      models: new Map(),
+      md3Models,
+      md3Skins,
+      origin: { x: 0, y: 0, z: 0 },
+      angles: { x: 0, y: 0, z: 0 },
+    });
+    expect(viewModel?.type).toBe('md3');
+    expect((viewModel as RenderableMd3).flags).toBe(RF.MINLIGHT | RF.DEPTHHACK | RF.WEAPONMODEL);
+  });
+
+  it('propagates worldspawn.ambient from a Berserker .lit file onto PreparedWorld', async () => {
+    const map = {
+      header: { version: 38, lumps: [] },
+      entities: { entities: [], worldspawn: { classname: 'worldspawn', properties: {} } },
+      planes: [],
+      vertices: [],
+      nodes: [],
+      texInfo: [],
+      faces: [],
+      lightMaps: new Uint8Array(0),
+      leafs: [],
+      leafLists: { leafFaces: [], leafBrushes: [] },
+      edges: [],
+      surfEdges: [],
+      models: [],
+      brushes: [],
+      brushSides: [],
+      visibility: { numClusters: 0, clusters: [] },
+      areas: [],
+      areaPortals: [],
+    } as unknown as BspMap;
+    const litBytes = new TextEncoder().encode('{\n"classname" "worldspawn"\n"ambient" "0.12 0.08 0.04"\n}\n');
+    const files = {
+      hasFile: (p: string) => p.toLowerCase() === 'maps/test.lit',
+      readFile: async (p: string) => {
+        if (p.toLowerCase() === 'maps/test.lit') return litBytes;
+        throw new Error(`missing ${p}`);
+      },
+    };
+    const prepared = await prepareWorld(map, files, { mapName: 'test', palette: new Uint8Array(768) });
+    expect(prepared.relightAmbient).toEqual([0.12, 0.08, 0.04]);
   });
 });

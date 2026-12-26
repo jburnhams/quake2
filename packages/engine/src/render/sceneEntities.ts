@@ -226,6 +226,7 @@ export function modelEntitiesFromEntities(
         transform: aliasModelTransform(entity.origin, angles, entity.scale),
         ...(surfaceMap ? { skins: new Map(surfaceMap) } : {}),
         id,
+        ...(look.flags ? { flags: look.flags } : {}),
         ...(look.alpha !== undefined ? { alpha: look.alpha } : {}),
       } satisfies RenderableMd3);
       continue;
@@ -340,6 +341,7 @@ export function viewWeaponEntity(options: ViewWeaponOptions): RenderableEntity |
       transform: aliasModelTransform(options.origin, options.angles),
       ...(surfaceMap ? { skins: new Map(surfaceMap) } : {}),
       isViewModel: true,
+      flags: RF.MINLIGHT | RF.DEPTHHACK | RF.WEAPONMODEL,
     } satisfies RenderableMd3;
   }
   const model = options.models.get(options.model);

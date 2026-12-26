@@ -486,8 +486,9 @@ export const createRenderer = (
                 ? entity.ambientLight
                 : calculateEntityLight(options.world?.map, position);
             // RF_FULLBRIGHT, RF_MINLIGHT and RF_GLOW, as R_DrawAliasModel shades
-            const light = entity.type === 'md2' && entity.flags
-                ? aliasModelLight(baseLight, entity.flags, options.timeSeconds ?? 0)
+            const entityFlags = entity.flags ?? 0;
+            const light = entityFlags
+                ? aliasModelLight(baseLight, entityFlags, options.timeSeconds ?? 0)
                 : baseLight;
 
             const highlightColor = (entity.id !== undefined) ? highlightedEntities.get(entity.id) : undefined;
@@ -680,7 +681,7 @@ export const createRenderer = (
                                      renderMode: activeRenderMode,
                                      brightness,
                                      gamma,
-                                     fullbright,
+                                     fullbright: fullbright || Boolean((md3Entity.flags ?? 0) & RF.FULLBRIGHT),
                                      globalAmbient: ambient
                                 };
 

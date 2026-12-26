@@ -73,6 +73,7 @@ export interface WorldRenderState<TTexture = Texture2D, TSurface extends WorldDr
   readonly skyHorizonColor?: readonly [number, number, number];
   readonly fog?: WorldFogConfig;
   readonly sunLight?: WorldSunLight;
+  readonly relightAmbient?: readonly [number, number, number];
   readonly relightLights?: readonly WorldAccentLight[];
 }
 
@@ -466,7 +467,9 @@ export const createFrameRenderer = (
             brightness,
             gamma,
             fullbright,
-            ambient,
+            ambient: enhancedLighting && world.relightAmbient
+              ? Math.max(ambient ?? 0, (world.relightAmbient[0] + world.relightAmbient[1] + world.relightAmbient[2]) / 3)
+              : ambient,
           });
           applySurfaceState(gl, state);
           stats.facesDrawn += batch.count;

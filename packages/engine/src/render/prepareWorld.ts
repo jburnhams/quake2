@@ -48,6 +48,8 @@ export interface PreparedWorld {
   readonly fog?: WorldFogConfig;
   /** Optional directional sun derived from a `.lit` file or the skybox upper hemisphere. */
   readonly sunLight?: WorldSunLight;
+  /** Optional ambient color floor loaded from a Berserker `.lit` `worldspawn.ambient`. */
+  readonly relightAmbient?: readonly [number, number, number];
   /** Optional accent lights from a `.lit` file or saturated colored BSP `light` entities. */
   readonly relightLights?: readonly WorldAccentLight[];
 }
@@ -318,6 +320,7 @@ export async function prepareWorld(
     ...(skybox ? { skybox } : {}),
     ...(fog ? { fog } : {}),
     ...(sunLight ? { sunLight } : {}),
+    ...(litData?.ambient ? { relightAmbient: litData.ambient } : {}),
     ...(relightLights.length > 0 ? { relightLights } : {}),
   };
 }

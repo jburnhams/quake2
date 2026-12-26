@@ -30,6 +30,8 @@ export interface RenderableMd3 {
     readonly id?: number; // Optional numeric ID for stable randomization
     readonly tint?: readonly [number, number, number, number];
     readonly isViewModel?: boolean;
+    /** entity_t.flags: RF_ bits (RF_GLOW, RF_FULLBRIGHT, RF_MINLIGHT, RF_WEAPONMODEL, ...). */
+    readonly flags?: number;
 }
 
 export type RenderableEntity = RenderableMd2 | RenderableMd3;

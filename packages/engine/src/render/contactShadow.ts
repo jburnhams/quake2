@@ -175,7 +175,8 @@ export function buildContactShadowVertices(
       m = md2Entity.transform;
     } else if (entity.type === 'md3') {
       const md3Entity = entity as RenderableMd3;
-      if (md3Entity.isViewModel) continue;
+      const flags = md3Entity.flags ?? 0;
+      if (md3Entity.isViewModel || (flags & (RF.WEAPONMODEL | RF.VIEWERMODEL | RF.FULLBRIGHT | RF.TRANSLUCENT | RF.BEAM))) continue;
       if ((md3Entity.alpha ?? 1) < 0.8) continue;
       const frames = md3Entity.model.frames;
       if (!frames.length) continue;

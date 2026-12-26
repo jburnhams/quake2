@@ -118,6 +118,7 @@ export function uploadWorldWebGL(
       : {}),
     ...(world.fog ? { fog: world.fog } : {}),
     ...(world.sunLight ? { sunLight: world.sunLight } : world.skybox?.sunLight ? { sunLight: world.skybox.sunLight } : {}),
+    ...(world.relightAmbient ? { relightAmbient: world.relightAmbient } : {}),
     ...(world.relightLights?.length ? { relightLights: world.relightLights } : {}),
   };
 }

@@ -467,7 +467,9 @@ export class FrameRenderer {
                     brightness,
                     gamma,
                     fullbright,
-                    ambient,
+                    ambient: enhancedLighting && world.relightAmbient
+                      ? Math.max(ambient ?? 0, (world.relightAmbient[0] + world.relightAmbient[1] + world.relightAmbient[2]) / 3)
+                      : ambient,
                     cameraPosition: options.camera.position as Float32Array,
                     modelMatrix: draw.transform,
                 });
@@ -597,14 +599,16 @@ export class FrameRenderer {
                         y: modelMatrix[13] ?? 0,
                         z: modelMatrix[14] ?? 0,
                     }),
-                    0,
+                    entity.flags ?? 0,
                     options.timeSeconds ?? 0,
                 );
-                const md3Dlights = effectiveDlights?.map((d) => ({
-                    origin: d.origin,
-                    color: [d.color.x, d.color.y, d.color.z] as const,
-                    radius: d.intensity,
-                }));
+                const md3Dlights = ((entity.flags ?? 0) & RF.FULLBRIGHT)
+                    ? undefined
+                    : effectiveDlights?.map((d) => ({
+                        origin: d.origin,
+                        color: [d.color.x, d.color.y, d.color.z] as const,
+                        radius: d.intensity,
+                    }));
                 const lighting = {
                     ...entity.lighting,
                     ambient: [entityLight, entityLight, entityLight] as const,
