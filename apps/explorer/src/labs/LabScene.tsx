@@ -1,23 +1,22 @@
-// A lab's 3D stage: a map drawn by the engine's own WebGL renderer (prepareWorld, uploadWorld,
+// A lab's 3D stage: a map drawn by the engine's own WebGPU renderer (prepareWorld, uploadWorld,
 // renderFrame, as /play does), with whatever the lab draws in it as lines and boxes through the
 // renderer's collisionVis. The canvas, the camera's controls (drag, touch, keys, wheel, Reset) and a
-// lost context are strata-react's SceneViewport, the same as every other app's 3D view; Quake's own
+// reset are strata-react's SceneViewport, the same as every other app's 3D view; Quake's own
 // part is here: its axes, the camera kept out of walls, and following a player. It draws only when
 // something changes (the drawing, the camera or the size, or the time a lab gives it); nothing moves
 // on its own, so there is no animation loop: a lab that animates passes a new `timeSeconds`. Without
-// WebGL 2 it says so, and the lab's figures carry the same facts.
+// WebGPU it says so, and the lab's figures carry the same facts.
 // A lab that plays a recording (the demo player) also gives it `entities` (brush models and MD2s,
 // as /play draws them, with the first-person weapon) and `follow`: the camera's target (and, for a
 // camera that turns with the player, their angles) moves with the recording while the person's own
 // drag and zoom are kept on top of it, so they can look round while it plays.
 import * as React from 'react';
 import { Alert, Skeleton } from 'strata-react';
-import { SceneViewport, type OrbitCamera, type SceneFrame } from 'strata-react/scene';
+import { SceneViewport, type OrbitCamera, type SceneFrame, type SceneViewportHandle } from 'strata-react/scene';
 import {
   Camera,
-  DebugMode,
   brushModelsFromEntities,
-  createRenderer,
+  createWebGPURenderer,
   modelEntitiesFromEntities,
   prepareModels,
   ParticleSystem,
@@ -25,7 +24,6 @@ import {
   viewWeaponEntity,
   type DLight,
   type Md2Model,
-  type Renderer,
   type SceneEntitySource,
   type WorldRenderState,
 } from '@quake2ts/engine';
@@ -103,8 +101,9 @@ const CAMERA_BOX = { mins: { x: -4, y: -4, z: -4 }, maxs: { x: 4, y: 4, z: 4 } }
 type PreparedWorld = Awaited<ReturnType<typeof prepareWorld>>;
 type PreparedModels = Awaited<ReturnType<typeof prepareModels>>;
 type SceneState = { status: 'loading' } | { status: 'ready'; prepared: PreparedWorld } | { status: 'failed'; reason: string };
-/** What lives on one GL context: made again when the viewport restores a lost one, or for another map. */
-type Scene = { context: number; prepared: PreparedWorld; models: PreparedModels | null; renderer: Renderer; world: WorldRenderState; camera: Camera; particles: ParticleSystem };
+type Renderer = Awaited<ReturnType<typeof createWebGPURenderer>>;
+/** What lives on one GPU device: made again for another map, or if the device is lost. */
+type Scene = { prepared: PreparedWorld; models: PreparedModels | null; renderer: Renderer; world: WorldRenderState; camera: Camera; particles: ParticleSystem };
 
 // Extended past id's 1997 zFar=4096 so large outdoor maps (5,000-8,000+ units) do not clip distant geometry.
 const FOV = 75;
@@ -112,6 +111,9 @@ const NEAR = 1;
 const FAR = 16384;
 /** World units a second the free camera flies, about as fast as a player runs; Shift is three times that. */
 const FLY_SPEED = 320;
+
+// `surface` draws; the viewport asks for a `render` all the same.
+const noWebGl = () => {};
 
 const failed = (e: unknown): SceneState => ({ status: 'failed', reason: `The map could not be drawn: ${e instanceof Error ? e.message : String(e)}.` });
 
@@ -169,7 +171,7 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
   const [models, setModels] = React.useState<PreparedModels | null>(null);
   const scene = React.useRef<Scene | null>(null);
 
-  // Read the world's files once per map; its GPU side is made in `render`, on the viewport's context.
+  // Read the world's files once per map; its GPU side is made below, on the viewport's canvas.
   React.useEffect(() => {
     let cancelled = false;
     const files = {
@@ -221,24 +223,52 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
   const camera = React.useMemo(() => toCamera(following(orbit, follow), standAt), [orbit, follow, standAt]);
   const homeCamera = React.useMemo(() => toCamera(following(home, follow), standAt), [home, follow, standAt]);
 
+  const viewport = React.useRef<SceneViewportHandle>(null);
+  const canvas = React.useRef<HTMLCanvasElement | null>(null);
+  // Bumped when a device is ready, which makes `render` new and the viewport draw again.
+  const [device, setDevice] = React.useState(0);
+  const making = React.useRef<PreparedWorld | null>(null);
+  React.useEffect(() => () => {
+    scene.current?.renderer.dispose();
+    scene.current = null;
+    making.current = null;
+  }, []);
+
+  const make = (target: HTMLCanvasElement, prepared: PreparedWorld) => {
+    if (making.current === prepared) return;
+    making.current = prepared;
+    createWebGPURenderer(target).then(
+      (renderer) => {
+        // Unmounted, or another map came while the device was asked for.
+        if (making.current !== prepared) return renderer.dispose();
+        try {
+          scene.current?.renderer.dispose();
+          // The lab's own particles: it places every one each frame, so nothing here moves them.
+          const own = new ParticleSystem(4096, new RandomGenerator({ seed: 1 }));
+          scene.current = { prepared, models: null, renderer, world: renderer.uploadWorld(prepared), camera: new Camera(target.width, target.height), particles: own };
+          setDevice((n) => n + 1);
+          viewport.current?.invalidate();
+        } catch (e) {
+          setState(failed(e));
+        }
+      },
+      (e: unknown) => setState(failed(e)),
+    );
+  };
+
   // A new function when anything drawn changes, which is what makes the viewport draw again.
-  const render = React.useCallback((gl: WebGL2RenderingContext, frame: SceneFrame) => {
+  const render = React.useCallback((target: HTMLCanvasElement, frame: SceneFrame) => {
     if (state.status !== 'ready') return;
-    const { prepared } = state;
-    let made = scene.current;
-    if (!made || made.context !== frame.context || made.prepared !== prepared) {
-      try {
-        const renderer = createRenderer(gl);
-        // The lab's own particles: it places every one each frame, so nothing here moves them.
-        const own = new ParticleSystem(4096, new RandomGenerator({ seed: 1 }));
-        made = { context: frame.context, prepared, models: null, renderer, world: renderer.uploadWorld(prepared), camera: new Camera(frame.width, frame.height), particles: own };
-      } catch (e) {
-        setState(failed(e));
-        return;
-      }
-      scene.current = made;
+    canvas.current = target;
+    const resized = target.width !== frame.width || target.height !== frame.height;
+    if (resized) {
+      target.width = frame.width;
+      target.height = frame.height;
     }
+    const made = scene.current;
+    if (!made || made.prepared !== state.prepared) return make(target, state.prepared);
     const { renderer, world, camera } = made;
+    if (resized) renderer.resize(frame.width, frame.height);
     if (models && made.models !== models) {
       renderer.uploadModels(world, models);
       made.models = models;
@@ -253,7 +283,6 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
         );
     for (const [number, open] of portals) renderer.setAreaPortalState(number, open);
     for (const [style, pattern] of lightStyles) renderer.setLightStyle(style, pattern);
-    renderer.setDebugMode(look === 'lightmap' ? DebugMode.Lightmaps : DebugMode.None);
     renderer.setFullbright(look === 'fullbright');
     camera.setPosition(eye.x, eye.y, eye.z);
     camera.setRotation(view.pitch, view.yaw, 0);
@@ -287,8 +316,8 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
       : undefined;
     if (weapon) drawn.push(weapon);
     const brushModels = entities ? brushModelsFromEntities(entities.sources, entities.modelName) : undefined;
-    renderer.renderFrame({ camera, world, clearColor: [0, 0, 0, 1], timeSeconds, brushModels, particles: own, dlights }, drawn);
-  }, [state, draw, model, standAt, portals, lightStyles, timeSeconds, look, entities, models, particles, lights]);
+    renderer.renderFrame({ camera, world, clearColor: [0, 0, 0, 1], timeSeconds, brushModels, particles: own, dlights, lightmapOnly: look === 'lightmap' } as Parameters<typeof renderer.renderFrame>[0], drawn);
+  }, [device, state, draw, model, standAt, portals, lightStyles, timeSeconds, look, entities, models, particles, lights]);
 
   const describe = (c: OrbitCamera) => describeOrbit(fromCamera(c), standAt);
   const keys = fly
@@ -309,11 +338,13 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
       ) : (
         <div className="relative">
           <SceneViewport
+            handle={viewport}
             label={label}
             camera={camera}
             onCameraChange={(next) => setOrbit((own) => ownTurn(fromCamera(next, standAt ? own.distance : next.distance), follow, own))}
             home={homeCamera}
-            render={render}
+            surface={render}
+            render={noWebGl}
             mode={fly ? 'fly' : standAt ? 'look' : 'orbit'}
             up="z"
             describe={describe}

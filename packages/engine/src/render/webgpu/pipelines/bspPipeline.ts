@@ -88,6 +88,8 @@ export class BspSurfacePipeline {
 
   // Default resources
   private defaultWhiteTexture: Texture2D;
+  private missingTexture: Texture2D;
+  private missingView!: GPUTextureView;
   private defaultBlackTexture: Texture2D;
   private defaultSampler: Sampler;
   private defaultBindGroup: GPUBindGroup;
@@ -149,6 +151,9 @@ export class BspSurfacePipeline {
     });
     this.defaultWhiteTexture.upload(new Uint8Array([255, 255, 255, 255]));
     this.defaultWhiteView = this.defaultWhiteTexture.createView();
+    this.missingTexture = new Texture2D(device, { width: 1, height: 1, format: 'rgba8unorm', label: 'bsp-missing-diffuse' });
+    this.missingTexture.upload(new Uint8Array([128, 128, 128, 255]));
+    this.missingView = this.missingTexture.createView();
 
     this.defaultBlackTexture = new Texture2D(device, {
         width: 1,
@@ -479,11 +484,11 @@ export class BspSurfacePipeline {
     const slot = this.takeSurfaceSlot();
     this.device.queue.writeBuffer(this.surfaceUniformBuffer, slot * SURFACE_SLOT_BYTES, surfaceData);
 
-    // Texture bind group: a missing diffuse or lightmap falls back to white, so a lightmapped
+    // Texture bind group: a missing lightmap falls back to white and a missing diffuse to mid grey (white, doubled by overbright, washes out), so a lightmapped
     // surface whose texture failed to load still shows its light, and the reverse.
     if (diffuseTexture || lightmapTexture || emissiveTexture) {
         passEncoder.setBindGroup(2, this.textureBindGroup(
-            diffuseTexture ?? this.defaultWhiteView,
+            diffuseTexture ?? this.missingView,
             diffuseSampler ?? this.defaultSampler.sampler,
             lightmapTexture ?? this.defaultWhiteView,
             lightmapSampler ?? this.defaultSampler.sampler,
@@ -533,6 +538,7 @@ export class BspSurfacePipeline {
     this.frameUniformBuffer.destroy();
     this.surfaceUniformBuffer.destroy();
     this.defaultWhiteTexture.destroy();
+    this.missingTexture.destroy();
     this.defaultBlackTexture.destroy();
     // Pipelines, layouts, and bind groups are generally collected by the device,
     // but we can release references or if needed explicit destroy (if API supported, typically destroy() is on device/buffer/texture/querySet)

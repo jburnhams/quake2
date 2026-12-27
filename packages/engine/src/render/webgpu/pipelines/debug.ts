@@ -460,7 +460,12 @@ export class DebugPipeline {
     if (this.lineVertices.length > 0) {
       this.lineUniformBuffer.write(viewProjection as BufferSource);
 
-      // Upload vertex data
+      // Upload vertex data, into a bigger buffer when a frame has more lines than any before
+      const bytes = this.lineVertices.length * 4;
+      if (bytes > this.lineVertexBuffer.size) {
+        this.lineVertexBuffer.destroy();
+        this.lineVertexBuffer = new VertexBuffer(this.device, { size: bytes * 2, label: 'debug-line-vertex-buffer' });
+      }
       this.lineVertexBuffer.write(new Float32Array(this.lineVertices) as BufferSource);
 
       // Render lines

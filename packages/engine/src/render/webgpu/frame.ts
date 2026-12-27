@@ -61,6 +61,8 @@ export interface FrameRenderOptions {
   readonly sky?: SkyRenderState | null;
   readonly timeSeconds?: number;
   readonly deltaTime?: number;
+  /** Debug lines and shapes, drawn over the world with its depth. */
+  readonly debug?: { render(pass: GPURenderPassEncoder, viewProjection: Float32Array): void };
   /** Live particles to draw after the world and models (the renderer passes its own system). */
   readonly particles?: ParticleSystem;
   readonly clearColor?: readonly [number, number, number, number];
@@ -703,6 +705,17 @@ export class FrameRenderer {
             this.pipelines.worldSprite.render(overlayPass, viewProjection, options.sprites, right, up, world?.textures, cameraState);
         }
         overlayPass.end();
+    }
+
+    // --- Debug lines: after the world and models, depth tested ---
+    if (options.debug) {
+        const debugPass = commandEncoder.beginRenderPass({
+            colorAttachments: [{ view: renderPassTarget, loadOp: 'load', storeOp: 'store' }],
+            depthStencilAttachment: { view: depthTexture, depthLoadOp: 'load', depthStoreOp: 'store' },
+            label: 'debug-pass'
+        });
+        options.debug.render(debugPass, viewProjection);
+        debugPass.end();
     }
 
     // --- Particles: after the world and models, depth tested, writing no depth ---
