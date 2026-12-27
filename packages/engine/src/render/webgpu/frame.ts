@@ -182,6 +182,10 @@ export class FrameRenderer {
     return this.worldIndexBuffer;
   }
 
+  /** The diffuse last drawn in each world. A face whose own texture is missing draws it too, as the WebGL renderer
+   * does by leaving the last texture bound: it matches, and a map with few textures still looks textured. */
+  private readonly lastDiffuse = new WeakMap<object, GpuTexture2D>();
+
   private ensureIntermediateTexture(width: number, height: number): GPUTextureView {
       if (this.intermediateTexture && this.intermediateWidth === width && this.intermediateHeight === height) {
           return this.intermediateTexture.createView();
@@ -447,8 +451,10 @@ export class FrameRenderer {
                 // Every draw in a batch shares the values bound here (the front end's batch key).
                 const draw = draws[batch.first];
                 const geometry = draw.surface;
-                const diffuse = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
+                const own = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
                     ?? world.textures?.get(draw.texture);
+                if (own) this.lastDiffuse.set(world, own);
+                const diffuse = own ?? this.lastDiffuse.get(world);
                 const lightmap = draw.lightmapAtlas !== undefined ? world.lightmaps?.[draw.lightmapAtlas]?.texture : undefined;
                 const emissive = enhancedLighting ? world.emissiveTextures?.get(draw.texture) : undefined;
                 this.pipelines.bsp.bind(pass, {

@@ -484,7 +484,7 @@ export class BspSurfacePipeline {
     const slot = this.takeSurfaceSlot();
     this.device.queue.writeBuffer(this.surfaceUniformBuffer, slot * SURFACE_SLOT_BYTES, surfaceData);
 
-    // Texture bind group: a missing lightmap falls back to white and a missing diffuse to mid grey (white, doubled by overbright, washes out), so a lightmapped
+    // Texture bind group: a missing lightmap falls back to white and a missing diffuse (when the frame has no earlier one to repeat) to mid grey (white, doubled by overbright, washes out), so a lightmapped
     // surface whose texture failed to load still shows its light, and the reverse.
     if (diffuseTexture || lightmapTexture || emissiveTexture) {
         passEncoder.setBindGroup(2, this.textureBindGroup(
