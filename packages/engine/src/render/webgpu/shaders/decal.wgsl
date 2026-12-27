@@ -7,13 +7,13 @@ struct Uniforms {
 struct VertexInput {
   @location(0) position: vec3<f32>,
   @location(1) uv: vec2<f32>,
-  @location(2) meta: vec4<f32>, // kind, alpha, heat, seed
+  @location(2) params: vec4<f32>, // kind, alpha, heat, seed
 };
 
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
-  @location(1) meta: vec4<f32>,
+  @location(1) params: vec4<f32>,
 };
 
 fn hash21(p_in: vec2<f32>) -> f32 {
@@ -27,7 +27,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   var output: VertexOutput;
   output.position = uniforms.viewProjection * vec4<f32>(input.position, 1.0);
   output.uv = input.uv;
-  output.meta = input.meta;
+  output.params = input.params;
   return output;
 }
 
@@ -39,10 +39,10 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     discard;
   }
 
-  let kind = input.meta.x;
-  let alpha = input.meta.y;
-  let heat = input.meta.z;
-  let seed = input.meta.w;
+  let kind = input.params.x;
+  let alpha = input.params.y;
+  let heat = input.params.z;
+  let seed = input.params.w;
   let ang = atan2(uv.y, uv.x) + seed * 6.2831853;
   let n1 = sin(ang * 5.0 + seed * 19.0) * 0.5 + 0.5;
   let n2 = cos(ang * 11.0 - seed * 31.0) * 0.5 + 0.5;

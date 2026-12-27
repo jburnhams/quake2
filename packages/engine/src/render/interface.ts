@@ -41,7 +41,7 @@ export interface IDebugRenderer {
 export interface IRenderer {
   width: number;
   height: number;
-  collisionVis: CollisionVisRenderer;
+  collisionVis: Pick<CollisionVisRenderer, 'addLine' | 'addBBox' | 'clear'>;
   debug: DebugRenderer | IDebugRenderer;
   particleSystem: ParticleSystem;
 

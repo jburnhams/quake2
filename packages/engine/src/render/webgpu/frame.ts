@@ -61,6 +61,8 @@ export interface FrameRenderOptions {
   readonly sky?: SkyRenderState | null;
   readonly timeSeconds?: number;
   readonly deltaTime?: number;
+  /** Debug lines and shapes, drawn over the world with its depth. */
+  readonly debug?: { render(pass: GPURenderPassEncoder, viewProjection: Float32Array): void };
   /** Live particles to draw after the world and models (the renderer passes its own system). */
   readonly particles?: ParticleSystem;
   readonly clearColor?: readonly [number, number, number, number];
@@ -179,6 +181,10 @@ export class FrameRenderer {
     if (indices.byteLength > 0) device.queue.writeBuffer(this.worldIndexBuffer, 0, indices as unknown as BufferSource);
     return this.worldIndexBuffer;
   }
+
+  /** The diffuse last drawn in each world. A face whose own texture is missing draws it too, as the WebGL renderer
+   * does by leaving the last texture bound: it matches, and a map with few textures still looks textured. */
+  private readonly lastDiffuse = new WeakMap<object, GpuTexture2D>();
 
   private ensureIntermediateTexture(width: number, height: number): GPUTextureView {
       if (this.intermediateTexture && this.intermediateWidth === width && this.intermediateHeight === height) {
@@ -445,8 +451,10 @@ export class FrameRenderer {
                 // Every draw in a batch shares the values bound here (the front end's batch key).
                 const draw = draws[batch.first];
                 const geometry = draw.surface;
-                const diffuse = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
+                const own = (world.materials?.getMaterial(geometry.texture)?.texture as unknown as GpuTexture2D | null | undefined)
                     ?? world.textures?.get(draw.texture);
+                if (own) this.lastDiffuse.set(world, own);
+                const diffuse = own ?? this.lastDiffuse.get(world);
                 const lightmap = draw.lightmapAtlas !== undefined ? world.lightmaps?.[draw.lightmapAtlas]?.texture : undefined;
                 const emissive = enhancedLighting ? world.emissiveTextures?.get(draw.texture) : undefined;
                 this.pipelines.bsp.bind(pass, {
@@ -703,6 +711,17 @@ export class FrameRenderer {
             this.pipelines.worldSprite.render(overlayPass, viewProjection, options.sprites, right, up, world?.textures, cameraState);
         }
         overlayPass.end();
+    }
+
+    // --- Debug lines: after the world and models, depth tested ---
+    if (options.debug) {
+        const debugPass = commandEncoder.beginRenderPass({
+            colorAttachments: [{ view: renderPassTarget, loadOp: 'load', storeOp: 'store' }],
+            depthStencilAttachment: { view: depthTexture, depthLoadOp: 'load', depthStoreOp: 'store' },
+            label: 'debug-pass'
+        });
+        options.debug.render(debugPass, viewProjection);
+        debugPass.end();
     }
 
     // --- Particles: after the world and models, depth tested, writing no depth ---

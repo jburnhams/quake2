@@ -53,7 +53,8 @@ describe.skipIf(!havePak)('/watch plays q2demo1.dm2 in the browser', () => {
     base = `http://localhost:${typeof address === 'object' && address ? address.port : 0}`;
     browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
-      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+      // The labs draw with WebGPU, which headless Chromium only offers on its software Vulkan with these.
+      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface'],
     });
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.on('pageerror', (e) => errors.push(e.message));
@@ -91,7 +92,7 @@ describe.skipIf(!havePak)('/watch plays q2demo1.dm2 in the browser', () => {
    */
   const open = (url: string) => page.goto(url, { waitUntil: 'commit' });
   const shot = async (name: string) => {
-    const png = await (await stage()).screenshot();
+    const png = await (await stage()).screenshot({ timeout: 110_000 }); // software WebGPU draws a near view slowly
     if (shots) {
       mkdirSync(shots, { recursive: true });
       writeFileSync(path.join(shots, `${name}.png`), png);

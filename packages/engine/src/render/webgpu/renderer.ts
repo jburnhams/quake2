@@ -58,6 +58,8 @@ export interface WebGPURenderer extends IWebGPURenderer {
 
   /** Uploads a prepared world (prepareWorld) and returns the state renderFrame draws. */
   uploadWorld(world: PreparedWorld): WorldRenderState;
+  /** Opens or closes an area portal for the frames that follow (func_areaportal). */
+  setAreaPortalState(portalNum: number, open: boolean): void;
   uploadModels(world: WorldRenderState, models: PreparedModels): void;
   resize(width: number, height: number): void;
 }
@@ -94,8 +96,15 @@ export class WebGPURendererImpl implements WebGPURenderer {
   // Performance profiler
   private profiler: WebGPUProfiler;
 
+  /** Which area portals are open, by number; all open to begin with, as on WebGL. */
+  private readonly portalState: boolean[] = new Array(1024).fill(true);
+
+  setAreaPortalState(portalNum: number, open: boolean): void {
+    if (portalNum >= 0 && portalNum < this.portalState.length) this.portalState[portalNum] = open;
+  }
+
   // Stub implementations for required properties
-  readonly collisionVis: CollisionVisRenderer;
+  readonly collisionVis: IWebGPURenderer['collisionVis'];
   readonly debug: WebGPUDebugRenderer;
   readonly particleSystem: ParticleSystem;
 
@@ -132,8 +141,12 @@ export class WebGPURendererImpl implements WebGPURenderer {
     // Initialize debug renderer
     this.debug = debugRenderer;
 
-    // Create stub instances for other properties
-    this.collisionVis = null as any;
+    // The WebGL renderer's line drawing, for the same callers: it feeds the debug pipeline.
+    this.collisionVis = {
+      addLine: (start, end, color = { r: 1, g: 0, b: 0, a: 1 }) => this.debug.drawLine(start, end, color),
+      addBBox: (mins, maxs, color = { r: 0, g: 1, b: 0, a: 1 }) => this.debug.drawBoundingBox(mins, maxs, color),
+      clear: () => this.debug.clear(),
+    };
     // The same pool size and seeding as the WebGL renderer's; effects spawn into it.
     this.particleSystem = new ParticleSystem(4096, new RandomGenerator({ seed: Date.now() }));
   }
@@ -199,10 +212,14 @@ export class WebGPURendererImpl implements WebGPURenderer {
         bloomIntensity: localOptions.bloomIntensity ?? this.renderState.bloomIntensity,
         enhancedLighting: localOptions.enhancedLighting ?? this.renderState.enhancedLighting,
         lightStyleOverrides: this.lightStyleOverrides,
+        debug: this.debug,
+        portalState: localOptions.portalState ?? this.portalState,
     };
 
     // For now, pass options to frame renderer.
-    return this.frameRenderer.renderFrame(augmentedOptions, entities);
+    const stats = this.frameRenderer.renderFrame(augmentedOptions, entities);
+    this.debug.clear(); // lines last one frame, as on WebGL
+    return stats;
   }
 
   // =========================================================================
