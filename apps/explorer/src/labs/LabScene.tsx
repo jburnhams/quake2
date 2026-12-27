@@ -112,9 +112,6 @@ const FAR = 16384;
 /** World units a second the free camera flies, about as fast as a player runs; Shift is three times that. */
 const FLY_SPEED = 320;
 
-// `surface` draws; the viewport asks for a `render` all the same.
-const noWebGl = () => {};
-
 const failed = (e: unknown): SceneState => ({ status: 'failed', reason: `The map could not be drawn: ${e instanceof Error ? e.message : String(e)}.` });
 
 export interface LabSceneProps {
@@ -344,7 +341,6 @@ export function LabScene({ label, shows, legend, map, model, home, draw, standAt
             onCameraChange={(next) => setOrbit((own) => ownTurn(fromCamera(next, standAt ? own.distance : next.distance), follow, own))}
             home={homeCamera}
             surface={render}
-            render={noWebGl}
             mode={fly ? 'fly' : standAt ? 'look' : 'orbit'}
             up="z"
             describe={describe}
