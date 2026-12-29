@@ -254,7 +254,7 @@ importers:
         version: typescript@7.0.2
       vitest:
         specifier: ^5.1.1
-        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@napi-rs/canvas@1.2.1))(msw@3.0.13(@types/node@26.6.12)(typescript@6.0.3)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
+        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@napi-rs/canvas@1.2.1))(msw@3.0.13(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
 
   apps/explorer:
     dependencies:
@@ -871,8 +871,8 @@ importers:
   packages/theme:
     dependencies:
       '@fontsource-variable/teko':
-        specifier: ^5.3.0
-        version: 5.3.1
+        specifier: ^6.0.0
+        version: 6.0.0
       '@fontsource/vt323':
         specifier: ^5.3.0
         version: 5.3.1
@@ -1105,8 +1105,8 @@ packages:
   '@fontsource-variable/source-serif-4@5.3.1':
     resolution: {integrity: sha512-4Rtay22SC4lMvw11r/+9kxANB6P3M0X8s1NudBC2v0J1KU2y3DcMoNcT3lBoZ/CqLirzf+StlO6UlJilyrvaUg==}
 
-  '@fontsource-variable/teko@5.3.1':
-    resolution: {integrity: sha512-jI5VDeyLsNrSefXc488LK7IfNyeQaLs2Ugl0urLXK5e46OZo7/wNiYz8Dq8CdefVCPfNsf8kEFiHqJ1SmLC68A==}
+  '@fontsource-variable/teko@6.0.0':
+    resolution: {integrity: sha512-1w56lmMvblNCvfFI1RMQUrw/PW7ZszGSTeV/ytu8Gb5rXeZzy1G01YiEVibmYzKw6W+Y/P1IlTeltgfx0F0f/w==}
 
   '@fontsource/vt323@5.3.1':
     resolution: {integrity: sha512-UM/neITYKqD6cuuc12as+f0EMMWmBSGkMJJKkqvdknrV/GMccu7fgb/2oxKJbK5N/HV9Euln7FM1X65dPeAH0Q==}
@@ -3061,7 +3061,7 @@ snapshots:
 
   '@fontsource-variable/source-serif-4@5.3.1': {}
 
-  '@fontsource-variable/teko@5.3.1': {}
+  '@fontsource-variable/teko@6.0.0': {}
 
   '@fontsource/vt323@5.3.1': {}
 
