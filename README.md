@@ -7,7 +7,8 @@ that shows how the game and engine work. A pnpm workspace (Node 26, pnpm 12):
   (`strata-*`, `@quake2ts/*`) cut out of them ([`LIBRARIES.md`](LIBRARIES.md)).
 - `apps/explorer/`: the explorer and its labs, published at <https://quake2.jonathanburnhams.com>
   (Cloudflare) and on GitHub Pages.
-- `oracle/`: differential tests that run the port against id's unmodified C.
+- `oracle/`: differential tests that run the port against id's unmodified C
+  ([how the port is checked](docs/how-it-is-checked.md)).
 - `scripts/`: fetching the demo pak and id's source.
 - `docs/`: notes on the port (protocol, demo parsing, plans); [`docs/packages.md`](docs/packages.md)
   is the older overview of the packages and their APIs.
