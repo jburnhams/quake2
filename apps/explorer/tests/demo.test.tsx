@@ -107,6 +107,13 @@ describe('the intro', () => {
     expect(within(goTo).getByRole('link', { name: /Explorer/ })).toHaveAttribute('href', '/explore');
     expect(screen.getByRole('link', { name: /Explore the demo's files/ })).toHaveAttribute('href', '/explore');
     expect(screen.getByRole('link', { name: /Play demo1/ })).toHaveAttribute('href', '/play');
+    // The three things to try first come before everything else, and the ten-bot match is one of them.
+    const first = screen.getByRole('list', { name: 'Try these first' });
+    expect(within(first).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/play?watch=10', '/play', '/labs/pvs']);
+    expect(within(first).getAllByRole('presentation', { hidden: true })).toHaveLength(3);
+    // Every lab is still reachable from the front page.
+    for (const lab of ['movement', 'traces', 'slide', 'pvs', 'light', 'effects', 'sound', 'monsters', 'lag'])
+      expect(screen.getAllByRole('link').some((a) => a.getAttribute('href') === `/labs/${lab}`)).toBe(true);
   });
 });
 
