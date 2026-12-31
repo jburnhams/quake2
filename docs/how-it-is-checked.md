@@ -1,7 +1,7 @@
 # How the port is checked
 
-This port was written largely with coding agents. What made that work was not the prompts: it was
-giving the agent a way to find out for itself whether its code is right. A port has an unusual
+None of this code was written by hand. Coding agents wrote it, with one person directing them as a
+team lead would. What made that work was not the prompts: it was giving the agent a way to find out for itself whether its code is right. A port has an unusual
 advantage here, because the right answer already exists and can be run. So almost every part of this
 repository is held to id Software's own code, compiled unmodified, on the same inputs. An agent
 that changes the movement code does not ask a person whether the jump feels right. It runs 180,000
